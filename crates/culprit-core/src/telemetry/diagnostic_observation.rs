@@ -2,14 +2,14 @@
 use super::*;
 use crate::WaitResourceKind;
 use std::collections::{BTreeMap, BTreeSet};
+mod mssql;
 mod originals;
 mod replication_pressure;
 pub use replication_pressure::ReplicationHistoryFrame;
 /// Public name used by embedders of the sustained-pressure detector.
 pub type ReplicationPressureFrame = ReplicationHistoryFrame;
-mod tasks;
+pub use mssql::observe_diagnostic_page_task;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
-pub use tasks::observe_diagnostic_page_task;
 
 pub struct DiagnosticActivityRow<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
@@ -273,7 +273,7 @@ fn signals(
     signals
 }
 
-fn record_transition(
+pub(super) fn record_transition(
     revisions: &mut Vec<DiagnosticRevision>,
     before: Option<&DiagnosticEpisode>,
     episode: &mut DiagnosticEpisode,

@@ -550,18 +550,7 @@ pub fn category_info(key: &str, engine: Engine) -> (String, String) {
         "rows" => (t!("core.waits.category.rows.label"), t!("core.waits.category.rows.meaning")),
         "lock" => (t!("core.waits.category.lock.label"), t!("core.waits.category.lock.meaning")),
         "latch" => (t!("core.waits.category.latch.label"), t!("core.waits.category.latch.meaning")),
-        "log" => (
-            t!("core.waits.category.log.label"),
-            // What each engine's commits wait to write.
-            match engine {
-                Engine::Yugabyte => t!("core.waits.category.log.meaning.yugabyte"),
-                Engine::Postgres => t!("core.waits.category.log.meaning.postgres"),
-                Engine::Mysql => t!("core.waits.category.log.meaning.mysql"),
-                Engine::Mssql => t!("core.waits.category.log.meaning.mssql"),
-                Engine::Clickhouse => t!("core.engines.clickhouse.waits"),
-                Engine::Sqlite => t!("core.waits.category.log.meaning.sqlite"),
-            },
-        ),
+        "log" => (t!("core.waits.category.log.label"), engine.spec().wait_log_category_meaning()),
         "log-governance" => {
             (t!("core.waits.category.log_governance.label"), t!("core.waits.category.log_governance.meaning"))
         }
@@ -593,14 +582,7 @@ pub fn category_gist(key: &str, engine: Engine) -> String {
         "rows" => t!("core.waits.category.rows.gist"),
         "lock" => t!("core.waits.category.lock.gist"),
         "latch" => t!("core.waits.category.latch.gist"),
-        "log" => match engine {
-            Engine::Yugabyte => t!("core.waits.category.log.gist.yugabyte"),
-            Engine::Postgres => t!("core.waits.category.log.gist.postgres"),
-            Engine::Mysql => t!("core.waits.category.log.gist.mysql"),
-            Engine::Mssql => t!("core.waits.category.log.gist.mssql"),
-            Engine::Clickhouse => t!("core.engines.clickhouse.waits"),
-            Engine::Sqlite => t!("core.waits.category.log.gist.sqlite"),
-        },
+        "log" => engine.spec().wait_log_category_gist(),
         "log-governance" => t!("core.waits.category.log_governance.gist"),
         "network" => t!("core.waits.category.network.gist", engine = engine.label()),
         "parallelism" => t!("core.waits.category.parallelism.gist"),

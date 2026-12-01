@@ -345,6 +345,9 @@ fn redact_statement(payload: &mut DefinitionPayload) {
     }
 }
 
+#[cfg(feature = "telemetry")]
+native_failure_snapshot!(PostgresLogFailuresSnapshot, PostgresLogFailureObservation, crate::Engine::Postgres, |_| {});
+
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;

@@ -114,14 +114,14 @@ impl DiagnosticFocus {
         match self {
             Self::RecordedExecution { focus } => focus.selector(),
             Self::SourceRead { focus } => focus.question.selector(),
-            Self::Blocking { .. } => RecipeSelector::FocusedBlocking,
-            Self::PageWait { .. } => RecipeSelector::FocusedPageWait,
-            Self::PageWaitWriters { .. } => RecipeSelector::FocusedPageWaitWriters,
-            Self::PageTaskHolders { .. } => RecipeSelector::FocusedPageTaskHolders,
-            Self::RequestMemory { .. } => RecipeSelector::FocusedRequestMemory,
-            Self::CompilationAdmission { .. } => RecipeSelector::FocusedCompilationAdmission,
-            Self::CurrentRequestWork { .. } => RecipeSelector::CurrentRequestWork,
-            Self::PageWaitTasks { .. } => RecipeSelector::PageWaitTasks,
+            Self::Blocking { .. } => RecipeSelector::Focused(FocusedRecipeKind::Blocking),
+            Self::PageWait { .. } => RecipeSelector::Focused(FocusedRecipeKind::PageWait),
+            Self::PageWaitWriters { .. } => RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters),
+            Self::PageTaskHolders { .. } => RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders),
+            Self::RequestMemory { .. } => RecipeSelector::Focused(FocusedRecipeKind::RequestMemory),
+            Self::CompilationAdmission { .. } => RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
+            Self::CurrentRequestWork { .. } => RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+            Self::PageWaitTasks { .. } => RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -147,20 +147,42 @@ impl DiagnosticFocus {
     pub fn from_selection(selection: &CollectionSelection) -> Option<Self> {
         match selection {
             CollectionSelection::SourceRead { focus, .. } => Some(Self::SourceRead { focus: focus.clone() }),
-            CollectionSelection::FocusedBlocking { focus } => Some(Self::Blocking { focus: focus.clone() }),
-            CollectionSelection::FocusedPageWait { focus } | CollectionSelection::SharedPageWaitFocus { focus, .. } => {
-                Some(Self::PageWait { focus: focus.clone() })
-            }
-            CollectionSelection::PageWaitWriters { focus } => Some(Self::PageWaitWriters { focus: focus.clone() }),
-            CollectionSelection::PageTaskHolders { focus } => Some(Self::PageTaskHolders { focus: focus.clone() }),
-            CollectionSelection::FocusedRequestMemory { focus } => Some(Self::RequestMemory { focus: focus.clone() }),
-            CollectionSelection::CurrentRequestWork { focus } => {
-                Some(Self::CurrentRequestWork { focus: focus.clone() })
-            }
-            CollectionSelection::FocusedCompilationAdmission { focus }
-            | CollectionSelection::SharedCompilationAdmissionFocus { focus, .. } => {
-                Some(Self::CompilationAdmission { focus: focus.clone() })
-            }
+            CollectionSelection::Activity { focus: Some(focus) } => Some(Self::Blocking { focus: focus.clone() }),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::PageWaitTargets,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Wait(focus)),
+                target: None,
+                ..
+            } => Some(Self::PageWait { focus: focus.clone() }),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestMemory,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            } => Some(Self::RequestMemory { focus: focus.clone() }),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestWork,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            } => Some(Self::CurrentRequestWork { focus: focus.clone() }),
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CompilerAdmission,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                ..
+            } => Some(Self::CompilationAdmission { focus: focus.clone() }),
+            CollectionSelection::Snapshot {
+                dataset,
+                source: None,
+                focus: None,
+                target: Some(target),
+                partition: None,
+            } => target.selection_diagnostic_focus(*dataset),
             _ => None,
         }
     }
@@ -212,20 +234,28 @@ impl DiagnosticFocus {
         Some(match self {
             Self::RecordedExecution { focus } => focus.selection(),
             Self::SourceRead { .. } => return None,
-            Self::Blocking { focus } => CollectionSelection::FocusedBlocking { focus: focus.clone() },
-            Self::PageWait { focus } => CollectionSelection::FocusedPageWait { focus: focus.clone() },
-            Self::PageWaitWriters { focus } => CollectionSelection::PageWaitWriters { focus: focus.clone() },
-            Self::PageTaskHolders { focus } => CollectionSelection::PageTaskHolders { focus: focus.clone() },
-            Self::RequestMemory { focus } => CollectionSelection::FocusedRequestMemory { focus: focus.clone() },
-            Self::CompilationAdmission { focus } => {
-                CollectionSelection::FocusedCompilationAdmission { focus: focus.clone() }
+            Self::Blocking { focus } => CollectionSelection::focused_blocking(focus.clone()),
+            Self::PageWait { focus } => {
+                CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, focus.clone())
             }
-            Self::CurrentRequestWork { focus } => CollectionSelection::CurrentRequestWork { focus: focus.clone() },
-            Self::PageWaitTasks { focus, original_context, original_requests } => CollectionSelection::PageWaitTasks {
-                activity: focus.parent.capture_ref(),
-                original_context: original_context.clone(),
-                original_requests: original_requests.clone(),
-            },
+            Self::PageWaitWriters { focus } => focus.selection(),
+            Self::PageTaskHolders { focus } => focus.selection(),
+            Self::RequestMemory { focus } => {
+                CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestMemory, focus.clone())
+            }
+            Self::CompilationAdmission { focus } => {
+                CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, focus.clone())
+            }
+            Self::CurrentRequestWork { focus } => {
+                CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, focus.clone())
+            }
+            Self::PageWaitTasks { focus, original_context, original_requests } => {
+                super::super::mssql::page_wait_tasks_selection(
+                    focus.parent.capture_ref(),
+                    original_context.clone(),
+                    original_requests.clone(),
+                )
+            }
         })
     }
 }

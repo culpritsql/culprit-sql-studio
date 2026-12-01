@@ -40,7 +40,7 @@ pub fn test_source(
         partition: read.partition,
         source: "controlled-cache-source".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: read.observed_from,
             observed_until: read.observed_until,

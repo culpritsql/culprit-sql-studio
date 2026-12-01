@@ -360,7 +360,7 @@ fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
         .filter_map(|n| n.context.as_ref().and_then(|s| s.wait_ms.or(s.elapsed_ms)))
         .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
     // MySQL's "wait" is the processlist state (updating, statistics), not a wait type; the lock says it better.
-    let wait_type = if engine == Engine::Mysql {
+    let wait_type = if !engine.spec().session_wait_reports_lock_type() {
         None
     } else {
         most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
@@ -436,19 +436,13 @@ fn advice(engine: Engine, kind: HeadKind, head: &str, wait_type: Option<&str>) -
     match kind {
         HeadKind::IdleInTransaction => {
             // How each engine keeps an idle transaction from holding its locks.
-            let prevent = match engine {
-                Engine::Mssql => t!("core.blocking.advice.prevent.mssql"),
-                Engine::Postgres | Engine::Yugabyte => t!("core.blocking.advice.prevent.postgres"),
-                Engine::Mysql => t!("core.blocking.advice.prevent.mysql"),
-                Engine::Clickhouse => t!("core.engines.clickhouse.inspect_query"),
-                Engine::Sqlite => t!("core.blocking.advice.prevent.sqlite"),
-            };
+            let prevent = engine.spec().idle_in_transaction_prevention_advice();
             [t!("core.blocking.advice.idle_in_transaction", head = head), prevent].join(" ")
         }
         HeadKind::Running => {
             let mut sentences = vec![t!("core.blocking.advice.running")];
-            if engine == Engine::Mssql && readers {
-                sentences.push(t!("core.blocking.advice.readers_rcsi"));
+            if readers && let Some(rcsi) = engine.spec().reader_lock_rcsi_advice() {
+                sentences.push(rcsi);
             }
             sentences.join(" ")
         }

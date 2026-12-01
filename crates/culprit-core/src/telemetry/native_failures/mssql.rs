@@ -103,5 +103,10 @@ fn native_int(value: &str) -> bool {
     value.len() <= 10 && value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)
 }
 
-#[cfg(test)]
+#[cfg(feature = "telemetry")]
+native_failure_snapshot!(MssqlExtendedEventsSnapshot, MssqlExtendedEventObservation, crate::Engine::Mssql, |row| {
+    row.client = None;
+});
+
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

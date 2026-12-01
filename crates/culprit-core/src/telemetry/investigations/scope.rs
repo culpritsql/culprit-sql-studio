@@ -103,8 +103,11 @@ impl RecipeCostScope {
                 source.target == CollectionTarget::Shared(target.clone())
                     && source.partition == *partition
                     && source.source == *expected
-                    && matches!(&source.observation, SourceObservation::Snapshot(snapshot)
-                        if snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational)
+                    && matches!(
+                        &source.observation,
+                        SourceObservation::Snapshot { snapshot, header: None, scope: None }
+                            if snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational
+                    )
             }
         }
     }

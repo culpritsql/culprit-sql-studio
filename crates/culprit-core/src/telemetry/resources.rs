@@ -1,9 +1,7 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
 use super::*;
-mod managed_instance;
-pub use managed_instance::*;
-mod readable_member;
-pub use readable_member::*;
+pub(in crate::telemetry) mod mssql;
+pub use mssql::*;
 
 /// What the native data-I/O utilization percentage accounts for. Its measurement scope and limit denominator
 /// remain independent; an unknown deployment must not inherit conventional storage semantics.
@@ -205,7 +203,7 @@ mod tests {
                 .into(),
             source: "native-resources".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::RetainedSamples(SampleHistoryDescription {
+            observation: SourceObservation::retained_samples(SampleHistoryDescription {
                 from: "2020-01-01T06:00:00Z".into(),
                 until: "2020-01-01T06:01:00Z".into(),
                 observed_at: "2020-01-01T06:02:00Z".into(),
@@ -253,7 +251,11 @@ mod tests {
         let capture = CaptureIdentity { observation_id: "first".into(), revision: None };
         let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(sample())).unwrap();
         let mut overlap = source.clone();
-        let SourceObservation::RetainedSamples(history) = &mut overlap.observation else { unreachable!() };
+        let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
+            &mut overlap.observation
+        else {
+            unreachable!()
+        };
         history.from = "2020-01-01T05:59:00Z".into();
         let mut row = sample();
         row.at = "2020-01-01T08:00:15+02:00".into();
@@ -273,7 +275,11 @@ mod tests {
     #[test]
     fn absent_replica_and_unpromised_period_remain_unknown_instead_of_a_primary_or_default_interval() {
         let mut source = source();
-        let SourceObservation::RetainedSamples(history) = &mut source.observation else { unreachable!() };
+        let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
+            &mut source.observation
+        else {
+            unreachable!()
+        };
         history.nominal_period_ms = None;
         let capture = CaptureIdentity { observation_id: "unknown-replica".into(), revision: None };
         let mut record = sample();
@@ -396,7 +402,11 @@ mod tests {
 
     #[test]
     fn native_sample_availability_distinguishes_delayed_head_from_proven_lost_history() {
-        let SourceObservation::RetainedSamples(mut history) = source().observation else { unreachable!() };
+        let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(mut history), scope: None } =
+            source().observation
+        else {
+            unreachable!()
+        };
         history.nominal_period_ms = None;
         assert_eq!(history.coverage_stop(), None);
         history.available_until = Some("2020-01-01T06:00:30Z".into());
@@ -455,7 +465,11 @@ mod tests {
     fn retention_bounds_do_not_turn_expired_history_into_complete_emptiness() {
         let mut source = source();
         assert!(source.observation.covers_request());
-        let SourceObservation::RetainedSamples(history) = &mut source.observation else { unreachable!() };
+        let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
+            &mut source.observation
+        else {
+            unreachable!()
+        };
         history.available_from = Some("2020-01-01T06:00:15Z".into());
         assert!(!history.covers_request());
         history.available_from = None;

@@ -41,7 +41,10 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
         }),
         epoch: Some("native-epoch".into()),
     };
-    let SourceObservation::Activity(native) = &mut baseline.0.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut baseline.0.observation
+    else {
+        panic!()
+    };
     native.database_writable = role;
     rebind(&mut baseline);
     let observed = observe(&baseline, None);
@@ -219,19 +222,19 @@ fn writer_read(
         partition: scenario.page_source.partition.clone(),
         source: scenario.page_source.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitWriters,
                 observed_from: point.observed_from.clone(),
                 observed_until: point.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(scenario.page_source.source.clone(), 1, complete)],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
                 focus: Box::new(focus),
                 database_writable: Some(true),
             }),
-        },
+        ),
     };
     let capture = CaptureIdentity {
         observation_id: "writer-result".into(),
@@ -267,7 +270,7 @@ fn a_mapped_rowstore_page_advances_the_same_incident_to_a_bounded_original_write
     assert!(focus.candidates.iter().all(|candidate| candidate.parent.capture_ref() == scenario.baseline.1));
     assert!(focus.matches_page(&scenario.page_source, &scenario.page, &scenario.page_ref));
     let question = DiagnosticFocus::PageWaitWriters { focus: Box::new(focus) };
-    assert_eq!(question.selector(), RecipeSelector::FocusedPageWaitWriters);
+    assert_eq!(question.selector(), RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters));
     assert_eq!(question.references().count(), MAX_PAGE_WAIT_WRITER_CANDIDATES + 1);
 }
 
@@ -506,8 +509,9 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
 fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_latch_owner() {
     let scenario = scenario(2);
     let (source, input, _, mut row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),
         ..
     } = &source.observation
     else {
@@ -558,8 +562,9 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
 fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_input_policy() {
     let scenario = scenario(crate::page_wait_report::MAX_PAGE_WAIT_BLOCKING_CONTEXTS + 1);
     let (source, _, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),
         ..
     } = &source.observation
     else {
@@ -628,7 +633,9 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
 
     let mut empty = frame(4, vec![], true);
     empty.0.partition = scenario.baseline.0.partition.clone();
-    let SourceObservation::Activity(native) = &mut empty.0.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut empty.0.observation else {
+        panic!()
+    };
     native.database_writable = Some(true);
     rebind(&mut empty);
     let recovered = observe(&empty, Some(&pending));

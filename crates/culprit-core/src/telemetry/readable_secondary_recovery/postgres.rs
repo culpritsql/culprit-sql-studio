@@ -164,3 +164,115 @@ impl PostgresRecoveryEndpoint {
             && self.processes.iter().map(|process| &process.pid).collect::<BTreeSet<_>>().len() == self.processes.len()
     }
 }
+
+pub(in crate::telemetry) const RECOVERY_ENGINE: crate::Engine = crate::Engine::Postgres;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct PostgresReadableSecondaryRecoveryPoint {
+    pub context: NativeReadContext,
+    pub focus: Box<ActivityRequestFocus>,
+    pub observed_at: String,
+    pub checked_until: String,
+    pub binding: FocusedRequestBinding,
+    pub membership: FocusedRequestMembership,
+    pub request_end: BlockingRequestState,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub before: Option<Box<PostgresRecoveryEndpoint>>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub after: Option<Box<PostgresRecoveryEndpoint>>,
+}
+
+impl PostgresReadableSecondaryRecoveryPoint {
+    pub fn is_valid(&self) -> bool {
+        let Some((bounds, observed)) = recovery_envelope_bounds(
+            &self.context,
+            &self.focus,
+            &self.observed_at,
+            &self.checked_until,
+            self.binding,
+            self.membership,
+            self.request_end,
+        ) else {
+            return false;
+        };
+        self.context.target.engine() == crate::Engine::Postgres
+            && (self.before.is_some() == self.after.is_some() && observed == self.before.is_some())
+            && self.before.iter().chain(&self.after).all(|endpoint| {
+                endpoint.is_valid()
+                    && endpoint.native_epoch().as_deref() == self.context.partition.native_epoch()
+                    && bounds.contains(&endpoint.observed_at)
+                    && ObservationBounds::new(&self.observed_at, &endpoint.observed_at).is_some()
+                    && ObservationBounds::new(&endpoint.observed_at, &self.checked_until).is_some()
+            })
+            && self.before.as_ref().zip(self.after.as_ref()).is_none_or(|(a, b)| {
+                a.database_oid == b.database_oid && ObservationBounds::new(&a.observed_at, &b.observed_at).is_some()
+            })
+    }
+
+    /// Native identity/edge witnesses at both endpoints; this does not claim uninterrupted ownership between them.
+    pub fn native_blocking_readers(&self) -> Vec<RecoveryReaderEvidence> {
+        if !self.is_valid() || self.request_end != BlockingRequestState::SameStatement {
+            return vec![];
+        }
+        let (Some(before), Some(after)) = (&self.before, &self.after) else {
+            return vec![];
+        };
+        if before.processes_limited || after.processes_limited {
+            return vec![];
+        }
+        let readers = before
+            .processes
+            .iter()
+            .filter_map(|first| {
+                let last = after.processes.iter().find(|last| {
+                    last.pid == first.pid && first.started_at.is_some() && first.started_at == last.started_at
+                })?;
+                let edge = first
+                    .relation_edges
+                    .iter()
+                    .find(|edge| first.proves_relation_holder(edge, &self.focus, &before.database_oid))?;
+                let last_edge = last.relation_edges.iter().find(|other| {
+                    other.resource == edge.resource
+                        && other.requested_mode == edge.requested_mode
+                        && last.proves_relation_holder(other, &self.focus, &after.database_oid)
+                })?;
+                Some(RecoveryReaderEvidence {
+                    session: last_edge.reader.clone(),
+                    observed_from: before.observed_at.clone(),
+                    observed_until: after.observed_at.clone(),
+                    role: RecoveryReaderRole::GrantedRelationHolder,
+                })
+            })
+            .collect();
+        dedup_readers(readers)
+    }
+
+    pub fn key(&self) -> Result<String> {
+        recovery_point_key(self.is_valid(), &self.context, &self.focus, &self.observed_at)
+    }
+
+    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
+        recovery_fits_source(self.is_valid(), &self.context, source)
+    }
+
+    pub fn into_source_read(self, focus: &SourceReadFocus) -> Result<(CollectionDescription, TelemetryRecord)> {
+        let valid = self.is_valid();
+        let context = self.context.clone();
+        let point_focus = self.focus.clone();
+        let key = self.key();
+        into_recovery_source_read(
+            valid,
+            &context,
+            &point_focus,
+            focus,
+            key,
+            crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecovery(Box::new(self))),
+        )
+    }
+
+    pub(crate) fn redact(&mut self) {
+        self.focus.original.redact(self.context.target.engine());
+    }
+}

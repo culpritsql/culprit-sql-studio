@@ -86,9 +86,9 @@ impl NativeSettingsContext {
 impl NativeSettingsFormat {
     pub fn engine(self) -> Engine {
         match self {
-            Self::PostgresSettings => Engine::Postgres,
-            Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => Engine::Mysql,
-            Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => Engine::Mssql,
+            Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,
+            Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => super::mysql::SETTINGS_ENGINE,
+            Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => super::mssql::SETTINGS_ENGINE,
         }
     }
     fn product(self) -> DatabaseProduct {

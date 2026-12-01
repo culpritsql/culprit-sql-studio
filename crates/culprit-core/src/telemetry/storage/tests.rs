@@ -40,7 +40,7 @@ fn snapshot_source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "operational-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -51,7 +51,7 @@ fn snapshot_source() -> CollectionDescription {
 }
 fn paged_source() -> CollectionDescription {
     let mut source = snapshot_source();
-    source.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+    source.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::Operational,
         observed_from: "2020-01-01T12:00:00Z".into(),
         sources: vec![crate::source_id::FILE_CAPACITY.into()],
@@ -69,8 +69,11 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
     }
     assert!(!open.observation.covers_request());
     assert!(StorageRead::from_source(&open, points.clone(), true).is_err());
-    let SourceObservation::Snapshot(completion) = snapshot_source().observation else { panic!() };
-    let closed = open.completed(SourceCompletion::Snapshot(completion)).unwrap().unwrap();
+    let SourceObservation::Snapshot { snapshot: completion, header: None, scope: None } = snapshot_source().observation
+    else {
+        panic!()
+    };
+    let closed = open.completed(SourceCompletion::plain_snapshot(completion)).unwrap().unwrap();
     assert!(StorageRead::from_source(&closed, points, true).unwrap().is_valid());
 }
 
@@ -79,7 +82,10 @@ fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_th
     let capture = CaptureIdentity { observation_id: "storage-final-bounds".into(), revision: None };
     for boundary in ["before-start", "after-end", "point"] {
         let mut source = snapshot_source();
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         match boundary {
             "before-start" => header.observed_from = "2020-01-01T12:00:00.6Z".into(),
             "after-end" => header.observed_until = "2020-01-01T12:00:00.4Z".into(),
@@ -103,7 +109,10 @@ fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_inva
     let capture = CaptureIdentity { observation_id: "paged-storage-refusal".into(), revision: None };
     for change in ["before-start", "foreign-database", "wrong-dataset", "invalid-start", "undeclared-source"] {
         let mut source = paged_source();
-        let SourceObservation::PagedSnapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::PagedSnapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         match change {
             "before-start" => header.observed_from = "2020-01-01T12:00:00.6Z".into(),
             "wrong-dataset" => header.dataset = SnapshotDataset::Sequences,

@@ -139,7 +139,7 @@ fn configured_control_cannot_be_rebound_to_database_native_rows_or_other_subject
     };
     request.validate().unwrap();
     assert!(source.matches_request(&request));
-    request.selection = CollectionSelection::Activity;
+    request.selection = CollectionSelection::plain_activity();
     assert!(request.validate().is_err());
     request.selection = CollectionSelection::CollectorConnection { attempt: row.original.capture.clone() };
     request.subject = CollectionSubject::Database;

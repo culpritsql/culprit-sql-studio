@@ -367,8 +367,9 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
         DeadlockPattern::Cycle => t!("core.deadlock.explanation.cycle"),
     };
 
-    let mut fixes = match (pattern, engine) {
-        (DeadlockPattern::KeyLookup, Engine::Mssql) => vec![
+    let spec = engine.spec();
+    let mut fixes = match pattern {
+        DeadlockPattern::KeyLookup if spec.deadlock_key_lookup_uses_rcsi() => vec![
             DeadlockFix {
                 title: t!("core.deadlock.fix.skip_lookup.title"),
                 detail: match &secondary {
@@ -381,24 +382,21 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
             },
             rcsi(d),
         ],
-        (DeadlockPattern::KeyLookup, _) => vec![DeadlockFix {
+        DeadlockPattern::KeyLookup => vec![DeadlockFix {
             title: t!("core.deadlock.fix.primary_key.title"),
             detail: t!("core.deadlock.fix.primary_key.detail"),
             sql: None,
             finding: None,
             kind: Some(DeadlockFixKind::PrimaryKey),
         }],
-        (DeadlockPattern::LockConversion, engine) => vec![DeadlockFix {
+        DeadlockPattern::LockConversion => vec![DeadlockFix {
             title: t!("core.deadlock.fix.write_lock.title"),
             detail: t!("core.deadlock.fix.write_lock.detail"),
-            sql: Some(match engine {
-                Engine::Mssql => "SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;".into(),
-                _ => "SELECT … FROM … WHERE … FOR UPDATE;".into(),
-            }),
+            sql: Some(spec.deadlock_write_lock_hint_sql().into()),
             finding: None,
             kind: Some(DeadlockFixKind::WriteLock),
         }],
-        (DeadlockPattern::OppositeOrder | DeadlockPattern::Cycle, _) => vec![
+        DeadlockPattern::OppositeOrder | DeadlockPattern::Cycle => vec![
             DeadlockFix {
                 title: t!("core.deadlock.fix.same_order.title"),
                 detail: t!("core.deadlock.fix.same_order.detail", tables = &tables),
@@ -414,14 +412,14 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
                 kind: Some(DeadlockFixKind::ShortTransactions),
             },
         ],
-        (DeadlockPattern::LockEscalation, _) => vec![DeadlockFix {
+        DeadlockPattern::LockEscalation => vec![DeadlockFix {
             title: t!("core.deadlock.fix.fewer_rows.title"),
             detail: t!("core.deadlock.fix.fewer_rows.detail"),
             sql: None,
             finding: None,
             kind: Some(DeadlockFixKind::FewerRows),
         }],
-        (DeadlockPattern::Parallelism, _) => vec![DeadlockFix {
+        DeadlockPattern::Parallelism => vec![DeadlockFix {
             title: t!("core.deadlock.fix.parallel_plan.title"),
             detail: t!("core.deadlock.fix.parallel_plan.detail"),
             sql: None,

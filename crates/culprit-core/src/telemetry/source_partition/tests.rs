@@ -22,7 +22,7 @@ fn source(partition: SourcePartition) -> CollectionDescription {
         target: DatabaseIdentity::server(Engine::Mssql, "db", "logical.invalid", 1433, None).into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: Some(true),
             epoch,
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -79,7 +79,9 @@ fn actual_members_partition_local_heads_ranges_and_definitions_without_changing_
 fn role_is_observed_state_and_native_restart_changes_scope_without_creating_another_member() {
     let original = source(local("member-a", "native-start"));
     let mut role = original.clone();
-    let SourceObservation::Activity(frame) = &mut role.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut role.observation else {
+        panic!()
+    };
     frame.database_writable = Some(false);
     assert_ne!(original, role);
     assert_eq!(original.logical_source_id().unwrap(), role.logical_source_id().unwrap());
@@ -141,7 +143,9 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
         let plan = NativePlanIdentity { plan_id: "8".into(), query, qualifiers: Default::default() };
         assert!(plan.definition_id(&native).is_err());
         let mut forged = native;
-        let SourceObservation::Activity(frame) = &mut forged.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut forged.observation else {
+            panic!()
+        };
         frame.coverage.state = SourceState::Collected;
         frame.coverage.complete_scope = true;
         assert!(!forged.partition_is_consistent());
@@ -157,7 +161,9 @@ fn wrong_engine_member_and_contradictory_native_epochs_cannot_gain_partition_aut
     assert!(!wrong.partition_is_consistent());
     assert!(wrong.captured_range().is_err());
     let mut wrong = source(local("member-a", "native-start"));
-    let SourceObservation::Activity(frame) = &mut wrong.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut wrong.observation else {
+        panic!()
+    };
     frame.epoch = Some("different-native-start".into());
     assert!(!wrong.partition_is_consistent());
     assert!(DiagnosticScope::from_source(&wrong).is_err());

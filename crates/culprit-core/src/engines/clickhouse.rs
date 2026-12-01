@@ -250,6 +250,25 @@ impl EngineSpec for ClickHouse {
     ) -> (crate::WaitScope, String) {
         (crate::WaitScope::Statements, t!("core.engines.clickhouse.waits"))
     }
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        t!("core.engines.clickhouse.inspect_query")
+    }
+    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn azure_database_label(&self) -> &'static str {
+        "ClickHouse on Azure"
+    }
+    fn wait_log_category_meaning(&self) -> String {
+        t!("core.engines.clickhouse.waits")
+    }
+    fn wait_log_category_gist(&self) -> String {
+        t!("core.engines.clickhouse.waits")
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
+        Some(crate::message!("provider.clickhouse.ddl"))
+    }
 }
 
 impl Dialect for ClickHouse {

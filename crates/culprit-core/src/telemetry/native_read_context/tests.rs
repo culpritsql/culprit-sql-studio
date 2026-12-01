@@ -119,7 +119,7 @@ fn snapshot_source(context: &NativeReadContext) -> CollectionDescription {
         partition: context.partition.clone(),
         source: "owned-native-statement-cache".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::StatementGrants,
             records: 1,
             observed_from: context.observed_from.clone(),
@@ -139,16 +139,22 @@ fn snapshot_conversion_preserves_native_partition_and_partial_unknowns_without_i
     assert_eq!(read.database_writable, None, "the snapshot did not record updateability");
     let mut unknown = source.clone();
     unknown.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    let SourceObservation::Snapshot(snapshot) = &mut unknown.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut unknown.observation else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::observed("owned-grants".into(), 1, false);
     assert_eq!(snapshot.sources[0].state, SourceState::Partial);
     let read = NativeReadContext::from_snapshot(&unknown).unwrap();
     assert!(!read.has_qualified_local_owner());
-    let SourceObservation::Snapshot(snapshot) = &mut unknown.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut unknown.observation else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::collected("owned-grants".into(), 1);
     assert!(NativeReadContext::from_snapshot(&unknown).is_err(), "unknown owners cannot acquire complete scope");
     let mut backwards = source;
-    let SourceObservation::Snapshot(snapshot) = &mut backwards.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut backwards.observation else {
+        panic!()
+    };
     snapshot.observed_until = "2020-01-01T11:59:59Z".into();
     assert!(NativeReadContext::from_snapshot(&backwards).is_err());
 }
@@ -181,7 +187,9 @@ fn activity_header_and_frame_share_one_native_context_without_changing_unknown_o
     assert_eq!(expected.partition, SourcePartition::Target);
     assert!(!expected.has_qualified_local_owner());
     let mut changed = source.clone();
-    let SourceObservation::Activity(header) = &mut changed.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut changed.observation else {
+        panic!()
+    };
     header.coverage.source = "different-native-source".into();
     assert!(NativeReadContext::from_activity(&changed).is_err());
     assert!(ActivityFrameEvidence::new(&changed, &[], true).is_err());

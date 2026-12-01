@@ -78,24 +78,11 @@ impl ReplicationSnapshot {
             {
                 return false;
             }
-            let fits = match &row.fact {
-                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::HyperscaleReplica(point),
-                )) => self
-                    .mssql_scope
-                    .as_deref()
-                    .zip(self.context.native())
-                    .is_some_and(|(scope, context)| point.fits_read(scope, context)),
-                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::AzureReplicaState(point),
-                )) => self
-                    .mssql_scope
-                    .as_deref()
-                    .zip(self.context.native())
-                    .is_some_and(|(scope, context)| point.fits_read(scope, context)),
-                _ => true,
-            };
-            if !fits {
+            if !replication::mssql_fact_fits_snapshot_read(
+                &row.fact,
+                self.mssql_scope.as_deref(),
+                self.context.native(),
+            ) {
                 return false;
             }
             *observed += 1;

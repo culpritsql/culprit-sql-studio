@@ -112,26 +112,7 @@ pub fn expand_home(path: &str) -> std::path::PathBuf {
 /// person can reach, so it must never be sent to a host outside Azure's database domains.
 pub fn entra_host_allowed(engine: Engine, host: &str) -> bool {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let suffixes: &[&str] = match engine {
-        // A file: no server to sign in to.
-        Engine::Sqlite | Engine::Yugabyte | Engine::Clickhouse => &[],
-        Engine::Mssql => &[
-            ".database.windows.net",
-            ".database.usgovcloudapi.net",
-            ".database.chinacloudapi.cn",
-            ".sql.azuresynapse.net",
-            ".datawarehouse.fabric.microsoft.com",
-        ],
-        Engine::Postgres => &[
-            ".postgres.database.azure.com",
-            ".postgres.database.usgovcloudapi.net",
-            ".postgres.database.chinacloudapi.cn",
-        ],
-        Engine::Mysql => {
-            &[".mysql.database.azure.com", ".mysql.database.usgovcloudapi.net", ".mysql.database.chinacloudapi.cn"]
-        }
-    };
-    suffixes.iter().any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
+    engine.spec().entra_allowed_host_suffixes().iter().any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
 }
 
 /// Hosts that may receive an Amazon RDS IAM authentication token: RDS and Aurora endpoints (including RDS Proxy).

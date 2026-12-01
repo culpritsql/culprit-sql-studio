@@ -5,8 +5,8 @@ pub(in super::super) fn writer_intent()
 -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeDescriptor, ComponentVersion) {
     let mut original = scenario();
     let (episode, focus) = super::super::page_writers::investigation_case();
-    original.recipe.selector = RecipeSelector::FocusedPageWaitWriters;
-    original.receipt().selector = RecipeSelector::FocusedPageWaitWriters;
+    original.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
+    original.receipt().selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitWriters);
     original.receipt().scope = episode.scope.clone().into();
     let intent = DiagnosticInvestigationIntent::new(
         &episode,
@@ -23,9 +23,9 @@ pub(in super::super) fn writer_intent()
 fn mapping_and_writer_questions_have_distinct_finite_stages_on_the_same_incident() {
     let (writer, episode, mut recipe, component) = writer_intent();
     let DiagnosticFocus::PageWaitWriters { focus } = &writer.focus else { panic!() };
-    recipe.selector = RecipeSelector::FocusedPageWait;
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::FocusedPageWait;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
     let mapping = DiagnosticInvestigationIntent::new(
         &episode,
         &recipe,
@@ -49,7 +49,7 @@ fn a_mapping_cost_receipt_cannot_be_reinterpreted_as_writer_work_or_shared_owner
     let (intent, episode, mut recipe, component) = writer_intent();
     let measured_key = intent.qualification.key().unwrap();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::FocusedPageWait;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
     assert_ne!(receipt.key().unwrap(), measured_key);
     assert!(!recipe.is_valid());
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));

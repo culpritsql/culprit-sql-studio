@@ -59,13 +59,7 @@ impl Platform {
             Platform::AmazonAurora => "Amazon Aurora",
             Platform::AzureSqlDatabase => "Azure SQL Database",
             Platform::AzureSqlManagedInstance => "Azure SQL Managed Instance",
-            Platform::AzureDatabase => match engine {
-                Engine::Postgres => "Azure Database for PostgreSQL",
-                Engine::Mysql => "Azure Database for MySQL",
-                Engine::Mssql | Engine::Sqlite => "Azure SQL",
-                Engine::Yugabyte => "YugabyteDB on Azure",
-                Engine::Clickhouse => "ClickHouse on Azure",
-            },
+            Platform::AzureDatabase => engine.spec().azure_database_label(),
             Platform::GoogleCloudSql => "Google Cloud SQL",
             Platform::GoogleAlloyDb => "Google AlloyDB",
             Platform::Neon => "Neon",
@@ -105,11 +99,12 @@ impl Platform {
             }
             Platform::AzureDatabase => crate::message!("model.platform.preload.azure_database", library = library),
             Platform::GoogleCloudSql | Platform::Neon | Platform::Supabase => {
-                crate::message!(
-                    "model.platform.preload.preloaded",
-                    library = library,
-                    platform = self.label(Engine::Postgres)
-                )
+                let platform = match self {
+                    Platform::GoogleCloudSql => "Google Cloud SQL",
+                    Platform::Neon => "Neon",
+                    _ => "Supabase",
+                };
+                crate::message!("model.platform.preload.preloaded", library = library, platform = platform)
             }
             Platform::GoogleAlloyDb => crate::message!("model.platform.preload.google_alloydb", library = library),
             Platform::TigerData => crate::message!("model.platform.preload.tiger_data", library = library),

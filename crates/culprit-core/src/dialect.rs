@@ -10,7 +10,7 @@ use crate::SqlSyntax;
 use crate::i18n::Message;
 use crate::model::Engine;
 #[cfg(feature = "telemetry")]
-use crate::model::{ColumnInfo, ForeignKey, IndexStat, Snapshot, TableStat, strip_direction};
+use crate::model::{ColumnInfo, ForeignKey, IndexStat, Snapshot, TableStat};
 
 /// Whether an index can be built while the table stays writable, as far as the caller knows. SQL Server needs an
 /// edition that has it; the other engines always can.
@@ -135,18 +135,7 @@ pub fn quote_strict(engine: Engine, name: &str) -> String {
 }
 
 #[cfg(feature = "telemetry")]
-fn bare_column(column: &str) -> String {
-    strip_direction(column)
-        .trim_end_matches(|c: char| c.is_ascii_whitespace())
-        .strip_suffix(" ASC")
-        .or_else(|| strip_direction(column).strip_suffix(" asc"))
-        .unwrap_or_else(|| strip_direction(column))
-        .replace(['[', ']', '"', '`'], "")
-        .to_ascii_lowercase()
-}
-
-#[cfg(feature = "telemetry")]
-fn strip_asc_desc(column: &str) -> (&str, bool) {
+pub(crate) fn strip_asc_desc(column: &str) -> (&str, bool) {
     let trimmed = column.trim_end();
     if let Some(prefix) = trimmed.strip_suffix(" DESC").or_else(|| trimmed.strip_suffix(" desc")).or_else(|| {
         let upper = trimmed.to_ascii_uppercase();
@@ -161,27 +150,6 @@ fn strip_asc_desc(column: &str) -> (&str, bool) {
     } else {
         (trimmed, false)
     }
-}
-
-#[cfg(feature = "telemetry")]
-fn ysql_native_keys(index: &IndexStat, quote: impl Fn(&str) -> String) -> String {
-    let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
-    let mut parts = Vec::new();
-    if hashes.len() == 1 {
-        parts.push(format!("{} HASH", quote(&hashes[0])));
-    } else if hashes.len() > 1 {
-        let group = hashes.iter().map(|h| quote(h)).collect::<Vec<_>>().join(", ");
-        parts.push(format!("({group}) HASH"));
-    }
-    for col in &index.columns {
-        let col_bare = bare_column(col);
-        if hashes.iter().any(|h| bare_column(h) == col_bare) {
-            continue;
-        }
-        let (name, desc) = strip_asc_desc(col);
-        parts.push(format!("{} {}", quote(name), if desc { "DESC" } else { "ASC" }));
-    }
-    parts.join(", ")
 }
 
 /// Build `TableDdl` for every table in `snapshot`, sorted in `snapshot.tables` order.
@@ -238,14 +206,15 @@ fn table_ddl_refs(
     indexes: &[&IndexStat],
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
+    let spec = engine.spec();
     let original_sql = table.definition.as_deref().map(|d| format!("{};", d.trim_end().trim_end_matches(';')));
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(&table.schema, &table.name, has_original, vec![item]);
 
-    if engine == Engine::Clickhouse {
+    if let Some(missing) = spec.table_ddl_captured_only() {
         return match original_sql {
             Some(sql) => single(TableDdlItem::sql(sql)),
-            None => single(TableDdlItem::note(crate::message!("provider.clickhouse.ddl"))),
+            None => single(TableDdlItem::note(missing)),
         };
     }
     if matches!(table.kind.as_deref(), Some("hypertable" | "timescale-unresolved")) {
@@ -257,15 +226,18 @@ fn table_ddl_refs(
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.virtual_missing"))),
         };
     }
-    if engine == Engine::Yugabyte && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_none() {
+    if spec.requires_docdb_sharding_for_index_catalog()
+        && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_none()
+    {
         return match original_sql {
             Some(sql) => single(TableDdlItem::sql(sql)),
             None => single(TableDdlItem::note(crate::message!("ui.schema_model.docdb_missing"))),
         };
     }
-    if matches!(engine, Engine::Yugabyte | Engine::Sqlite)
-        && original_sql.is_none()
-        && columns.iter().any(|c| c.generated)
+    if original_sql.is_none()
+        && columns
+            .iter()
+            .any(|c| c.generated && spec.table_ddl_generated_column_clauses("NOT NULL", c.default.as_deref()).is_none())
     {
         return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
     }
@@ -274,7 +246,7 @@ fn table_ddl_refs(
     let qualified_table = format!("{}.{}", q(&table.schema), q(&table.name));
 
     let pk = indexes.iter().copied().find(|i| i.is_primary_key);
-    if engine == Engine::Yugabyte
+    if spec.requires_docdb_sharding_for_index_catalog()
         && original_sql.is_none()
         && let Some(pk) = pk
         && pk.docdb.is_none()
@@ -290,32 +262,15 @@ fn table_ddl_refs(
                 .map(|c| {
                     let mut parts = vec![format!("  {} {}", q(&c.name), c.data_type)];
                     let nullability = if c.nullable { "NULL" } else { "NOT NULL" };
-                    match (engine, c.generated, c.default.as_deref()) {
-                        (Engine::Mssql, true, _) => {
-                            parts.push("IDENTITY".into());
-                            parts.push(nullability.into());
-                        }
-                        (Engine::Mysql, true, _) => {
-                            parts.push("AUTO_INCREMENT".into());
-                            parts.push(nullability.into());
-                        }
-                        (Engine::Postgres, true, Some(expr)) if expr.starts_with("nextval(") => {
-                            parts.push(nullability.into());
-                            parts.push(format!("DEFAULT {expr}"));
-                        }
-                        (Engine::Postgres, true, Some(expr)) => {
-                            parts.push(format!("GENERATED ALWAYS AS ({expr}) STORED"));
-                            parts.push(nullability.into());
-                        }
-                        (Engine::Postgres, true, None) => {
-                            parts.push("GENERATED BY DEFAULT AS IDENTITY".into());
-                            parts.push(nullability.into());
-                        }
-                        (_, _, maybe_default) => {
-                            parts.push(nullability.into());
-                            if let Some(def) = maybe_default.filter(|_| !c.generated) {
-                                parts.push(format!("DEFAULT {def}"));
-                            }
+                    if c.generated
+                        && let Some(clauses) =
+                            spec.table_ddl_generated_column_clauses(nullability, c.default.as_deref())
+                    {
+                        parts.extend(clauses);
+                    } else {
+                        parts.push(nullability.into());
+                        if let Some(def) = c.default.as_deref().filter(|_| !c.generated) {
+                            parts.push(format!("DEFAULT {def}"));
                         }
                     }
                     parts.join(" ")
@@ -323,11 +278,7 @@ fn table_ddl_refs(
                 .collect();
 
             if let Some(pk) = pk {
-                let keys = if engine == Engine::Yugabyte {
-                    ysql_native_keys(pk, q)
-                } else {
-                    pk.columns.iter().map(|c| q(strip_asc_desc(c).0)).collect::<Vec<_>>().join(", ")
-                };
+                let keys = spec.table_ddl_primary_key_columns(pk, &q);
                 lines.push(format!("  CONSTRAINT {} PRIMARY KEY ({keys})", q(&pk.name)));
             }
 
@@ -342,34 +293,21 @@ fn table_ddl_refs(
                 ));
             }
 
-            let distribution = if engine == Engine::Yugabyte
-                && let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref())
-            {
-                let split =
-                    if !native.colocated && native.hash_key_columns.unwrap_or(0) > 0 && native.tablets.unwrap_or(0) > 1
-                    {
-                        format!(" SPLIT INTO {} TABLETS", native.tablets.unwrap_or(0))
-                    } else {
-                        String::new()
-                    };
-                format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
-            } else {
-                String::new()
-            };
+            let distribution = spec.table_ddl_table_suffix(table);
 
             format!("CREATE TABLE {qualified_table} (\n{}\n){distribution};", lines.join(",\n"))
         }
     };
 
     let mut items = Vec::new();
-    if engine == Engine::Yugabyte && table.storage.as_ref().and_then(|s| s.docdb.as_ref()).is_some() {
-        items.push(TableDdlItem::note(crate::message!("ui.schema_model.logical_ysql")));
+    if let Some(note) = spec.table_ddl_leading_note(table) {
+        items.push(TableDdlItem::note(note));
     }
     items.push(TableDdlItem::sql(create_table));
 
-    for idx in
-        indexes.iter().copied().filter(|i| !i.is_primary_key && (engine != Engine::Sqlite || i.definition.is_some()))
-    {
+    for idx in indexes.iter().copied().filter(|i| {
+        !i.is_primary_key && (!spec.table_ddl_skips_undefined_secondary_indexes() || i.definition.is_some())
+    }) {
         if let Some(def) = idx.definition.as_deref()
             && def.len() >= 7
             && def[..7].eq_ignore_ascii_case("CREATE ")
@@ -377,7 +315,7 @@ fn table_ddl_refs(
             items.push(TableDdlItem::sql(format!("{};", def.trim_end().trim_end_matches(';'))));
             continue;
         }
-        if engine == Engine::Yugabyte {
+        if spec.requires_native_index_definition() {
             items.push(TableDdlItem::note(crate::message!(
                 "ui.schema_model.index_definition_missing",
                 index = q(&idx.name)
@@ -393,8 +331,7 @@ fn table_ddl_refs(
             })
             .collect();
         let unique = if idx.is_unique { "UNIQUE " } else { "" };
-        let kind =
-            if engine == Engine::Mssql { if idx.is_clustered { "CLUSTERED " } else { "NONCLUSTERED " } } else { "" };
+        let kind = spec.table_ddl_index_clustering_keyword(idx.is_clustered);
         let include = if idx.include.is_empty() {
             String::new()
         } else {

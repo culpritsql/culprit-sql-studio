@@ -73,8 +73,23 @@ impl FocusedRequestResult {
     /// Partition consistency delegates here; do not recurse through NativeReadContext::from_snapshot.
     pub fn is_valid_source(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
         let expected = match &source.observation {
-            SourceObservation::MaintenanceProgress { .. } => SnapshotDataset::MaintenanceProgress,
-            SourceObservation::CurrentRequestWork { profile, .. } => {
+            SourceObservation::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: None, ..
+                    })),
+                scope: None,
+                ..
+            } => SnapshotDataset::MaintenanceProgress,
+            SourceObservation::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(profile),
+                        ..
+                    })),
+                scope: None,
+                ..
+            } => {
                 if source.target.engine() != profile.engine()
                     || self.focus.as_deref().is_some_and(|focus| !profile.accepts_focus(focus))
                 {

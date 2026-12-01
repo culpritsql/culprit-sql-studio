@@ -302,18 +302,16 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         target: episode.scope.target.clone(),
         source: "focused-page".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::not_applicable("page wait targets".into())],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
-        },
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) }),
+        ),
     };
     let mut capture = reference("focused-gone").capture_ref();
     capture.source_scope_id = source.captured_range().unwrap().scope_id;
@@ -327,8 +325,9 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
     assert!(episode.is_valid());
     for state in [FocusSourceState::Changed, FocusSourceState::Unverified] {
         let mut changed = source.clone();
-        let SourceObservation::EngineSnapshot {
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+        let SourceObservation::Snapshot {
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
             ..
         } = &mut changed.observation
         else {
@@ -339,8 +338,9 @@ fn only_matched_exact_focused_missing_can_resolve_a_participant_without_complete
         assert!(!proof.matches_source(&episode, &changed, &capture));
     }
     let mut changed = source.clone();
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
         ..
     } = &mut changed.observation
     else {

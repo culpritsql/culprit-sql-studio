@@ -28,7 +28,7 @@ pub use workload::{
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
 #[cfg(feature = "telemetry")]
-pub const SNAPSHOT_FORMAT: u32 = 60;
+pub const SNAPSHOT_FORMAT: u32 = 61;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 #[cfg(feature = "telemetry")]
@@ -73,7 +73,7 @@ pub fn wire_name<T: Serialize>(value: &T) -> String {
 impl Engine {
     /// Every engine, for tables kept per engine (see [`Engine::abilities`]).
     pub const ALL: [Engine; 6] =
-        [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse];
+        [Self::Mssql, Self::Postgres, Self::Yugabyte, Self::Mysql, Self::Sqlite, Self::Clickhouse];
 
     /// A server Culprit talks to: sessions, waits, deadlocks and server counters exist. A file the application opens
     /// itself (SQLite) has none of these.

@@ -19,7 +19,9 @@ fn local_frame(
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let qualified = partition.is_qualified();
     let mut frame = frame(sequence, rows, qualified);
-    let SourceObservation::Activity(native) = &mut frame.0.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.0.observation else {
+        panic!()
+    };
     native.epoch = partition.native_epoch().map(str::to_owned);
     native.database_writable = Some(true);
     frame.0.partition = partition;
@@ -88,7 +90,10 @@ fn native_focus_binds_member_generation_and_original_role_without_making_role_a_
     assert_eq!(focus.participant().database_writable, Some(true));
     assert!(focus.matches_parent(&original.0, &original.2[0].1, &original.2[0].0));
     let mut role_changed = original.0.clone();
-    let SourceObservation::Activity(native) = &mut role_changed.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut role_changed.observation
+    else {
+        panic!()
+    };
     native.database_writable = Some(false);
     assert_eq!(original.0.captured_range().unwrap().scope_id, role_changed.captured_range().unwrap().scope_id);
     assert!(!focus.matches_parent(&role_changed, &original.2[0].1, &original.2[0].0));

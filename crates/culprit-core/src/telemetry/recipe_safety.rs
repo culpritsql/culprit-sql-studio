@@ -32,14 +32,15 @@ impl BuiltinRecipeSafety {
             && self.recipe_version > 0
             && Self::component_is_valid(&self.component)
             && valid_digest(&self.templates_sha256)
+            && self.selector.is_valid()
             && self.budget.validate().is_ok()
             && match self.purpose {
                 RecipePurpose::Baseline => {
-                    matches!(self.selector, RecipeSelector::Collection(collection)
+                    matches!(&self.selector, RecipeSelector::Collection(collection)
                     if !collection.is_local_output())
                 }
                 RecipePurpose::Investigation => {
-                    !matches!(self.selector, RecipeSelector::Collection(_))
+                    !matches!(&self.selector, RecipeSelector::Collection(_))
                         || SourceReadQuestion::ALL.iter().any(|question| question.selector() == self.selector)
                 }
             }
@@ -51,13 +52,13 @@ impl BuiltinRecipeSafety {
             && scope.is_valid()
             && match scope {
                 RecipeCostScope::RecordedExecution(original) => {
-                    original.recorded_execution_selector() == Some(self.selector)
+                    original.recorded_execution_selector().as_ref() == Some(&self.selector)
                 }
                 _ if scope.native_epoch().is_none() || !scope.partition().is_qualified() => false,
-                RecipeCostScope::Activity(_) => !matches!(self.selector, RecipeSelector::Collection(_)),
+                RecipeCostScope::Activity(_) => !matches!(&self.selector, RecipeSelector::Collection(_)),
                 RecipeCostScope::SharedResource { .. } => matches!(
-                    self.selector,
-                    RecipeSelector::FocusedPageWait | RecipeSelector::FocusedCompilationAdmission
+                    &self.selector,
+                    RecipeSelector::Focused(FocusedRecipeKind::PageWait | FocusedRecipeKind::CompilationAdmission)
                 ),
                 RecipeCostScope::NativeRead(execution) => SourceReadQuestion::ALL
                     .iter()
@@ -102,7 +103,7 @@ impl RecipeExecutionAdmission {
         original: &DiagnosticScope,
         caller: &CollectionBudget,
     ) -> Result<Self> {
-        let scope = if original.recorded_execution_selector() == Some(recipe.selector) {
+        let scope = if original.recorded_execution_selector().as_ref() == Some(&recipe.selector) {
             RecipeCostScope::RecordedExecution(original.clone())
         } else {
             RecipeCostScope::Activity(original.clone())
@@ -211,8 +212,8 @@ impl RecipeExecutionAdmission {
     }
     pub fn selector(&self) -> RecipeSelector {
         match self {
-            Self::Measured { receipt } => receipt.selector,
-            Self::BuiltinSafety { policy, .. } => policy.selector,
+            Self::Measured { receipt } => receipt.selector.clone(),
+            Self::BuiltinSafety { policy, .. } => policy.selector.clone(),
         }
     }
     pub fn recipe_id(&self) -> &str {

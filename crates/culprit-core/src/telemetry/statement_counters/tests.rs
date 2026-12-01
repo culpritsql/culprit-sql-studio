@@ -192,7 +192,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
         source: input.source.clone(),
         partition: context.partition.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::StatementCounters,
             observed_from: context.observed_from.clone(),
             observed_until: context.observed_until.clone(),
@@ -204,7 +204,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
     let original = TelemetryRecord::Operational(input.observations[0].clone());
     assert!(ExportedRecord::new(&source, &capture, original.clone()).is_ok());
     let mut staged = source.clone();
-    staged.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+    staged.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
         observed_from: context.observed_from.clone(),
         sources: vec![input.source.clone()],
@@ -235,7 +235,7 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
         partition: context.partition.clone(),
         source: input.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+        observation: SourceObservation::paged(PagedSnapshotDescription {
             dataset: SnapshotDataset::StatementCounters,
             observed_from: context.observed_from.clone(),
             sources: vec![input.source.clone()],
@@ -254,12 +254,15 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
         records: 1,
         sources: vec![input.coverage.clone()],
     };
-    let completed = source.completed(SourceCompletion::Snapshot(completion)).unwrap().unwrap();
+    let completed = source.completed(SourceCompletion::plain_snapshot(completion)).unwrap().unwrap();
     assert!(ExportedRecord::new(&completed, &capture, TelemetryRecord::Operational(row.clone())).is_err());
     let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
     point.observed_at = "2020-01-01T11:59:59Z".into();
     assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_err());
-    let SourceObservation::PagedSnapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::PagedSnapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+    else {
+        panic!()
+    };
     header.dataset = SnapshotDataset::Operational;
     assert!(
         ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(input.observations[0].clone())).is_err()
@@ -287,17 +290,17 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
         partition: context.partition.clone(),
         source: input.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SnapshotAcquisition {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::snapshot_acquisition(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementCounters,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![input.coverage.clone()],
             },
-            execution: context.clone(),
-            settings_context: None,
-        },
+            context.clone(),
+            None,
+        ),
     };
     let restored = StatementCounterSnapshot::from_source(&source, input.observations.clone()).unwrap();
     assert!(restored.is_valid());
@@ -307,22 +310,36 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
     let capture = CaptureIdentity { observation_id: "native-counter-acquisition".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
     let mut staged = source.clone();
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = staged.observation else { panic!() };
-    staged.observation = SourceObservation::PagedSnapshotAcquisition {
-        snapshot: PagedSnapshotDescription {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = staged.observation
+    else {
+        panic!()
+    };
+    staged.observation = SourceObservation::paged_acquisition(
+        PagedSnapshotDescription {
             dataset: snapshot.dataset,
             observed_from: snapshot.observed_from,
             sources: vec![input.source.clone()],
         },
         execution,
-        settings_context: None,
-    };
+        None,
+    );
     assert!(ExportedRecord::new(&staged, &capture, record.clone()).is_ok());
     let mut foreign = staged;
     foreign.partition = SourcePartition::Target;
     assert!(ExportedRecord::new(&foreign, &capture, record.clone()).is_err());
     let mut late = source;
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut late.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        ..
+    } = &mut late.observation
+    else {
+        panic!()
+    };
     snapshot.observed_until = "2020-01-01T12:00:00.1Z".into();
     execution.observed_until.clone_from(&snapshot.observed_until);
     assert!(ExportedRecord::new(&late, &capture, record).is_err());

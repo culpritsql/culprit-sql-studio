@@ -66,17 +66,29 @@ pub fn parse_retained_definition(
 
 fn require_source(source: &CollectionDescription, dataset: SnapshotDataset) -> Result<()> {
     let matching = match &source.observation {
-        SourceObservation::Snapshot(snapshot) => snapshot.dataset == dataset,
-        SourceObservation::PagedSnapshot(snapshot) => snapshot.dataset == dataset,
-        SourceObservation::SourceRead { snapshot, execution, .. } if dataset == SnapshotDataset::RetainedPlans => {
+        SourceObservation::Snapshot { snapshot, header: None, scope: None } => snapshot.dataset == dataset,
+        SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } => snapshot.dataset == dataset,
+        SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(header)),
+            scope: None,
+        } if dataset == SnapshotDataset::RetainedPlans => {
             snapshot.dataset == dataset
+                && header.question == SourceReadQuestion::RelationalInputContext
                 && source.partition_is_consistent()
-                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, execution).is_ok()
+                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &header.execution)
+                    .is_ok()
         }
-        SourceObservation::PagedSourceRead { snapshot, execution, .. } if dataset == SnapshotDataset::RetainedPlans => {
+        SourceObservation::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::SourceRead(header)),
+            scope: None,
+        } if dataset == SnapshotDataset::RetainedPlans => {
             snapshot.dataset == dataset
+                && header.question == SourceReadQuestion::RelationalInputContext
                 && source.partition_is_consistent()
-                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, execution).is_ok()
+                && SourceReadExecutionScope::from_context(SourceReadQuestion::RelationalInputContext, &header.execution)
+                    .is_ok()
         }
         _ => false,
     };

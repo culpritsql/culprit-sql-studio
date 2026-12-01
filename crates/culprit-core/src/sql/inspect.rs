@@ -1,8 +1,8 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
-use crate::Engine;
-use crate::sql::lexer::{Token, lex, modes, readings};
+use crate::sql::lexer::{Token, lex_for_syntax, modes_for_syntax, readings};
 use crate::sql::safety::{mssql_second_statement, without_parameter_list};
+use crate::{Engine, SqlSyntax};
 
 /// Words that end a table reference or can't be one.
 const NOT_NAMES: &[&str] = &[
@@ -58,72 +58,12 @@ pub fn tables_in(text: &str, engine: Engine) -> Vec<String> {
 /// The aliases a statement gives its tables (`FROM orders AS o`: `o` → `orders`), lower-cased, for plans that name a
 /// table by its alias (SQLite's `SCAN o`). Best effort, like [`tables_in`].
 pub fn table_aliases(text: &str, engine: Engine) -> Vec<(String, String)> {
-    table_refs(text, engine).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
+    table_aliases_for_syntax(text, engine.sql_syntax())
 }
 
-/// Whether T-SQL explicitly asks to compile a statement on every run with `OPTION (RECOMPILE)`, including a list
-/// with other query hints. Literals, comments and quoted names cannot supply the hint; unreadable text is unknown.
-pub fn has_mssql_recompile_hint(text: &str) -> bool {
-    let Ok(readings) = readings(text, Engine::Mssql) else { return false };
-    readings.iter().all(|tokens| {
-        tokens.iter().enumerate().any(|(i, t)| {
-            if !matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("option"))
-                || tokens.get(i + 1) != Some(&Token::Punct('('))
-            {
-                return false;
-            }
-            let mut depth = 1;
-            for at in i + 2..tokens.len() {
-                if depth == 1
-                    && matches!(tokens[at], Token::Word(w) if w.eq_ignore_ascii_case("recompile"))
-                    && matches!(tokens[at - 1], Token::Punct('(' | ','))
-                    && matches!(tokens.get(at + 1), Some(Token::Punct(',' | ')')))
-                {
-                    return true;
-                }
-                match tokens[at] {
-                    Token::Punct('(') => depth += 1,
-                    Token::Punct(')') => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            false
-        })
-    })
-}
-
-/// The table whose optimizer statistics T-SQL refreshes. Comments and literals cannot name the operation, and
-/// `UPDATE statistics SET …` (including an alias) is an ordinary row update. Ambiguous quoted text stays unknown.
-pub fn mssql_statistics_target(text: &str) -> Option<String> {
-    let readings = readings(without_parameter_list(text), Engine::Mssql).ok()?;
-    let target = |tokens: &[Token<'_>]| -> Option<String> {
-        if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update"))
-            || !matches!(tokens.get(1), Some(Token::Word(w)) if w.eq_ignore_ascii_case("statistics"))
-            || tokens.iter().any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("set")))
-        {
-            return None;
-        }
-        let mut at = 2;
-        loop {
-            let name = match tokens.get(at)? {
-                Token::Word(w) if !w.starts_with('@') => (*w).to_string(),
-                Token::Quoted(w, b']') => w.replace("]]", "]"),
-                Token::Quoted(w, b'"') => w.replace("\"\"", "\""),
-                _ => return None,
-            };
-            if tokens.get(at + 1) != Some(&Token::Punct('.')) {
-                return (!name.is_empty()).then_some(name);
-            }
-            at += 2;
-        }
-    };
-    let first = target(readings.first()?)?;
-    readings.iter().all(|tokens| target(tokens).as_deref() == Some(first.as_str())).then_some(first)
+/// Like [`table_aliases`], parameterized directly by [`SqlSyntax`] when no [`Engine`] is involved.
+pub fn table_aliases_for_syntax(text: &str, syntax: SqlSyntax) -> Vec<(String, String)> {
+    table_refs_for_syntax(text, syntax).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
 }
 
 /// Whether suggested SQL creates an index. Identifiers, literals and comments cannot supply the operation.
@@ -159,7 +99,8 @@ pub fn creates_unfiltered_index(text: &str, engine: Engine) -> bool {
                     tokens.split(|t| matches!(t, Token::Semicolon(_))).filter(|statement| !statement.is_empty()).all(
                         |statement| {
                             index_creation(statement)
-                                && (engine != Engine::Mssql || mssql_second_statement(statement).is_none())
+                                && (engine.sql_syntax() != SqlSyntax::Mssql
+                                    || mssql_second_statement(statement).is_none())
                                 && !statement
                                     .iter()
                                     .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("where")))
@@ -205,7 +146,7 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
         let Some(at) = tokens.iter().position(
             |t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("output") || w.eq_ignore_ascii_case("returning")),
         ) else {
-            return engine == Engine::Mysql
+            return engine.sql_syntax() == SqlSyntax::Mysql
                 && tokens[set + 1..end]
                     .iter()
                     .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("last_insert_id")));
@@ -386,7 +327,11 @@ pub fn resolve_write_targets(snapshot: &mut crate::Snapshot) {
 }
 
 fn table_refs(text: &str, engine: Engine) -> Vec<(String, Option<String>)> {
-    let Some(tokens) = modes(engine).iter().find_map(|m| lex(text, engine, *m).ok()) else {
+    table_refs_for_syntax(text, engine.sql_syntax())
+}
+
+fn table_refs_for_syntax(text: &str, syntax: SqlSyntax) -> Vec<(String, Option<String>)> {
+    let Some(tokens) = modes_for_syntax(syntax).iter().find_map(|m| lex_for_syntax(text, syntax, *m).ok()) else {
         return Vec::new();
     };
     let word = |i: usize| match tokens.get(i) {
@@ -528,7 +473,7 @@ pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
             }
         }
         if value.is_none()
-            && matches!(engine, Engine::Mysql | Engine::Sqlite)
+            && matches!(engine.sql_syntax(), SqlSyntax::Mysql | SqlSyntax::Sqlite)
             && let Some(rest) = after_limit(text, engine)
         {
             let rest = rest.trim_start();

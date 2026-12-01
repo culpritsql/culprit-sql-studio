@@ -15,6 +15,7 @@ use ts_rs::TS;
 pub enum YugabyteFact {
     #[serde(rename = "ysql-termination")]
     Termination(Box<YsqlTerminationObservation>),
+    MaintenanceProgress(Box<YsqlMaintenanceProgressObservation>),
     ActivityHistory(Box<ActivityHistory>),
     TerminationHistory(Box<TerminationHistory>),
     NodeResources(Box<NodeResources>),
@@ -25,6 +26,7 @@ impl YugabyteFact {
     pub(crate) fn is_valid_sample(&self) -> bool {
         match self {
             Self::Termination(point) => point.is_valid(),
+            Self::MaintenanceProgress(point) => point.is_valid(),
             Self::ActivityHistory(_)
             | Self::TerminationHistory(_)
             | Self::NodeResources(_)
@@ -35,6 +37,7 @@ impl YugabyteFact {
     pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
         match self {
             Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
+            Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
             _ => false,
         }
     }
@@ -42,9 +45,417 @@ impl YugabyteFact {
     pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
         match self {
             Self::Termination(_) => source == YB_TERMINATED_QUERIES_SOURCE,
+            Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
     }
+
+    pub(crate) fn redact_sample(&mut self, _engine: crate::Engine) {}
+
+    pub(crate) fn definition_fields(&self, _prefix: &str) -> Vec<DefinitionReference<'_>> {
+        Vec::new()
+    }
+
+    pub(crate) fn default_sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::Termination(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    pub(crate) fn jobs_from_source(
+        &self,
+        _source: &CollectionDescription,
+        _observations: Vec<Observation>,
+        _read_complete: bool,
+    ) -> crate::Result<Self> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_valid_jobs_read(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn jobs_context(&self) -> Option<&NativeReadContext> {
+        None
+    }
+
+    pub(crate) fn is_valid_native_failures_read(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn native_failures_count(&self) -> Option<usize> {
+        None
+    }
+
+    pub(crate) fn is_operational_health(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_jobs_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_native_failures_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn render_messages(&mut self) {
+        match self {
+            Self::NodeResources(resources) => {
+                resources.source.render();
+                resources.notes.iter_mut().for_each(crate::LocalizedText::render);
+                for memory in resources.nodes.iter_mut().filter_map(|node| node.process_memory.as_mut()) {
+                    memory.name.render();
+                }
+            }
+            Self::ActivityHistory(history) => {
+                history.period.source.render();
+                history.period.notes.iter_mut().for_each(crate::LocalizedText::render);
+            }
+            Self::TerminationHistory(history) => {
+                history.source.render();
+                history.visibility.render();
+                history.notes.iter_mut().for_each(crate::LocalizedText::render);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn clear_recorded_text(&mut self) {
+        match self {
+            Self::NodeResources(resources) => {
+                resources.source.clear_rendered();
+                resources.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
+                for memory in resources.nodes.iter_mut().filter_map(|node| node.process_memory.as_mut()) {
+                    memory.name.clear_rendered();
+                }
+            }
+            Self::ActivityHistory(history) => {
+                history.period.source.clear_rendered();
+                history.period.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
+            }
+            Self::TerminationHistory(history) => {
+                history.source.clear_rendered();
+                history.visibility.clear_rendered();
+                history.notes.iter_mut().for_each(crate::LocalizedText::clear_rendered);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::ActivityHistory(_) => Some((source_id::DOCDB_ACTIVITY_HISTORY, MeasurementScope::Database)),
+            Self::TerminationHistory(_) => Some((source_id::DOCDB_TERMINATIONS, MeasurementScope::Server)),
+            Self::NodeResources(_) => Some((source_id::DOCDB_NODE_RESOURCES, MeasurementScope::Server)),
+            Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            Self::Termination(_) | Self::MaintenanceProgress(_) => None,
+        }
+    }
+
+    pub(crate) fn is_sample_history_scope(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_header(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_covers_request(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_scope(&self, _source: &CollectionDescription, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_coverage_state(&self, _header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn accepts_resource_sample(
+        &self,
+        _source: &CollectionDescription,
+        _header: &SampleHistoryHeader,
+        _row: &ResourceMeasurement,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
+        None
+    }
+
+    pub(crate) fn is_valid_focused_blocking_scope(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _result: &ActivityBlockingFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_header(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_source(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
+        false
+    }
+
+    pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+        TelemetryCollection::Snapshot(snapshot.dataset)
+    }
+
+    pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        None
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+        Ok(None)
+    }
+
+    pub(crate) fn snapshot_scope_covers_request(&self, _snapshot: &StateSnapshotDescription) -> bool {
+        false
+    }
+
+    pub(crate) fn scope_database_writable(&self) -> Option<bool> {
+        None
+    }
+
+    pub(crate) fn investigation_database_writable(&self, _is_shared_target: bool) -> Option<Option<bool>> {
+        None
+    }
+
+    pub(crate) fn scope_partition_is_consistent(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &StateSnapshotDescription,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_selection_scope(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &StateSnapshotDescription,
+        _request: &CollectionRequest,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_recipe_kind(&self, _dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+        None
+    }
+
+    pub(crate) fn is_valid_snapshot_selection(&self, _subject: &CollectionSubject, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        None
+    }
+
+    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_diagnostic_focus(&self, _dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_scoped_operational_row(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &StateSnapshotDescription,
+        _row: &Observation,
+    ) -> crate::Result<Option<bool>> {
+        Ok(None)
+    }
+
+    pub(crate) fn fits_focused_request_memory_source(
+        &self,
+        _source: &CollectionDescription,
+        _result: &ActivityRequestMemoryFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_restricted_source_read(
+        &self,
+        _source: &CollectionDescription,
+        _dataset: SnapshotDataset,
+        _execution: &NativeReadContext,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_change_capture_sample(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::Termination(point) => point.fits_source(source),
+            Self::MaintenanceProgress(_) => false,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn fits_readable_secondary_recovery_request(
+        &self,
+        _request: &ActivityRequestFocus,
+        _source: &CollectionDescription,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_readable_secondary_recovery_answer(&self, _answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        false
+    }
+
+    pub(crate) fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+        crate::redact::FactShareDisposition::Keep
+    }
+
+    pub(crate) fn redact_for_sharing(
+        &mut self,
+        _engine: crate::Engine,
+        _obs_source: &mut crate::SourceId,
+        _sources: &mut [crate::SourceOutcome],
+    ) -> crate::redact::FactShareDisposition {
+        crate::redact::yugabyte::redact_for_sharing(self)
+    }
+
+    pub(crate) fn is_withheld_replication_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_current_request_work(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_current_request_work_source(&self, _source: &CollectionDescription) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_current_request_work_snapshot(
+        &self,
+        _profile: CurrentRequestWorkProfile,
+        _context: &NativeReadContext,
+        _result: &FocusedRequestResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
+        matches!(self, Self::MaintenanceProgress(_))
+    }
+
+    pub(crate) fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::MaintenanceProgress(point) => point.fits_source_scope(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_maintenance_progress_snapshot(
+        &self,
+        context: &NativeReadContext,
+        result: &FocusedRequestResult,
+    ) -> bool {
+        match self {
+            Self::MaintenanceProgress(point) => point.matches_result(context, result),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity)) {
+        if let Self::MaintenanceProgress(point) = self
+            && let Some(statement) = &mut point.statement
+        {
+            redact_fn(statement);
+        }
+    }
+
+    pub(crate) fn tuning_key(&self) -> String {
+        String::new()
+    }
+
+    pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_tuning_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+}
+
+pub(super) fn native_failures_from_observations(
+    _source: String,
+    _observed_from: String,
+    _observed_until: String,
+    _resource: Option<SharedResourceIdentity>,
+    _observations: &[Observation],
+) -> crate::Result<YugabyteFact> {
+    Err(CollectionStop::InvalidPage.error())
 }
 
 fn set_singleton(

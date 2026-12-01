@@ -314,6 +314,43 @@ impl EngineSpec for Sqlite {
     ) -> (crate::WaitScope, String) {
         (crate::WaitScope::SinceStartup, t!("view.waits.source.sqlite"))
     }
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        t!("core.blocking.advice.prevent.sqlite")
+    }
+    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn azure_database_label(&self) -> &'static str {
+        "Azure SQL"
+    }
+    fn wait_log_category_meaning(&self) -> String {
+        t!("core.waits.category.log.meaning.sqlite")
+    }
+    fn wait_log_category_gist(&self) -> String {
+        t!("core.waits.category.log.gist.sqlite")
+    }
+    #[cfg(feature = "telemetry")]
+    fn compare_engine_observations(&self, previous: &crate::Snapshot, current: &mut crate::Snapshot) {
+        let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
+        if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
+            sqlite.before = previous_wal.map(|count| crate::operations::CounterReading {
+                at: previous.taken_at.clone(),
+                count,
+                reference: Some(crate::ScanReference::of(previous)),
+            });
+        }
+    }
+    #[cfg(feature = "telemetry")]
+    fn snapshot_baseline_reference<'a>(
+        &self,
+        snapshot: &'a crate::Snapshot,
+    ) -> Option<&'a crate::operations::CounterReading> {
+        crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
+        true
+    }
 }
 
 impl Dialect for Sqlite {

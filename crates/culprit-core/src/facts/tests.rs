@@ -1,0 +1,136 @@
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::operations::{ClusterHealth, FreezeAge, OperationalCounterKind, SqliteFileHealth};
+use crate::telemetry::RecordedOperationalRead;
+use crate::{FileKind, FileScope};
+
+#[test]
+fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
+    let unavailable =
+        || RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
+    let samples = vec![
+        Observation::database(
+            "file_capacity",
+            ObservationBody::Space(SpaceUsage {
+                origin: None,
+                parts: vec![],
+                name: "PRIMARY".into(),
+                kind: FileKind::Data,
+                scope: FileScope::Database,
+                total_bytes: 1024.0,
+                used_bytes: 512.0,
+                growth_enabled: Some(true),
+                limit_bytes: None,
+                reuse_wait: None,
+            }),
+        ),
+        Observation::server(
+            "archiver",
+            ObservationBody::Counter(OperationalCounter {
+                kind: OperationalCounterKind::ArchiveFailures,
+                subject: "wal".into(),
+                scope: FileScope::Server,
+                count: 2.0,
+                since: Some("2026-11-01T00:00:00Z".into()),
+                last_event_at: None,
+                before: None,
+            }),
+        ),
+        Observation::sample(
+            "sequence_capacity",
+            "public.orders_id_seq",
+            ObservationBody::Sequence(SequenceCapacity {
+                name: "public.orders_id_seq".into(),
+                table: Some("public.orders".into()),
+                current: "42".into(),
+                increment: "1".into(),
+                minimum: "1".into(),
+                maximum: "2147483647".into(),
+                cycles: false,
+                allocated: true,
+            }),
+        ),
+        Observation::database(
+            "query log",
+            ObservationBody::LogFailure(LoggedFailure {
+                query_id: "q1".into(),
+                statement: "SELECT ?".into(),
+                code: "23505".into(),
+                count: 3.0,
+                first_at: None,
+                last_at: None,
+            }),
+        ),
+        Observation::database("docdb-index-usage", ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers)),
+        Observation::database("posture", ObservationBody::Posture(Box::default())),
+        Observation::database(
+            "table-memory",
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(unavailable()))),
+        ),
+        Observation::database(
+            "multixacts",
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
+                subject: "app".into(),
+                age: 1000.0,
+                freeze_max_age: Some(400_000_000.0),
+            }))),
+        ),
+        Observation::server(
+            "cluster_health",
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(ClusterHealth {
+                ready: Some(true),
+                connected: Some(true),
+                primary_component: Some(true),
+                local_state: Some("Synced".into()),
+                flow_control_paused: Some(0.0),
+            }))),
+        ),
+        Observation::database(
+            "wal_file",
+            ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(SqliteFileHealth {
+                wal_bytes: Some(4096.0),
+                before: None,
+            }))),
+        ),
+        Observation::server(
+            "clickhouse",
+            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
+                crate::telemetry::ClickHouseObservation::NodePressure(crate::telemetry::ClickHouseNodePressure {
+                    node: "ch-1".into(),
+                    database: "analytics".into(),
+                    metric: crate::telemetry::ClickHousePressureMetric::QuotaCpu,
+                    first_minute: 1_764_460_800,
+                    values: [0.1, 0.2, 0.3, 0.4, 0.5],
+                }),
+            )))),
+        ),
+        Observation::engine_sample(
+            "ysql-terminated-queries",
+            "yb-term-1",
+            EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(crate::telemetry::YsqlTerminationObservation {
+                node: "yb-1".into(),
+                database_oid: 16384,
+                emitter_node: None,
+                query_id: None,
+                started_at: None,
+                ended_at: "2026-11-30T00:00:00Z".into(),
+                reason: crate::operations::TerminationReason::Sigkill,
+                history_complete: true,
+            }))),
+        ),
+    ];
+
+    let mut engine_tags = BTreeSet::new();
+    for sample in &samples {
+        let value = serde_json::to_value(sample).unwrap();
+        if let ObservationBody::Engine(_) = &sample.body {
+            assert_eq!(value["body"]["kind"], "engine");
+            let engine_tag = value["body"]["data"]["engine"].as_str().unwrap().to_owned();
+            assert!(engine_tags.insert(engine_tag), "duplicate engine tag in test matrix");
+        }
+        let decoded: Observation = serde_json::from_value(value).unwrap();
+        assert_eq!(&decoded, sample);
+    }
+    assert_eq!(engine_tags.len(), crate::Engine::ALL.len());
+}

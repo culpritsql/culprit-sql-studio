@@ -44,102 +44,6 @@ pub enum StorageFileSizeBasis {
     Unknown,
 }
 
-/// Native sys.database_files shape. It is not a portable filesystem or physical execution-owner identity.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-pub struct MssqlDatabaseFile {
-    pub native_object: String,
-    pub kind: FileKind,
-    pub size_basis: StorageFileSizeBasis,
-    pub page_size_bytes: u32,
-    pub observed_at: String,
-    pub database: String,
-    pub native_database_id: String,
-    pub file_id: String,
-    pub file_guid: Option<String>,
-    pub native_type: String,
-    pub type_description: Option<String>,
-    pub native_state: String,
-    pub state_description: Option<String>,
-    pub data_space_id: String,
-    pub logical_name: String,
-    /// Native size in 8-KiB pages; FILESTREAM reports used container size, and snapshots report maximum size.
-    pub size_pages: String,
-    /// Native -1 is unbounded-by-this-setting, not measured filesystem space. Zero disables growth.
-    pub maximum_size_pages: String,
-    pub growth: String,
-    pub growth_is_percent: Option<bool>,
-    pub is_read_only: Option<bool>,
-    pub filegroup_read_only: Option<bool>,
-    pub is_sparse: Option<bool>,
-    pub database_is_snapshot: Option<bool>,
-    /// FILEPROPERTY SpaceUsed only for a readable online ROWS file; other file types stay unknown.
-    pub used_pages: Option<String>,
-}
-
-/// One native catalog policy shared by acquisition and admission of saved evidence. Sparse-file flags stay
-/// independent: they do not establish database snapshot identity, and offline snapshot files may not be sparse.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MssqlDatabaseFileProfile {
-    pub kind: FileKind,
-    pub size_basis: StorageFileSizeBasis,
-    pub used_pages_supported: bool,
-}
-impl MssqlDatabaseFileProfile {
-    pub fn from_native(native_type: u8, native_state: u8, database_is_snapshot: Option<bool>) -> Self {
-        Self {
-            kind: match native_type {
-                0 => FileKind::Data,
-                1 => FileKind::Log,
-                _ => FileKind::Other,
-            },
-            size_basis: match (database_is_snapshot, native_type) {
-                (Some(true), _) => StorageFileSizeBasis::SnapshotMaximum,
-                (Some(false), 0 | 1) => StorageFileSizeBasis::Allocated,
-                (Some(false), 2) => StorageFileSizeBasis::ContainerUsed,
-                _ => StorageFileSizeBasis::Unknown,
-            },
-            used_pages_supported: native_type == 0 && native_state == 0,
-        }
-    }
-}
-impl MssqlDatabaseFile {
-    pub const PAGE_SIZE_BYTES: u32 = 8192;
-
-    pub fn is_valid(&self) -> bool {
-        let (Some(native_type), Some(native_state)) =
-            (storage_native_code(&self.native_type), storage_native_code(&self.native_state))
-        else {
-            return false;
-        };
-        let profile = MssqlDatabaseFileProfile::from_native(native_type, native_state, self.database_is_snapshot);
-        self.native_object == "sys.database_files"
-            && self.page_size_bytes == Self::PAGE_SIZE_BYTES
-            && self.kind == profile.kind
-            && self.size_basis == profile.size_basis
-            && (self.used_pages.is_none() || profile.used_pages_supported)
-            && storage_time(&self.observed_at)
-            && storage_name(&self.database)
-            && storage_name(&self.logical_name)
-            && storage_positive(&self.native_database_id)
-            && storage_positive(&self.file_id)
-            && self.file_guid.as_deref().is_none_or(storage_name)
-            && [&self.type_description, &self.state_description]
-                .into_iter()
-                .all(|v| v.as_deref().is_none_or(storage_name))
-            && [&self.data_space_id, &self.size_pages, &self.growth].into_iter().all(|v| valid_counter(v))
-            && (self.maximum_size_pages == "-1" || valid_counter(&self.maximum_size_pages))
-            && self.used_pages.as_deref().is_none_or(valid_counter)
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(storage_invalid());
-        }
-        Ok(format!("file:{}", self.file_id))
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -206,17 +110,14 @@ impl StorageRead {
                     {
                         return false;
                     }
-                    (&space.observed_at, space.database.as_deref())
+                    (space.observed_at.as_str(), space.database.as_deref())
                 }
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
-                )) => {
-                    if !file.fits_target(&self.target) {
+                body => {
+                    let Some(pair) = super::mssql::database_file_observation(body, &self.target) else {
                         return false;
-                    }
-                    (&file.observed_at, Some(file.database.as_str()))
+                    };
+                    pair
                 }
-                _ => return false,
             };
             if self.context.native().is_some_and(|context| {
                 !ObservationBounds::new(&context.observed_from, &context.observed_until)
@@ -251,17 +152,44 @@ pub(crate) fn storage_time(at: &str) -> bool {
 pub(crate) fn storage_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 512
 }
-fn storage_positive(value: &str) -> bool {
+pub(in crate::telemetry) fn storage_positive(value: &str) -> bool {
     value.parse::<u32>().is_ok_and(|v| v > 0 && v.to_string() == value)
 }
-fn storage_native_code(value: &str) -> Option<u8> {
+pub(in crate::telemetry) fn storage_native_code(value: &str) -> Option<u8> {
     value.parse::<u8>().ok().filter(|code| code.to_string() == value)
 }
-fn storage_invalid() -> Error {
+pub(in crate::telemetry) fn storage_invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
 impl OperationalSpace {
+    pub fn is_valid(&self) -> bool {
+        let name = |value: &str| value.len() <= 2048;
+        self.population.matches(self.kind, self.scope)
+            && storage_time(&self.observed_at)
+            && self.database.as_deref().is_none_or(storage_name)
+            && self.native_name.as_deref().is_none_or(name)
+            && self.reuse_wait.as_deref().is_none_or(name)
+            && [&self.total_bytes, &self.used_bytes, &self.limit_bytes]
+                .into_iter()
+                .all(|value| value.as_deref().is_none_or(valid_counter))
+            && self.parts.len() <= 16
+            && self.parts.iter().all(|part| part.bytes.as_deref().is_none_or(valid_counter))
+            && self
+                .parts
+                .iter()
+                .enumerate()
+                .all(|(index, part)| !self.parts[..index].iter().any(|previous| previous.kind == part.kind))
+    }
+
+    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
+        if self.population == StoragePopulation::SharedTempdbTransactionLog {
+            source == crate::source_id::LOG_CAPACITY
+        } else {
+            self.is_valid()
+        }
+    }
+
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         if self.population == StoragePopulation::SharedTempdbTransactionLog
             && !NativeReadContext::from_snapshot(source)
@@ -275,31 +203,24 @@ impl OperationalSpace {
     fn has_shared_tempdb_log_owner(&self, context: Option<&NativeReadContext>) -> bool {
         self.database.is_none()
             && self.parts.is_empty()
-            && context.is_some_and(|context| {
-                context.has_qualified_local_owner()
-                    && matches!((&context.target, &context.partition),
-                        (CollectionTarget::Shared(owner), SourcePartition::InstanceLocal { member: Some(member), .. })
-                        if owner.engine == crate::Engine::Mssql
-                            && owner.kind == SharedResourceKind::Instance
-                            && owner == member)
-            })
+            && context.is_some_and(super::mssql::is_shared_tempdb_log_owner)
     }
 }
-impl MssqlDatabaseFile {
-    fn fits_target(&self, target: &CollectionTarget) -> bool {
-        target.engine() == crate::Engine::Mssql
-            && target.database().is_some_and(|database| database.database == self.database)
-    }
-    pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        self.fits_target(&source.target) && storage_scope_fits_source(source, &self.observed_at, Some(&self.database))
-    }
-}
-fn storage_scope_fits_source(source: &CollectionDescription, at: &str, database: Option<&str>) -> bool {
+
+pub(in crate::telemetry) fn storage_scope_fits_source(
+    source: &CollectionDescription,
+    at: &str,
+    database: Option<&str>,
+) -> bool {
     if database.is_some_and(|database| source.target.database().is_none_or(|target| target.database != database)) {
         return false;
     }
     match &source.observation {
-        SourceObservation::PagedSnapshot(header) | SourceObservation::PagedSourceRead { snapshot: header, .. } => {
+        SourceObservation::PagedSnapshot {
+            snapshot: header,
+            header: None | Some(PagedCaptureHeader::SourceRead(_)),
+            scope: None,
+        } => {
             // Acquisition has only a declared lower bound. The final closed description must admit every row
             // again before publication; accepting this point does not establish completion or an end clock.
             header.dataset == SnapshotDataset::Operational

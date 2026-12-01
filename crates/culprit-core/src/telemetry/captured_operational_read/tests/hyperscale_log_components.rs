@@ -2,7 +2,7 @@ use super::*;
 
 fn component_read() -> CapturedOperationalRead {
     let point: HyperscaleLogComponent =
-        serde_json::from_str(include_str!("../../hyperscale_log_components/tests/component.json")).unwrap();
+        serde_json::from_str(include_str!("../../mssql/hyperscale_log_components/tests/component.json")).unwrap();
     let mut database = crate::DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some(point.database_incarnation.clone());
     let source = CollectionDescription {
@@ -10,7 +10,7 @@ fn component_read() -> CapturedOperationalRead {
         partition: SourcePartition::Target,
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::HyperscaleLogComponents,
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
@@ -69,7 +69,11 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 changed.description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
             }
             "clock" => {
-                let SourceObservation::Snapshot(header) = &mut changed.description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed.description.observation
+                else {
+                    panic!()
+                };
                 header.observed_until = "2026-11-18T12:00:00.000000010Z".into();
             }
             "native-clock" => {
@@ -102,7 +106,11 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
             "ordinal" => changed.origin.positions[0].row_ordinal = 1,
             "digest" => changed.origin.positions[0].payload_sha256 = digest(b"replacement"),
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut changed.description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed.description.observation
+                else {
+                    panic!()
+                };
                 header.dataset = SnapshotDataset::Settings;
             }
             _ => unreachable!(),

@@ -44,8 +44,8 @@ fn captured(
         partition: focus.partition.clone(),
         source: crate::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: at.into(),
                 observed_until: at.into(),
@@ -56,7 +56,7 @@ fn captured(
                     true,
                 )],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
                     focus,
                     observed_from: at.into(),
@@ -77,7 +77,7 @@ fn captured(
                     },
                 }),
             }),
-        },
+        ),
     };
     let input = DiagnosticCaptureRef {
         capture: CaptureIdentity {

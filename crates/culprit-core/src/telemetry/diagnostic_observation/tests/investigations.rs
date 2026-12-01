@@ -43,7 +43,7 @@ fn scenario() -> Scenario {
         target: baseline.0.target.clone(),
         source: "fixture-native-cost".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
@@ -90,7 +90,7 @@ fn scenario() -> Scenario {
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("native-reader-build-42"));
     let receipt = RecipeCostReceipt {
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageWait,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
         recipe_id: "fixture.page-wait-focus".into(),
         recipe_version: 1,
         scope: episode.scope.clone().into(),
@@ -128,7 +128,7 @@ fn scenario() -> Scenario {
         id: receipt.recipe_id.clone(),
         version: receipt.recipe_version,
         purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::FocusedPageWait,
+        selector: RecipeSelector::Focused(FocusedRecipeKind::PageWait),
         subjects: vec![RecipeSubject::Database],
         budget: CollectionBudget::default(),
         admission: RecipeAdmission::Measured(Box::new(receipt)),
@@ -423,18 +423,16 @@ fn result_source(result: ActivityWaitFocusResult) -> CollectionDescription {
         target: result.focus.participant().target.clone(),
         source: source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::PageWaitTargets,
                 observed_from: result.observed_from.clone(),
                 observed_until: result.observed_until.clone(),
                 records: 0,
                 sources: vec![StateSourceCoverage::observed(source, 0, false)],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
-                result: Box::new(result),
-            }),
-        },
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result: Box::new(result) }),
+        ),
     }
 }
 
@@ -456,9 +454,10 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
         finished_at: None,
         request: CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedPageWait {
-                focus: Box::new(intent.focus.page_wait().unwrap().clone()),
-            },
+            selection: CollectionSelection::focused_wait_snapshot(
+                SnapshotDataset::PageWaitTargets,
+                Box::new(intent.focus.page_wait().unwrap().clone()),
+            ),
             budget: intent.budget.clone(),
         },
         investigation: Some(DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
@@ -534,7 +533,11 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
                 lineage.qualification.measured_mut().unwrap().component.revision = Some("another-native-build".into())
             }
             _ => {
-                let CollectionSelection::FocusedPageWait { focus } = &mut manifest.request.selection else { panic!() };
+                let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } =
+                    &mut manifest.request.selection
+                else {
+                    panic!()
+                };
                 if changed == "parent" {
                     focus.participant_mut().parent.row_ordinal += 1;
                 } else {
@@ -611,7 +614,7 @@ fn initial_owner_metadata_rejects_wrong_selection_subject_or_a_contradictory_nat
     for changed in ["selection", "subject", "source"] {
         let mut manifest = owner_manifest(&scenario);
         match changed {
-            "selection" => manifest.request.selection = CollectionSelection::Activity,
+            "selection" => manifest.request.selection = CollectionSelection::plain_activity(),
             "subject" => {
                 manifest.request.subject = CollectionSubject::Shared {
                     resource: SharedResourceIdentity {
@@ -664,11 +667,11 @@ fn activity_scope(receipt: &mut RecipeCostReceipt) -> &mut DiagnosticScope {
 fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_accounting_requirements() {
     let mut case = scenario();
     case.recipe.id = "fixture.page-task-holder-cost".into();
-    case.recipe.selector = RecipeSelector::FocusedPageTaskHolders;
+    case.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders);
     let id = case.recipe.id.clone();
     let receipt = case.receipt();
     receipt.recipe_id = id;
-    receipt.selector = RecipeSelector::FocusedPageTaskHolders;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageTaskHolders);
     assert!(receipt.is_valid(), "bounded structural evidence alone never grants native admission");
     assert!(case.recipe.is_valid());
     let RecipeAdmission::Measured(receipt) = &case.recipe.admission else { panic!() };
@@ -684,7 +687,7 @@ fn task_holder_cost_receipts_share_the_existing_scoped_identity_and_settled_acco
         assert!(!invalid.is_valid(), "{defect}");
     }
     let mut unsupported = (**receipt).clone();
-    unsupported.selector = RecipeSelector::CacheEntryMemory;
+    unsupported.selector = RecipeSelector::Focused(FocusedRecipeKind::CacheEntryMemory);
     assert!(!unsupported.is_valid(), "a cache lookup has no incident-triggered focused-intent cost contract");
 }
 
@@ -699,7 +702,7 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
         recipe_id: scenario.recipe.id.clone(),
         recipe_version: scenario.recipe.version,
         purpose: scenario.recipe.purpose,
-        selector: scenario.recipe.selector,
+        selector: scenario.recipe.selector.clone(),
         component: scenario.component.clone(),
         templates_sha256: digest(b"actual-selected-fixture-template-set"),
         budget: scenario.recipe.budget.clone(),

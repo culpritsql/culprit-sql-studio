@@ -21,8 +21,8 @@ fn memory_intent() -> (DiagnosticInvestigationIntent, DiagnosticEpisode, RecipeD
     else {
         panic!()
     };
-    scenario.recipe.selector = RecipeSelector::FocusedRequestMemory;
-    scenario.receipt().selector = RecipeSelector::FocusedRequestMemory;
+    scenario.recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
+    scenario.receipt().selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory);
     scenario.receipt().scope = episode.scope.clone().into();
     let intent = DiagnosticInvestigationIntent::new(
         &episode,
@@ -40,11 +40,11 @@ fn the_measured_question_selector_cannot_be_reinterpreted_under_the_same_recipe_
     let (intent, episode, mut recipe, component) = memory_intent();
     assert!(intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));
     let original_key = intent.qualification.key().unwrap();
-    recipe.selector = RecipeSelector::FocusedPageWait;
+    recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
     assert!(!recipe.is_valid());
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
-    receipt.selector = RecipeSelector::FocusedPageWait;
+    receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWait);
     assert_ne!(receipt.key().unwrap(), original_key, "the source's immutable measured approval includes its question");
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));
 }

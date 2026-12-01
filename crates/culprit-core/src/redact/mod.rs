@@ -11,18 +11,19 @@ use crate::model::Engine;
 use crate::model::Snapshot;
 
 #[cfg(feature = "telemetry")]
-mod cached_runtime;
-#[cfg(feature = "telemetry")]
-mod configured_log_rates;
+pub(crate) mod clickhouse;
 #[cfg(feature = "telemetry")]
 mod connection_outcomes;
 #[cfg(feature = "telemetry")]
 mod instance_resources;
+pub(crate) mod mssql;
 #[cfg(feature = "telemetry")]
-mod jobs;
+pub(crate) mod mysql;
 #[cfg(feature = "telemetry")]
 mod page_server_reads;
 mod plan;
+#[cfg(feature = "telemetry")]
+pub(crate) mod postgres;
 #[cfg(feature = "telemetry")]
 mod replication;
 #[cfg(feature = "telemetry")]
@@ -31,16 +32,24 @@ mod resource_counters;
 mod resources;
 mod sql;
 #[cfg(feature = "telemetry")]
+pub(crate) mod sqlite;
+#[cfg(feature = "telemetry")]
 mod statement_work;
-#[cfg(all(test, feature = "telemetry"))]
-mod tests;
 #[cfg(feature = "telemetry")]
 mod wait_counters;
+#[cfg(feature = "telemetry")]
+pub(crate) mod yugabyte;
 
 pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
 pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 
-fn opaque(value: &str) -> String {
+#[cfg(feature = "telemetry")]
+pub(crate) enum FactShareDisposition {
+    Keep,
+    DropAndRecordUnavailable { order: u8, source: &'static str, message: crate::i18n::Message },
+}
+
+pub(crate) fn opaque(value: &str) -> String {
     use sha2::{Digest, Sha256};
     // Preserve our own tokens when a shared artifact is read again.
     if value.strip_prefix("redacted-").is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -100,18 +109,19 @@ pub fn redact_resource_identity(identity: &mut crate::telemetry::SharedResourceI
 }
 
 /// Keep equality and repeat-sharing stability without publishing a physical source's native identity.
-fn redact_native_identity(identity: &mut crate::telemetry::NativeIdentity) {
+pub(in crate::redact) fn redact_native_identity(identity: &mut crate::telemetry::NativeIdentity) {
     identity.id = opaque(&identity.id);
     redact_native_qualifiers(identity);
 }
-fn redact_native_qualifiers(identity: &mut crate::telemetry::NativeIdentity) {
+
+pub(in crate::redact) fn redact_native_qualifiers(identity: &mut crate::telemetry::NativeIdentity) {
     for value in identity.qualifiers.values_mut() {
         *value = opaque(value);
     }
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
+pub(in crate::redact) fn redact_page_target(target: &mut crate::telemetry::MappedPageTarget) -> bool {
     use crate::telemetry::{PageTargetIdentityBasis, PageTargetScope};
     if !target.is_valid() {
         return false;
@@ -151,7 +161,7 @@ fn redact_qualifiers_except(identity: &mut crate::telemetry::NativeIdentity, str
 
 /// Ordinary export retains native evidence. Only this explicit sharing boundary withdraws private context.
 #[cfg(feature = "telemetry")]
-fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
+pub(in crate::redact) fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::ActivityObservation) {
     observation.client = None;
     if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
         observation.session_context.as_deref_mut().and_then(|context| context.native.as_deref_mut())
@@ -161,7 +171,7 @@ fn redact_activity_context_for_sharing(observation: &mut crate::telemetry::Activ
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
+pub(in crate::redact) fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
     match target {
         crate::telemetry::CollectionTarget::Database(identity) => redact_identity(identity),
         crate::telemetry::CollectionTarget::Shared(identity) => redact_resource_identity(identity),
@@ -170,7 +180,7 @@ fn redact_target(target: &mut crate::telemetry::CollectionTarget) {
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
+pub(in crate::redact) fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
     if let crate::telemetry::SourcePartition::InstanceLocal { member, epoch } = partition {
         if let Some(member) = member {
             redact_resource_identity(member);
@@ -180,7 +190,7 @@ fn redact_partition(partition: &mut crate::telemetry::SourcePartition) {
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_read_context(context: &mut crate::telemetry::NativeReadContext) {
+pub(in crate::redact) fn redact_read_context(context: &mut crate::telemetry::NativeReadContext) {
     redact_target(&mut context.target);
     redact_partition(&mut context.partition);
 }
@@ -226,7 +236,7 @@ fn redact_scope(text: &str) -> String {
 
 // Retained observation labels carry private scope identifiers separately from translated words.
 #[cfg(feature = "telemetry")]
-fn redact_scoped_message(message: &mut crate::i18n::Message) {
+pub(in crate::redact) fn redact_scoped_message(message: &mut crate::i18n::Message) {
     use crate::i18n::{Message, MessageValue};
     match message {
         Message::Text { text } => *text = redact_scope(text),
@@ -248,7 +258,7 @@ fn redact_scoped_message(message: &mut crate::i18n::Message) {
     }
 }
 
-fn redact_reference(reference: &mut crate::ScanReference) {
+pub(in crate::redact) fn redact_reference(reference: &mut crate::ScanReference) {
     reference.id = reference.id.as_deref().map(opaque);
     if let Some(database) = &mut reference.database {
         redact_identity(database);
@@ -323,12 +333,6 @@ fn admit_shared_evidence<T>(
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     let engine = snapshot.server.engine;
     let mut s = snapshot.clone();
-    for point in crate::facts::clickhouse::observations_mut(&mut s) {
-        point.redact_for_sharing(opaque);
-    }
-    if let Some(read) = crate::facts::postgres::settings_read_mut(&mut s) {
-        read.withdraw_for_sharing();
-    }
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
     }
@@ -362,150 +366,32 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             }
         }
     }
-    for obs in &mut s.observations {
-        match &mut obs.body {
-            crate::ObservationBody::Engine(crate::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplication(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.group_replication.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mysql(crate::facts::MysqlFact::Galera(recorded))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.galera.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(
-                crate::facts::MssqlFact::ManagedInstanceResources(recorded),
-            )) => {
-                **recorded = crate::telemetry::RecordedManagedInstanceResourceRead::Unavailable {
-                    reason: crate::message!("view.mi_resources.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::PoolSettings(
-                recorded,
-            ))) => {
-                **recorded = crate::telemetry::RecordedPoolSettingsRead::Unavailable {
-                    reason: crate::message!("view.pool_settings.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::RuntimeFragments(
-                recorded,
-            ))) => {
-                **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
-                    reason: crate::message!("view.runtime_fragments.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::QueryWaitFragments(
-                recorded,
-            ))) => {
-                **recorded = crate::telemetry::RecordedQueryHistoryRead::Unavailable {
-                    reason: crate::message!("view.query_wait_fragments.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::IndexedViewOriginal(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.indexed_views.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::IndexConfiguration(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.index_configuration.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::ProviderAcquisition(recorded) => {
-                **recorded = crate::RecordedProviderAcquisition::Unavailable {
-                    reason: crate::message!("view.provider_acquisition.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::SourceAcquisition(recorded) => {
-                *recorded = crate::RecordedSourceAcquisition::Unavailable {
-                    reason: crate::message!("view.source_overhead.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::TableMemory(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.table_memory.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::ChangeCapture(
-                histories,
-            ))) => {
-                histories.withdraw_for_sharing();
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::ProcessCpuOriginal(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.process_cpu.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::NumaNodes(recorded))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.numa_nodes.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulation(
-                recorded,
-            ))) => {
-                *recorded = crate::telemetry::RecordedOperationalRead::Unavailable {
-                    reason: crate::message!("view.full_text_populations.sharing_withheld"),
-                };
-            }
-            crate::ObservationBody::Engine(crate::EngineFact::Mssql(
-                crate::facts::MssqlFact::DatabasePerformanceCounters(recorded),
-            )) => {
-                **recorded = crate::telemetry::RecordedPerformanceCounters::Unavailable {
-                    reason: crate::message!("view.performance_counters.sharing_withheld"),
-                };
-            }
-            _ => {}
+    let mut withheld_before_scrub = Vec::new();
+    s.observations.retain_mut(|obs| match &mut obs.body {
+        crate::ObservationBody::ProviderAcquisition(recorded) => {
+            **recorded = crate::RecordedProviderAcquisition::Unavailable {
+                reason: crate::message!("view.provider_acquisition.sharing_withheld"),
+            };
+            true
         }
-    }
-    if crate::facts::mssql::take_hyperscale_log_components(&mut s).is_some() {
-        s.record_unavailable_evidence(
-            crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-            crate::message!("view.hyperscale_log_components.sharing_withheld"),
-        );
-    }
-    if crate::facts::mssql::take_storage_read(&mut s).is_some() {
-        s.record_unavailable_evidence(
-            crate::source_id::FILE_CAPACITY,
-            crate::message!("view.storage.sharing_withheld"),
-        );
-    }
-    if crate::facts::mssql::take_tempdb_metadata_memory(&mut s).is_some() {
-        // The exact receipt/body is indivisible; masking cannot grant a new signature or source incarnation.
-        s.record_unavailable_evidence(
-            crate::source_id::TEMPDB_METADATA_MEMORY,
-            crate::message!("view.tempdb_metadata_memory.sharing_withheld"),
-        );
-    }
-    if crate::facts::mssql::take_memory_clerks(&mut s).is_some() {
-        // Original receipt inputs are indivisible: withholding cannot repair or re-sign a masked body.
-        s.record_unavailable_evidence(
-            crate::source_id::MEMORY_CLERKS,
-            crate::message!("collected.memory_clerks.sharing_withheld"),
-        );
-    }
-    if crate::facts::mssql::take_suspect_pages(&mut s).is_some() {
-        s.record_unavailable_evidence(
-            crate::source_id::SUSPECT_PAGES,
-            crate::message!("view.suspect_pages.sharing_withheld"),
-        );
-    }
-    if crate::facts::mssql::take_database_properties(&mut s).is_some() {
-        s.record_unavailable_evidence(
-            crate::telemetry::DATABASE_PROPERTIES_SOURCE,
-            crate::message!("view.database_properties.sharing_withheld"),
-        );
+        crate::ObservationBody::SourceAcquisition(recorded) => {
+            *recorded = crate::RecordedSourceAcquisition::Unavailable {
+                reason: crate::message!("view.source_overhead.sharing_withheld"),
+            };
+            true
+        }
+        crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing() {
+            FactShareDisposition::Keep => true,
+            FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
+                withheld_before_scrub.push((order, source, message));
+                false
+            }
+        },
+        _ => true,
+    });
+    withheld_before_scrub.sort_by_key(|(order, _, _)| *order);
+    for (_, source, message) in withheld_before_scrub {
+        s.record_unavailable_evidence(source, message);
     }
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.instance_resources.take()) {
         let retained = admit_shared_evidence(
@@ -566,7 +452,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         missing.fix = None;
         missing.action = None;
     }
-    let ansi_quotes = engine == Engine::Mysql
+    let ansi_quotes = engine.sql_syntax() == crate::SqlSyntax::Mysql
         && snapshot
             .setting("sql_mode")
             .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
@@ -575,45 +461,24 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
-    if let Some(resource) =
-        crate::facts::mssql::memory_failures_mut(&mut s).and_then(|evidence| evidence.resource.as_mut())
-    {
-        redact_resource_identity(resource);
-    }
-    if let Some(read) = crate::facts::mssql::take_cached_runtime(&mut s) {
-        let result = cached_runtime::redact(&mut s, read);
-        let retained = admit_shared_evidence(
-            &mut s,
-            crate::telemetry::CACHED_RUNTIME_READ_SOURCE,
-            crate::message!("view.completed_spills.invalid"),
-            result,
-        );
-        crate::facts::mssql::set_cached_runtime(&mut s, retained);
-    }
-    if let Some((snapshot, read_complete)) = crate::facts::mssql::take_agent_jobs(&mut s) {
-        let message = if snapshot.is_valid_read(read_complete) {
-            crate::message!("view.mssql_agent_jobs.sharing_withheld")
-        } else {
-            crate::message!("view.jobs.invalid")
-        };
-        s.record_unavailable_evidence(crate::telemetry::MSSQL_AGENT_JOBS_SOURCE, message);
-    }
-    if let Some((snapshot, read_complete)) = crate::facts::mysql::take_scheduled_events(&mut s) {
-        let message = if snapshot.is_valid_read(read_complete) {
-            crate::message!("view.mysql_events.sharing_withheld")
-        } else {
-            crate::message!("view.jobs.invalid")
-        };
-        s.record_unavailable_evidence(crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE, message);
-    }
-    if let Some((snapshot, read_complete)) = crate::facts::postgres::take_timescale_jobs(&mut s) {
-        let retained = admit_shared_evidence(
-            &mut s,
-            crate::telemetry::TIMESCALE_JOBS_SOURCE,
-            crate::message!("view.jobs.invalid"),
-            jobs::redact_timescale(snapshot, read_complete).map(|snap| (snap, read_complete)),
-        );
-        crate::facts::postgres::set_timescale_jobs(&mut s, retained);
+    let mut withheld_after_scrub = Vec::new();
+    let mut observations = std::mem::take(&mut s.observations);
+    observations.retain_mut(|obs| match &mut obs.body {
+        crate::ObservationBody::Engine(fact) => {
+            match fact.redact_for_sharing(engine, &mut obs.source, &mut s.sources) {
+                FactShareDisposition::Keep => true,
+                FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
+                    withheld_after_scrub.push((order, source, message));
+                    false
+                }
+            }
+        }
+        _ => true,
+    });
+    s.observations = observations;
+    withheld_after_scrub.sort_by_key(|(order, _, _)| *order);
+    for (_, source, message) in withheld_after_scrub {
+        s.record_unavailable_evidence(source, message);
     }
     let configured = s.pressure.as_mut().and_then(|pressure| pressure.configured_log_rates.take());
     if let Some(evidence) = configured {
@@ -621,7 +486,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             &mut s,
             crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
             crate::message!("view.configured_log_rates.invalid"),
-            configured_log_rates::redact(evidence),
+            mssql::configured_log_rates::redact(evidence),
         );
         if let Some(pressure) = &mut s.pressure {
             pressure.configured_log_rates = redacted;
@@ -639,44 +504,6 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             pressure.connection_outcomes = redacted;
         }
     }
-    if let Some(evidence) = crate::facts::mssql::extended_events_mut(&mut s) {
-        evidence.redact_for_sharing();
-        if let Some(resource) = &mut evidence.resource {
-            redact_resource_identity(resource);
-        }
-    }
-    if let Some(evidence) = crate::facts::postgres::log_failures_mut(&mut s) {
-        evidence.redact_for_sharing();
-        if let Some(resource) = &mut evidence.resource {
-            redact_resource_identity(resource);
-        }
-    }
-    if let Some(evidence) = crate::facts::mysql::error_log_mut(&mut s) {
-        evidence.redact_for_sharing();
-        if let Some(resource) = &mut evidence.resource {
-            redact_resource_identity(resource);
-        }
-    }
-    if let Some(evidence) = s.session_memory_mut() {
-        redact_resource_identity(&mut evidence.resource);
-        for row in &mut evidence.observations {
-            redact_native_identity(&mut row.identity);
-        }
-    }
-    if let Some(evidence) = crate::facts::mssql::compiler_admission_mut(&mut s) {
-        if let Some(context) = &mut evidence.context {
-            redact_read_context(context);
-        }
-        for row in &mut evidence.observations {
-            if let crate::ObservationBody::Engine(crate::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
-                waiter,
-            ))) = &mut row.body
-            {
-                waiter.request.redact(engine);
-                redact_activity_context_for_sharing(&mut waiter.request);
-            }
-        }
-    }
     let redacted_statement_work = s.take_statement_work().map(|read| {
         // Invalid original evidence remains an explicit gap; masking must not repair it into native proof.
         let source = opaque(&read.source);
@@ -689,9 +516,6 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         })
     });
     s.set_statement_work(redacted_statement_work);
-    if let Some(context) = crate::facts::mssql::query_compilation_mut(&mut s).and_then(|read| read.context.as_mut()) {
-        redact_read_context(context);
-    }
     if let Some(context) = s.compilations_before.as_mut().and_then(|baseline| baseline.context.as_mut()) {
         redact_read_context(context);
     }
@@ -707,78 +531,9 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
             focus.original.statement_identity = Some(focus.statement_identity.clone());
         }
         for row in &mut evidence.observations {
-            if let Some(statement) = &mut row.statement {
-                redact_native_identity(statement);
+            if let Some(fact) = row.body.engine_fact_mut() {
+                fact.redact_maintenance_statement(redact_native_identity);
             }
-        }
-    }
-    if let Some(evidence) = crate::facts::mssql::page_waits_mut(&mut s) {
-        for observation in &mut evidence.observations {
-            observation.redact(engine);
-            redact_activity_context_for_sharing(&mut observation.request);
-            if let Some(target) = &mut observation.target
-                && !redact_page_target(target)
-            {
-                observation.target = None;
-                observation.resolution = crate::telemetry::PageWaitResolution::UnverifiedSource;
-                observation.statement_identity = None;
-                observation.plan_identity = None;
-                if let Some(crate::telemetry::PageIndexOperations::Observed { relation, .. }) =
-                    &mut observation.index_operations
-                {
-                    *relation = crate::telemetry::PageIndexOperationRelation::UnverifiedTarget;
-                }
-            }
-            if let Some(crate::telemetry::PageIndexOperations::Observed { object: Some(object), .. }) =
-                &mut observation.index_operations
-            {
-                redact_native_qualifiers(object);
-            }
-        }
-    }
-    if let Some(evidence) = crate::facts::mssql::task_space_mut(&mut s) {
-        for observation in &mut evidence.observations {
-            observation.redact(engine);
-            if let Some(request) = &mut observation.request {
-                redact_activity_context_for_sharing(request);
-            }
-        }
-    }
-    if let Some(resources) = crate::facts::yugabyte::node_resources_mut(&mut s) {
-        resources.source.redact(redact_scoped_message);
-        for note in &mut resources.notes {
-            note.redact(redact_scoped_message);
-        }
-        for node in &mut resources.nodes {
-            node.node = opaque(&node.node);
-            if let Some(memory) = &mut node.process_memory {
-                memory.name.redact(redact_scoped_message);
-            }
-        }
-    }
-    if let Some(history) = crate::facts::yugabyte::activity_history_mut(&mut s) {
-        history.period.source.redact(redact_scoped_message);
-        for note in &mut history.period.notes {
-            note.redact(redact_scoped_message);
-        }
-        for node in &mut history.period.nodes {
-            *node = opaque(node);
-        }
-        for event in &mut history.events {
-            event.node = event.node.as_deref().map(opaque);
-        }
-    }
-    if let Some(history) = crate::facts::yugabyte::termination_history_mut(&mut s) {
-        history.source.redact(redact_scoped_message);
-        history.visibility.redact(redact_scoped_message);
-        for note in &mut history.notes {
-            note.redact(redact_scoped_message);
-        }
-        for node in &mut history.nodes {
-            *node = opaque(node);
-        }
-        for event in &mut history.events {
-            event.node = event.node.as_deref().map(opaque);
         }
     }
     s.render_observation_messages();
@@ -853,11 +608,6 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         if let Some(reference) = counter.before.as_mut().and_then(|b| b.reference.as_mut()) {
             redact_reference(reference);
         }
-    }
-    if let Some(reference) =
-        crate::facts::sqlite::file_health_mut(&mut s).and_then(|c| c.before.as_mut()).and_then(|b| b.reference.as_mut())
-    {
-        redact_reference(reference);
     }
     if let Some(measurement) = s.evictions_before.as_mut().and_then(|b| b.measurement.as_mut()) {
         redact_measurement(measurement);
@@ -1093,3 +843,6 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
     }
     f
 }
+
+#[cfg(all(test, feature = "telemetry"))]
+mod tests;

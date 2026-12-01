@@ -59,18 +59,6 @@ fn definition_reference<'a>(
 ) -> DefinitionReference<'a> {
     reference(DefinitionContentKind::Definition, pointer, payload)
 }
-fn script_reference<'a>(
-    pointer: impl Into<Cow<'static, str>>,
-    payload: &'a DefinitionPayload,
-) -> DefinitionReference<'a> {
-    reference(DefinitionContentKind::Script, pointer, payload)
-}
-fn hint_reference<'a>(
-    pointer: impl Into<Cow<'static, str>>,
-    payload: &'a DefinitionPayload,
-) -> DefinitionReference<'a> {
-    reference(DefinitionContentKind::Hint, pointer, payload)
-}
 impl TelemetryRecord {
     pub fn definition_payloads(&self) -> impl Iterator<Item = DefinitionReference<'_>> {
         let payload = match self {
@@ -127,12 +115,9 @@ impl ObjectDefinitionFact {
 }
 impl TuningFact {
     fn definition_fields(&self) -> Vec<DefinitionReference<'_>> {
-        let payload = match self {
-            Self::Recommendation(value) => Some(script_reference("/record/data/fact/data/script", &value.script)),
-            Self::QueryHint(value) => Some(hint_reference("/record/data/fact/data/hint", &value.hint)),
-            Self::AutomaticOption(_) | Self::ForcedPlan(_) => None,
-        };
-        payload.into_iter().collect()
+        match self {
+            Self::Engine(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
+        }
     }
 }
 

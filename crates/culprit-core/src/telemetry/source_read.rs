@@ -1,8 +1,6 @@
 //! Finite source questions keep logical data identity separate from the qualified execution/cost owner.
 use super::*;
 
-mod scope;
-pub use scope::*;
 mod answer;
 pub use answer::*;
 mod stage;
@@ -12,27 +10,15 @@ mod stages;
 pub use stages::{MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS, SourceReadStages};
 mod followup;
 mod lifecycle;
+mod mssql;
+mod mysql;
+mod postgres;
 mod preference;
-mod temporary;
-pub use temporary::*;
 mod readable_secondary_recovery;
+pub use mssql::*;
+pub use mysql::*;
+pub use postgres::*;
 pub use readable_secondary_recovery::*;
-mod transaction_metadata;
-pub use transaction_metadata::*;
-mod transaction_metadata_continuation;
-pub use transaction_metadata_continuation::TransactionMetadataContinuation;
-mod output_grant;
-pub use output_grant::*;
-mod metadata_locks;
-pub use metadata_locks::*;
-mod workers;
-pub use workers::*;
-mod query_compilation;
-pub use query_compilation::*;
-mod execution_profile;
-pub use execution_profile::*;
-mod relational_input;
-pub use relational_input::*;
 
 /// Native updateability qualifies this exact execution expectation. It names neither a replica role nor a
 /// query/execution population, and cannot supply a member or process identity that the source did not report.
@@ -132,8 +118,7 @@ impl SourceReadQuestion {
     }
     pub const fn selector(self) -> RecipeSelector {
         match self {
-            Self::WorkerStarvation => RecipeSelector::WorkerStarvation,
-            Self::MetadataLockContext => RecipeSelector::FocusedMetadataLocks,
+            Self::WorkerStarvation | Self::MetadataLockContext => RecipeSelector::SourceRead(self),
             _ => RecipeSelector::Collection(self.collection()),
         }
     }
@@ -230,9 +215,15 @@ impl SourceReadPrerequisite {
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
             Self::ObservedTransactionMetadataContinuation { .. } => {
-                if !matches!(&source.observation, SourceObservation::SourceRead { snapshot, .. }
-                    if snapshot.dataset == SnapshotDataset::TransactionMetadata)
-                {
+                if !matches!(
+                    &source.observation,
+                    SourceObservation::Snapshot {
+                        snapshot,
+                        header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                        scope: None,
+                    } if snapshot.dataset == SnapshotDataset::TransactionMetadata
+                        && header.question == SourceReadQuestion::TransactionMetadata
+                ) {
                     return Err(invalid());
                 }
                 Ok(None)
@@ -434,19 +425,11 @@ impl SourceReadFocus {
             return self.matches_current_plan_input(original_source, original_row, source, rows);
         }
         let Some(prerequisite) = self.prerequisite.compilation_admission() else { return false };
-        let (
-            Ok(original),
-            SourceObservation::EngineSnapshot {
-                scope:
-                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                        result,
-                        ..
-                    }),
-                ..
-            },
-            TelemetryRecord::Activity(actor),
-        ) = (NativeReadContext::from_activity(original_source), &source.observation, &original_row.record)
-        else {
+        let (Ok(original), Some(result), TelemetryRecord::Activity(actor)) = (
+            NativeReadContext::from_activity(original_source),
+            mssql::focused_compilation_admission_result(source),
+            &original_row.record,
+        ) else {
             return false;
         };
         let Ok(execution) = SourceReadExecutionScope::from_context(self.question, &original) else { return false };
@@ -488,18 +471,9 @@ impl SourceReadFocus {
     /// Query-number candidates include changed incarnations, which the answer must explicitly refuse.
     pub fn retains_result_record(&self, record: &TelemetryRecord) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::ObservedQueryHistoryFailure { query } => match record {
-                TelemetryRecord::Operational(crate::Observation {
-                    source,
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlQueryCompilation(point),
-                        )),
-                    ..
-                }) if source == crate::source_id::QUERY_COMPILATION => point.identity.query_id == query.query_id,
-                // Omit only known unrelated queries. A foreign family/source survives selection for refusal.
-                _ => true,
-            },
+            SourceReadPrerequisite::ObservedQueryHistoryFailure { query } => {
+                mssql::retains_query_compilation_record(record, query)
+            }
             _ => self.retains_result_rows(),
         }
     }
@@ -572,7 +546,7 @@ impl SourceReadFocus {
                 let Some(condition) = DiagnosticOriginalCondition::from_record(source, row) else {
                     return false;
                 };
-                self.prerequisite.matches_cleanup_condition(&condition) && cleanup_attention(row)
+                self.prerequisite.matches_cleanup_condition(&condition) && mssql::cleanup_attention(row)
             }
             question => matches!(row, TelemetryRecord::Activity(original)
             if original.has_session_generation_authority()
@@ -611,31 +585,17 @@ impl SourceReadFocus {
 /// revision/event history, and retains one successful capture rather than a per-row compiler roster.
 impl SourceObservation {
     pub fn is_source_read_result(&self) -> bool {
-        matches!(self, Self::SourceRead { .. } | Self::MetadataLockContext { .. })
+        matches!(
+            self,
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+                | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
+        )
     }
     pub fn execution_context(&self) -> Option<&NativeReadContext> {
-        match self {
-            Self::SourceRead { execution, .. }
-            | Self::PagedSourceRead { execution, .. }
-            | Self::MetadataLockContext { execution, .. } => Some(execution),
-            _ => None,
-        }
+        self.source_read_header().map(|header| header.execution.as_ref())
     }
 }
-fn cleanup_attention(row: &TelemetryRecord) -> bool {
-    let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
-                horizon,
-            ))),
-        ..
-    }) = row
-    else {
-        return false;
-    };
-    horizon.oldest_confirmed.as_deref().is_some_and(MssqlCleanupTransaction::needs_cleanup_investigation)
-}
-pub(super) fn same_time(left: &str, right: &str) -> bool {
+pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
 }
 fn hash(value: &impl Serialize) -> Result<String> {

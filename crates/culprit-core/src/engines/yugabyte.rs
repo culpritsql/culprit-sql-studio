@@ -442,6 +442,72 @@ impl EngineSpec for Yugabyte {
     ) -> Vec<String> {
         vec![t!("view.waits.note.yugabyte")]
     }
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        t!("core.blocking.advice.prevent.postgres")
+    }
+    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn azure_database_label(&self) -> &'static str {
+        "YugabyteDB on Azure"
+    }
+    fn wait_log_category_meaning(&self) -> String {
+        t!("core.waits.category.log.meaning.yugabyte")
+    }
+    fn wait_log_category_gist(&self) -> String {
+        t!("core.waits.category.log.gist.yugabyte")
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
+        ysql_native_keys(pk, quote)
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_table_suffix(&self, table: &crate::TableStat) -> String {
+        let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
+            return String::new();
+        };
+        let split = if !native.colocated && native.hash_key_columns.unwrap_or(0) > 0 && native.tablets.unwrap_or(0) > 1
+        {
+            format!(" SPLIT INTO {} TABLETS", native.tablets.unwrap_or(0))
+        } else {
+            String::new()
+        };
+        format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
+        table.storage.as_ref().and_then(|s| s.docdb.as_ref()).map(|_| crate::message!("ui.schema_model.logical_ysql"))
+    }
+}
+
+#[cfg(feature = "telemetry")]
+fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
+    let bare_column = |column: &str| {
+        crate::model::strip_direction(column)
+            .trim_end_matches(|c: char| c.is_ascii_whitespace())
+            .strip_suffix(" ASC")
+            .or_else(|| crate::model::strip_direction(column).strip_suffix(" asc"))
+            .unwrap_or_else(|| crate::model::strip_direction(column))
+            .replace(['[', ']', '"', '`'], "")
+            .to_ascii_lowercase()
+    };
+    let hashes = index.docdb.as_ref().map(|d| d.hash_columns.as_slice()).unwrap_or(&[]);
+    let mut parts = Vec::new();
+    if hashes.len() == 1 {
+        parts.push(format!("{} HASH", quote(&hashes[0])));
+    } else if hashes.len() > 1 {
+        let group = hashes.iter().map(|h| quote(h)).collect::<Vec<_>>().join(", ");
+        parts.push(format!("({group}) HASH"));
+    }
+    for col in &index.columns {
+        let col_bare = bare_column(col);
+        if hashes.iter().any(|h| bare_column(h) == col_bare) {
+            continue;
+        }
+        let (name, desc) = crate::dialect::strip_asc_desc(col);
+        parts.push(format!("{} {}", quote(name), if desc { "DESC" } else { "ASC" }));
+    }
+    parts.join(", ")
 }
 
 impl Dialect for Yugabyte {

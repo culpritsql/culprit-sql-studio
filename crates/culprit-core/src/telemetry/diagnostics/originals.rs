@@ -2,6 +2,11 @@
 use super::*;
 mod classifier;
 pub(in crate::telemetry) use classifier::OriginalCaptureClassifier;
+mod clickhouse;
+mod mssql;
+pub use mssql::mssql_event_is_incident_condition;
+mod mysql;
+mod postgres;
 mod provider;
 pub use provider::*;
 mod qualification;
@@ -237,168 +242,17 @@ impl DiagnosticOriginalCondition {
             (DiagnosticSourceKind::Provider(input), record) => {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
-            (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
-                    crate::facts::ClickhouseFact::Observation(point),
-                )) = &row.body
-                else {
-                    return None;
-                };
-                if !point.fits_source(source)
-                    || row.source != point.source_name()
-                    || row.key != point.identity().key().ok()?
-                {
-                    return None;
-                }
-                Self::ClickHouse {
-                    incident: point.incident()?,
-                    subject: if clickhouse_groups_query_families(&source.source) {
-                        Some(point.incident_subject()?)
-                    } else {
-                        None
-                    },
-                }
-            }
-            (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-                if worker_starvation::positive_worker_queue(row) =>
-            {
-                Self::MssqlWorkerQueue
-            }
-            (
-                DiagnosticSourceKind::MemoryFailures,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlOutOfMemory(_),
-                        )),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Mssql => Self::MssqlOutOfMemory,
-            (
-                DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                            crate::facts::MysqlFact::MysqlErrorLog(row),
-                        )),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Mysql && row.priority == "Error" => Self::MysqlError,
-            (
-                DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                            crate::facts::PostgresFact::PostgresLog(_),
-                        )),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Postgres => Self::PostgresFailure,
-            (
-                DiagnosticSourceKind::NativeFailures,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlExtendedEvent(row),
-                        )),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Mssql && mssql_event_is_incident_condition(row) => {
-                Self::MssqlExtendedEvent
-            }
-            (
-                DiagnosticSourceKind::Cleanup,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                            crate::facts::MssqlFact::MssqlCleanupHorizon(row),
-                        )),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Mssql => {
-                let boundary = row.oldest_confirmed.as_deref()?;
-                Self::MssqlCleanupBoundary {
-                    session: boundary.session.clone(),
-                    transaction: boundary.transaction.clone(),
-                }
-            }
-            (
-                DiagnosticSourceKind::TaskSpace,
-                TelemetryRecord::Operational(crate::Observation {
-                    body:
-                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
-                            row,
-                        ))),
-                    ..
-                }),
-            ) if source.target.engine() == crate::Engine::Mssql
-                && row.request_context() == TaskRequestContext::CheckedAtBounds
-                && retained_temporary_pages(row).is_some_and(|pages| pages > 0) =>
-            {
-                let request = row.request.as_ref()?;
-                if !request.has_session_generation_authority() {
-                    return None;
-                }
-                // The same original row and both native checks must retain the same statement token.
-                let statement = row.statement_identity.as_ref()?;
-                if request.statement_identity.as_ref() != Some(statement) {
-                    return None;
-                }
-                Self::MssqlTemporarySpace { request: request.key.clone(), statement_identity: statement.clone() }
-            }
-            (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row))
-                if source.target.engine() == crate::Engine::Mssql
-                    && source.source == crate::source_id::QUERY_STORE
-                    && positive(&row.executions).is_some()
-                    && positive(&row.key.native.id).is_some() =>
-            {
-                // The supported native parser owns this code; unknown values remain unclassified.
-                // https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-runtime-stats-transact-sql
-                let code = row.key.native.qualifiers.get("execution_type")?;
-                let execution_type = code.parse::<u8>().ok()?;
-                let query = row.key.references.query.as_ref()?.native.clone();
-                let plan = row.key.references.plan.as_ref()?.native.clone();
-                let cohort = row.key.cohort.as_ref()?.clone();
-                let mut expected = row.key.native.clone();
-                expected.id = "query-store-execution-population".into();
-                expected.qualifiers.remove("plan_id");
-                if cohort != expected || row.key.native.qualifiers.get("plan_id") != Some(&plan.id) {
-                    return None;
-                }
-                Self::MssqlQueryHistory { execution_type, query, plan, cohort }
-            }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            _ => return None,
+            _ => clickhouse::condition_from_record(source_kind, source, record)
+                .or_else(|| mssql::condition_from_record(source_kind, source, record))
+                .or_else(|| mysql::condition_from_record(source_kind, source, record))
+                .or_else(|| postgres::condition_from_record(source_kind, source, record))?,
         };
         condition.is_valid().then_some(condition)
     }
 }
 fn known_generation(identity: &NativeActivityIdentity) -> bool {
     identity.is_valid() && !identity.generation.is_empty()
-}
-fn retained_temporary_pages(row: &TaskSpaceObservation) -> Option<u64> {
-    let remaining = |allocated: &Option<String>, released: &Option<String>| {
-        allocated.as_deref()?.parse::<u64>().ok()?.checked_sub(released.as_deref()?.parse::<u64>().ok()?)
-    };
-    remaining(&row.user_allocated_pages, &row.user_deallocated_pages)?
-        .checked_add(remaining(&row.internal_allocated_pages, &row.internal_deallocated_pages)?)
-}
-
-/// Distinguish observed resource/deadlock/cancellation events from informational or routine handled user errors.
-pub fn mssql_event_is_incident_condition(row: &MssqlExtendedEventObservation) -> bool {
-    match row.kind {
-        MssqlExtendedEventKind::Attention { .. } | MssqlExtendedEventKind::DeadlockReport { .. } => true,
-        MssqlExtendedEventKind::ErrorReported { number, severity, intercepted, .. } => {
-            if intercepted == Some(true) && severity <= 16 {
-                return false;
-            }
-            severity >= 17
-                || matches!(
-                    number,
-                    701 | 802 | 1101 | 1105 | 1204 | 1205 | 1222 | 3960 | 3961 | 8628 | 8645 | 8651 | 9002
-                )
-        }
-    }
 }
 
 /// One native acquisition owner is necessary; a name or ordinary target-only snapshot is insufficient.
@@ -509,27 +363,8 @@ impl DiagnosticEpisode {
         matches!(&self.scope.population, DiagnosticPopulation::Source { source, .. } if *source == condition.source_kind())
             && match (&self.scope.target, &self.scope.partition, condition.source_kind()) {
                 (_, _, DiagnosticSourceKind::Provider(input)) => input.fits_scope(&self.scope),
-                (
-                    CollectionTarget::Shared(node),
-                    SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
-                    DiagnosticSourceKind::ClickHouseOperational,
-                ) => {
-                    node == member
-                        && node.engine == crate::Engine::Clickhouse
-                        && node.kind == SharedResourceKind::Node
-                        && self.scope.source == CLICKHOUSE_NODE_SOURCE
-                        && self.scope.measurement_scope == crate::MeasurementScope::Node
-                        && matches!(condition, DiagnosticOriginalCondition::ClickHouse {incident,..} if incident.is_shared_node())
-                }
-                (
-                    CollectionTarget::Database(db),
-                    SourcePartition::Target,
-                    DiagnosticSourceKind::ClickHouseOperational,
-                ) => {
-                    db.engine == crate::Engine::Clickhouse
-                        && matches!(condition, DiagnosticOriginalCondition::ClickHouse {incident,..} if !incident.is_shared_node())
-                        && db.incarnation.is_some()
-                        && self.scope.measurement_scope == crate::MeasurementScope::Database
+                (_, _, DiagnosticSourceKind::ClickHouseOperational) => {
+                    clickhouse::operational_point_is_consistent(&self.scope, condition)
                 }
                 (
                     CollectionTarget::Shared(owner),
@@ -549,12 +384,7 @@ impl DiagnosticEpisode {
                     CollectionTarget::Database(db),
                     SourcePartition::InstanceLocal { member: None, epoch: Some(_) },
                     DiagnosticSourceKind::NativeFailures,
-                ) => {
-                    db.engine == crate::Engine::Mssql
-                        && self.scope.source == MSSQL_DATABASE_EVENTS_SOURCE
-                        && db.incarnation.is_some()
-                        && self.scope.measurement_scope == crate::MeasurementScope::Database
-                }
+                ) => mssql::native_failure_database_point_is_consistent(&self.scope, db),
                 (CollectionTarget::Database(_), SourcePartition::Target, DiagnosticSourceKind::Deadlocks) => {
                     self.scope.measurement_scope == crate::MeasurementScope::Database
                 }

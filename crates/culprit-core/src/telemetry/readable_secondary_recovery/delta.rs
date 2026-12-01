@@ -32,13 +32,12 @@ pub enum RecoveryConflictChange {
         reason: RecoveryConflictDeltaGap,
     },
 }
-impl ReadableSecondaryRecoveryPoint {
+impl PostgresReadableSecondaryRecoveryPoint {
     pub fn conflict_changes(&self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        let ReadableSecondaryRecoveryNative::Postgres { before, after } = &self.native else { return Ok(vec![]) };
-        match before.as_ref().zip(after.as_ref()) {
+        match self.before.as_ref().zip(self.after.as_ref()) {
             Some((before, after)) => after.changes_since(before),
             None => Ok(PostgresRecoveryConflictKind::ALL
                 .iter()

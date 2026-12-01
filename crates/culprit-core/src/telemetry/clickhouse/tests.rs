@@ -97,12 +97,12 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
         partition: SourcePartition::Target,
         source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: window.clone(),
-            scope: crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope {
+        observation: SourceObservation::engine_snapshot(
+            window.clone(),
+            crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope {
                 focus: Box::new(scope),
             }),
-        },
+        ),
     };
     let event = ClickHousePartEvent {
         node: failure.node.clone(),
@@ -142,7 +142,7 @@ fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     assert!(!captured(ClickHousePartRetention { observed_us: captured_us + 1, ..part.clone() }, &source));
     assert!(!captured(ClickHousePartRetention { attempted_s: 0, ..part.clone() }, &source));
     assert!(!ClickHouseObservation::Failure(failure).fits_source(&source));
-    source.observation = SourceObservation::Snapshot(window);
+    source.observation = SourceObservation::plain_snapshot(window);
     assert!(!fits(event, &source));
     assert!(!captured(part, &source));
 }
@@ -242,7 +242,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
         partition: SourcePartition::InstanceLocal { member: Some(node), epoch: Some("boot".into()) },
         source: CLICKHOUSE_NODE_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: at.clone(),
             observed_until: at,
@@ -262,7 +262,9 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
             })
             .collect(),
     });
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.sources.push(StateSourceCoverage::collected(CLICKHOUSE_WORKER_POOL_SOURCE.into(), 1));
     header.records += 1;
     for point in warnings.iter().chain([&pool]) {

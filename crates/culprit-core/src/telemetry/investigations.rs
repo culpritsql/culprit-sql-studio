@@ -33,10 +33,11 @@ impl RecipeCostReceipt {
     pub fn is_valid(&self) -> bool {
         valid_key(&self.recipe_id)
             && self.recipe_version > 0
+            && self.selector.is_valid()
             && match self.purpose {
                 RecipePurpose::Baseline => {
                     matches!(&self.scope, RecipeCostScope::NativeRead(_) | RecipeCostScope::SharedResource { .. })
-                        && matches!(self.selector,
+                        && matches!(&self.selector,
                             RecipeSelector::Collection(collection) if !collection.is_local_output())
                 }
                 RecipePurpose::Investigation => self.investigation_selector_is_valid(),
@@ -51,21 +52,12 @@ impl RecipeCostReceipt {
     }
 
     fn investigation_selector_is_valid(&self) -> bool {
-        match (&self.scope, self.selector) {
+        match (&self.scope, &self.selector) {
             (RecipeCostScope::NativeRead(_), selector) => {
-                SourceReadQuestion::ALL.iter().any(|question| selector == question.selector())
+                SourceReadQuestion::ALL.iter().any(|question| *selector == question.selector())
             }
-            (_, selector) => matches!(
-                selector,
-                RecipeSelector::FocusedPageWait
-                    | RecipeSelector::FocusedBlocking
-                    | RecipeSelector::FocusedPageWaitWriters
-                    | RecipeSelector::FocusedPageTaskHolders
-                    | RecipeSelector::FocusedRequestMemory
-                    | RecipeSelector::FocusedCompilationAdmission
-                    | RecipeSelector::CurrentRequestWork
-                    | RecipeSelector::PageWaitTasks
-            ),
+            (_, RecipeSelector::Focused(kind)) => kind.allows_cost_receipt(),
+            _ => false,
         }
     }
 
@@ -380,7 +372,7 @@ pub fn page_wait_tasks_stage_key(
     hash(&(
         "diagnostic-activity-population-stage-v1",
         original,
-        RecipeSelector::PageWaitTasks,
+        RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks),
         execution_target.telemetry_id()?,
     ))
 }

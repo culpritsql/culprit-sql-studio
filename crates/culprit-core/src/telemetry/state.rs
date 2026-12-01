@@ -189,7 +189,7 @@ mod paging_tests {
                 .into(),
             source: "native-paged-state".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: "2020-01-01T00:00:00Z".into(),
                 sources: vec!["fixture".into()],
@@ -210,7 +210,7 @@ mod paging_tests {
         let before = source();
         let request = CollectionRequest {
             subject: crate::telemetry::CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: CollectionBudget::default(),
         };
         assert!(before.matches_request(&request));
@@ -224,7 +224,7 @@ mod paging_tests {
     }
     fn local_catalog() -> (CollectionDescription, StateSnapshotDescription, NativeReadContext) {
         let mut original = source();
-        let SourceObservation::PagedSnapshot(declared) = &mut original.observation else { panic!() };
+        let SourceObservation::PagedSnapshot { snapshot: declared, .. } = &mut original.observation else { panic!() };
         declared.dataset = SnapshotDataset::Tables;
         original.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
@@ -253,15 +253,10 @@ mod paging_tests {
             let (original, snapshot, mut execution) = local_catalog();
             execution.database_writable = Some(writable);
             let completed = original
-                .completed(SourceCompletion::LocalResource {
-                    snapshot: snapshot.clone(),
-                    execution: Box::new(execution.clone()),
-                })
+                .completed(SourceCompletion::local_resource(snapshot.clone(), Box::new(execution.clone())))
                 .unwrap()
                 .unwrap();
-            assert!(
-                matches!(completed.observation, SourceObservation::LocalResource { database_writable, .. } if database_writable == writable)
-            );
+            assert_eq!(completed.observation.local_resource_writable().map(|(_, w)| w), Some(writable));
             assert_eq!(NativeReadContext::from_snapshot(&completed).unwrap(), execution);
             assert_eq!(completed.target, original.target);
             assert_eq!(completed.partition, original.partition);
@@ -302,9 +297,7 @@ mod paging_tests {
                 _ => unreachable!(),
             }
             assert!(
-                original
-                    .completed(SourceCompletion::LocalResource { snapshot, execution: Box::new(execution) })
-                    .is_err(),
+                original.completed(SourceCompletion::local_resource(snapshot, Box::new(execution))).is_err(),
                 "{case}"
             );
         }
@@ -312,7 +305,7 @@ mod paging_tests {
     #[test]
     fn completion_adds_final_counts_and_times_without_changing_source_identity_or_scope() {
         let before = source();
-        let completed = before.completed(SourceCompletion::Snapshot(completion())).unwrap().unwrap();
+        let completed = before.completed(SourceCompletion::plain_snapshot(completion())).unwrap().unwrap();
         assert_eq!(before.target, completed.target);
         assert_eq!(before.source, completed.source);
         assert_eq!(before.scoped_id("fixture", &"row").unwrap(), completed.scoped_id("fixture", &"row").unwrap());
@@ -326,7 +319,7 @@ mod paging_tests {
                 "end" => wrong.observed_until = "2019-12-31T23:59:59Z".into(),
                 _ => wrong.records = 3,
             }
-            assert!(before.completed(SourceCompletion::Snapshot(wrong)).is_err(), "{field}");
+            assert!(before.completed(SourceCompletion::plain_snapshot(wrong)).is_err(), "{field}");
         }
     }
 }

@@ -43,7 +43,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         partition: context.partition.clone(),
         source: "original-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: context.database_writable,
             epoch: context.partition.native_epoch().map(str::to_owned),
             observed_from: context.observed_from.clone(),
@@ -90,15 +90,15 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
         ))),
     );
     let result_source = CollectionDescription {
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 records: 2,
                 observed_from: "2020-01-01T12:00:02Z".into(),
                 observed_until: "2020-01-01T12:00:02Z".into(),
                 sources: vec![StateSourceCoverage::observed(gateway.source.to_string(), 2, false)],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
                     focus: ActivityRequestFocus {
                         parent: basis.clone(),
@@ -118,7 +118,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
                     gateways: vec![gateway_set.identity.clone()],
                 }),
             }),
-        },
+        ),
         source: gateway.source.to_string(),
         ..source.clone()
     };
@@ -328,17 +328,18 @@ fn description(original: &Original, until: &str) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "query-compilation".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            focus_key: original.focus.key().unwrap(),
-            execution: Box::new(context),
-            snapshot: StateSnapshotDescription {
-                dataset: SnapshotDataset::QueryCompilation,
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
+                dataset: original.focus.question.dataset().unwrap(),
                 records: 0,
                 observed_from: "2020-01-01T12:00:02Z".into(),
                 observed_until: until.into(),
                 sources: vec![StateSourceCoverage::observed("query-compilation".into(), 0, false)],
             },
-        },
+            original.focus.question,
+            original.focus.key().unwrap(),
+            Box::new(context),
+        ),
     }
 }
 
@@ -365,11 +366,17 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
     wrong.partition = original.execution.partition.clone();
     assert!(!wrong.matches_request(&request), "execution scope cannot replace query-global data namespace");
     let mut wrong = source.clone();
-    let SourceObservation::SourceRead { execution, .. } = &mut wrong.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
+        ..
+    } = &mut wrong.observation
+    else {
+        panic!()
+    };
     execution.database_writable = Some(false);
     assert!(!wrong.matches_request(&request));
     let mut ordinary = source;
-    ordinary.observation = SourceObservation::Snapshot(ordinary.observation.snapshot().unwrap().clone());
+    ordinary.observation = SourceObservation::plain_snapshot(ordinary.observation.snapshot().unwrap().clone());
     assert!(!ordinary.matches_request(&request), "an ordinary snapshot cannot impersonate an admitted result");
 }
 
@@ -377,26 +384,29 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
 fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_native_bounds() {
     let original = original();
     let completed = description(&original, "2020-01-01T12:00:03Z");
-    let SourceObservation::SourceRead { snapshot, focus_key, execution } = &completed.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, focus_key, execution })),
+        ..
+    } = &completed.observation
+    else {
+        panic!()
+    };
     let mut provisional = completed.clone();
-    provisional.observation = SourceObservation::PagedSourceRead {
-        snapshot: PagedSnapshotDescription {
+    provisional.observation = SourceObservation::paged_source_read(
+        PagedSnapshotDescription {
             dataset: snapshot.dataset,
             observed_from: snapshot.observed_from.clone(),
             sources: vec!["query-compilation".into()],
         },
-        focus_key: focus_key.clone(),
-        execution: Box::new(NativeReadContext {
-            observed_until: execution.observed_from.clone(),
-            ..*execution.clone()
-        }),
-    };
+        *question,
+        focus_key.clone(),
+        Box::new(NativeReadContext { observed_until: execution.observed_from.clone(), ..*execution.clone() }),
+    );
     assert!(provisional.completed(SourceCompletion::Verified).is_err());
     assert_eq!(provisional.completed(SourceCompletion::Changed).unwrap(), None);
     assert_eq!(
-        provisional
-            .completed(SourceCompletion::SourceRead { snapshot: snapshot.clone(), execution: execution.clone() })
-            .unwrap(),
+        provisional.completed(SourceCompletion::source_read(snapshot.clone(), execution.clone())).unwrap(),
         Some(completed.clone())
     );
     for defect in ["epoch", "updateability", "clock"] {
@@ -409,12 +419,7 @@ fn final_native_execution_must_match_the_provisional_owner_and_preserve_ordered_
             "updateability" => current.database_writable = None,
             _ => current.observed_until = "2020-01-01T12:00:01Z".into(),
         }
-        assert!(
-            provisional
-                .completed(SourceCompletion::SourceRead { snapshot: snapshot.clone(), execution: current })
-                .is_err(),
-            "{defect}"
-        );
+        assert!(provisional.completed(SourceCompletion::source_read(snapshot.clone(), current)).is_err(), "{defect}");
     }
 }
 
@@ -471,7 +476,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, crate::ComponentVersion) {
             id: receipt.recipe_id.clone(),
             version: receipt.recipe_version,
             purpose: RecipePurpose::Investigation,
-            selector: receipt.selector,
+            selector: receipt.selector.clone(),
             subjects: vec![RecipeSubject::Database],
             budget: CollectionBudget::default(),
             admission: RecipeAdmission::Measured(Box::new(receipt)),
@@ -506,11 +511,11 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
         .unwrap();
     assert!(!intent.matches_admission(&terminal, &recipe, &component, &CollectionBudget::default()));
     for selector in [
-        RecipeSelector::FocusedCompilationAdmission,
+        RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission),
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::CachedRuntime)),
     ] {
         let mut other = recipe.clone();
-        other.selector = selector;
+        other.selector = selector.clone();
         let RecipeAdmission::Measured(receipt) = &mut other.admission else { panic!() };
         receipt.selector = selector;
         assert!(!receipt.is_valid(), "no generic snapshot or Activity approval follows from this NativeRead scope");
@@ -556,7 +561,10 @@ fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_s
     assert!(expected.matches_source(&original.source));
     for defect in ["updateability", "unknown-updateability", "unknown-owner", "process", "database"] {
         let mut current = original.source.clone();
-        let SourceObservation::Activity(frame) = &mut current.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut current.observation
+        else {
+            panic!()
+        };
         match defect {
             "updateability" => frame.database_writable = Some(false),
             "unknown-updateability" => frame.database_writable = None,
@@ -574,7 +582,7 @@ fn a_fresh_activity_route_can_prove_the_same_execution_owner_but_not_a_logical_s
         assert!(!expected.matches_source(&current), "{defect}");
     }
     let mut logical = description(&original, "2020-01-01T12:00:03Z");
-    logical.observation = SourceObservation::Snapshot(logical.observation.snapshot().unwrap().clone());
+    logical.observation = SourceObservation::plain_snapshot(logical.observation.snapshot().unwrap().clone());
     assert!(!expected.matches_source(&logical));
 }
 
@@ -583,7 +591,10 @@ fn enrolling_separate_source_debt_cannot_reopen_an_analyzed_gateway_question() {
     let mut original = original();
     original.episode.analysis = DiagnosticAnalysisStatus::Analyzed;
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
-    let SourceObservation::Activity(frame) = &original.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &original.source.observation
+    else {
+        panic!()
+    };
     let TelemetryRecord::Activity(actor) = &original.row.record else { panic!() };
     let gateway = DiagnosticFocus::CompilationAdmission {
         focus: Box::new(ActivityRequestFocus {
@@ -705,7 +716,7 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::QueryCompilation },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::QueryCompilation),
         budget: receipt.tested_budget.clone(),
     };
     assert!(profile.matches_request(&request));

@@ -10,7 +10,9 @@ fn instance_source(rows: usize) -> CollectionDescription {
     source.target = CollectionTarget::Shared(instance.clone());
     source.partition =
         SourcePartition::InstanceLocal { member: Some(instance), epoch: Some(digest(b"native-instance-process")) };
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.epoch = source.partition.native_epoch().map(str::to_owned);
     frame.scope = MeasurementScope::Server;
     frame.database_writable = None;
@@ -83,19 +85,35 @@ fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_populati
                 member.native.id = "another-member".into();
             }
             "role" => {
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 frame.database_writable = Some(true);
             }
             "epoch" => {
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 frame.epoch = Some(digest(b"another-process"));
             }
             "population" => {
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 frame.population = ActivityPopulation::DefaultDatabaseConnections;
             }
             "node" => {
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 frame.scope = MeasurementScope::Node;
             }
             "ordinary-other" => actor.scope = ActivityScopeBasis::OtherDatabase,

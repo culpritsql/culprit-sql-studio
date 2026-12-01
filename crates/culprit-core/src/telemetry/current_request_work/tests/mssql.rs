@@ -1,4 +1,28 @@
 use super::*;
+
+fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
+    match &input.observations[0].body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::CurrentRequestWork(point),
+        )) => point,
+        _ => panic!(),
+    }
+}
+
+fn edit_mssql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MssqlCurrentRequestWorkObservation)) {
+    let row = &mut input.observations[0];
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
+        point,
+    ))) = &mut row.body
+    else {
+        panic!()
+    };
+    f(point);
+    if let Ok(key) = point.key() {
+        row.key = key;
+    }
+}
+
 pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
     input.profile = CurrentRequestWorkProfile::MssqlRequest;
@@ -7,16 +31,17 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
     member.engine = Engine::Mssql;
     input.coverage = StateSourceCoverage::collected(input.source.clone(), 1);
-    let row = &mut input.observations[0];
-    row.actor = ActivityKey {
-        session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T10:00:00.0030000".into() },
-        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() }),
-        transaction: None,
-    };
-    row.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7).unwrap();
-    row.database = "sample".into();
-    row.scope = ActivityScopeBasis::RequestDatabase;
-    row.native = CurrentRequestWorkNative::Mssql {
+    let point = MssqlCurrentRequestWorkObservation {
+        observed_at: "2020-01-01T12:00:00.5Z".into(),
+        actor: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T10:00:00.0030000".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() }),
+            transaction: None,
+        },
+        database: "sample".into(),
+        scope: ActivityScopeBasis::RequestDatabase,
+        statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
+        statement: DefinitionPayload::sql("SELECT value FROM sample.items", Engine::Mssql),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
             checked_until: "2020-01-01T12:00:00.9Z".into(),
@@ -30,52 +55,48 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
+    input.observations = vec![point.into_observation(input.source.clone()).unwrap()];
     input
 }
+
 #[test]
 fn request_native_identity_and_signed_time_preserve_independent_unknowns_without_cache_totals() {
     let input = input();
     assert!(input.is_valid());
-    let native = serde_json::to_value(&input.observations[0].native).unwrap();
-    assert_eq!(native["work"]["elapsed_ms"], -1);
-    assert_eq!(native["work"]["reads"], "9007199254740993");
-    assert!(native["work"]["logical_reads"].is_null());
+    let point = mssql_row(&input);
+    let native = serde_json::to_value(&point.work).unwrap();
+    assert_eq!(native["elapsed_ms"], -1);
+    assert_eq!(native["reads"], "9007199254740993");
+    assert!(native["logical_reads"].is_null());
     let source = source(&input);
-    assert!(input.observations[0].fits_source_scope(&source));
-    let record = TelemetryRecord::Operational(crate::Observation::sample(
-        input.source.clone(),
-        input.observations[0].key().unwrap(),
-        crate::ObservationBody::CurrentRequestWork(Box::new(input.observations[0].clone())),
-    ));
+    assert!(point.fits_source_scope(&source));
+    let record = TelemetryRecord::Operational(input.observations[0].clone());
     assert_eq!(record.definition_payloads().count(), 1);
 }
+
 #[test]
 fn malformed_or_foreign_mssql_statement_and_request_identity_cannot_fit_a_current_work_source() {
     for defect in ["database", "offset", "handle", "request", "clock", "counter-width", "kind"] {
         let mut input = input();
-        let row = &mut input.observations[0];
         match defect {
-            "database" => {
+            "database" => edit_mssql_row(&mut input, |row| {
                 row.statement_identity.qualifiers.insert("database_id".into(), "8".into());
-            }
-            "offset" => {
+            }),
+            "offset" => edit_mssql_row(&mut input, |row| {
                 row.statement_identity.qualifiers.insert("statement_start_offset".into(), "01".into());
-            }
-            "handle" => row.statement_identity.id = "0000".into(),
-            "request" => row.actor.request.as_mut().unwrap().generation = "0".into(),
-            "clock" => {
-                let CurrentRequestWorkNative::Mssql { work } = &mut row.native else { panic!() };
-                work.checked_until = "2020-01-01T12:00:02Z".into();
-            }
+            }),
+            "handle" => edit_mssql_row(&mut input, |row| row.statement_identity.id = "0000".into()),
+            "request" => edit_mssql_row(&mut input, |row| row.actor.request.as_mut().unwrap().generation = "0".into()),
+            "clock" => edit_mssql_row(&mut input, |row| row.work.checked_until = "2020-01-01T12:00:02Z".into()),
             "counter-width" => {
-                let CurrentRequestWorkNative::Mssql { work } = &mut row.native else { panic!() };
-                work.reads = Some("9223372036854775808".into());
+                edit_mssql_row(&mut input, |row| row.work.reads = Some("9223372036854775808".into()));
             }
             _ => input.profile = CurrentRequestWorkProfile::MysqlStatementEvent,
         }
         assert!(!input.is_valid(), "{defect}");
     }
 }
+
 #[test]
 fn native_request_work_profile_accepts_only_original_request_database_locators_without_global_incarnation() {
     let input = input();
@@ -93,53 +114,56 @@ fn native_request_work_profile_accepts_only_original_request_database_locators_w
 #[test]
 fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request_cache_endpoints() {
     let mut input = input();
-    let row = &mut input.observations[0];
-    let CurrentRequestWorkNative::Mssql { work } = &mut row.native else { panic!() };
-    work.request_plan =
-        Some(NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle"));
-    work.current_plan = MssqlCurrentRequestPlan::Observed {
-        observed_from: "2020-01-01T12:00:00.6Z".into(),
-        observed_until: "2020-01-01T12:00:00.8Z".into(),
-        context: Box::new(CachedStatementContext {
-            identity: CachedStatementIdentity {
-                plan_handle: "0xCCDD".into(),
-                sql_handle: "0xAABB".into(),
-                statement_start_bytes: 0,
-                statement_end_bytes: -1,
-                created_without_offset: "2020-01-01T11:59:00.003".into(),
-                plan_generation: "9007199254740993".into(),
-            },
-            database_id: 7,
-            query_hash: None,
-            origin: StatementOrigin::Application,
-            monitoring_template_id: None,
-            source_text_bytes: None,
-            source_text_complete: false,
-        }),
-        plan: DefinitionPayload::plan(
-            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-            crate::Engine::Mssql,
-        ),
-    };
+    edit_mssql_row(&mut input, |row| {
+        row.work.request_plan =
+            Some(NativeIdentity::new("CCDD").qualified("native_object", "sys.dm_exec_requests.plan_handle"));
+        row.work.current_plan = MssqlCurrentRequestPlan::Observed {
+            observed_from: "2020-01-01T12:00:00.6Z".into(),
+            observed_until: "2020-01-01T12:00:00.8Z".into(),
+            context: Box::new(CachedStatementContext {
+                identity: CachedStatementIdentity {
+                    plan_handle: "0xCCDD".into(),
+                    sql_handle: "0xAABB".into(),
+                    statement_start_bytes: 0,
+                    statement_end_bytes: -1,
+                    created_without_offset: "2020-01-01T11:59:00.003".into(),
+                    plan_generation: "9007199254740993".into(),
+                },
+                database_id: 7,
+                query_hash: None,
+                origin: StatementOrigin::Application,
+                monitoring_template_id: None,
+                source_text_bytes: None,
+                source_text_complete: false,
+            }),
+            plan: DefinitionPayload::plan(
+                r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
+                crate::Engine::Mssql,
+            ),
+        };
+    });
     assert!(input.is_valid());
-    let record = TelemetryRecord::Operational(crate::Observation::sample(
-        input.source.clone(),
-        input.observations[0].key().unwrap(),
-        crate::ObservationBody::CurrentRequestWork(Box::new(input.observations[0].clone())),
-    ));
-    assert_eq!(record.definition_payloads().count(), 2);
+    let record = TelemetryRecord::Operational(input.observations[0].clone());
+    let fields = record.definition_payloads().collect::<Vec<_>>();
+    assert_eq!(fields.len(), 2);
+    let json = serde_json::json!({ "record": record });
+    for field in fields {
+        assert_eq!(json.pointer(field.pointer.as_ref()).unwrap(), &serde_json::to_value(field.payload).unwrap());
+    }
     for (from, until) in [
         ("2020-01-01T11:59:59Z", "2020-01-01T12:00:00.6Z"),
         ("2020-01-01T12:00:00.6Z", "2020-01-01T12:00:00.3Z"),
         ("2020-01-01T12:00:00.6Z", "2020-01-01T12:00:00.95Z"),
     ] {
         let mut edited = input.clone();
-        let CurrentRequestWorkNative::Mssql { work } = &mut edited.observations[0].native else { panic!() };
-        let MssqlCurrentRequestPlan::Observed { observed_from, observed_until, .. } = &mut work.current_plan else {
-            panic!()
-        };
-        *observed_from = from.into();
-        *observed_until = until.into();
+        edit_mssql_row(&mut edited, |row| {
+            let MssqlCurrentRequestPlan::Observed { observed_from, observed_until, .. } = &mut row.work.current_plan
+            else {
+                panic!()
+            };
+            *observed_from = from.into();
+            *observed_until = until.into();
+        });
         assert!(!edited.is_valid());
     }
 }

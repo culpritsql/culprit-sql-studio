@@ -5,17 +5,17 @@ mod innodb;
 mod innodb_metric;
 mod innodb_purge;
 mod mysql;
-mod mysql_admission;
-mod mysql_digest;
 pub use history::{counter_history_predecessor, counter_history_predecessors};
 pub use innodb::{INNODB_METRICS_SOURCE, InnodbWait, InnodbWaitInterval, InnodbWaitReading};
 pub use innodb_purge::{INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, InnodbPurgeBacklog, InnodbPurgeReading};
-pub use mysql::MysqlOperationalFrame;
-pub(in crate::telemetry) use mysql_digest::MYSQL_DIGEST_CAPTURE;
-pub use mysql_digest::{MYSQL_DIGEST_SOURCE, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression};
+pub(in crate::telemetry) use mysql::MYSQL_DIGEST_CAPTURE;
+use mysql::is_mysql_digest_capture;
+pub use mysql::{
+    MYSQL_DIGEST_SOURCE, MysqlConnectionRefusalInterval, MysqlDigestFrame, MysqlDigestReading, MysqlDigestRegression,
+    MysqlOperationalFrame, MysqlStatusReading,
+};
 /// The original public frame name remains usable by embedders matching `CounterIncidentFrame::Innodb`.
 pub type InnodbWaitFrame = MysqlOperationalFrame;
-pub use mysql_admission::{MysqlConnectionRefusalInterval, MysqlStatusReading};
 
 #[derive(Clone, Copy)]
 enum CounterHistorySource {
@@ -35,7 +35,7 @@ impl CounterHistorySource {
 
     fn same_series(self, current: &CollectionDescription, candidate: &CollectionDescription) -> bool {
         match self {
-            Self::MysqlDigests => mysql_digest::is_capture(candidate),
+            Self::MysqlDigests => is_mysql_digest_capture(candidate),
             _ => current.partition == candidate.partition && counter_history_source(candidate),
         }
     }
@@ -69,13 +69,13 @@ impl CounterHistorySource {
 
 /// A raw digest read can interrupt an earlier comparison even when it could not identify the server.
 pub fn counter_history_barrier(source: &CollectionDescription) -> bool {
-    mysql_digest::is_capture(source) && !counter_history_source(source)
+    is_mysql_digest_capture(source) && !counter_history_source(source)
 }
 
 /// Digest heads share a database series across role or member changes so that the nearest incompatible
 /// capture acts as a boundary. Other families retain their historical scope keys.
 pub fn counter_history_series_key(source: &CollectionDescription, scope_id: &str) -> Result<String> {
-    let key = if mysql_digest::is_capture(source) {
+    let key = if is_mysql_digest_capture(source) {
         serde_json::to_vec(&(CounterHistorySource::MysqlDigests.namespace(), &source.target))
     } else {
         let family = counter_history_namespace(source).ok_or_else(|| CollectionStop::InvalidPage.error())?;

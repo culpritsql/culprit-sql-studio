@@ -53,23 +53,7 @@ impl ReplicationIncident {
                     applier,
                 })
             }
-            (
-                ProviderIncidentSource::AvailabilityGroups,
-                ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
-                    point,
-                ))),
-            ) if row.source == "availability-group-state"
-                && point.is_local == Some(true)
-                && point.progress.is_suspended == Some(true) =>
-            {
-                Some(Self::MovementSuspended {
-                    group: point.group_id.clone(),
-                    database: point.group_database_id.clone(),
-                    replica: point.replica_id.clone(),
-                    reason: point.progress.native_suspend_reason.clone(),
-                })
-            }
-            _ => None,
+            _ => super::mssql::replication_incident_from_record(family, row),
         }
     }
     pub(super) fn source(&self) -> ProviderIncidentSource {

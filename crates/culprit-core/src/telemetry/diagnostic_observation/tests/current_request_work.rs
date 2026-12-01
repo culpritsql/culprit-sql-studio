@@ -33,7 +33,9 @@ fn current_frame(
             epoch: source.observation.activity().unwrap().epoch.clone(),
         };
     }
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     native.database_writable = Some(true);
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     let rows = rows
@@ -89,27 +91,25 @@ fn result(
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
     let request = focus.original.key.request.as_ref().unwrap();
-    let point = CurrentRequestWorkObservation {
+    let point = MysqlCurrentRequestWorkObservation {
         observed_at: "2020-01-01T00:02:00Z".into(),
         actor: focus.original.key.clone(),
         database: "app".into(),
         scope: focus.original.scope,
         statement_identity: focus.statement_identity.clone(),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        native: CurrentRequestWorkNative::Mysql {
-            work: Box::new(MysqlCurrentRequestWork {
-                thread_id: focus.original.key.session.generation.clone(),
-                statement_event_id: request.id.clone(),
-                timer_start_ps: request.generation.clone(),
-                timer_wait_ps: Some("9007199254740993".into()),
-                rows_examined: Some("9007199254740993".into()),
-                rows_sent: Some("1".into()),
-                created_tmp_tables: Some("3".into()),
-                created_tmp_disk_tables: Some("2".into()),
-                sort_merge_passes: Some("7".into()),
-                stage: MysqlStageObservation::NotObserved,
-            }),
-        },
+        work: Box::new(MysqlCurrentRequestWork {
+            thread_id: focus.original.key.session.generation.clone(),
+            statement_event_id: request.id.clone(),
+            timer_start_ps: request.generation.clone(),
+            timer_wait_ps: Some("9007199254740993".into()),
+            rows_examined: Some("9007199254740993".into()),
+            rows_sent: Some("1".into()),
+            created_tmp_tables: Some("3".into()),
+            created_tmp_disk_tables: Some("2".into()),
+            sort_merge_passes: Some("7".into()),
+            stage: MysqlStageObservation::NotObserved,
+        }),
     };
     let count = u32::from(membership == FocusedRequestMembership::Observed);
     let source = CollectionDescription {
@@ -121,22 +121,22 @@ fn result(
         },
         source: "synthetic-current-request-work".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: CurrentRequestWorkProfile::MysqlStatementEvent,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            CurrentRequestWorkProfile::MysqlStatementEvent,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: point.observed_at.clone(),
                 observed_until: point.observed_at.clone(),
                 records: count,
                 sources: vec![StateSourceCoverage::observed("synthetic-current-request-work".into(), count, complete)],
             },
-            result: Box::new(FocusedRequestResult {
+            Box::new(FocusedRequestResult {
                 focus: Some(Box::new(focus.clone())),
                 database_writable: focus.database_writable,
                 binding,
                 membership,
             }),
-        },
+        ),
     };
     let input = DiagnosticCaptureRef {
         capture: CaptureIdentity {
@@ -153,11 +153,7 @@ fn result(
     let rows = if count == 0 {
         vec![]
     } else {
-        let row = crate::Observation::sample(
-            source.source.clone(),
-            point.key().unwrap(),
-            crate::ObservationBody::CurrentRequestWork(Box::new(point)),
-        );
+        let row = point.into_observation(source.source.clone()).unwrap();
         let exported = ExportedRecord::new(&source, &input.capture, TelemetryRecord::Operational(row.clone())).unwrap();
         vec![(DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap(), row)]
     };
@@ -184,7 +180,7 @@ fn existing_long_running_activity_gets_one_source_bound_question_without_a_new_s
     assert!(matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. }));
     assert!(episode.matches_current_request_work_focus(&focus));
     let question = DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) };
-    assert_eq!(question.selector(), RecipeSelector::CurrentRequestWork);
+    assert_eq!(question.selector(), RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork));
     assert_eq!(DiagnosticFocus::from_selection(&question.activity_selection().unwrap()), Some(question));
     assert_eq!(focus.original, current_actor());
 }
@@ -361,8 +357,13 @@ fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or
 fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complete_analysis() {
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let crate::ObservationBody::CurrentRequestWork(point) = &mut captured.2[0].1.body else { panic!() };
-    point.native.mysql_mut().unwrap().created_tmp_disk_tables = Some("999".into());
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+        point,
+    ))) = &mut captured.2[0].1.body
+    else {
+        panic!()
+    };
+    point.work.created_tmp_disk_tables = Some("999".into());
     let rows = captured
         .2
         .iter()

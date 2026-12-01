@@ -119,7 +119,7 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
         source: "native-server-diagnostics".into(),
         target: CollectionTarget::Shared(resource()),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::NativeFailures,
             observed_from: "2026-11-13T12:00:00Z".into(),
             observed_until: "2026-11-13T12:00:01Z".into(),

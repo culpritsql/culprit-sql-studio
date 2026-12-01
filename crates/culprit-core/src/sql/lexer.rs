@@ -31,9 +31,13 @@ pub(crate) struct Mode {
 /// Every combination a server can be running with: the text is lexed under each and every reading must agree, so a
 /// session setting Culprit didn't choose can never make the server see a statement the lexer didn't.
 pub(crate) fn modes(engine: Engine) -> &'static [Mode] {
+    modes_for_syntax(engine.sql_syntax())
+}
+
+pub(crate) fn modes_for_syntax(syntax: SqlSyntax) -> &'static [Mode] {
     use Backslash::*;
     use DoubleQuote::*;
-    match engine.sql_syntax() {
+    match syntax {
         // QUOTED_IDENTIFIER ON (the driver default) and OFF.
         SqlSyntax::Mssql => {
             &[Mode { backslash: Literal, double_quote: Identifier }, Mode { backslash: Literal, double_quote: String }]
@@ -69,9 +73,13 @@ pub(crate) enum Token<'a> {
 }
 
 /// Top-level tokens, with literals and comments skipped. Errors on text it can't lex safely.
-pub(crate) fn lex(text: &str, engine: Engine, mode: Mode) -> std::result::Result<Vec<Token<'_>>, LexError> {
+pub(crate) fn lex_for_syntax(
+    text: &str,
+    syntax: SqlSyntax,
+    mode: Mode,
+) -> std::result::Result<Vec<Token<'_>>, LexError> {
     let mut tokens = Vec::new();
-    lex_into(text, engine, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
+    lex_into_syntax(text, syntax, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
 }
 
 /// Why text can't be lexed with confidence.
@@ -151,8 +159,8 @@ fn scan_readings(text: &str, engine: Engine) -> std::result::Result<Vec<Reading<
         }) {
             Ok(()) => out.push(Reading { tokens, comments, literals }),
             Err(error) => {
-                let ran_before =
-                    engine == Engine::Mysql && tokens.iter().any(|token| matches!(token, Token::Semicolon(_)));
+                let ran_before = engine.sql_syntax() == SqlSyntax::Mysql
+                    && tokens.iter().any(|token| matches!(token, Token::Semicolon(_)));
                 if error != LexError::UnclosedQuote || ran_before {
                     return Err(error);
                 }
@@ -198,7 +206,17 @@ fn lex_into<'a>(
     comment: &mut impl FnMut(&'a str),
     literal: &mut impl FnMut(&'a str),
 ) -> std::result::Result<(), LexError> {
-    let engine = engine.sql_syntax();
+    lex_into_syntax(text, engine.sql_syntax(), mode, tokens, comment, literal)
+}
+
+fn lex_into_syntax<'a>(
+    text: &'a str,
+    engine: SqlSyntax,
+    mode: Mode,
+    tokens: &mut Vec<Token<'a>>,
+    comment: &mut impl FnMut(&'a str),
+    literal: &mut impl FnMut(&'a str),
+) -> std::result::Result<(), LexError> {
     let backslash = mode.backslash;
     let bytes = text.as_bytes();
     let mut i = 0;

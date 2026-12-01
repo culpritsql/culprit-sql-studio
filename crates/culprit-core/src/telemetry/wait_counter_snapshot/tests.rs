@@ -33,7 +33,7 @@ fn source() -> CollectionDescription {
         source: "logical-wait-recipe".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::WaitCounters,
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000002Z".into(),
@@ -106,7 +106,9 @@ fn native_declared_population_body_gaps_and_unavailable_empty_sources_remain_ind
 #[test]
 fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     let mut source = source();
-    let SourceObservation::Snapshot(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.dataset = SnapshotDataset::Operational;
     assert!(WaitCounterSnapshot::from_source(&source, vec![row()], true).is_err());
     let mut read = read();

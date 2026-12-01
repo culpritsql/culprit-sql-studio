@@ -1,7 +1,7 @@
 //! Sharing validates the original typed roster before any masking or replacement key can make it look admissible.
 use super::*;
 fn redact_jobs(read: Box<TimescaleJobsSnapshot>) -> crate::Result<Box<TimescaleJobsSnapshot>> {
-    crate::redact::jobs::redact_timescale(read, false)
+    crate::redact::postgres::jobs::redact_timescale(read, false)
 }
 use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, SourceOutcome, SourceState, telemetry::*};
 
@@ -153,8 +153,8 @@ fn read() -> Box<TimescaleJobsSnapshot> {
         partition: SourcePartition::Target,
         source: TIMESCALE_JOBS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Jobs,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
@@ -165,10 +165,10 @@ fn read() -> Box<TimescaleJobsSnapshot> {
                     StateSourceCoverage::observed(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE.into(), 0, true),
                 ],
             },
-            scope: crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
+            crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
                 metadata: Box::new(metadata()),
             }),
-        },
+        ),
     };
     let read = TimescaleJobsSnapshot::from_source(&source, rows).unwrap();
     assert!(read.is_valid(), "fixture must be authentic typed state and run evidence");

@@ -1,13 +1,15 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
-mod cleanup;
+mod mssql;
+mod mysql;
 mod postgres;
 mod recovery;
 mod replication;
 mod sequences;
-mod ysql;
+mod yugabyte;
 use super::*;
 use crate::{Engine, MeasurementScope, TerminationReason};
-pub use cleanup::*;
+pub use postgres::PostgresCleanupPin;
+pub(in crate::telemetry) use postgres::PostgresCleanupRoster;
 pub use replication::{MysqlPurgedGtids, ReplicationIncident};
 mod verdict;
 pub use verdict::OriginalObservationVerdict;
@@ -252,122 +254,10 @@ impl ProviderIncident {
                 ProviderIncidentSource::PostgresSequences | ProviderIncidentSource::MysqlAllocators,
                 crate::ObservationBody::CatalogCounters(point),
             ) => sequences::boundary(family, header, row, point)?,
-            (
-                ProviderIncidentSource::PostgresDatabase | ProviderIncidentSource::PostgresArchiver,
-                crate::ObservationBody::CounterSet(point),
-            ) => Self::postgres_event(family, header, row, point)?,
-            (
-                ProviderIncidentSource::TimescaleJobs,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::TimescaleContinuousAggregate(_),
-                )),
-            ) => {
-                let point = TimescaleContinuousAggregate::from_freshness_record(header, row)?;
-                if !point.behind_objective()? {
-                    return None;
-                }
-                Self::TimescaleMaterializationLate {
-                    view: point.view.clone(),
-                    max_lag_minutes: point.objective()?.max_lag_minutes,
-                }
-            }
-            (
-                ProviderIncidentSource::TimescaleJobs,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::TimescaleJobRun(run),
-                )),
-            ) => {
-                let SourceObservation::EngineSnapshot {
-                    snapshot,
-                    scope:
-                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }),
-                } = &header.observation
-                else {
-                    return None;
-                };
-                if !metadata.accepts(snapshot, row)
-                    || row.key != run.key().ok()?
-                    || run.succeeded != Some(false)
-                    || ObservationBounds::new(run.finished_at.as_deref()?, &run.observed_at).is_none()
-                {
-                    return None;
-                }
-                Self::TimescaleJobFailed {
-                    job: run.job_id.clone(),
-                    started_at: run.started_at.clone(),
-                    finished_at: run.finished_at.clone()?,
-                    sql_state: run.sql_state.clone(),
-                    native_run_id: run.native_run_id.clone(),
-                    extension: metadata.extension.as_ref()?.key().ok()?,
-                }
-            }
-            (
-                ProviderIncidentSource::AgentJobs,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlAgentHistory(run),
-                )),
-            ) => {
-                let SourceObservation::EngineSnapshot {
-                    snapshot,
-                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
-                } = &header.observation
-                else {
-                    return None;
-                };
-                if !metadata.accepts(snapshot, row)
-                    || row.key != run.key().ok()?
-                    || run.step_id != "0"
-                    || run.run_status != 0
-                {
-                    return None;
-                }
-                Self::AgentJobFailed { job: run.job_id.clone(), run: run.instance_id.clone() }
-            }
-            (ProviderIncidentSource::YsqlOperational, _) if row.source == YSQL_ASH_SOURCE => Self::YsqlStorageWait {
-                request: Box::new(YsqlStorageWaitEvidence::from_original(header, row)?.request),
-            },
-            (ProviderIncidentSource::YsqlOperational, crate::ObservationBody::CounterSet(point))
-                if row.source == YB_SERVERS_METRICS_SOURCE && point.key().ok()? == row.key =>
-            {
-                Self::tracked_memory_limit(header, point)?
-            }
-            (
-                ProviderIncidentSource::YsqlOperational,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
-                    crate::facts::YugabyteFact::Termination(point),
-                )),
-            ) if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key => {
-                Self::termination(header, point)?
-            }
-            (
-                ProviderIncidentSource::GaleraComponent,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                    crate::facts::MysqlFact::MariadbGalera(point),
-                )),
-            ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
-                let status = point.component_status.as_deref()?;
-                if status.eq_ignore_ascii_case("non-primary") {
-                    Self::GaleraNonPrimary
-                } else if status.eq_ignore_ascii_case("disconnected") && point.connected == Some(false) {
-                    Self::GaleraDisconnected
-                } else {
-                    return None;
-                }
-            }
-            (
-                ProviderIncidentSource::GroupMembership,
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
-                    crate::facts::MysqlFact::MysqlGroupReplication(point),
-                )),
-            ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
-                let MysqlGroupReplicationPoint::Member(member) = point.as_ref() else { return None };
-                match member.state.as_str() {
-                    "ERROR" => Self::GroupMemberError { member: member.member_id.clone() },
-                    "UNREACHABLE" => Self::GroupMemberUnreachable { member: member.member_id.clone() },
-                    _ => return None,
-                }
-            }
-            _ => return None,
+            _ => postgres::from_operational_record(family, header, row)
+                .or_else(|| mssql::from_operational_record(family, header, row))
+                .or_else(|| yugabyte::from_operational_record(family, header, row))
+                .or_else(|| mysql::from_operational_record(family, header, row))?,
         };
         incident.valid().then_some(incident)
     }

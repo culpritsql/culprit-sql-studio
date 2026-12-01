@@ -1,5 +1,5 @@
 //! The native optimizer's feedback verdict is independent of present spill harm or execution-population ownership.
-use crate::{Engine, Plan, PlanKind};
+use crate::{Plan, PlanKind};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -63,7 +63,7 @@ impl PlanMemoryGrantFeedback {
     /// property, a version, or runtime counters from an unselected statement cannot authorize this interpretation.
     pub fn disabled_in(plan: &Plan) -> Option<&Self> {
         let feedback = plan.facts().memory_grant_feedback.as_ref()?;
-        (plan.engine == Engine::Mssql
+        (plan.engine.spec().supports_memory_grant_feedback()
             && plan.kind == PlanKind::Actual
             && feedback.is_valid()
             && feedback.runtime_observed

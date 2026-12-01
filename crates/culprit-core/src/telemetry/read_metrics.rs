@@ -1,8 +1,8 @@
 //! Client-observed collection work. Native CPU and I/O costs remain separate database measurements.
 use super::*;
-mod native_session;
+mod mssql;
 mod pre_dispatch;
-pub use native_session::*;
+pub use mssql::*;
 pub const MAX_READ_TEMPLATES: usize = 32;
 pub const MAX_READ_TEMPLATE_TEXT_BYTES: usize = 8 * 1024;
 pub const MAX_READ_TEMPLATE_PREVIEW_BYTES: usize = 64 * 1024;

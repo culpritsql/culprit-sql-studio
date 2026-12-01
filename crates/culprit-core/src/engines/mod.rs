@@ -26,6 +26,8 @@ mod yugabyte;
 
 pub use mssql::QueryStoreReadMode;
 #[cfg(feature = "telemetry")]
+pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
+#[cfg(feature = "telemetry")]
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
@@ -746,6 +748,162 @@ pub trait EngineSpec: Send + Sync {
     /// `Some(false)` = thread-per-conn, `None` = handled by dedicated worker pool or serverless/embedded).
     fn connection_slot_uses_processes(&self) -> Option<bool> {
         None
+    }
+
+    /// Whether actual execution plans report per-trigger timing totals separately from operator timings (`PostgreSQL`).
+    fn supports_plan_trigger_timings(&self) -> bool {
+        false
+    }
+
+    /// Whether `Session::wait` records a lock/wait type rather than a general command/processlist state (`false` on MySQL).
+    fn session_wait_reports_lock_type(&self) -> bool {
+        true
+    }
+
+    /// Engine-specific advice for preventing idle-in-transaction sessions from holding locks.
+    fn idle_in_transaction_prevention_advice(&self) -> String;
+
+    /// Additional advice when reader lock waits block behind a running writer and RCSI can avoid shared locks (`SQL Server`).
+    fn reader_lock_rcsi_advice(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether Query Store numbers execution plans in plan-switch headlines (`SQL Server`).
+    fn numbers_query_store_plans(&self) -> bool {
+        false
+    }
+
+    /// Allowed Azure database hostname suffixes that may receive a Microsoft Entra ID access token for this engine.
+    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str];
+
+    /// Whether key-lookup deadlocks offer RCSI alongside covering-index advice (`SQL Server`).
+    fn deadlock_key_lookup_uses_rcsi(&self) -> bool {
+        false
+    }
+
+    /// Example `SELECT` statement demonstrating how to acquire an update/write lock when reading rows about to change.
+    fn deadlock_write_lock_hint_sql(&self) -> &'static str {
+        "SELECT … FROM … WHERE … FOR UPDATE;"
+    }
+
+    /// Whether weighed plans omit self-costs on sort, grouping, spool, and internal temporary-table steps (`MySQL`/`MariaDB`).
+    fn has_uncosted_plan_sort_and_temp_steps(&self) -> bool {
+        false
+    }
+
+    /// Whether actual plans carry native optimizer Memory Grant Feedback verdicts (`SQL Server`).
+    fn supports_memory_grant_feedback(&self) -> bool {
+        false
+    }
+
+    /// Display label when running on `Platform::AzureDatabase` (or Azure's managed service for this engine).
+    fn azure_database_label(&self) -> &'static str;
+
+    /// Full plain-language meaning of the `"log"` wait category on this engine.
+    fn wait_log_category_meaning(&self) -> String;
+
+    /// Short one-sentence tile gist of the `"log"` wait category on this engine.
+    fn wait_log_category_gist(&self) -> String;
+
+    /// Whether `ANSI_QUOTES` is enabled in the captured server settings (`MySQL`/`MariaDB` `sql_mode`).
+    #[cfg(feature = "telemetry")]
+    fn ansi_quotes_enabled(&self, _settings: &[crate::Setting]) -> bool {
+        false
+    }
+
+    /// Whether plan redaction strips leading bracketed database qualifiers from plan expressions (`SQL Server`).
+    fn plan_strips_database_qualifier(&self) -> bool {
+        false
+    }
+
+    /// Whether native execution plans are Showplan XML documents (`SQL Server`).
+    fn native_plan_is_showplan_xml(&self) -> bool {
+        false
+    }
+
+    /// Whether telemetry partition subjects include shared elastic/resource pools (`SQL Server`).
+    fn supports_resource_pool_subject(&self) -> bool {
+        false
+    }
+
+    /// Whether wait-counter snapshots support shared resource-pool scope (`SQL Server`).
+    fn supports_resource_pool_wait_counters(&self) -> bool {
+        false
+    }
+
+    /// Whether `format` is a native telemetry settings format owned by this engine.
+    #[cfg(feature = "telemetry")]
+    fn accepts_native_settings_format(&self, _format: crate::telemetry::NativeSettingsFormat) -> bool {
+        false
+    }
+
+    /// Assemble a validated native-failures `EngineFact` from retained sample observations for this engine.
+    #[cfg(feature = "telemetry")]
+    fn native_failures_from_observations(
+        &self,
+        _source: String,
+        _observed_from: String,
+        _observed_until: String,
+        _resource: Option<crate::telemetry::SharedResourceIdentity>,
+        _observations: &[crate::Observation],
+    ) -> crate::Result<crate::facts::EngineFact> {
+        Err(crate::telemetry::CollectionStop::InvalidPage.error())
+    }
+
+    /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
+    #[cfg(feature = "telemetry")]
+    fn compare_engine_observations(&self, _previous: &crate::Snapshot, _current: &mut crate::Snapshot) {}
+
+    /// Baseline reading recorded on an engine-specific operational observation, if any.
+    #[cfg(feature = "telemetry")]
+    fn snapshot_baseline_reference<'a>(
+        &self,
+        _snapshot: &'a crate::Snapshot,
+    ) -> Option<&'a crate::operations::CounterReading> {
+        None
+    }
+
+    /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
+        None
+    }
+
+    /// Clauses rendered for a generated/identity column in synthesized `CREATE TABLE` DDL, or `None` when generated
+    /// columns require the original captured table definition.
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_generated_column_clauses(&self, _nullability: &str, _default: Option<&str>) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
+        pk.columns.iter().map(|c| quote(crate::dialect::strip_asc_desc(c).0)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_table_suffix(&self, _table: &crate::TableStat) -> String {
+        String::new()
+    }
+
+    /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<crate::i18n::Message> {
+        None
+    }
+
+    /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
+        false
+    }
+
+    /// Clustering keyword (`"CLUSTERED "` / `"NONCLUSTERED "` on SQL Server, `""` elsewhere) for synthesized `CREATE INDEX`.
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_index_clustering_keyword(&self, _is_clustered: bool) -> &'static str {
+        ""
     }
 }
 

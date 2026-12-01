@@ -91,15 +91,15 @@ fn captured(
         partition: focus.partition.clone(),
         source: value.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedRequestMemory {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::focused_request_memory(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestMemory,
                 observed_from: value.observed_at.clone(),
                 observed_until: value.observed_at.clone(),
                 records: count,
                 sources: vec![StateSourceCoverage::observed(value.source.clone(), count, true)],
             },
-            result: Box::new(ActivityRequestMemoryFocusResult {
+            Box::new(ActivityRequestMemoryFocusResult {
                 focus,
                 observed_from: value.observed_at.clone(),
                 observed_until: value.observed_at.clone(),
@@ -109,7 +109,7 @@ fn captured(
                 resource: None,
                 peers: vec![],
             }),
-        },
+        ),
     };
     let input = DiagnosticCaptureRef {
         capture: CaptureIdentity {
@@ -139,10 +139,10 @@ fn references(
             let row = ExportedRecord::new(
                 source,
                 &input.capture,
-                TelemetryRecord::Operational(crate::Observation::sample(
+                TelemetryRecord::Operational(crate::Observation::engine_sample(
                     value.source.clone(),
                     value.key().unwrap(),
-                    crate::ObservationBody::ExecutionGrant(Box::new(value.clone())),
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value.clone()))),
                 )),
             )
             .unwrap();
@@ -171,7 +171,14 @@ fn with_peers(
             peer
         })
         .collect::<Vec<_>>();
-    let SourceObservation::FocusedRequestMemory { result, snapshot } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     result.resource = subject.resource.clone();
     result.peers = observations.iter().map(|row| row.identity.clone()).collect();
     observations.push(subject);
@@ -208,10 +215,12 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
             let exported = ExportedRecord::new(
                 &source,
                 &input.capture,
-                TelemetryRecord::Operational(crate::Observation::sample(
+                TelemetryRecord::Operational(crate::Observation::engine_sample(
                     rows[0].1.source.clone(),
                     rows[0].1.key().unwrap(),
-                    crate::ObservationBody::ExecutionGrant(Box::new(rows[0].1.clone())),
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(
+                        rows[0].1.clone(),
+                    ))),
                 )),
             )
             .unwrap();
@@ -299,7 +308,7 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
 fn peer_only_missing_duplicate_foreign_clock_source_or_resource_cannot_close_a_focused_input() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, _, rows) = with_peers(focus(&baseline), 1);
-    let SourceObservation::FocusedRequestMemory { result, .. } = &source.observation else { panic!() };
+    let (_, result) = source.observation.focused_request_memory_result().unwrap();
     assert!(result.matches_observations(rows.iter().map(|(_, row)| row)));
     assert!(!result.matches_observations([&rows[0].1]));
     assert!(!result.matches_observations([&rows[1].1]));
@@ -351,7 +360,7 @@ fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent(
 fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_session_request_numbers() {
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
-    let SourceObservation::FocusedRequestMemory { result, .. } = &source.observation else { panic!() };
+    let (_, result) = source.observation.focused_request_memory_result().unwrap();
     for changed in ["session", "request", "statement", "database", "scope", "clock"] {
         let mut value = rows[0].1.clone();
         match changed {
@@ -376,10 +385,10 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
             ExportedRecord::new(
                 &source,
                 &input.capture,
-                TelemetryRecord::Operational(crate::Observation::sample(
+                TelemetryRecord::Operational(crate::Observation::engine_sample(
                     value.source.clone(),
                     value.key().unwrap(),
-                    crate::ObservationBody::ExecutionGrant(Box::new(value))
+                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value)))
                 ))
             )
             .is_err()
@@ -395,10 +404,10 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
         ExportedRecord::new(
             &source,
             &input.capture,
-            TelemetryRecord::Operational(crate::Observation::sample(
+            TelemetryRecord::Operational(crate::Observation::engine_sample(
                 unknown_label.source.clone(),
                 unknown_label.key().unwrap(),
-                crate::ObservationBody::ExecutionGrant(Box::new(unknown_label))
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(unknown_label)))
             ))
         )
         .is_ok()

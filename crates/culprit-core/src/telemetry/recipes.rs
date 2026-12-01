@@ -38,98 +38,72 @@ impl CollectionBudget {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", content = "collection", rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case")]
 #[ts(export)]
-pub enum RecipeSelector {
-    ClickHouseInvestigation,
-    Collection(TelemetryCollection),
-    ResourcePoolSettings,
-    FocusedBlocking,
-    FocusedMetadataLocks,
-    CacheEntryMemory,
-    ColumnstoreRowgroups,
-    TableMemory,
-    FullTextPopulations,
-    FocusedPageWait,
-    FocusedPageWaitWriters,
-    FocusedPageTaskHolders,
-    PageWaitTasks,
-    FocusedRequestMemory,
+pub enum FocusedRecipeKind {
+    Blocking,
+    RequestMemory,
     MaintenanceProgress,
     CurrentRequestWork,
-    FocusedCompilationAdmission,
-    WorkerStarvation,
+    CompilationAdmission,
+    PageWait,
+    PageWaitWriters,
+    PageTaskHolders,
+    PageWaitTasks,
+    CacheEntryMemory,
+    TableMemory,
+    ColumnstoreRowgroups,
+    FullTextPopulations,
+    RecordedExecution,
+}
+
+impl FocusedRecipeKind {
+    pub const fn allows_cost_receipt(self) -> bool {
+        matches!(
+            self,
+            Self::PageWait
+                | Self::Blocking
+                | Self::PageWaitWriters
+                | Self::PageTaskHolders
+                | Self::RequestMemory
+                | Self::CompilationAdmission
+                | Self::CurrentRequestWork
+                | Self::PageWaitTasks
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum RecipeSelector {
+    Collection(TelemetryCollection),
+    SourceRead(SourceReadQuestion),
+    Focused(FocusedRecipeKind),
+    Source {
+        collection: TelemetryCollection,
+        #[ts(type = "string")]
+        source: std::borrow::Cow<'static, str>,
+    },
 }
 
 #[cfg(test)]
 mod tests;
 
 impl RecipeSelector {
-    pub fn matches(&self, request: &CollectionRequest) -> bool {
-        match (self, &request.selection) {
-            (Self::FocusedMetadataLocks, CollectionSelection::SourceRead { focus, .. }) => {
-                focus.question == SourceReadQuestion::MetadataLockContext
-            }
-            (Self::Collection(_), CollectionSelection::SourceRead { focus, .. })
-                if focus.question == SourceReadQuestion::MetadataLockContext =>
-            {
-                false
-            }
-            (Self::WorkerStarvation, CollectionSelection::SourceRead { focus, .. }) => {
-                focus.question == SourceReadQuestion::WorkerStarvation
-            }
-            (Self::Collection(_), CollectionSelection::SourceRead { focus, .. })
-                if focus.question == SourceReadQuestion::WorkerStarvation =>
-            {
-                false
-            }
-            (Self::ResourcePoolSettings, CollectionSelection::ResourcePoolSettings) => true,
-            (Self::Collection(_), CollectionSelection::ResourcePoolSettings) => false,
-            (Self::ClickHouseInvestigation, CollectionSelection::ClickHouseInvestigation { .. }) => true,
-            (Self::Collection(_), CollectionSelection::ClickHouseInvestigation { .. }) => false,
-            (Self::FocusedBlocking, CollectionSelection::FocusedBlocking { .. }) => true,
-            (Self::Collection(_), CollectionSelection::FocusedBlocking { .. }) => false,
-            (Self::PageWaitTasks, CollectionSelection::PageWaitTasks { .. }) => true,
-            (Self::Collection(_), CollectionSelection::PageWaitTasks { .. }) => false,
-            (Self::FocusedPageTaskHolders, CollectionSelection::PageTaskHolders { .. }) => true,
-            (Self::Collection(_), CollectionSelection::PageTaskHolders { .. }) => false,
-            (Self::FocusedPageWaitWriters, CollectionSelection::PageWaitWriters { .. }) => true,
-            (Self::Collection(_), CollectionSelection::PageWaitWriters { .. }) => false,
-            (Self::CurrentRequestWork, CollectionSelection::CurrentRequestWork { .. }) => true,
-            (Self::Collection(_), CollectionSelection::CurrentRequestWork { .. }) => false,
-            (Self::MaintenanceProgress, CollectionSelection::MaintenanceProgress { .. }) => true,
-            (Self::Collection(_), CollectionSelection::MaintenanceProgress { .. }) => false,
-            (
-                Self::FocusedCompilationAdmission,
-                CollectionSelection::FocusedCompilationAdmission { .. }
-                | CollectionSelection::SharedCompilationAdmissionFocus { .. },
-            ) => true,
-            (
-                Self::Collection(_),
-                CollectionSelection::FocusedCompilationAdmission { .. }
-                | CollectionSelection::SharedCompilationAdmissionFocus { .. },
-            ) => false,
-            (Self::FocusedRequestMemory, CollectionSelection::FocusedRequestMemory { .. }) => true,
-            (Self::Collection(_), CollectionSelection::FocusedRequestMemory { .. }) => false,
-            (Self::TableMemory, CollectionSelection::TableMemory { .. }) => true,
-            (Self::Collection(_), CollectionSelection::TableMemory { .. }) => false,
-            (Self::ColumnstoreRowgroups, CollectionSelection::ColumnstoreRowgroups { .. }) => true,
-            (Self::FullTextPopulations, CollectionSelection::FullTextPopulations { .. }) => true,
-            (Self::Collection(_), CollectionSelection::ColumnstoreRowgroups { .. }) => false,
-            (Self::Collection(_), CollectionSelection::FullTextPopulations { .. }) => false,
-            (Self::CacheEntryMemory, CollectionSelection::CacheEntryMemory { .. }) => true,
-            (Self::Collection(_), CollectionSelection::CacheEntryMemory { .. }) => false,
-            (
-                Self::FocusedPageWait,
-                CollectionSelection::FocusedPageWait { .. } | CollectionSelection::SharedPageWaitFocus { .. },
-            ) => true,
-            (
-                Self::Collection(_),
-                CollectionSelection::FocusedPageWait { .. } | CollectionSelection::SharedPageWaitFocus { .. },
-            ) => false,
-            (Self::Collection(collection), _) => *collection == request.collection(),
-            _ => false,
+    pub const fn source(collection: TelemetryCollection, source: &'static str) -> Self {
+        Self::Source { collection, source: std::borrow::Cow::Borrowed(source) }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Collection(_) | Self::SourceRead(_) | Self::Focused(_) => true,
+            Self::Source { collection, source } => !collection.is_local_output() && valid_key(source),
         }
+    }
+
+    pub fn matches(&self, request: &CollectionRequest) -> bool {
+        self.is_valid() && request.selection.recipe_selector().as_ref() == Some(self)
     }
 }
 
@@ -201,6 +175,7 @@ impl RecipeDescriptor {
     pub fn is_valid(&self) -> bool {
         valid_key(&self.id)
             && self.version > 0
+            && self.selector.is_valid()
             && !self.subjects.is_empty()
             && self.subjects.len() <= 8
             && self.subjects.iter().enumerate().all(|(index, subject)| !self.subjects[..index].contains(subject))

@@ -56,7 +56,7 @@ fn parent(at: &str) -> (CollectionDescription, ActivityObservation) {
         },
         source: "postgres-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("metadata-native-process".into()),
             database_writable: Some(true),
             observed_from: at.into(),
@@ -88,17 +88,18 @@ pub(super) fn point(
         partition: SourcePartition::Target,
         source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::TransactionMetadata,
                 records: 1,
                 observed_from: from.into(),
                 observed_until: until.into(),
                 sources: vec![StateSourceCoverage::observed(POSTGRES_TRANSACTION_METADATA_SOURCE.into(), 1, false)],
             },
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(context),
-        },
+            SourceReadQuestion::TransactionMetadata,
+            focus.key().unwrap(),
+            Box::new(context),
+        ),
     };
     let mut cache = cache(Some(0), Some(false));
     cache.actor = actor.clone();
@@ -270,7 +271,9 @@ pub(super) fn continuation(
 }
 pub(super) fn recover(episode: DiagnosticEpisode, at: &str) -> DiagnosticEpisode {
     let (mut source, _) = parent(at);
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.native_rows = 0;
     frame.observations = 0;
     frame.coverage = StateSourceCoverage::collected(source.source.clone(), 0);

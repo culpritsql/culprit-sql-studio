@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(any(test, feature = "telemetry"))]
 use crate::model::Engine;
 use crate::plan::{Plan, PlanKind, PlanNode};
 
@@ -403,7 +404,7 @@ pub struct TriggerTiming {
 
 /// Trigger totals are separate from operator timings; BEFORE triggers overlap their modifying node's time.
 pub fn trigger_timings(plan: &Plan) -> Vec<TriggerTiming> {
-    if plan.engine != Engine::Postgres {
+    if !plan.engine.spec().supports_plan_trigger_timings() {
         return vec![];
     }
     plan.facts()

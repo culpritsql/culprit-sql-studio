@@ -6,25 +6,22 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-mod defaults;
 mod inspect;
 mod lexer;
 #[cfg(feature = "telemetry")]
 mod maintenance;
+mod mssql;
 mod preview;
-mod procedure_parameters;
-mod relational_inputs;
 mod safety;
 pub(crate) mod scanner;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 
-pub use defaults::{DefaultGenerator, mssql_default_generator};
 #[cfg(feature = "telemetry")]
 pub use inspect::resolve_write_targets;
 pub use inspect::{
-    creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, has_mssql_recompile_hint,
-    isolated_counter_update, limit_count, mssql_statistics_target, offset_count, table_aliases, tables_in,
+    creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, isolated_counter_update,
+    limit_count, offset_count, table_aliases, table_aliases_for_syntax, tables_in,
 };
 pub(crate) use lexer::{DoubleQuote, strip_outer_parens};
 pub use lexer::{
@@ -34,15 +31,9 @@ pub use lexer::{
 };
 #[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement;
+pub use mssql::*;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
-pub use procedure_parameters::mssql_procedure_table_parameters;
-pub use relational_inputs::{
-    MssqlRelationName, MssqlRelationReference, mssql_declared_table_variable, mssql_redacted_relational_references,
-    mssql_relational_references,
-};
-pub use safety::{
-    check, is_session_statement, mark_mssql_statements, reads_only, single_statement, without_parameter_list,
-};
+pub use safety::{check, is_session_statement, reads_only, single_statement, without_parameter_list};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

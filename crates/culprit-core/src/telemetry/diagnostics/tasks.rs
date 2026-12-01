@@ -63,7 +63,7 @@ impl DiagnosticSignal {
 impl DiagnosticEpisode {
     pub(super) fn task_point_is_consistent(&self) -> bool {
         let DiagnosticSignal::PageTaskWait { page, task, .. } = &self.signal else { return true };
-        self.scope.target.engine() == crate::Engine::Mssql
+        super::mssql::is_mssql_engine(self.scope.target.engine())
             && self.scope.target.database().is_some()
             && matches!(self.scope.partition, SourcePartition::InstanceLocal { .. })
             && self.scope.partition.is_qualified()

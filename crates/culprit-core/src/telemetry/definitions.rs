@@ -16,9 +16,9 @@ mod source_tests;
 mod variant_tests;
 
 #[cfg(feature = "telemetry")]
-mod query_store;
+mod mssql;
 #[cfg(feature = "telemetry")]
-pub use query_store::{
+pub use mssql::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
 
@@ -106,7 +106,8 @@ impl DefinitionPayload {
     pub fn plan(raw: &str, engine: Engine) -> Self {
         let text = crate::redact::redact_native(raw, engine);
         // A failed XML redaction returns an inert comment. It is not an available plan.
-        if (engine == Engine::Mssql || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
+        if (engine.spec().native_plan_extension() == Some("sqlplan")
+            || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
             && !crate::redact::is_showplan_xml_document(&text)
         {
             return Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };

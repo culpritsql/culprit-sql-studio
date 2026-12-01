@@ -1,3 +1,4 @@
+use super::super::mysql::membership;
 use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

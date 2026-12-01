@@ -29,21 +29,11 @@ impl<'a> OriginalCaptureClassifier<'a> {
                     rows.iter().filter_map(|row| row.record.clickhouse_observation()),
                 ))
             }
-            DiagnosticSourceKind::TaskSpace => CaptureContext::TemporaryAllocations(
-                ActivityEvidence::observed_session_generation_refusals(rows.iter().filter_map(|row| {
-                    let TelemetryRecord::Operational(crate::Observation {
-                        body:
-                            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                                crate::facts::MssqlFact::TaskSpace(task),
-                            )),
-                        ..
-                    }) = row.record
-                    else {
-                        return None;
-                    };
-                    task.request.as_ref()
-                }))?,
-            ),
+            DiagnosticSourceKind::TaskSpace => {
+                CaptureContext::TemporaryAllocations(ActivityEvidence::observed_session_generation_refusals(
+                    rows.iter().filter_map(|row| super::mssql::task_space_request(row.record)),
+                )?)
+            }
             _ => CaptureContext::IndependentRows,
         };
         Ok(Self { kind, source, context })

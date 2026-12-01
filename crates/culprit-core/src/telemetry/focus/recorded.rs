@@ -21,7 +21,7 @@ impl DiagnosticOriginalCondition {
     pub fn recorded_execution_selector(&self) -> Option<RecipeSelector> {
         match self {
             Self::ClickHouse { incident, subject: Some(_) } if incident.has_execution_lookup() => {
-                Some(RecipeSelector::ClickHouseInvestigation)
+                Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
             }
             _ => None,
         }
@@ -42,17 +42,7 @@ impl DiagnosticScope {
         if !self.is_valid() || self.partition != SourcePartition::Target {
             return None;
         }
-        let db = self.target.database()?;
-        match self.population {
-            DiagnosticPopulation::Source { source: DiagnosticSourceKind::ClickHouseOperational, .. }
-                if db.engine == crate::Engine::Clickhouse
-                    && db.incarnation.as_deref().is_some_and(valid_key)
-                    && self.source == CLICKHOUSE_OPERATIONAL_SOURCE =>
-            {
-                Some(RecipeSelector::ClickHouseInvestigation)
-            }
-            _ => None,
-        }
+        super::clickhouse::recorded_execution_selector_for_scope(self)
     }
 }
 
@@ -79,14 +69,12 @@ impl RecordedExecutionFocus {
     }
     pub fn selector(&self) -> RecipeSelector {
         match self.lookup {
-            RecordedExecutionLookup::ClickHouse { .. } => RecipeSelector::ClickHouseInvestigation,
+            RecordedExecutionLookup::ClickHouse { .. } => RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
         }
     }
     pub fn selection(&self) -> CollectionSelection {
         match &self.lookup {
-            RecordedExecutionLookup::ClickHouse { execution } => {
-                CollectionSelection::ClickHouseInvestigation { focus: Box::new(execution.clone()) }
-            }
+            RecordedExecutionLookup::ClickHouse { execution } => execution.selection(),
         }
     }
     pub fn is_valid(&self) -> bool {

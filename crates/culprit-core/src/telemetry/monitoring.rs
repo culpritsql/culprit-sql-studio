@@ -181,8 +181,8 @@ impl SourceProfileAdmission {
     }
     pub fn selector(&self) -> RecipeSelector {
         match &self.approval {
-            SourceProfileApproval::Measured(receipt) => receipt.selector,
-            SourceProfileApproval::Builtin { policy, .. } => policy.selector,
+            SourceProfileApproval::Measured(receipt) => receipt.selector.clone(),
+            SourceProfileApproval::Builtin { policy, .. } => policy.selector.clone(),
         }
     }
     pub fn matches_recipe(&self, recipe: &RecipeDescriptor) -> bool {
@@ -227,16 +227,24 @@ impl SourceProfileAdmission {
                     && scope.matches_target(&focus.target)
             }
             (
-                CollectionSelection::ClickHouseInvestigation { focus },
+                CollectionSelection::Snapshot {
+                    dataset,
+                    source: None,
+                    focus: None,
+                    target: Some(target),
+                    partition: None,
+                },
                 RecipePurpose::Investigation,
                 Some(RecipeCostScope::RecordedExecution(scope)),
-            ) => {
-                focus.is_valid()
-                    && scope.target.database() == Some(&focus.target)
-                    && scope.recorded_execution_selector() == Some(RecipeSelector::ClickHouseInvestigation)
+            ) if target.is_recorded_execution_selection(*dataset) => {
+                target.matches_recorded_execution_scope(*dataset, scope)
             }
-            (_, _, Some(RecipeCostScope::RecordedExecution(_)))
-            | (CollectionSelection::ClickHouseInvestigation { .. }, _, _) => false,
+            (_, _, Some(RecipeCostScope::RecordedExecution(_))) => false,
+            (CollectionSelection::Snapshot { dataset, target: Some(target), .. }, _, _)
+                if target.is_recorded_execution_selection(*dataset) =>
+            {
+                false
+            }
             (CollectionSelection::SourceRead { .. }, _, _)
             | (_, RecipePurpose::Investigation, Some(RecipeCostScope::NativeRead(_))) => false,
             _ => true,

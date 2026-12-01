@@ -126,7 +126,9 @@ impl StatementGrantSnapshot {
 
     fn snapshot(&self) -> Option<&StateSnapshotDescription> {
         match &self.description.observation {
-            SourceObservation::Snapshot(snapshot) if snapshot.dataset == SnapshotDataset::StatementGrants => {
+            SourceObservation::Snapshot { snapshot, header: None, scope: None }
+                if snapshot.dataset == SnapshotDataset::StatementGrants =>
+            {
                 Some(snapshot)
             }
             _ => None,

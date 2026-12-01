@@ -216,7 +216,8 @@ impl ClickHouseObservation {
             let CollectionTarget::Shared(owner) = &source.target else {
                 return false;
             };
-            let SourceObservation::Snapshot(header) = &source.observation else {
+            let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &source.observation
+            else {
                 return false;
             };
             if owner.engine != crate::Engine::Clickhouse
@@ -250,21 +251,23 @@ impl ClickHouseObservation {
             && id.qualifiers.get("database") == Some(&target.database)
             && match (&source.observation, self) {
                 (
-                    SourceObservation::EngineSnapshot {
+                    SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            crate::facts::EngineFact::Clickhouse(
+                            Some(crate::facts::EngineFact::Clickhouse(
                                 crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
-                            ),
+                            )),
                         ..
                     },
                     Self::Execution(row),
                 ) => &focus.target == target && focus.request == row.focus,
                 (
-                    SourceObservation::EngineSnapshot {
+                    SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            crate::facts::EngineFact::Clickhouse(
+                            Some(crate::facts::EngineFact::Clickhouse(
                                 crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
-                            ),
+                            )),
                         ..
                     },
                     Self::PlanComparison(row),
@@ -274,12 +277,13 @@ impl ClickHouseObservation {
                         && focus.earlier_request.as_ref() == Some(&row.earlier)
                 }
                 (
-                    SourceObservation::EngineSnapshot {
+                    SourceObservation::Snapshot {
                         snapshot,
+                        header: None,
                         scope:
-                            crate::facts::EngineFact::Clickhouse(
+                            Some(crate::facts::EngineFact::Clickhouse(
                                 crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus },
-                            ),
+                            )),
                     },
                     Self::PartRetention(row),
                 ) => {
@@ -291,11 +295,12 @@ impl ClickHouseObservation {
                             .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
                 }
                 (
-                    SourceObservation::EngineSnapshot {
+                    SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            crate::facts::EngineFact::Clickhouse(
+                            Some(crate::facts::EngineFact::Clickhouse(
                                 crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
-                            ),
+                            )),
                         ..
                     },
                     Self::PartEvent(row),
@@ -306,11 +311,12 @@ impl ClickHouseObservation {
                             .contains(&row.occurred_us)
                 }
                 (
-                    SourceObservation::EngineSnapshot {
+                    SourceObservation::Snapshot {
+                        header: None,
                         scope:
-                            crate::facts::EngineFact::Clickhouse(
+                            Some(crate::facts::EngineFact::Clickhouse(
                                 crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus, .. },
-                            ),
+                            )),
                         ..
                     },
                     Self::QuerySample(row),
@@ -320,43 +326,49 @@ impl ClickHouseObservation {
                         && (focus.request.started_us..=focus.request.ended_us).contains(&row.sampled_us)
                 }
                 (
-                    SourceObservation::Snapshot(_),
+                    SourceObservation::Snapshot { header: None, scope: None, .. },
                     Self::Execution(_)
                     | Self::PartEvent(_)
                     | Self::PartRetention(_)
                     | Self::PlanComparison(_)
                     | Self::QuerySample(_),
                 ) => false,
-                (SourceObservation::Snapshot(header), Self::ExecutionPressure(row)) => {
-                    DateTime::parse_from_rfc3339(&header.observed_from).is_ok_and(|clock| {
-                        let upper = clock.timestamp_micros();
-                        let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
-                        (lower..upper).contains(&row.request.ended_us)
-                    })
-                }
-                (SourceObservation::Snapshot(header), Self::DistributedRegression(row)) => {
-                    DateTime::parse_from_rfc3339(&header.observed_from)
-                        .is_ok_and(|clock| clock.timestamp_micros() == row.until_us)
-                }
-                (SourceObservation::Snapshot(header), Self::QueryFamily(family)) => {
-                    family.until == header.observed_from
-                }
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::ExecutionPressure(row),
+                ) => DateTime::parse_from_rfc3339(&header.observed_from).is_ok_and(|clock| {
+                    let upper = clock.timestamp_micros();
+                    let lower = upper.saturating_sub(CLICKHOUSE_PRESSURE_WINDOW_MINUTES * 60_000_000);
+                    (lower..upper).contains(&row.request.ended_us)
+                }),
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::DistributedRegression(row),
+                ) => DateTime::parse_from_rfc3339(&header.observed_from)
+                    .is_ok_and(|clock| clock.timestamp_micros() == row.until_us),
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::QueryFamily(family),
+                ) => family.until == header.observed_from,
                 (_, Self::NodePressure(_) | Self::WorkerPoolWindow(_)) => false,
-                (SourceObservation::Snapshot(header), Self::NodeMinute(row)) => {
-                    minute_precedes_capture(row.minute, header)
-                }
-                (SourceObservation::Snapshot(header), Self::ActivityMinute(row)) => {
-                    minute_precedes_capture(row.minute, header)
-                }
-                (SourceObservation::Snapshot(header), Self::PartsMinute(row)) => {
-                    minute_precedes_capture(row.minute, header)
-                }
-                (SourceObservation::Snapshot(header), Self::DiskSpace(row)) => {
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::NodeMinute(row),
+                ) => minute_precedes_capture(row.minute, header),
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::ActivityMinute(row),
+                ) => minute_precedes_capture(row.minute, header),
+                (
+                    SourceObservation::Snapshot { snapshot: header, header: None, scope: None },
+                    Self::PartsMinute(row),
+                ) => minute_precedes_capture(row.minute, header),
+                (SourceObservation::Snapshot { snapshot: header, header: None, scope: None }, Self::DiskSpace(row)) => {
                     ObservationBounds::new(&header.observed_from, &header.observed_until)
                         .zip(DateTime::<Utc>::from_timestamp_micros(row.observed_us))
                         .is_some_and(|(bounds, at)| bounds.contains(&at.to_rfc3339()))
                 }
-                (SourceObservation::Snapshot(_), _) => true,
+                (SourceObservation::Snapshot { header: None, scope: None, .. }, _) => true,
                 _ => false,
             }
     }

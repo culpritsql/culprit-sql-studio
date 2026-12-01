@@ -7,7 +7,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 90;
+pub const EXPORT_FORMAT_VERSION: u32 = 91;
 pub const REPRESENTATION_VERSION: u32 = 4;
 pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
 
@@ -29,7 +29,7 @@ impl CollectionDescription {
             return Err(super::CollectionStop::InvalidPage.error());
         }
         match &self.observation {
-            SourceObservation::Activity(snapshot) => {
+            SourceObservation::Activity { snapshot, header: None, scope: None } => {
                 source_scoped_id(domain, self, &(&snapshot.epoch, snapshot.population, snapshot.scope, identity))
             }
             _ => match self.observation.range()? {
@@ -162,12 +162,7 @@ impl ExportedRecord {
             // This view does not identify a historical member. A captured observation cannot collide with
             // another member's same-clock sample or masquerade as a distinct native execution/reset.
             TelemetryRecord::ResourceSample(row)
-                if matches!(
-                    source.observation,
-                    SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::MssqlReadableResources(_)
-                    ))
-                ) =>
+                if super::resources::mssql::is_mssql_readable_resource_source(source) =>
             {
                 Some(source.scoped_id("readable-resource-observation-v1", &(capture, &row.at))?)
             }
@@ -341,9 +336,9 @@ mod tests {
     }
     #[test]
     fn a_local_file_incarnation_does_not_claim_a_global_server_identity() {
-        let mut first = DatabaseIdentity::file("sample", "/first/sample.sqlite".into());
+        let mut first = DatabaseIdentity::file(crate::Engine::Sqlite, "sample", "/first/sample.sqlite".into());
         first.incarnation = Some("local-file-id".into());
-        let mut second = DatabaseIdentity::file("sample", "/second/sample.sqlite".into());
+        let mut second = DatabaseIdentity::file(crate::Engine::Sqlite, "sample", "/second/sample.sqlite".into());
         second.incarnation = first.incarnation.clone();
         assert_ne!(first.telemetry_id().unwrap(), second.telemetry_id().unwrap());
         second.location = first.location.clone();

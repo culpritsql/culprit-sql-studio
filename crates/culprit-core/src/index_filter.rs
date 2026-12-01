@@ -2,7 +2,6 @@
 //! Unsupported expressions remain unknown; this is not an engine's general SQL predicate evaluator.
 use std::ops::Range;
 
-use crate::Engine;
 use crate::sql::{identifier_parts, quoted_end, skip_quoted_bytes, split_top_level_and, strip_outer_parens};
 
 /// Column/literal equalities only. Unsupported predicates remain unknown.
@@ -113,7 +112,7 @@ pub fn compared_to(text: &str, table: &str, column: &str, wanted: impl Fn(&str) 
     let (plain, literals) = normalize_for_comparison(text);
     let column = column.to_ascii_lowercase();
     let table = table.to_ascii_lowercase();
-    let aliases = crate::sql::table_aliases(text, Engine::Mssql);
+    let aliases = crate::sql::table_aliases_for_syntax(text, crate::SqlSyntax::Mssql);
     let ours = |qualifier: &str| {
         qualifier == table
             || aliases.iter().any(|(alias, name)| alias == qualifier && name.rsplit('.').next() == Some(table.as_str()))

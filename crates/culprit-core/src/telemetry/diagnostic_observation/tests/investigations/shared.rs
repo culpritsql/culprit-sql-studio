@@ -32,7 +32,9 @@ fn baseline(sequence: u64, present: bool, member: &SharedResourceIdentity) -> Fr
     let (mut source, mut input, mut rows) = frame(sequence, if present { vec![observation] } else { vec![] }, true);
     source.partition =
         SourcePartition::InstanceLocal { member: Some(member.clone()), epoch: Some("native-epoch".into()) };
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     native.database_writable = Some(true);
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     for (reference, observation) in &mut rows {
@@ -62,7 +64,7 @@ fn shared_scenario() -> SharedScenario {
         partition: partition.clone(),
         source: "shared-native-operational".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T00:01:30Z".into(),
             observed_until: "2020-01-01T00:01:31Z".into(),
@@ -190,7 +192,10 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
             "ordinal" => reference.row_ordinal += 1,
             "hash" => reference.manifest_sha256 = digest(b"foreign manifest"),
             _ => {
-                let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation
+                else {
+                    panic!()
+                };
                 match mutation {
                     "dataset" => snapshot.dataset = SnapshotDataset::MemoryFailures,
                     "empty" => {
@@ -235,7 +240,10 @@ fn exact_positive_owner_row_is_required_and_tampered_receipts_descriptors_or_emp
 #[test]
 fn a_partial_positive_owner_is_usable_but_unknown_owner_or_another_member_cannot_authorize_a_shared_question() {
     let mut shared = shared_scenario();
-    let SourceObservation::Snapshot(snapshot) = &mut shared.owner_source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut shared.owner_source.observation
+    else {
+        panic!()
+    };
     snapshot.sources[0] = StateSourceCoverage::observed(snapshot.sources[0].source.clone(), 1, false);
     // Counts/coverage are authenticated in the descriptor; this test issues the corresponding fixture reference.
     shared.owner = DiagnosticEvidenceRef::from_export(
@@ -295,12 +303,14 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
         let mut changed = request.clone();
         match mutation {
             "database-selection" => {
-                changed.selection =
-                    CollectionSelection::FocusedPageWait { focus: Box::new(intent.focus.page_wait().unwrap().clone()) }
+                changed.selection = CollectionSelection::focused_wait_snapshot(
+                    SnapshotDataset::PageWaitTargets,
+                    Box::new(intent.focus.page_wait().unwrap().clone()),
+                )
             }
             "subject" => changed.subject = CollectionSubject::Database,
             "epoch" => {
-                let CollectionSelection::SharedPageWaitFocus { partition, .. } = &mut changed.selection else {
+                let CollectionSelection::Snapshot { partition: Some(partition), .. } = &mut changed.selection else {
                     panic!()
                 };
                 *partition = SourcePartition::InstanceLocal {
@@ -375,8 +385,12 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
                 }
             }
             "focus" => {
-                let SourceObservation::EngineSnapshot {
-                    scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+                let SourceObservation::Snapshot {
+                    header: None,
+                    scope:
+                        Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+                            result, ..
+                        })),
                     ..
                 } = &mut changed_source.observation
                 else {
@@ -495,9 +509,10 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
     assert!(intent.matches_result_source(&source), "a valid admitted result is still too early to establish recovery");
     assert!(!proof.matches_source_with_intent(episode, &source, &capture, &intent));
     for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }),
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
         } = &mut source.observation
         else {
             panic!()
@@ -509,8 +524,9 @@ fn admitted_shared_recovery_proof_rejects_delayed_and_malformed_native_upper_bou
     let mut malformed = episode.clone();
     malformed.last_seen_at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source_with_intent(&malformed, &source, &capture, &intent));
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
         ..
     } = &mut source.observation
     else {

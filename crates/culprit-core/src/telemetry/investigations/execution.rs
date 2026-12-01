@@ -61,16 +61,18 @@ impl DiagnosticInvestigationIntent {
     pub fn selection(&self) -> Result<CollectionSelection> {
         Ok(match (&self.focus, &self.execution) {
             (DiagnosticFocus::PageWait { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
-                CollectionSelection::SharedPageWaitFocus {
-                    focus: focus.clone(),
-                    partition: self.qualification.scope().partition().clone(),
-                }
+                CollectionSelection::shared_wait_snapshot(
+                    SnapshotDataset::PageWaitTargets,
+                    focus.clone(),
+                    self.qualification.scope().partition().clone(),
+                )
             }
             (DiagnosticFocus::CompilationAdmission { focus }, DiagnosticExecutionBinding::Shared { .. }) => {
-                CollectionSelection::SharedCompilationAdmissionFocus {
-                    focus: focus.clone(),
-                    partition: self.qualification.scope().partition().clone(),
-                }
+                CollectionSelection::shared_request_snapshot(
+                    SnapshotDataset::CompilerAdmission,
+                    focus.clone(),
+                    self.qualification.scope().partition().clone(),
+                )
             }
             (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: execution.clone() }
@@ -165,9 +167,15 @@ impl DiagnosticInvestigationIntent {
             && match &self.execution {
                 DiagnosticExecutionBinding::NativeRead { execution } => {
                     execution.matches_target(&source.target)
-                        && (if matches!(source.observation, SourceObservation::MetadataLockContext { .. }) {
-                            matches!(&self.focus,DiagnosticFocus::SourceRead {focus} if focus.question==SourceReadQuestion::MetadataLockContext)
-                                && &source.partition == execution.partition()
+                        && (if matches!(
+                            &source.observation,
+                            SourceObservation::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), .. }
+                        ) {
+                            matches!(
+                                &self.focus,
+                                DiagnosticFocus::SourceRead { focus }
+                                    if focus.question == SourceReadQuestion::MetadataLockContext
+                            ) && &source.partition == execution.partition()
                         } else {
                             source.partition == SourcePartition::Target
                         })

@@ -377,20 +377,15 @@ pub struct WarehouseWindowReport {
 impl WindowNativeClock {
     pub fn from_original(source: &crate::telemetry::CollectionDescription) -> Self {
         let (bounds, interval) = if let Some(history) = source.query_history() {
-            (Some((&history.interval.from, &history.interval.until)), true)
-        } else if let Some(history) = source.observation.sample_history() {
-            (Some((&history.from, &history.until)), true)
-        } else if let crate::telemetry::SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) = &source.observation
-        {
-            (Some((&history.from, &history.until)), true)
-        } else if let crate::telemetry::SourceObservation::RetainedEvents(history) = &source.observation {
-            (Some((&history.from, &history.until)), true)
+            (Some((history.interval.from.as_str(), history.interval.until.as_str())), true)
+        } else if let crate::telemetry::SourceObservation::SampleHistory { header, .. } = &source.observation {
+            (Some((header.from(), header.until())), true)
+        } else if let Some(history) = source.observation.events() {
+            (Some((history.from.as_str(), history.until.as_str())), true)
         } else if let Some(snapshot) = source.observation.snapshot() {
-            (Some((&snapshot.observed_from, &snapshot.observed_until)), false)
+            (Some((snapshot.observed_from.as_str(), snapshot.observed_until.as_str())), false)
         } else if let Some(activity) = source.observation.activity() {
-            (Some((&activity.observed_from, &activity.observed_until)), false)
+            (Some((activity.observed_from.as_str(), activity.observed_until.as_str())), false)
         } else {
             (None, false)
         };

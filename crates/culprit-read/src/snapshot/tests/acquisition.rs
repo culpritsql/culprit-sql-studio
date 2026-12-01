@@ -28,18 +28,15 @@ impl SnapshotReader for Acquired {
     type Row = Row;
     async fn describe(&mut self, request: &CollectionRequest) -> Result<CollectionDescription> {
         let mut source = self.inner.describe(request).await?;
-        source.observation = SourceObservation::PagedSnapshotAcquisition {
-            snapshot: PagedSnapshotDescription {
+        source.observation = SourceObservation::paged_acquisition(
+            PagedSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: FROM.into(),
                 sources: vec!["fixture".into()],
             },
-            execution: Box::new(self.execution.clone()),
-            settings_context: Some(NativeSettingsContext {
-                format: NativeSettingsFormat::PostgresSettings,
-                version: "180006".into(),
-            }),
-        };
+            Box::new(self.execution.clone()),
+            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        );
         Ok(source)
     }
     async fn begin(&mut self, request: &CollectionRequest) -> Result<()> {
@@ -107,7 +104,7 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
         };
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
             budget: CollectionBudget::default(),
         };
         let mut source = SnapshotSource::new(reader, &request).unwrap();

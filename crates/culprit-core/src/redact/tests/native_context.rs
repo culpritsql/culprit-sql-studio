@@ -86,7 +86,7 @@ fn grant_read(context: &NativeReadContext) -> StatementGrantSnapshot {
             partition: context.partition.clone(),
             source: source_id::GRANTS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementGrants,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),

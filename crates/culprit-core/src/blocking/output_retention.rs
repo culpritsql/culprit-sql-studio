@@ -60,10 +60,8 @@ pub struct OutputBlockingEvidence {
 pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockingEvidence> {
     let mut issues = BTreeSet::new();
     let mut cases = Vec::new();
-    let result = match &frame.source().observation {
-        SourceObservation::FocusedBlocking { result, .. } => result.as_ref(),
-        SourceObservation::MetadataLockContext { result, .. } => &result.request,
-        _ => return Err(invalid_output()),
+    let Some(result) = frame.source().observation.activity_blocking_result() else {
+        return Err(invalid_output());
     };
     if result.binding != FocusedRequestBinding::Matched
         || result.membership != FocusedRequestMembership::Observed

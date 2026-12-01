@@ -225,7 +225,10 @@ impl DiagnosticEpisode {
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
-            || !matches!(source.observation, SourceObservation::SourceRead { .. })
+            || !matches!(
+                source.observation,
+                SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: None, .. }
+            )
             || !source.observation.covers_request()
             || !capture.is_valid()
             || source.captured_range()?.scope_id != capture.source_scope_id

@@ -123,7 +123,10 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
         let rows = [head.clone(), waiter];
         let mut source = frames::source(rows.len());
         source.partition = super::super::super::native_read_context::tests::read_context().partition;
-        let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         native.epoch = source.partition.native_epoch().map(str::to_owned);
         let refs = frames::references(&source, &rows);
         let frame = ActivityFrameEvidence::new(&source, &frames::borrowed(&rows, &refs), true).unwrap();

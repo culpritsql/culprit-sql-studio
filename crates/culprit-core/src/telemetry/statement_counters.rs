@@ -67,9 +67,11 @@ impl StatementCounterSample {
         if !self.is_valid() || source.target.database().is_none() {
             return false;
         }
-        if let SourceObservation::PagedSnapshot(header)
-        | SourceObservation::PagedSnapshotAcquisition { snapshot: header, .. }
-        | SourceObservation::PagedSourceRead { snapshot: header, .. } = &source.observation
+        if let SourceObservation::PagedSnapshot {
+            snapshot: header,
+            header: None | Some(PagedCaptureHeader::Acquisition { .. } | PagedCaptureHeader::SourceRead(_)),
+            scope: None,
+        } = &source.observation
         {
             // Staging has only its native lower bound. The same source owner's final header must admit the
             // original retained row again before the capture can become complete.

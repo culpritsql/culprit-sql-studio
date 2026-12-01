@@ -54,7 +54,7 @@ impl SnapshotReader for Reader {
             target: DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
             source: "scripted-native-source".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+            observation: SourceObservation::paged(PagedSnapshotDescription {
                 dataset: SnapshotDataset::Operational,
                 observed_from: FROM.into(),
                 sources: vec!["fixture".into()],
@@ -122,7 +122,7 @@ impl SnapshotReader for Reader {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 2, ..Default::default() },
     }
 }
@@ -150,7 +150,9 @@ async fn construction_is_offline_and_finish_requires_native_eof_before_recheck()
     };
     assert!(next_cursor.is_none());
     assert!(serde_json::to_string(&records).unwrap().contains("9007199254740993"));
-    let SourceCompletion::Snapshot(completion) = source.finish().await.unwrap() else { panic!() };
+    let SourceCompletion::Snapshot { snapshot: completion, header: None } = source.finish().await.unwrap() else {
+        panic!()
+    };
     assert_eq!(completion.records, 2);
     assert_eq!(completion.sources[0].records, 2);
     assert_eq!(*calls.lock().unwrap(), ["describe", "begin", "next", "next", "recheck"]);
@@ -170,7 +172,9 @@ async fn an_empty_complete_source_is_distinct_from_not_applicable() {
         reader.scopes = vec![scope];
         let mut source = source(reader);
         read_empty(&mut source).await;
-        let SourceCompletion::Snapshot(completion) = source.finish().await.unwrap() else { panic!() };
+        let SourceCompletion::Snapshot { snapshot: completion, header: None } = source.finish().await.unwrap() else {
+            panic!()
+        };
         assert_eq!(completion.sources[0].state, expected);
         assert_eq!(completion.records, 0);
     }
@@ -233,7 +237,9 @@ async fn unavailable_sources_are_explicit_and_cannot_hide_observed_rows() {
         vec![SnapshotScope::Unavailable { source: "fixture".into(), error_code: ErrorCode::PermissionDenied }];
     let mut empty = source(reader);
     read_empty(&mut empty).await;
-    let SourceCompletion::Snapshot(completion) = empty.finish().await.unwrap() else { panic!() };
+    let SourceCompletion::Snapshot { snapshot: completion, header: None } = empty.finish().await.unwrap() else {
+        panic!()
+    };
     assert_eq!(completion.sources[0].state, SourceState::Unavailable);
     assert_eq!(completion.sources[0].error_code, Some(ErrorCode::PermissionDenied));
     assert!(!completion.sources[0].complete_scope);
@@ -268,7 +274,9 @@ async fn partial_native_scope_survives_an_otherwise_successful_read() {
     let mut source = source(Reader::new([Ok(ReadBatch { rows: vec![partial], complete: true })]));
     source.describe().await.unwrap();
     source.read_page(STREAM, None).await.unwrap();
-    let SourceCompletion::Snapshot(completion) = source.finish().await.unwrap() else { panic!() };
+    let SourceCompletion::Snapshot { snapshot: completion, header: None } = source.finish().await.unwrap() else {
+        panic!()
+    };
     assert_eq!(completion.sources[0].state, SourceState::Partial);
     assert!(!completion.sources[0].complete_scope);
 }
@@ -328,7 +336,9 @@ async fn one_native_batch_keeps_emitted_cursors_until_all_sized_records_are_deli
     };
     assert_eq!(records.len(), 1);
     assert_eq!(next_cursor, None);
-    let SourceCompletion::Snapshot(completed) = source.finish().await.unwrap() else { panic!() };
+    let SourceCompletion::Snapshot { snapshot: completed, header: None } = source.finish().await.unwrap() else {
+        panic!()
+    };
     assert_eq!(completed.records, 2);
     assert_eq!(completed.sources[0].records, 2);
     assert_eq!(*calls.lock().unwrap(), ["describe", "begin", "next", "recheck"]);

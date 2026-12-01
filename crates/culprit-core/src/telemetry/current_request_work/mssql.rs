@@ -1,6 +1,8 @@
 //! Live request counters and a later, independently clocked cached statement are separate populations.
 use super::*;
 
+pub(super) const ENGINE: Engine = Engine::Mssql;
+
 pub const MAX_CURRENT_REQUEST_WORK_PLAN_BYTES: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +129,92 @@ impl MssqlCurrentRequestWork {
                 }
                 _ => true,
             }
+    }
+    pub(super) fn redact(&mut self) {
+        if let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut self.current_plan
+            && let DefinitionPayload::Available { text, .. } = plan
+        {
+            *plan = DefinitionPayload::plan(text, Engine::Mssql);
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MssqlCurrentRequestWorkObservation {
+    pub observed_at: String,
+    pub actor: ActivityKey,
+    pub database: String,
+    /// Request schema and session default schema are different source facts.
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: NativeIdentity,
+    pub statement: DefinitionPayload,
+    pub work: Box<MssqlCurrentRequestWork>,
+}
+
+impl MssqlCurrentRequestWorkObservation {
+    pub fn is_valid(&self) -> bool {
+        valid_request_work_envelope(
+            &self.observed_at,
+            &self.actor,
+            &self.database,
+            self.scope,
+            &self.statement_identity,
+            &self.statement,
+            CurrentRequestWorkProfile::MssqlRequest,
+        ) && self.work.is_valid()
+            && mssql_actor_is_valid(&self.actor)
+            && ObservationBounds::new(&self.observed_at, &self.work.checked_until).is_some()
+            && self.statement_identity.qualifiers.get("database_id") == Some(&self.work.native_database_id.to_string())
+            && self.work.current_plan.matches_statement(&self.statement_identity)
+            && match &self.work.current_plan {
+                MssqlCurrentRequestPlan::Observed { observed_from, .. } => {
+                    ObservationBounds::new(&self.observed_at, observed_from).is_some()
+                }
+                MssqlCurrentRequestPlan::Unavailable { .. } => true,
+            }
+    }
+
+    pub fn key(&self) -> Result<String> {
+        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
+    }
+
+    pub fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
+        request_work_fits_source(CurrentRequestWorkProfile::MssqlRequest, source, |context, result| {
+            self.matches_result(context, result)
+        })
+    }
+
+    pub(crate) fn matches_result(&self, context: &NativeReadContext, result: &FocusedRequestResult) -> bool {
+        request_work_matches_result(
+            self.is_valid(),
+            ENGINE,
+            &self.database,
+            &self.actor,
+            &self.statement_identity,
+            &self.observed_at,
+            context,
+            result,
+        ) && self.work.fits_context(context)
+    }
+
+    pub fn redact(&mut self) {
+        self.work.redact();
+        redact_request_statement(&mut self.statement, ENGINE);
+    }
+
+    pub fn into_observation(self, source: impl Into<crate::SourceId>) -> Result<crate::Observation> {
+        let key = self.key()?;
+        let obs = crate::Observation::engine_sample(
+            source,
+            key,
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(Box::new(self))),
+        );
+        if !obs.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(obs)
     }
 }
 

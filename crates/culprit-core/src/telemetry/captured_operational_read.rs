@@ -75,13 +75,7 @@ impl CapturedOperationalRead {
                 return false;
             };
             if !row.is_valid()
-                || matches!(
-                    &self.description.observation,
-                    SourceObservation::EngineSnapshot {
-                        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope { authority }),
-                        ..
-                    } if authority.native.is_some() && !authority.accepts_operational(header, row)
-                )
+                || mssql_pool_current_rejects_operational(&self.description, header, row)
                 || !matches!(coverage.state, crate::SourceState::Collected | crate::SourceState::Partial)
                 || !keys.insert((row.source.as_str(), row.key.as_str()))
                 || *count >= coverage.records as usize

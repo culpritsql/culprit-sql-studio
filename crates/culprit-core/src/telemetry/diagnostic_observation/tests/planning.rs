@@ -110,7 +110,10 @@ fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_posit
         }
         let mut baseline = frame(1, vec![row], false);
         if missing == "epoch" {
-            let SourceObservation::Activity(snapshot) = &mut baseline.0.observation else { panic!() };
+            let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut baseline.0.observation
+            else {
+                panic!()
+            };
             snapshot.epoch = None;
             rebind(&mut baseline);
         }
@@ -139,7 +142,10 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
         match changed {
             "source" => {
                 other.0.source = "another-native-source".into();
-                let SourceObservation::Activity(snapshot) = &mut other.0.observation else { panic!() };
+                let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut other.0.observation
+                else {
+                    panic!()
+                };
                 snapshot.coverage.source = other.0.source.clone();
             }
             "target" => {
@@ -148,7 +154,10 @@ fn another_source_population_scope_or_epoch_cannot_borrow_a_retained_question() 
                         .into();
             }
             _ => {
-                let SourceObservation::Activity(snapshot) = &mut other.0.observation else { panic!() };
+                let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut other.0.observation
+                else {
+                    panic!()
+                };
                 match changed {
                     "population" => snapshot.population = ActivityPopulation::DefaultDatabaseConnections,
                     "scope" => snapshot.scope = MeasurementScope::Node,
@@ -179,7 +188,9 @@ fn a_recycled_statement_resource_or_actor_cannot_replace_the_original_native_que
     }
     for sequence in [0, 4] {
         let mut outside = frame(2, vec![actor()], true);
-        let SourceObservation::Activity(snapshot) = &mut outside.0.observation else { panic!() };
+        let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut outside.0.observation else {
+            panic!()
+        };
         let at = format!("2020-01-01T00:{sequence:02}:00Z");
         snapshot.observed_from = at.clone();
         snapshot.observed_until = at.clone();

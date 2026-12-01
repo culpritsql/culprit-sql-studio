@@ -27,7 +27,10 @@ impl PopulationCase {
         let SourcePartition::InstanceLocal { epoch, .. } = &mut owner else { panic!() };
         *epoch = Some("native-epoch".into());
         source.partition = owner;
-        let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         native.database_writable = Some(true);
         let input = DiagnosticCaptureRef { source_scope_id: source.captured_range().unwrap().scope_id, ..parent };
         let rows = [first, second]
@@ -46,10 +49,10 @@ impl PopulationCase {
         let fixture = scenario();
         let mut recipe = fixture.recipe;
         recipe.id = "fixture.page-wait-task-population".into();
-        recipe.selector = RecipeSelector::PageWaitTasks;
+        recipe.selector = RecipeSelector::Focused(FocusedRecipeKind::PageWaitTasks);
         let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
         receipt.recipe_id = recipe.id.clone();
-        receipt.selector = recipe.selector;
+        receipt.selector = recipe.selector.clone();
         receipt.scope = observed.checkpoint.episodes[0].scope.clone().into();
         assert!(recipe.is_valid(), "synthetic structural cost data never qualifies a production source");
         Self { source, rows, episodes: observed.checkpoint.episodes, recipe, component: fixture.component }
@@ -88,7 +91,10 @@ impl PopulationCase {
         token: bool,
     ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
         let mut source = self.source.clone();
-        let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         native.at = "2020-01-01T00:02:00Z".into();
         native.observed_from = native.at.clone();
         native.observed_until = native.at.clone();
@@ -124,19 +130,19 @@ impl PopulationCase {
             partition: self.source.partition.clone(),
             source: source.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::engine_snapshot(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: "2020-01-01T00:01:01Z".into(),
                     observed_until: "2020-01-01T00:01:02Z".into(),
                     records: 0,
                     sources: vec![StateSourceCoverage::observed(source.into(), 0, false)],
                 },
-                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
                     database_writable: Some(true),
                     original_activity: Some(intent.focus.parent().capture_ref()),
                 }),
-            },
+            ),
         }
     }
 }
@@ -151,10 +157,23 @@ fn paired_question_retains_the_full_native_frame_context_without_fabricating_a_c
     assert!(question.matches_parent(&case.source, &case.rows[0].1, &case.rows[0].0));
     assert_eq!(question.references().collect::<Vec<_>>(), [&case.rows[0].0]);
     let selection = question.activity_selection().unwrap();
-    assert!(
-        matches!(&selection, CollectionSelection::PageWaitTasks { activity, original_context: context, original_requests: requests }
-        if *activity == focus.parent.capture_ref() && context == original_context && requests == original_requests)
-    );
+    assert!(matches!(
+        &selection,
+        CollectionSelection::Snapshot {
+            dataset: SnapshotDataset::PageWaitTargets,
+            source: None,
+            focus: None,
+            target: Some(target),
+            partition: None,
+        } if matches!(
+            target.as_ref(),
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTasksSelection {
+                activity,
+                original_context: context,
+                original_requests: requests,
+            }) if *activity == focus.parent.capture_ref() && context == original_context && requests == original_requests
+        )
+    ));
     assert!(selection.focus().is_none(), "population selection does not claim request-exclusive membership");
     assert!(selection.requires_authenticated_parent());
 }
@@ -216,13 +235,14 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
                 *epoch = Some("new-process".into());
             }
             _ => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot,
+                    header: None,
                     scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                        Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
                             database_writable,
                             original_activity,
-                        }),
+                        })),
                 } = &mut source.observation
                 else {
                     panic!()

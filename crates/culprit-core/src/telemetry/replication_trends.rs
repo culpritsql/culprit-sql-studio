@@ -4,7 +4,8 @@ mod channels;
 mod member_history;
 pub use member_history::*;
 mod history;
-mod membership;
+mod mysql;
+mod postgres;
 mod pressure;
 mod readings;
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, ReplicationHistory, ReplicationHistoryBoundary};
@@ -14,28 +15,23 @@ pub use readings::*;
 pub const MAX_REPLICATION_COMPARISON_MINUTES: i64 = 60;
 
 pub fn replication_trend_context(source: &CollectionDescription) -> Option<NativeReadContext> {
+    if let Some(context) = mysql::engine_trend_context(source) {
+        return Some(context);
+    }
     match &source.observation {
-        SourceObservation::EngineSnapshot {
-            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { .. }),
-            ..
-        } => group_replication_context(source).ok(),
-        SourceObservation::EngineSnapshot {
-            scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { .. }),
-            ..
-        } => galera_context(source).ok(),
-        SourceObservation::SnapshotAcquisition { snapshot, execution, .. }
-            if snapshot.dataset == SnapshotDataset::Replication
-                && matches!(
-                    (source.target.engine(), source.source.as_str()),
-                    (crate::Engine::Postgres, "postgres-replication")
-                        | (crate::Engine::Mysql, "mysql-replication-channels")
-                )
-                && source.target.database().is_some()
-                && execution.target == source.target
-                && execution.partition == source.partition
-                && execution.has_qualified_local_owner()
-                && execution.database_writable.is_some()
-                && source.partition_is_consistent() =>
+        SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+            scope: None,
+        } if snapshot.dataset == SnapshotDataset::Replication
+            && (postgres::supports_channel_trend(source.target.engine(), source.source.as_str())
+                || mysql::supports_channel_trend(source.target.engine(), source.source.as_str()))
+            && source.target.database().is_some()
+            && execution.target == source.target
+            && execution.partition == source.partition
+            && execution.has_qualified_local_owner()
+            && execution.database_writable.is_some()
+            && source.partition_is_consistent() =>
         {
             Some(*execution.clone())
         }
@@ -121,7 +117,7 @@ pub struct ReplicationGaugeSample {
     pub value: u64,
 }
 impl ReplicationGaugeSample {
-    fn new(gauge: ReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
+    pub(super) fn new(gauge: ReplicationGauge, binding: &NativeIdentity, subject: &str, value: u64) -> Self {
         Self { gauge, binding: binding.clone(), subject: subject.to_owned(), value }
     }
     pub fn from_record(source: &CollectionDescription, record: &TelemetryRecord) -> Vec<Self> {
@@ -135,7 +131,7 @@ impl ReplicationGaugeSample {
             {
                 channels::sample(source, row).into_iter().collect()
             }
-            TelemetryRecord::Operational(row) => membership::samples(source, row),
+            TelemetryRecord::Operational(row) => mysql::samples(source, row),
             _ => vec![],
         }
     }

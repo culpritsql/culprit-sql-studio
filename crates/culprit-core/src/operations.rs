@@ -301,7 +301,6 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
     {
         return;
     }
-    let taken_at = previous.taken_at.clone();
     let reference = crate::ScanReference::of(previous);
     for counter in current.counters_mut() {
         counter.before = previous
@@ -314,10 +313,11 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
                     && p.since == counter.since
                     && counter.count >= p.count
             })
-            .map(|p| CounterReading { at: taken_at.clone(), count: p.count, reference: Some(reference.clone()) });
+            .map(|p| CounterReading {
+                at: previous.taken_at.clone(),
+                count: p.count,
+                reference: Some(reference.clone()),
+            });
     }
-    let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
-    if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
-        sqlite.before = previous_wal.map(|count| CounterReading { at: taken_at, count, reference: Some(reference) });
-    }
+    current.server.engine.spec().compare_engine_observations(previous, current);
 }

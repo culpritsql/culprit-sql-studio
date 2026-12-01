@@ -14,7 +14,7 @@ pub fn analyze_diagnostic_current_request_work(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &source.observation else {
+    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(invalid());
     };
     let focus = result.focus.as_deref().filter(|focus| focus.is_current_request_work_focus()).ok_or_else(invalid)?;
@@ -34,7 +34,7 @@ pub fn analyze_diagnostic_current_request_work(
     for row in rows {
         if row.reference.capture_ref() != *input
             || !row.observation.is_valid()
-            || !matches!(&row.observation.body, crate::ObservationBody::CurrentRequestWork(point) if point.fits_source_scope(source))
+            || !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
         {
             return Err(invalid());
         }

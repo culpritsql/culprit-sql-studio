@@ -101,11 +101,9 @@ fn valid_header(
     positions: &[CapturedSnapshotPosition],
     read_complete: bool,
 ) -> Result<TelemetryStream> {
-    let (stream, records) = match &source.observation {
-        SourceObservation::EngineSamples(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) if history.matches_source(source) => (TelemetryStream::ResourceSamples, history.coverage.records),
-        _ => {
+    let (stream, records) = match super::resources::mssql::mssql_managed_instance_snapshot_stream(source) {
+        Some(pair) => pair,
+        None => {
             let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
             let [stream] = snapshot.dataset.streams() else { return Err(invalid()) };
             (*stream, snapshot.records)

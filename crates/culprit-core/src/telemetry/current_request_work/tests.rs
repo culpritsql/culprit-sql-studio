@@ -1,14 +1,72 @@
 use super::*;
 pub(in crate::telemetry) mod mssql;
 
+fn mysql_point() -> MysqlCurrentRequestWorkObservation {
+    let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
+    let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
+    let statement_identity = crate::engines::mysql_activity_statement_identity(&session, &request).unwrap();
+    MysqlCurrentRequestWorkObservation {
+        observed_at: "2020-01-01T12:00:00.5Z".into(),
+        actor: ActivityKey { session, request: Some(request), transaction: None },
+        database: "sample".into(),
+        scope: ActivityScopeBasis::RequestDatabase,
+        statement_identity,
+        statement: DefinitionPayload::sql("SELECT value FROM sample.items", Engine::Mysql),
+        work: Box::new(MysqlCurrentRequestWork {
+            thread_id: "73".into(),
+            statement_event_id: "91".into(),
+            timer_start_ps: "0".into(),
+            timer_wait_ps: Some("18446744073709551615".into()),
+            rows_examined: Some("9007199254740993".into()),
+            rows_sent: None,
+            created_tmp_tables: Some("2".into()),
+            created_tmp_disk_tables: Some("0".into()),
+            sort_merge_passes: None,
+            stage: MysqlStageObservation::Observed {
+                event: Box::new(MysqlStageEvent {
+                    thread_id: "73".into(),
+                    event_id: "92".into(),
+                    nesting_event_id: "91".into(),
+                    nesting_event_type: "STATEMENT".into(),
+                    event_name: "stage/sql/Creating sort index".into(),
+                    timer_start_ps: None,
+                    timer_wait_ps: None,
+                    work_completed: Some("0".into()),
+                    work_estimated: Some("9007199254740993".into()),
+                }),
+            },
+        }),
+    }
+}
+
+fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObservation {
+    match &input.observations[0].body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::facts::MysqlFact::CurrentRequestWork(point),
+        )) => point,
+        _ => panic!(),
+    }
+}
+
+fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
+    let row = &mut input.observations[0];
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+        point,
+    ))) = &mut row.body
+    else {
+        panic!()
+    };
+    f(point);
+    if let Ok(key) = point.key() {
+        row.key = key;
+    }
+}
+
 fn snapshot() -> CurrentRequestWorkSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
     context.target = DatabaseIdentity::server(Engine::Mysql, "sample", "owned.invalid", 3306, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut context.partition else { panic!() };
     member.engine = Engine::Mysql;
-    let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
-    let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
-    let statement_identity = crate::engines::mysql_activity_statement_identity(&session, &request).unwrap();
     CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
@@ -20,40 +78,7 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![CurrentRequestWorkObservation {
-            observed_at: "2020-01-01T12:00:00.5Z".into(),
-            actor: ActivityKey { session, request: Some(request), transaction: None },
-            database: "sample".into(),
-            scope: ActivityScopeBasis::RequestDatabase,
-            statement_identity,
-            statement: DefinitionPayload::sql("SELECT value FROM sample.items", Engine::Mysql),
-            native: CurrentRequestWorkNative::Mysql {
-                work: Box::new(MysqlCurrentRequestWork {
-                    thread_id: "73".into(),
-                    statement_event_id: "91".into(),
-                    timer_start_ps: "0".into(),
-                    timer_wait_ps: Some("18446744073709551615".into()),
-                    rows_examined: Some("9007199254740993".into()),
-                    rows_sent: None,
-                    created_tmp_tables: Some("2".into()),
-                    created_tmp_disk_tables: Some("0".into()),
-                    sort_merge_passes: None,
-                    stage: MysqlStageObservation::Observed {
-                        event: Box::new(MysqlStageEvent {
-                            thread_id: "73".into(),
-                            event_id: "92".into(),
-                            nesting_event_id: "91".into(),
-                            nesting_event_type: "STATEMENT".into(),
-                            event_name: "stage/sql/Creating sort index".into(),
-                            timer_start_ps: None,
-                            timer_wait_ps: None,
-                            work_completed: Some("0".into()),
-                            work_estimated: Some("9007199254740993".into()),
-                        }),
-                    },
-                }),
-            },
-        }],
+        observations: vec![mysql_point().into_observation("mysql-current-request-work").unwrap()],
     }
 }
 
@@ -63,17 +88,17 @@ fn source(input: &CurrentRequestWorkSnapshot) -> CollectionDescription {
         partition: input.context.partition.clone(),
         source: input.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::CurrentRequestWork {
-            profile: input.profile,
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::current_request_work(
+            input.profile,
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CurrentRequestWork,
                 observed_from: input.context.observed_from.clone(),
                 observed_until: input.context.observed_until.clone(),
                 records: input.coverage.records,
                 sources: vec![input.coverage.clone()],
             },
-            result: Box::new(input.result.clone()),
-        },
+            Box::new(input.result.clone()),
+        ),
     }
 }
 
@@ -81,19 +106,30 @@ pub(in crate::telemetry) fn focus(
     input: &CurrentRequestWorkSnapshot,
     partition: SourcePartition,
 ) -> ActivityRequestFocus {
-    let point = &input.observations[0];
+    let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
+            crate::facts::MysqlFact::CurrentRequestWork(p),
+        )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
+            crate::facts::MssqlFact::CurrentRequestWork(p),
+        )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::CurrentRequestWork(p),
+        )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
+        _ => panic!(),
+    };
     let mut original = super::super::activity::tests::request("42");
-    original.key = point.actor.clone();
+    original.key = actor.clone();
     original.database = Some("sample".into());
-    original.scope = point.scope;
-    original.statement_identity = Some(point.statement_identity.clone());
-    original.statement = point.statement.clone();
+    original.scope = scope;
+    original.statement_identity = Some(statement_identity.clone());
+    original.statement = statement.clone();
     let original_source = CollectionDescription {
         target: input.context.target.clone(),
         partition,
         source: "mysql-native-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: input.context.partition.native_epoch().map(str::to_string),
             database_writable: input.context.database_writable,
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -125,7 +161,7 @@ pub(in crate::telemetry) fn focus(
         source: original_source.source,
         epoch: input.context.partition.native_epoch().unwrap().into(),
         original_observed_at: "2020-01-01T12:00:00Z".into(),
-        statement_identity: point.statement_identity.clone(),
+        statement_identity: statement_identity.clone(),
         original,
     }
 }
@@ -136,30 +172,26 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     assert!(input.is_valid());
     let recovered: CurrentRequestWorkSnapshot = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
     assert_eq!(input, recovered);
-    assert_eq!(recovered.observations[0].native.mysql().unwrap().rows_examined.as_deref(), Some("9007199254740993"));
-    let MysqlStageObservation::Observed { event } = &recovered.observations[0].native.mysql().unwrap().stage else {
-        panic!()
-    };
+    let point = mysql_row(&recovered);
+    assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
+    let MysqlStageObservation::Observed { event } = &point.work.stage else { panic!() };
     assert_eq!(event.timer_start_ps, None);
     assert_eq!(event.work_completed.as_deref(), Some("0"));
-    assert_eq!(recovered.observations[0].native.mysql().unwrap().created_tmp_disk_tables.as_deref(), Some("0"));
-    assert!(input.observations[0].fits_source_scope(&source(&input)));
+    assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
+    assert!(mysql_row(&input).fits_source_scope(&source(&input)));
 }
 
 #[test]
 fn thread_statement_event_timer_and_native_stage_parent_mismatches_never_attach_work() {
     for case in ["thread", "event", "start", "statement", "stage-thread", "stage-parent", "stage-type", "stage-event"] {
         let mut input = snapshot();
-        let point = &mut input.observations[0];
-        match case {
-            "thread" => point.native.mysql_mut().unwrap().thread_id = "74".into(),
-            "event" => point.native.mysql_mut().unwrap().statement_event_id = "92".into(),
-            "start" => point.native.mysql_mut().unwrap().timer_start_ps = "1".into(),
+        edit_mysql_row(&mut input, |point| match case {
+            "thread" => point.work.thread_id = "74".into(),
+            "event" => point.work.statement_event_id = "92".into(),
+            "start" => point.work.timer_start_ps = "1".into(),
             "statement" => point.statement_identity = NativeIdentity::new("another-statement"),
             _ => {
-                let MysqlStageObservation::Observed { event } = &mut point.native.mysql_mut().unwrap().stage else {
-                    panic!()
-                };
+                let MysqlStageObservation::Observed { event } = &mut point.work.stage else { panic!() };
                 match case {
                     "stage-thread" => event.thread_id = "74".into(),
                     "stage-parent" => event.nesting_event_id = "90".into(),
@@ -167,7 +199,7 @@ fn thread_statement_event_timer_and_native_stage_parent_mismatches_never_attach_
                     _ => event.event_id = event.nesting_event_id.clone(),
                 }
             }
-        }
+        });
         assert!(!input.is_valid(), "{case}");
     }
 }
@@ -183,9 +215,9 @@ fn stage_absence_disabled_permissions_and_unlinked_parentage_remain_different_na
         MysqlStageObservation::Unavailable { reason: MysqlStageUnavailable::Unsupported },
     ] {
         let mut input = snapshot();
-        input.observations[0].native.mysql_mut().unwrap().stage = stage;
+        edit_mysql_row(&mut input, |point| point.work.stage = stage);
         assert!(input.is_valid());
-        values.push(serde_json::to_string(&input.observations[0].native.mysql().unwrap().stage).unwrap());
+        values.push(serde_json::to_string(&mysql_row(&input).work.stage).unwrap());
     }
     values.sort();
     values.dedup();
@@ -218,10 +250,10 @@ fn unknown_original_member_identity_never_becomes_matched_from_the_current_reade
 #[test]
 fn readback_gaps_preserve_the_native_membership_and_foreign_or_session_context_is_not_upgraded() {
     let mut input = snapshot();
-    input.observations[0].scope = ActivityScopeBasis::SessionDatabase;
+    edit_mysql_row(&mut input, |point| point.scope = ActivityScopeBasis::SessionDatabase);
     assert!(input.is_valid());
-    assert_eq!(input.observations[0].scope, ActivityScopeBasis::SessionDatabase);
-    input.observations[0].database = "other".into();
+    assert_eq!(mysql_row(&input).scope, ActivityScopeBasis::SessionDatabase);
+    edit_mysql_row(&mut input, |point| point.database = "other".into());
     assert!(!input.is_valid());
     input = snapshot();
     input.observations.clear();
@@ -237,32 +269,33 @@ fn readback_gaps_preserve_the_native_membership_and_foreign_or_session_context_i
 fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     let mut input = snapshot();
     let private = "SELECT 'private-literal' FROM sample.items";
-    input.observations[0].statement = DefinitionPayload::Available {
-        text: private.into(),
-        sha256: digest(private.as_bytes()),
-        redaction_version: REDACTION_VERSION,
-    };
-    let point = input.observations[0].clone();
+    edit_mysql_row(&mut input, |point| {
+        point.statement = DefinitionPayload::Available {
+            text: private.into(),
+            sha256: digest(private.as_bytes()),
+            redaction_version: REDACTION_VERSION,
+        };
+    });
+    let point = mysql_row(&input).clone();
     let exported = ExportedRecord::new(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
-        TelemetryRecord::Operational(crate::Observation::sample(
-            input.source.clone(),
-            point.key().unwrap(),
-            crate::ObservationBody::CurrentRequestWork(Box::new(point.clone())),
-        )),
+        TelemetryRecord::Operational(point.clone().into_observation(input.source.clone()).unwrap()),
     )
     .unwrap();
     let encoded = serde_json::to_string(&exported).unwrap();
     assert!(!encoded.contains("private-literal"));
     let TelemetryRecord::Operational(crate::Observation {
-        body: crate::ObservationBody::CurrentRequestWork(observed),
+        body:
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+                observed,
+            ))),
         ..
     }) = exported.record
     else {
         panic!()
     };
-    assert_eq!(point.native, observed.native);
+    assert_eq!(point.work, observed.work);
     assert_eq!(point.statement_identity, observed.statement_identity);
 }
 

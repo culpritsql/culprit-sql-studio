@@ -57,10 +57,6 @@ pub struct ActivityBlockingFocusResult {
     /// Final request guard, separate from the earlier native point and from incident recovery.
     pub request_end: BlockingRequestState,
     pub closure: BlockingClosureDescription,
-    /// A separately timed native progress point for the original waiter. The blocker graph retains its own clock.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub maintenance_progress: Option<Box<MaintenanceProgressObservation>>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,14 +81,6 @@ impl ActivityBlockingFocusResult {
             && snapshot.is_valid()
             && !snapshot.coverage.complete_scope
             && self.closure.is_valid()
-            && self.maintenance_progress.as_deref().is_none_or(|point| {
-                self.binding == FocusedRequestBinding::Matched
-                    && self.membership == FocusedRequestMembership::Observed
-                    && self.request_end == BlockingRequestState::SameStatement
-                    && point.matches_waiter(&self.focus)
-                    && ObservationBounds::new(&snapshot.at, &snapshot.observed_until)
-                        .is_some_and(|bounds| bounds.contains(&point.observed_at))
-            })
             && snapshot.observations <= self.closure.max_participants
             && self.binding != FocusedRequestBinding::Independent
             && ObservationBounds::new(&self.focus.original_observed_at, &snapshot.observed_from).is_some()

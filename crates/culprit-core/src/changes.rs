@@ -533,15 +533,14 @@ mod telemetry_changes {
         };
         // What switched: SQL Server's Query Store numbers its plans; elsewhere it is the plan Culprit captured.
         let switch_words = |s: &PlanSwitch| -> String {
-            match ((engine, source), s.what.as_deref()) {
-                ((Engine::Mssql, TimelineSource::QueryStore), None) => {
-                    t!("core.changes.switch.query_store", from = &s.from, to = &s.to)
-                }
-                ((Engine::Mssql, TimelineSource::QueryStore), Some(what)) => {
+            let numbered = engine.spec().numbers_query_store_plans() && source == TimelineSource::QueryStore;
+            match (numbered, s.what.as_deref()) {
+                (true, None) => t!("core.changes.switch.query_store", from = &s.from, to = &s.to),
+                (true, Some(what)) => {
                     t!("core.changes.switch.query_store_what", from = &s.from, to = &s.to, what = what)
                 }
-                (_, None) => t!("core.changes.switch.captured"),
-                (_, Some(what)) => t!("core.changes.switch.captured_what", what = what),
+                (false, None) => t!("core.changes.switch.captured"),
+                (false, Some(what)) => t!("core.changes.switch.captured_what", what = what),
             }
         };
         match (c.status, &c.baseline, &c.recent) {

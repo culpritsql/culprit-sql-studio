@@ -1,0 +1,35 @@
+//! SQL Server reports a blocking SESSION, not its acquiring request or exact locked object/mode.
+use super::*;
+use crate::Engine;
+use crate::blocking::NativeBlockingOwnerContext;
+
+mod object;
+pub use object::*;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct MssqlBlockingSessionPoint {
+    pub observed_at: String,
+    pub waiter: ActivityKey,
+    pub owners: Vec<NativeBlockingOwnerContext>,
+}
+impl MssqlBlockingSessionPoint {
+    pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
+        &self.waiter == key
+            && key.is_valid()
+            && key.request.is_some()
+            && canonical_time(&self.observed_at).is_ok()
+            && self.owners.len() <= MAX_BLOCKING_LOOKUPS as usize
+            && self.owners.iter().all(NativeBlockingOwnerContext::is_valid)
+            && self.owners.iter().map(|context| &context.owner).collect::<BTreeSet<_>>().len() == self.owners.len()
+    }
+    pub fn accepts_source(&self, source: &CollectionDescription) -> bool {
+        source.target.engine() == Engine::Mssql
+            && source.observation.focused_blocking_result().is_some()
+            && source.observation.activity().is_some_and(|snapshot| {
+                ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                    .is_some_and(|bounds| bounds.contains(&self.observed_at))
+            })
+    }
+}

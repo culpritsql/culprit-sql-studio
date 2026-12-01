@@ -434,6 +434,100 @@ impl EngineSpec for Mssql {
     fn storage_file_grouping(&self) -> StorageFileGrouping {
         StorageFileGrouping::MssqlDatabaseFiles
     }
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        t!("core.blocking.advice.prevent.mssql")
+    }
+    fn reader_lock_rcsi_advice(&self) -> Option<String> {
+        Some(t!("core.blocking.advice.readers_rcsi"))
+    }
+    fn numbers_query_store_plans(&self) -> bool {
+        true
+    }
+    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
+        &[
+            ".database.windows.net",
+            ".database.usgovcloudapi.net",
+            ".database.chinacloudapi.cn",
+            ".sql.azuresynapse.net",
+            ".datawarehouse.fabric.microsoft.com",
+        ]
+    }
+    fn deadlock_key_lookup_uses_rcsi(&self) -> bool {
+        true
+    }
+    fn deadlock_write_lock_hint_sql(&self) -> &'static str {
+        "SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;"
+    }
+    fn supports_memory_grant_feedback(&self) -> bool {
+        true
+    }
+    fn azure_database_label(&self) -> &'static str {
+        "Azure SQL"
+    }
+    fn wait_log_category_meaning(&self) -> String {
+        t!("core.waits.category.log.meaning.mssql")
+    }
+    fn wait_log_category_gist(&self) -> String {
+        t!("core.waits.category.log.gist.mssql")
+    }
+    fn plan_strips_database_qualifier(&self) -> bool {
+        true
+    }
+    fn native_plan_is_showplan_xml(&self) -> bool {
+        true
+    }
+    fn supports_resource_pool_subject(&self) -> bool {
+        true
+    }
+    fn supports_resource_pool_wait_counters(&self) -> bool {
+        true
+    }
+    #[cfg(feature = "telemetry")]
+    fn accepts_native_settings_format(&self, format: crate::telemetry::NativeSettingsFormat) -> bool {
+        matches!(
+            format,
+            crate::telemetry::NativeSettingsFormat::MssqlSettings
+                | crate::telemetry::NativeSettingsFormat::AzureSqlManagedInstanceSettings
+        )
+    }
+    #[cfg(feature = "telemetry")]
+    fn native_failures_from_observations(
+        &self,
+        source: String,
+        observed_from: String,
+        observed_until: String,
+        resource: Option<crate::telemetry::SharedResourceIdentity>,
+        observations: &[crate::Observation],
+    ) -> crate::Result<crate::facts::EngineFact> {
+        use crate::ObservationBody;
+        use crate::facts::{EngineFact, MssqlFact};
+        use crate::telemetry::{CollectionStop, MssqlExtendedEventsSnapshot};
+        let invalid = || CollectionStop::InvalidPage.error();
+        let mut rows = observations
+            .iter()
+            .map(|obs| match &obs.body {
+                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
+                    Ok(row.as_ref().clone())
+                }
+                _ => Err(invalid()),
+            })
+            .collect::<crate::Result<Vec<_>>>()?;
+        rows.sort_by_key(|row| row.position);
+        let snapshot =
+            MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource, observations: rows };
+        snapshot
+            .is_valid()
+            .then(|| EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(snapshot))))
+            .ok_or_else(invalid)
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_generated_column_clauses(&self, nullability: &str, _default: Option<&str>) -> Option<Vec<String>> {
+        Some(vec!["IDENTITY".into(), nullability.into()])
+    }
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> &'static str {
+        if is_clustered { "CLUSTERED " } else { "NONCLUSTERED " }
+    }
 
     fn dialect(&self) -> &'static dyn Dialect {
         &Mssql
@@ -757,3 +851,112 @@ impl QueryStoreReadMode {
 
 #[cfg(feature = "telemetry")]
 mod commit_pipeline;
+
+#[cfg(feature = "telemetry")]
+const MIN_NEVER_CHECKED_DB_AGE_DAYS: f64 = 14.0;
+
+/// Derive conservative `DBCC CHECKDB` age in days for SQL Server / Azure SQL Managed Instance writable primaries.
+/// Azure SQL Database manages physical page verification in cloud storage and reports `1900-01-01`, so it stays `None`.
+#[cfg(feature = "telemetry")]
+pub fn integrity_check_age_days(
+    properties: &crate::telemetry::DatabasePropertiesObservation,
+    is_azure_sql_database: bool,
+) -> Option<f64> {
+    if is_azure_sql_database
+        || properties.in_standby == Some(true)
+        || properties.catalog_read_only == Some(true)
+        || properties.updateability.as_deref().is_some_and(|u| u.eq_ignore_ascii_case("READ_ONLY"))
+        || matches!(
+            &properties.local_replica_role,
+            Some(crate::telemetry::MssqlDatabaseReplicaRole::LocalAvailabilityGroup { is_primary: Some(false), .. })
+        )
+    {
+        return None;
+    }
+    let raw = properties.last_good_checkdb_without_offset.as_deref()?.trim();
+    if raw.starts_with("1900-01-01") {
+        let created = properties.catalog_created_without_offset.as_deref()?;
+        let created_age = crate::posture::conservative_offset_free_age_days(created, &properties.observed_at)?;
+        return (created_age > MIN_NEVER_CHECKED_DB_AGE_DAYS).then_some(created_age);
+    }
+    crate::posture::conservative_offset_free_age_days(raw, &properties.observed_at)
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod posture_tests {
+    use super::integrity_check_age_days;
+    use crate::telemetry::{
+        DatabasePropertiesObservation, DatabasePropertyCode, MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
+    };
+
+    fn sample_properties() -> DatabasePropertiesObservation {
+        DatabasePropertiesObservation {
+            database: "orders".into(),
+            native_database_id: "7".into(),
+            catalog_database_id: "7".into(),
+            catalog_created_without_offset: Some("2025-01-01T00:00:00".into()),
+            local_replica_role: Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup {
+                observed_at: "2026-03-20T12:00:00Z".into(),
+            }),
+            observed_at: "2026-03-20T12:00:00Z".into(),
+            catalog_state: DatabasePropertyCode { code: Some(0), description: Some("ONLINE".into()) },
+            user_access: DatabasePropertyCode { code: Some(0), description: Some("MULTI_USER".into()) },
+            updateability: Some("READ_WRITE".into()),
+            catalog_read_only: Some(false),
+            in_standby: Some(false),
+            collation: None,
+            compatibility_level: Some(160),
+            snapshot_isolation: DatabasePropertyCode { code: None, description: None },
+            read_committed_snapshot: None,
+            auto_shrink: None,
+            auto_create_statistics: None,
+            auto_update_statistics: None,
+            auto_update_statistics_async: None,
+            forced_parameterization: None,
+            query_store_enabled: None,
+            broker_enabled: None,
+            page_verify: DatabasePropertyCode { code: Some(2), description: Some("CHECKSUM".into()) },
+            recovery_model: DatabasePropertyCode { code: Some(1), description: Some("FULL".into()) },
+            delayed_durability: DatabasePropertyCode { code: None, description: None },
+            containment: DatabasePropertyCode { code: None, description: None },
+            encrypted: None,
+            ledger_enabled: None,
+            change_feed_enabled: None,
+            published: None,
+            subscribed: None,
+            merge_published: None,
+            distributor: None,
+            accelerated_recovery_enabled: None,
+            last_good_checkdb_without_offset: Some("2026-02-18T12:00:00".into()),
+            target_recovery_time_seconds: Some(60),
+        }
+    }
+
+    #[test]
+    fn mssql_integrity_check_skips_azure_sql_db_and_replicas_and_handles_never_checked_databases() {
+        let props = sample_properties();
+        assert!(integrity_check_age_days(&props, true).is_none(), "Azure SQL DB must stay None");
+
+        let mut secondary = props.clone();
+        secondary.local_replica_role = Some(MssqlDatabaseReplicaRole::LocalAvailabilityGroup {
+            source: MssqlDatabaseReplicaRoleSource::HadrDatabaseReplicaStates,
+            observed_at: "2026-03-20T12:00:00Z".into(),
+            replica_id: "11111111-2222-3333-4444-555555555555".into(),
+            group_database_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+            is_primary: Some(false),
+        });
+        assert!(integrity_check_age_days(&secondary, false).is_none());
+
+        let age = integrity_check_age_days(&props, false).unwrap();
+        assert!(age > 29.0 && age < 30.0);
+
+        let mut never_checked_young = props.clone();
+        never_checked_young.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
+        never_checked_young.catalog_created_without_offset = Some("2026-03-15T12:00:00".into());
+        assert!(integrity_check_age_days(&never_checked_young, false).is_none());
+
+        let mut never_checked_old = props;
+        never_checked_old.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
+        assert!(integrity_check_age_days(&never_checked_old, false).unwrap() > 400.0);
+    }
+}

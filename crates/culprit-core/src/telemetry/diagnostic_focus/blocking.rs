@@ -10,7 +10,7 @@ pub fn analyze_diagnostic_blocking(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { return Err(invalid()) };
+    let Some((_, result)) = source.observation.focused_blocking_result() else { return Err(invalid()) };
     if !input.is_valid()
         || !previous.is_valid()
         || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
@@ -107,7 +107,7 @@ impl DiagnosticReport {
         rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ActivityObservation)>,
     ) -> bool {
         let Self::Blocking { observation, .. } = self else { return false };
-        let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { return false };
+        let Some((_, result)) = source.observation.focused_blocking_result() else { return false };
         let rows = rows
             .into_iter()
             .map(|(reference, observation)| ActivityFrameRow { observation, reference: Some(reference) })

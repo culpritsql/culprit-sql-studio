@@ -21,11 +21,8 @@ pub(super) fn sample(source: &CollectionDescription, row: &ReplicationObservatio
             .value
             .integer()
     };
-    if source.target.engine() == crate::Engine::Postgres {
-        let header = source.observation.snapshot()?;
-        if !ObservationBounds::new(&header.observed_from, &header.observed_until)?.contains(text("observed_at")?) {
-            return None;
-        }
+    if !super::postgres::row_within_snapshot_bounds(source, text("observed_at")) {
+        return None;
     }
     let (metric, binding, subject, value) = match (source.source.as_str(), row.source.as_str()) {
         ("postgres-replication", "pg_replication_slots")

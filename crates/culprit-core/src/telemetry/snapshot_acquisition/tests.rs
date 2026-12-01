@@ -21,7 +21,7 @@ fn execution(writable: bool) -> NativeReadContext {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Settings },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     }
 }
@@ -32,37 +32,31 @@ fn source(writable: bool) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "postgres-settings".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::PagedSnapshotAcquisition {
-            snapshot: PagedSnapshotDescription {
+        observation: SourceObservation::paged_acquisition(
+            PagedSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: execution.observed_from.clone(),
                 sources: vec!["pg_settings".into()],
             },
-            execution: Box::new(execution),
-            settings_context: Some(NativeSettingsContext {
-                format: NativeSettingsFormat::PostgresSettings,
-                version: "180006".into(),
-            }),
-        },
+            Box::new(execution),
+            Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+        ),
     }
 }
 fn completion(writable: bool) -> SourceCompletion {
     let mut execution = execution(writable);
     execution.observed_until = "2026-11-01T00:00:00.030Z".into();
-    SourceCompletion::SnapshotAcquisition {
-        snapshot: StateSnapshotDescription {
+    SourceCompletion::snapshot_acquisition(
+        StateSnapshotDescription {
             dataset: SnapshotDataset::Settings,
             observed_from: execution.observed_from.clone(),
             observed_until: execution.observed_until.clone(),
             records: 0,
             sources: vec![StateSourceCoverage::collected("pg_settings".into(), 0)],
         },
-        execution: Box::new(execution),
-        settings_context: Some(NativeSettingsContext {
-            format: NativeSettingsFormat::PostgresSettings,
-            version: "180006".into(),
-        }),
-    }
+        Box::new(execution),
+        Some(NativeSettingsContext { format: NativeSettingsFormat::PostgresSettings, version: "180006".into() }),
+    )
 }
 #[test]
 fn ordinary_snapshot_retains_its_actual_read_owner_without_rebinding_the_data_namespace() {
@@ -91,15 +85,15 @@ fn ordinary_snapshot_retains_its_actual_read_owner_without_rebinding_the_data_na
 fn a_typed_final_acquisition_is_required_and_cannot_repair_an_ordinary_or_unknown_initial_header() {
     let original = source(true);
     assert!(original.completed(SourceCompletion::Verified).is_err());
-    let SourceCompletion::SnapshotAcquisition { snapshot, execution, .. } = completion(true) else { panic!() };
-    assert!(original.completed(SourceCompletion::Snapshot(snapshot.clone())).is_err());
-    assert!(
-        original
-            .completed(SourceCompletion::LocalResource { snapshot: snapshot.clone(), execution: execution.clone() })
-            .is_err()
-    );
+    let SourceCompletion::Snapshot { snapshot, header: Some(SnapshotCompletionHeader::Acquisition { execution, .. }) } =
+        completion(true)
+    else {
+        panic!()
+    };
+    assert!(original.completed(SourceCompletion::plain_snapshot(snapshot.clone())).is_err());
+    assert!(original.completed(SourceCompletion::local_resource(snapshot.clone(), execution.clone())).is_err());
     let mut missing = original.clone();
-    missing.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+    missing.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::Settings,
         observed_from: snapshot.observed_from,
         sources: vec!["pg_settings".into()],
@@ -111,7 +105,12 @@ fn a_typed_final_acquisition_is_required_and_cannot_repair_an_ordinary_or_unknow
 fn only_the_declared_ordinary_settings_shape_and_exact_native_target_can_use_this_carrier() {
     for case in ["dataset", "source-target", "data-partition", "owner", "epoch", "role", "member-kind", "bounds"] {
         let mut changed = source(true);
-        let SourceObservation::PagedSnapshotAcquisition { snapshot, execution, .. } = &mut changed.observation else {
+        let SourceObservation::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::Acquisition { execution, .. }),
+            ..
+        } = &mut changed.observation
+        else {
             panic!()
         };
         match case {
@@ -148,7 +147,13 @@ fn only_the_declared_ordinary_settings_shape_and_exact_native_target_can_use_thi
 fn final_foreign_member_process_database_role_or_regressed_bounds_never_closes_the_original() {
     for case in ["member", "epoch", "database", "role", "start", "end", "shape"] {
         let mut changed = completion(true);
-        let SourceCompletion::SnapshotAcquisition { snapshot, execution, .. } = &mut changed else { panic!() };
+        let SourceCompletion::Snapshot {
+            snapshot,
+            header: Some(SnapshotCompletionHeader::Acquisition { execution, .. }),
+        } = &mut changed
+        else {
+            panic!()
+        };
         match case {
             "member" => {
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut execution.partition else {
@@ -188,7 +193,7 @@ fn final_original_serde_preserves_native_context_and_public_or_pending_shapes_do
 #[test]
 fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
     let mut completion = completion(true);
-    let SourceCompletion::SnapshotAcquisition { snapshot, .. } = &mut completion else { panic!() };
+    let SourceCompletion::Snapshot { snapshot, .. } = &mut completion else { panic!() };
     snapshot.records = 1;
     snapshot.sources[0] = StateSourceCoverage::collected("pg_settings".into(), 1);
     let original = source(true);
@@ -224,8 +229,11 @@ fn counter_and_definition_acquisitions_use_the_exact_member_population_without_a
     ] {
         let mut source = source(false);
         source.source = source_name.into();
-        let SourceObservation::PagedSnapshotAcquisition { snapshot, execution, settings_context } =
-            &mut source.observation
+        let SourceObservation::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::Acquisition { execution, settings_context }),
+            ..
+        } = &mut source.observation
         else {
             panic!()
         };
@@ -234,7 +242,11 @@ fn counter_and_definition_acquisitions_use_the_exact_member_population_without_a
         *settings_context = None;
         source.partition = execution.partition.clone();
         let mut final_read = completion(false);
-        let SourceCompletion::SnapshotAcquisition { snapshot, settings_context, .. } = &mut final_read else {
+        let SourceCompletion::Snapshot {
+            snapshot,
+            header: Some(SnapshotCompletionHeader::Acquisition { settings_context, .. }),
+        } = &mut final_read
+        else {
             panic!()
         };
         snapshot.dataset = dataset;
@@ -262,7 +274,13 @@ fn settings_decoder_metadata_is_required_originally_and_exact_on_the_final_nativ
     assert!(original.observation.snapshot_settings_context().is_none(), "pending is not final original metadata");
     for case in ["missing", "version", "format"] {
         let mut final_read = completion(true);
-        let SourceCompletion::SnapshotAcquisition { settings_context, .. } = &mut final_read else { panic!() };
+        let SourceCompletion::Snapshot {
+            header: Some(SnapshotCompletionHeader::Acquisition { settings_context, .. }),
+            ..
+        } = &mut final_read
+        else {
+            panic!()
+        };
         match case {
             "missing" => *settings_context = None,
             "version" => settings_context.as_mut().unwrap().version = "180007".into(),
@@ -279,6 +297,6 @@ fn settings_decoder_metadata_is_required_originally_and_exact_on_the_final_nativ
     let completed = original.completed(completion(true)).unwrap().unwrap();
     assert_eq!(completed.observation.snapshot_settings_context().unwrap().version, "180006");
     let mut old = serde_json::to_value(&completed.observation).unwrap();
-    old["data"].as_object_mut().unwrap().remove("settings_context").unwrap();
+    old["data"]["header"]["data"].as_object_mut().unwrap().remove("settings_context").unwrap();
     assert!(serde_json::from_value::<SourceObservation>(old).is_err(), "no legacy omitted-field default");
 }

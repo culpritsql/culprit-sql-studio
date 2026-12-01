@@ -18,7 +18,7 @@ fn source(engine: Engine, nested: bool, complete: bool) -> CollectionDescription
         source: if nested { "native-statement-definitions" } else { "native-query-history" }.into(),
         continuity: SourceContinuity::Unverified,
         observation: if nested {
-            SourceObservation::Snapshot(StateSnapshotDescription {
+            SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementDefinitions,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),

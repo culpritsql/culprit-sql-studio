@@ -10,7 +10,9 @@ fn source() -> CollectionDescription {
     let mut source = snapshot_source();
     source.target = CollectionTarget::Shared(owner.clone());
     source.partition = SourcePartition::InstanceLocal { member: Some(owner), epoch: Some(digest(b"native-process")) };
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(crate::source_id::LOG_CAPACITY.into(), 1)];
     source
@@ -98,7 +100,10 @@ fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_c
     let capture = CaptureIdentity { observation_id: "shared-tempdb-log-source-refusal".into(), revision: None };
     for family in [crate::source_id::TEMP_CAPACITY, crate::source_id::FILE_CAPACITY] {
         let mut source = source();
-        let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            unreachable!()
+        };
         header.sources = vec![StateSourceCoverage::collected(family.into(), 1)];
         let mut row = row();
         row.source = family.into();

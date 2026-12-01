@@ -6,14 +6,20 @@ impl SourceObservation {
     /// public projections, pending headers and matching keys do not restore this private native context.
     pub fn snapshot_acquisition_context(&self) -> Option<&NativeReadContext> {
         match self {
-            Self::SnapshotAcquisition { execution, .. } => Some(execution),
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }), scope: None, ..
+            } => Some(execution),
             _ => None,
         }
     }
     /// Original completed native decoder metadata only, independent of read ownership and public labels.
     pub fn snapshot_settings_context(&self) -> Option<&NativeSettingsContext> {
         match self {
-            Self::SnapshotAcquisition { settings_context, .. } => settings_context.as_ref(),
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::Acquisition { settings_context, .. }),
+                scope: None,
+                ..
+            } => settings_context.as_ref(),
             _ => None,
         }
     }
@@ -27,7 +33,8 @@ fn execution_is_valid(dataset: SnapshotDataset, from: &str, execution: &NativeRe
             | SnapshotDataset::StatementDefinitions
             | SnapshotDataset::Replication
     ) && (dataset != SnapshotDataset::Replication
-        || matches!(execution.target.engine(), crate::Engine::Mysql | crate::Engine::Postgres))
+        || super::mysql::supports_database_replication_acquisition(execution.target.engine())
+        || super::postgres::supports_database_replication_acquisition(execution.target.engine()))
         && execution.has_qualified_local_owner()
         && execution.target.database().is_some()
         && execution.database_writable.is_some()
@@ -60,21 +67,27 @@ pub(super) fn completed_header_is_valid(
 
 pub(super) fn source_is_consistent(source: &CollectionDescription) -> Option<bool> {
     let (dataset, execution, valid) = match &source.observation {
-        SourceObservation::PagedSnapshotAcquisition { snapshot, execution, settings_context } => (
+        SourceObservation::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::Acquisition { execution, settings_context }),
+            scope: None,
+        } => (
             snapshot.dataset,
             execution,
             snapshot.is_valid()
                 && execution_is_valid(snapshot.dataset, &snapshot.observed_from, execution)
                 && settings_context_is_valid(snapshot.dataset, execution, settings_context.as_ref()),
         ),
-        SourceObservation::SnapshotAcquisition { snapshot, execution, settings_context } => {
-            (snapshot.dataset, execution, completed_header_is_valid(snapshot, execution, settings_context.as_ref()))
-        }
+        SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
+            scope: None,
+        } => (snapshot.dataset, execution, completed_header_is_valid(snapshot, execution, settings_context.as_ref())),
         _ => return None,
     };
     let namespace_matches = match dataset {
         SnapshotDataset::Settings => {
-            if execution.target.engine() == crate::Engine::Mssql {
+            if super::mssql::settings_acquisition_uses_execution_partition(execution.target.engine()) {
                 source.partition == execution.partition
             } else {
                 source.partition == SourcePartition::Target
@@ -94,10 +107,10 @@ pub(super) fn complete(
     execution: Box<NativeReadContext>,
     settings_context: Option<NativeSettingsContext>,
 ) -> Result<CollectionDescription> {
-    let SourceObservation::PagedSnapshotAcquisition {
+    let SourceObservation::PagedSnapshot {
         snapshot: declared,
-        execution: initial,
-        settings_context: initial_settings,
+        header: Some(PagedCaptureHeader::Acquisition { execution: initial, settings_context: initial_settings }),
+        scope: None,
     } = &source.observation
     else {
         return Err(CollectionStop::InvalidPage.error());
@@ -109,9 +122,9 @@ pub(super) fn complete(
         || !completed_header_is_valid(&snapshot, &execution, settings_context.as_ref())
     {
         return Err(CollectionStop::InvalidPage.error());
-    }
+    };
     let mut completed = source.clone();
-    completed.observation = SourceObservation::SnapshotAcquisition { snapshot, execution, settings_context };
+    completed.observation = SourceObservation::snapshot_acquisition(snapshot, execution, settings_context);
     if source_is_consistent(&completed) != Some(true) {
         return Err(CollectionStop::InvalidPage.error());
     }

@@ -559,7 +559,7 @@ impl Plan {
     /// theirs: SQL Server and PostgreSQL cost every step, so a step whose own cost works out at nothing there (a Stream
     /// Aggregate whose subtree cost rounds to its input's, a Memoize) costs too little to matter, not nothing.
     pub fn uncosted_steps(&self) -> Vec<&PlanNode> {
-        if !self.weighed() || self.engine != Engine::Mysql {
+        if !self.weighed() || !self.engine.spec().has_uncosted_plan_sort_and_temp_steps() {
             return Vec::new();
         }
         let temporary = |n: &PlanNode| {

@@ -42,19 +42,19 @@ pub use cached_statements::*;
 mod definitions;
 pub use definitions::*;
 
-#[path = "telemetry/cached_definitions/module_parameters.rs"]
+#[path = "telemetry/mssql/cached_definitions/module_parameters.rs"]
 mod module_parameters;
 pub use module_parameters::*;
 
-#[path = "telemetry/cached_definitions/parameter_context.rs"]
+#[path = "telemetry/mssql/cached_definitions/parameter_context.rs"]
 mod parameter_context;
 pub use parameter_context::*;
 
-#[path = "telemetry/cached_definitions/type_schema.rs"]
+#[path = "telemetry/mssql/cached_definitions/type_schema.rs"]
 mod type_schema;
 pub use type_schema::*;
 
-#[path = "telemetry/relational_input_proof.rs"]
+#[path = "telemetry/mssql/relational_input_proof.rs"]
 mod relational_input_proof;
 pub use relational_input_proof::*;
 
@@ -70,7 +70,7 @@ pub use ch_plan::*;
 mod parallel_workers;
 pub use parallel_workers::*;
 
-#[path = "telemetry/indexes/indexed_views.rs"]
+#[path = "telemetry/mssql/indexes/indexed_views.rs"]
 mod indexed_views;
 pub use indexed_views::*;
 

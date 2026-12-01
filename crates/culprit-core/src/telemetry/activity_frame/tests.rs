@@ -12,7 +12,7 @@ pub(crate) fn source(rows: usize) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "original-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("original-native-epoch".into()),
             database_writable: Some(true),
             observed_from: "2026-11-13T10:00:00Z".into(),
@@ -126,7 +126,10 @@ fn original_header_and_complete_record_receipts_are_validated_without_authentica
     }
     for field in ["database", "bounds", "source", "epoch"] {
         let mut changed = source.clone();
-        let SourceObservation::Activity(native) = &mut changed.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut changed.observation
+        else {
+            unreachable!()
+        };
         match field {
             "database" => {
                 changed.target = DatabaseIdentity::server(Engine::Mssql, "other", "fixture.invalid", 1433, None).into()
@@ -171,7 +174,9 @@ pub(crate) fn idle_connection() -> ActivityObservation {
 fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_original_body() {
     let original = idle_connection();
     let mut source = source(1);
-    let SourceObservation::Activity(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.population = ActivityPopulation::UserSessionsCurrentRequestsAndBlockers;
     let capture = CaptureIdentity {
         observation_id: "original-idle-connection".into(),

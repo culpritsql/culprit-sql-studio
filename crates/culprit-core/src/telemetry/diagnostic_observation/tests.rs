@@ -62,7 +62,7 @@ fn frame(
             .into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             epoch: Some("native-epoch".into()),
             observed_from: at.clone(),
@@ -265,7 +265,9 @@ fn missing_statement_binding_retains_the_signal_without_authorizing_a_later_nati
 fn a_recycled_native_epoch_cannot_clear_an_older_episode() {
     let first = observe(&frame(1, vec![actor()], true), None);
     let mut later = frame(2, vec![], true);
-    let SourceObservation::Activity(native) = &mut later.0.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut later.0.observation else {
+        panic!()
+    };
     native.epoch = Some("another-native-epoch".into());
     later.1.source_scope_id = later.0.captured_range().unwrap().scope_id;
     let next = observe(&later, Some(&first.checkpoint));
@@ -278,7 +280,10 @@ fn a_different_native_population_or_measurement_scope_cannot_resolve_an_older_ac
     let first = observe(&frame(1, vec![actor()], true), None);
     for change_population in [true, false] {
         let mut later = frame(2, vec![], true);
-        let SourceObservation::Activity(native) = &mut later.0.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut later.0.observation
+        else {
+            panic!()
+        };
         if change_population {
             native.population = ActivityPopulation::DefaultDatabaseConnections;
         } else {
@@ -354,15 +359,15 @@ fn focus_frame(
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
     source.source = "page-wait-targets".into();
-    source.observation = SourceObservation::EngineSnapshot {
-        snapshot: StateSnapshotDescription {
+    source.observation = SourceObservation::engine_snapshot(
+        StateSnapshotDescription {
             dataset: SnapshotDataset::PageWaitTargets,
             observed_from: "2020-01-01T00:02:00Z".into(),
             observed_until: "2020-01-01T00:02:02Z".into(),
             records: pages.len() as u32,
             sources: vec![StateSourceCoverage::observed("page-wait-targets".into(), pages.len() as u32, false)],
         },
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
             result: Box::new(ActivityWaitFocusResult {
                 focus,
                 observed_from: "2020-01-01T00:02:00Z".into(),
@@ -372,7 +377,7 @@ fn focus_frame(
                 wait,
             }),
         }),
-    };
+    );
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     let rows = pages
         .into_iter()
@@ -434,7 +439,7 @@ fn complete_scope_recovery_proof_cannot_clear_a_newer_positive_observation_or_a_
     malformed.last_seen_at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source(&malformed, &fresh.0, &fresh.1));
     let mut source = fresh.0;
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source(episode, &source, &fresh.1));
 }
@@ -457,9 +462,10 @@ fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_po
     assert!(!proof.matches_source(episode, &focused.0, &focused.1));
     let mut source = focused.0;
     for upper_bound in [episode.last_seen_at.as_str(), "2020-01-01T00:04:02Z"] {
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }),
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
         } = &mut source.observation
         else {
             panic!()
@@ -471,8 +477,9 @@ fn focused_database_recovery_proof_checks_native_upper_bound_against_the_last_po
     let mut malformed = episode.clone();
     malformed.last_seen_at = "unrecorded-native-clock".into();
     assert!(!proof.matches_source(&malformed, &source, &focused.1));
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
         ..
     } = &mut source.observation
     else {

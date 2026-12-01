@@ -47,7 +47,7 @@ fn source() -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "replication-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Replication,
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
@@ -95,7 +95,9 @@ fn original_native_scope_and_counts_survive_readback_without_manufacturing_a_mem
 #[test]
 fn complete_native_view_visibility_does_not_require_or_create_a_physical_owner_generation() {
     let mut source = source();
-    let SourceObservation::Snapshot(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.sources[0] = StateSourceCoverage::collected("pg_replication_slots".into(), 1);
     assert!(source.partition_is_consistent());
     let read = ReplicationSnapshot::from_source(&source, snapshot().observations)
@@ -129,11 +131,15 @@ fn positive_rows_cannot_borrow_another_source_empty_header_or_duplicate_identity
 #[test]
 fn native_descriptor_contradictions_fail_before_a_report_can_be_built() {
     let mut source = source();
-    let SourceObservation::Snapshot(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.dataset = SnapshotDataset::Operational;
     assert!(ReplicationSnapshot::from_source(&source, snapshot().observations).is_err());
     let mut source = self::source();
-    let SourceObservation::Snapshot(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.sources[0].complete_scope = true;
     assert!(ReplicationSnapshot::from_source(&source, snapshot().observations).is_err());
 }

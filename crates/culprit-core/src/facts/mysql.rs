@@ -13,6 +13,7 @@ use ts_rs::TS;
 #[ts(export)]
 pub enum MysqlFact {
     ClusterHealth(ClusterHealth),
+    SessionMemorySnapshot(Box<SessionMemorySnapshot>),
     GroupReplication(RecordedOperationalRead),
     Galera(RecordedOperationalRead),
     ScheduledEvents { snapshot: Box<MysqlEventsSnapshot>, read_complete: bool },
@@ -21,9 +22,12 @@ pub enum MysqlFact {
     MysqlScheduledEvent(Box<MysqlScheduledEvent>),
     MysqlGroupReplication(Box<MysqlGroupReplicationPoint>),
     MariadbGalera(Box<MariadbGaleraPoint>),
+    SessionMemory(Box<SessionMemoryObservation>),
+    CurrentRequestWork(Box<MysqlCurrentRequestWorkObservation>),
     MysqlEventsScope { metadata: Box<MysqlEventsMetadata> },
     GroupReplicationScope { metadata: Box<MysqlGroupReplicationMetadata> },
     GaleraScope { metadata: Box<MariadbGaleraMetadata> },
+    MetadataLockContextScope(Box<MetadataLockContextDescription>),
 }
 
 impl MysqlFact {
@@ -33,6 +37,8 @@ impl MysqlFact {
             Self::MysqlScheduledEvent(point) => point.is_valid(),
             Self::MysqlGroupReplication(point) => point.is_valid(),
             Self::MariadbGalera(point) => point.is_valid(),
+            Self::SessionMemory(obs) => obs.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
             _ => false,
         }
     }
@@ -43,6 +49,8 @@ impl MysqlFact {
             Self::MysqlScheduledEvent(point) => point.key(),
             Self::MysqlGroupReplication(point) => point.key(),
             Self::MariadbGalera(point) => point.key(),
+            Self::SessionMemory(obs) => obs.key(),
+            Self::CurrentRequestWork(point) => point.key(),
             _ => return false,
         };
         expected.is_ok_and(|expected| expected == key)
@@ -54,15 +62,514 @@ impl MysqlFact {
             Self::MysqlScheduledEvent(_) => source == MYSQL_SCHEDULED_EVENTS_SOURCE,
             Self::MysqlGroupReplication(point) => source == point.source(),
             Self::MariadbGalera(point) => source == point.source(),
+            Self::SessionMemory(obs) => obs.source == source,
+            Self::CurrentRequestWork(point) => point.is_valid(),
             _ => false,
         }
     }
 
-    pub(crate) fn redact_sample(&mut self) {
-        if let Self::MysqlErrorLog(obs) = self {
-            obs.redact();
+    pub(crate) fn redact_sample(&mut self, _engine: crate::Engine) {
+        match self {
+            Self::MysqlErrorLog(obs) => obs.redact(),
+            Self::CurrentRequestWork(obs) => obs.redact(),
+            _ => {}
         }
     }
+
+    pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
+        match self {
+            Self::CurrentRequestWork(value) => vec![DefinitionReference {
+                kind: DefinitionContentKind::Sql,
+                pointer: format!("{prefix}/statement").into(),
+                payload: &value.statement,
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn default_sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::MysqlErrorLog(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    pub(crate) fn jobs_from_source(
+        &self,
+        source: &CollectionDescription,
+        observations: Vec<Observation>,
+        read_complete: bool,
+    ) -> Result<Self> {
+        match self {
+            Self::MysqlEventsScope { .. } => {
+                let snapshot = MysqlEventsSnapshot::from_source(source, observations)?;
+                if !snapshot.is_valid_read(read_complete) {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                Ok(Self::ScheduledEvents { snapshot: Box::new(snapshot), read_complete })
+            }
+            _ => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
+    pub(crate) fn is_valid_jobs_read(&self) -> bool {
+        match self {
+            Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn jobs_context(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::ScheduledEvents { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_valid_native_failures_read(&self) -> bool {
+        match self {
+            Self::ErrorLog(s) => s.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn native_failures_count(&self) -> Option<usize> {
+        match self {
+            Self::ErrorLog(s) => Some(s.observations.len()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_operational_health(&self) -> bool {
+        matches!(self, Self::ClusterHealth(_))
+    }
+
+    pub(crate) fn is_jobs_fact(&self) -> bool {
+        matches!(self, Self::ScheduledEvents { .. })
+    }
+
+    pub(crate) fn is_native_failures_fact(&self) -> bool {
+        matches!(self, Self::ErrorLog(_))
+    }
+
+    pub(crate) fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
+        None
+    }
+
+    pub(crate) fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
+        None
+    }
+
+    pub(crate) fn render_messages(&mut self) {}
+
+    pub(crate) fn clear_recorded_text(&mut self) {}
+
+    pub(crate) fn as_multixact(&self) -> Option<&crate::operations::FreezeAge> {
+        None
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&ClusterHealth> {
+        match self {
+            Self::ClusterHealth(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::ClusterHealth(_) => Some((source_id::CLUSTER_HEALTH, MeasurementScope::Server)),
+            Self::SessionMemorySnapshot(_) => Some((source_id::SESSION_MEMORY, MeasurementScope::Server)),
+            Self::ScheduledEvents { .. } => Some((MYSQL_SCHEDULED_EVENTS_SOURCE, MeasurementScope::Database)),
+            Self::ErrorLog(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_sample_history_scope(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_header(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_covers_request(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_scope(&self, _source: &CollectionDescription, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_coverage_state(&self, _header: &SampleHistoryHeader) -> Result<crate::SourceState> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn accepts_resource_sample(
+        &self,
+        _source: &CollectionDescription,
+        _header: &SampleHistoryHeader,
+        _row: &ResourceMeasurement,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
+        match self {
+            Self::MetadataLockContextScope(desc) => Some(desc),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_valid_focused_blocking_scope(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _result: &ActivityBlockingFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_header(
+        &self,
+        snapshot: &ActivitySnapshotDescription,
+        header: &SourceReadHeader,
+    ) -> bool {
+        match self {
+            Self::MetadataLockContextScope(desc) => {
+                header.question == SourceReadQuestion::MetadataLockContext && desc.is_valid_header(snapshot)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_valid_activity_source_read_source(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &ActivitySnapshotDescription,
+        header: &SourceReadHeader,
+    ) -> bool {
+        match self {
+            Self::MetadataLockContextScope(desc) => {
+                header.question == SourceReadQuestion::MetadataLockContext && desc.is_valid_source(source, snapshot)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn accepts_activity_row(&self, row: &ActivityObservation) -> bool {
+        match self {
+            Self::MetadataLockContextScope(desc) => desc.accepts_row(row),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+        let dataset = match self {
+            Self::MysqlEventsScope { .. } => SnapshotDataset::Jobs,
+            Self::GroupReplicationScope { .. } => SnapshotDataset::GroupReplication,
+            Self::GaleraScope { .. } => SnapshotDataset::Galera,
+            _ => snapshot.dataset,
+        };
+        TelemetryCollection::Snapshot(dataset)
+    }
+
+    pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        match self {
+            Self::MetadataLockContextScope(desc) => Some(&desc.request.focus),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn scope_focus_key(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+        match self {
+            Self::MysqlEventsScope { metadata } => metadata.matches_snapshot(snapshot),
+            Self::GroupReplicationScope { metadata } => {
+                group_replication_header_is_valid(snapshot) && metadata.is_valid()
+            }
+            Self::GaleraScope { metadata } => galera_header_is_valid(snapshot) && metadata.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::MysqlEventsScope { metadata } => Some(metadata.database_writable),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn investigation_database_writable(&self, _is_shared_target: bool) -> Option<Option<bool>> {
+        None
+    }
+
+    pub(crate) fn scope_partition_is_consistent(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+    ) -> bool {
+        match self {
+            Self::MysqlEventsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::GroupReplicationScope { .. } => {
+                group_replication_context(source).is_ok() && source.is_partition_qualified()
+            }
+            Self::GaleraScope { .. } => galera_context(source).is_ok() && source.is_partition_qualified(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_selection_scope(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        request: &CollectionRequest,
+    ) -> bool {
+        let CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None } =
+            &request.selection
+        else {
+            return false;
+        };
+        match self {
+            Self::MysqlEventsScope { metadata } => {
+                *dataset == SnapshotDataset::Jobs
+                    && metadata.matches_source(source, snapshot)
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
+                source.observation.covers_request()
+                    && snapshot.dataset == *dataset
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn selection_recipe_kind(&self, _dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+        None
+    }
+
+    pub(crate) fn is_valid_snapshot_selection(&self, _subject: &CollectionSubject, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        None
+    }
+
+    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_diagnostic_focus(&self, _dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_scoped_operational_row(
+        &self,
+        source: &CollectionDescription,
+        _snapshot: &StateSnapshotDescription,
+        row: &Observation,
+    ) -> Result<Option<bool>> {
+        match self {
+            Self::MysqlEventsScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MysqlScheduledEvent(event))) => {
+                    Ok(Some(event.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::GroupReplicationScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MysqlGroupReplication(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::GaleraScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MariadbGalera(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn fits_focused_request_memory_source(
+        &self,
+        _source: &CollectionDescription,
+        _result: &ActivityRequestMemoryFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_restricted_source_read(
+        &self,
+        _source: &CollectionDescription,
+        _dataset: SnapshotDataset,
+        _execution: &NativeReadContext,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_change_capture_sample(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::CurrentRequestWork(_) => false,
+            Self::MysqlScheduledEvent(event) => event.fits_source(source),
+            Self::MysqlGroupReplication(point) => point.fits_source(source),
+            Self::MariadbGalera(point) => point.fits_source(source),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn fits_readable_secondary_recovery_request(
+        &self,
+        _request: &ActivityRequestFocus,
+        _source: &CollectionDescription,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_readable_secondary_recovery_answer(&self, _answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        false
+    }
+
+    pub(crate) fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+        crate::redact::mysql::withdraw_for_sharing(self)
+    }
+
+    pub(crate) fn redact_for_sharing(
+        &mut self,
+        _engine: crate::Engine,
+        _obs_source: &mut crate::SourceId,
+        _sources: &mut [crate::SourceOutcome],
+    ) -> crate::redact::FactShareDisposition {
+        crate::redact::mysql::redact_for_sharing(self)
+    }
+
+    pub(crate) fn is_withheld_replication_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_replication_for_sharing(&mut self) -> Result<()> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_current_request_work(&self) -> bool {
+        matches!(self, Self::CurrentRequestWork(_))
+    }
+
+    pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_current_request_work_snapshot(
+        &self,
+        profile: CurrentRequestWorkProfile,
+        context: &NativeReadContext,
+        result: &FocusedRequestResult,
+    ) -> bool {
+        match self {
+            Self::CurrentRequestWork(point) => {
+                profile == CurrentRequestWorkProfile::MysqlStatementEvent && point.matches_result(context, result)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_maintenance_progress_source(&self, _source: &CollectionDescription) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_maintenance_progress_snapshot(
+        &self,
+        _context: &NativeReadContext,
+        _result: &FocusedRequestResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_maintenance_statement(&mut self, _redact_fn: fn(&mut NativeIdentity)) {}
+
+    pub(crate) fn tuning_key(&self) -> String {
+        String::new()
+    }
+
+    pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_tuning_fact(&self) -> bool {
+        false
+    }
+
+    pub fn metadata_lock_context_observation(
+        snapshot: ActivitySnapshotDescription,
+        focus_key: String,
+        execution: impl Into<Box<NativeReadContext>>,
+        result: impl Into<Box<MetadataLockContextDescription>>,
+    ) -> SourceObservation {
+        SourceObservation::activity_source_read(
+            snapshot,
+            SourceReadQuestion::MetadataLockContext,
+            focus_key,
+            execution,
+            Self::MetadataLockContextScope(result.into()),
+        )
+    }
+
+    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+}
+
+pub(super) fn native_failures_from_observations(
+    source: String,
+    observed_from: String,
+    observed_until: String,
+    resource: Option<SharedResourceIdentity>,
+    observations: &[Observation],
+) -> Result<MysqlFact> {
+    let invalid = || CollectionStop::InvalidPage.error();
+    let mut rows = observations
+        .iter()
+        .map(|obs| match &obs.body {
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
+            _ => Err(invalid()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    rows.sort_by_key(|row| row.position);
+    let snapshot = MysqlErrorLogSnapshot { source, observed_from, observed_until, resource, observations: rows };
+    snapshot.is_valid().then(|| MysqlFact::ErrorLog(Box::new(snapshot))).ok_or_else(invalid)
 }
 
 fn set_singleton(
@@ -218,4 +725,37 @@ pub fn set_error_log(snapshot: &mut Snapshot, value: Option<MysqlErrorLogSnapsho
         |f| matches!(f, MysqlFact::ErrorLog(_)),
         value.map(|v| MysqlFact::ErrorLog(Box::new(v))),
     );
+}
+
+pub fn session_memory(snapshot: &Snapshot) -> Option<&SessionMemorySnapshot> {
+    snapshot.observations.iter().find_map(|obs| match &obs.body {
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_ref()),
+        _ => None,
+    })
+}
+
+pub fn session_memory_mut(snapshot: &mut Snapshot) -> Option<&mut SessionMemorySnapshot> {
+    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_mut()),
+        _ => None,
+    })
+}
+
+pub fn set_session_memory(snapshot: &mut Snapshot, value: Option<SessionMemorySnapshot>) {
+    set_singleton(
+        snapshot,
+        source_id::SESSION_MEMORY,
+        MeasurementScope::Server,
+        |f| matches!(f, MysqlFact::SessionMemorySnapshot(_)),
+        value.map(|v| MysqlFact::SessionMemorySnapshot(Box::new(v))),
+    );
+}
+
+pub fn metadata_lock_context_observation(
+    snapshot: ActivitySnapshotDescription,
+    focus_key: String,
+    execution: impl Into<Box<NativeReadContext>>,
+    result: impl Into<Box<MetadataLockContextDescription>>,
+) -> SourceObservation {
+    MysqlFact::metadata_lock_context_observation(snapshot, focus_key, execution, result)
 }

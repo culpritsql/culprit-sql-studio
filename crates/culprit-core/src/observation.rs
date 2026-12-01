@@ -15,15 +15,9 @@ use ts_rs::TS;
 use crate::facts::EngineFact;
 use crate::operations::{IndexUsageScope, LoggedFailure, OperationalCounter, SequenceCapacity, SpaceUsage};
 use crate::telemetry::{
-    CollectionStop, ConfiguredLogRateLimits, CurrentRequestWorkNative, CurrentRequestWorkObservation,
-    DefinitionContentKind, DefinitionReference, DiagnosticRevision, ExecutionGrantObservation, FileIoCounters,
-    MSSQL_CPU_HISTORY_SOURCE, MSSQL_CPU_POOLS_SOURCE, MSSQL_PROCESS_CPU_KIND, MaintenanceProgressObservation,
-    MssqlCpuHistoryPoint, MssqlCpuPoolPoint, MssqlCurrentRequestPlan, MssqlNumaNodePoint, MssqlProcessCpuPoint,
-    NativeCatalogCounters, NativeCounterSample, NativeCounterSet, NativeIdentity, OperationalSpace, QueueSample,
-    ReadableSecondaryRecoveryPoint, RetentionCoverage, RetentionObservation, SessionMemoryObservation,
-    SessionMemorySnapshot, SnapshotDataset, StatementCounterSample, StatementCounterSnapshot,
-    StatementRuntimeDistribution, StoragePopulation, TelemetryStream, cpu_history_candidate, cpu_pool_candidate,
-    numa_node_candidate, resource_governor_candidate, valid_counter, valid_key,
+    CollectionStop, DefinitionContentKind, DefinitionReference, DiagnosticRevision, NativeCatalogCounters,
+    NativeCounterSample, NativeCounterSet, NativeIdentity, OperationalSpace, SnapshotDataset, StatementCounterSample,
+    StatementCounterSnapshot, StatementRuntimeDistribution, TelemetryStream, valid_key,
 };
 use crate::{
     FileScope, MeasurementScope, PostureSnapshot, RecordedProviderAcquisition, RecordedSourceAcquisition, Result,
@@ -267,7 +261,6 @@ pub enum ObservationBody {
     LogFailure(LoggedFailure),
     IndexUsageScope(IndexUsageScope),
     Posture(Box<PostureSnapshot>),
-    SessionMemorySnapshot(SessionMemorySnapshot),
     StatementWork(Box<StatementCounterSnapshot>),
     SourceAcquisition(RecordedSourceAcquisition),
     ProviderAcquisition(Box<RecordedProviderAcquisition>),
@@ -277,18 +270,8 @@ pub enum ObservationBody {
     CounterSample(NativeCounterSample),
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
-    Queue(QueueSample),
-    FileIo(Box<FileIoCounters>),
-    Retention(Box<RetentionObservation>),
-    RetentionCoverage(RetentionCoverage),
-    ExecutionGrant(Box<ExecutionGrantObservation>),
-    SessionMemory(Box<SessionMemoryObservation>),
     StatementCounters(Box<StatementCounterSample>),
     RuntimeDistribution(Box<StatementRuntimeDistribution>),
-    ConfiguredLogRateLimits(Box<ConfiguredLogRateLimits>),
-    CurrentRequestWork(Box<CurrentRequestWorkObservation>),
-    MaintenanceProgress(Box<MaintenanceProgressObservation>),
-    ReadableSecondaryRecovery(Box<ReadableSecondaryRecoveryPoint>),
     DiagnosticRevision(Box<DiagnosticRevision>),
 
     // Engine-owned fact catalog
@@ -346,7 +329,6 @@ impl ObservationBody {
             },
             Self::CounterSample(sample) => sample.scope,
             Self::CounterSet(set) => set.scope,
-            Self::SessionMemory(_) => MeasurementScope::Server,
             Self::Engine(fact) => fact.default_sample_scope(),
             _ => MeasurementScope::Database,
         }
@@ -355,23 +337,7 @@ impl ObservationBody {
     pub fn is_valid_sample(&self) -> bool {
         let name = |value: &str| value.len() <= 2048;
         match self {
-            Self::OperationalSpace(space) => {
-                space.population.matches(space.kind, space.scope)
-                    && crate::telemetry::storage_time(&space.observed_at)
-                    && space.database.as_deref().is_none_or(crate::telemetry::storage_name)
-                    && space.native_name.as_deref().is_none_or(name)
-                    && space.reuse_wait.as_deref().is_none_or(name)
-                    && [&space.total_bytes, &space.used_bytes, &space.limit_bytes]
-                        .into_iter()
-                        .all(|value| value.as_deref().is_none_or(valid_counter))
-                    && space.parts.len() <= 16
-                    && space.parts.iter().all(|part| part.bytes.as_deref().is_none_or(valid_counter))
-                    && space
-                        .parts
-                        .iter()
-                        .enumerate()
-                        .all(|(index, part)| !space.parts[..index].iter().any(|previous| previous.kind == part.kind))
-            }
+            Self::OperationalSpace(space) => space.is_valid(),
             Self::Sequence(sequence) => {
                 name(&sequence.name)
                     && sequence.table.as_deref().is_none_or(name)
@@ -379,40 +345,18 @@ impl ObservationBody {
                         .into_iter()
                         .all(|value| value.len() <= 40 && value.parse::<i128>().is_ok())
             }
-            Self::FileIo(counters) => counters.is_valid(),
             Self::CounterSample(counter) => counter.is_valid(),
             Self::StatementCounters(counters) => counters.is_valid(),
             Self::RuntimeDistribution(obs) => obs.is_valid(),
             Self::DiagnosticRevision(revision) => revision.is_valid(),
-            Self::CounterSet(counters) => {
-                counters.is_valid()
-                    && (!cpu_pool_candidate(counters) || MssqlCpuPoolPoint::from_sample(counters).is_ok())
-                    && (!cpu_history_candidate(counters) || MssqlCpuHistoryPoint::from_sample(counters).is_ok())
-                    && (!resource_governor_candidate(counters)
-                        || crate::Engine::Mssql
-                            .spec()
-                            .performance_counters()
-                            .is_some_and(|profile| profile.validate(counters).is_ok()))
-                    && (counters.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)
-                        || MssqlProcessCpuPoint::from_sample(counters).is_ok())
-            }
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::CounterSet(counters) => counters.is_valid_sample_payload(),
             Self::CatalogCounters(counters) => counters.is_valid(),
-            Self::Retention(retainer) => retainer.is_valid(),
-            Self::RetentionCoverage(coverage) => coverage.is_valid(),
-            Self::ExecutionGrant(grant) => grant.is_valid(),
-            Self::SessionMemory(obs) => obs.is_valid(),
-            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
-            Self::Queue(queue) => queue.is_valid(),
-            Self::ConfiguredLogRateLimits(point) => point.is_valid(),
             Self::Engine(fact) => fact.is_valid_sample(),
             Self::Space(_)
             | Self::Counter(_)
             | Self::LogFailure(_)
             | Self::IndexUsageScope(_)
             | Self::Posture(_)
-            | Self::SessionMemorySnapshot(_)
             | Self::StatementWork(_)
             | Self::SourceAcquisition(_)
             | Self::ProviderAcquisition(_) => false,
@@ -423,23 +367,11 @@ impl ObservationBody {
         let expected = match self {
             Self::Engine(fact) => return fact.matches_sample_key(key),
             Self::CounterSet(counters) => counters.key(),
-            Self::MaintenanceProgress(point) => point.key(),
-            Self::CurrentRequestWork(point) => point.key(),
             Self::CatalogCounters(counters) => counters.catalog.key(),
-            Self::Retention(retainer) => retainer.key(),
-            Self::RetentionCoverage(coverage) => coverage.key(),
-            Self::ExecutionGrant(grant) => grant.key(),
-            Self::SessionMemory(obs) => obs.key(),
-            Self::ReadableSecondaryRecovery(point) => point.key(),
             Self::StatementCounters(counters) => counters.key(),
             Self::RuntimeDistribution(obs) => obs.key(),
             Self::DiagnosticRevision(revision) => Ok(revision.id.clone()),
-            Self::ConfiguredLogRateLimits(point) => point.key(),
-            Self::OperationalSpace(_)
-            | Self::Sequence(_)
-            | Self::FileIo(_)
-            | Self::CounterSample(_)
-            | Self::Queue(_) => return true,
+            Self::OperationalSpace(_) | Self::Sequence(_) | Self::CounterSample(_) => return true,
             _ => return false,
         };
         expected.is_ok_and(|expected| expected == key)
@@ -448,28 +380,8 @@ impl ObservationBody {
     pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
         match self {
             Self::Engine(fact) => fact.matches_sample_source(source),
-            Self::CounterSet(sample) if cpu_pool_candidate(sample) => source == MSSQL_CPU_POOLS_SOURCE,
-            Self::CounterSet(sample) if cpu_history_candidate(sample) => source == MSSQL_CPU_HISTORY_SOURCE,
-            Self::CounterSet(sample) if numa_node_candidate(sample) => {
-                MssqlNumaNodePoint::from_sample(sample).is_ok_and(|point| source == point.kind().source())
-            }
-            Self::CounterSet(sample) if resource_governor_candidate(sample) => {
-                source == crate::source_id::PERFORMANCE_COUNTERS
-            }
-            Self::CounterSet(sample)
-                if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_PROCESS_CPU_KIND) =>
-            {
-                source == crate::source_id::PROCESSOR_TOPOLOGY
-            }
-            Self::ConfiguredLogRateLimits(_) => source == crate::telemetry::CONFIGURED_LOG_RATES_SOURCE,
-            Self::OperationalSpace(space) if space.population == StoragePopulation::SharedTempdbTransactionLog => {
-                source == crate::source_id::LOG_CAPACITY
-            }
-            Self::Retention(retainer) => retainer.source == source,
-            Self::RetentionCoverage(_) => source == RetentionCoverage::SOURCE,
-            Self::ExecutionGrant(grant) => grant.source == source,
-            Self::SessionMemory(obs) => obs.source == source,
-            Self::ReadableSecondaryRecovery(_) => source == crate::source_id::READABLE_SECONDARY_RECOVERY,
+            Self::CounterSet(sample) => sample.matches_sample_source(source),
+            Self::OperationalSpace(space) => space.matches_sample_source(source),
             Self::RuntimeDistribution(obs) => obs.distribution.source == source,
             _ => self.is_valid_sample(),
         }
@@ -483,9 +395,6 @@ impl ObservationBody {
     pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(engine),
-            Self::ExecutionGrant(grant) => grant.redact(engine),
-            Self::ReadableSecondaryRecovery(point) => point.redact(),
-            Self::CurrentRequestWork(obs) => obs.redact(),
             Self::Engine(fact) => fact.redact_sample(engine),
             _ => {}
         }
@@ -508,38 +417,6 @@ impl ObservationBody {
             .into_iter()
             .flatten()
             .collect(),
-            Self::ReadableSecondaryRecovery(value) => vec![DefinitionReference {
-                kind: DefinitionContentKind::Sql,
-                pointer: "/record/data/body/data/focus/original/statement".into(),
-                payload: &value.focus.original.statement,
-            }],
-            Self::ExecutionGrant(value) => value
-                .request
-                .as_ref()
-                .map(|r| DefinitionReference {
-                    kind: DefinitionContentKind::Sql,
-                    pointer: "/record/data/body/data/request/statement".into(),
-                    payload: &r.statement,
-                })
-                .into_iter()
-                .collect(),
-            Self::CurrentRequestWork(value) => {
-                let mut fields = vec![DefinitionReference {
-                    kind: DefinitionContentKind::Sql,
-                    pointer: "/record/data/body/data/statement".into(),
-                    payload: &value.statement,
-                }];
-                if let CurrentRequestWorkNative::Mssql { work } = &value.native
-                    && let MssqlCurrentRequestPlan::Observed { plan, .. } = &work.current_plan
-                {
-                    fields.push(DefinitionReference {
-                        kind: DefinitionContentKind::Plan,
-                        pointer: "/record/data/body/data/native/work/current_plan/plan".into(),
-                        payload: plan,
-                    });
-                }
-                fields
-            }
             Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
             _ => Vec::new(),
         }
@@ -709,30 +586,6 @@ impl crate::Snapshot {
         );
     }
 
-    pub fn session_memory(&self) -> Option<&SessionMemorySnapshot> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::SessionMemorySnapshot(v) => Some(v),
-            _ => None,
-        })
-    }
-
-    pub fn session_memory_mut(&mut self) -> Option<&mut SessionMemorySnapshot> {
-        self.observations.iter_mut().find_map(|obs| match &mut obs.body {
-            ObservationBody::SessionMemorySnapshot(v) => Some(v),
-            _ => None,
-        })
-    }
-
-    pub fn set_session_memory(&mut self, value: Option<SessionMemorySnapshot>) {
-        set_portable_singleton(
-            self,
-            crate::source_id::SESSION_MEMORY,
-            MeasurementScope::Server,
-            |b| matches!(b, ObservationBody::SessionMemorySnapshot(_)),
-            value.map(ObservationBody::SessionMemorySnapshot),
-        );
-    }
-
     pub fn posture(&self) -> Option<&PostureSnapshot> {
         self.observations.iter().find_map(|obs| match &obs.body {
             ObservationBody::Posture(v) => Some(v.as_ref()),
@@ -849,151 +702,5 @@ impl crate::Snapshot {
             |b| matches!(b, ObservationBody::StatementWork(_)),
             value.map(ObservationBody::StatementWork),
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::*;
-    use crate::FileKind;
-    use crate::facts::{ClickhouseFact, MssqlFact, MysqlFact, PostgresFact, SqliteFact, YugabyteFact};
-    use crate::operations::{ClusterHealth, FreezeAge, OperationalCounterKind, SqliteFileHealth};
-    use crate::telemetry::RecordedOperationalRead;
-
-    #[test]
-    fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
-        let unavailable =
-            || RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
-        let samples = vec![
-            Observation::database(
-                "file_capacity",
-                ObservationBody::Space(SpaceUsage {
-                    origin: None,
-                    parts: vec![],
-                    name: "PRIMARY".into(),
-                    kind: FileKind::Data,
-                    scope: FileScope::Database,
-                    total_bytes: 1024.0,
-                    used_bytes: 512.0,
-                    growth_enabled: Some(true),
-                    limit_bytes: None,
-                    reuse_wait: None,
-                }),
-            ),
-            Observation::server(
-                "archiver",
-                ObservationBody::Counter(OperationalCounter {
-                    kind: OperationalCounterKind::ArchiveFailures,
-                    subject: "wal".into(),
-                    scope: FileScope::Server,
-                    count: 2.0,
-                    since: Some("2026-11-01T00:00:00Z".into()),
-                    last_event_at: None,
-                    before: None,
-                }),
-            ),
-            Observation::sample(
-                "sequence_capacity",
-                "public.orders_id_seq",
-                ObservationBody::Sequence(SequenceCapacity {
-                    name: "public.orders_id_seq".into(),
-                    table: Some("public.orders".into()),
-                    current: "42".into(),
-                    increment: "1".into(),
-                    minimum: "1".into(),
-                    maximum: "2147483647".into(),
-                    cycles: false,
-                    allocated: true,
-                }),
-            ),
-            Observation::database(
-                "query log",
-                ObservationBody::LogFailure(LoggedFailure {
-                    query_id: "q1".into(),
-                    statement: "SELECT ?".into(),
-                    code: "23505".into(),
-                    count: 3.0,
-                    first_at: None,
-                    last_at: None,
-                }),
-            ),
-            Observation::database(
-                "docdb-index-usage",
-                ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers),
-            ),
-            Observation::database("posture", ObservationBody::Posture(Box::default())),
-            Observation::database(
-                "table-memory",
-                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(unavailable()))),
-            ),
-            Observation::database(
-                "multixacts",
-                ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
-                    subject: "app".into(),
-                    age: 1000.0,
-                    freeze_max_age: Some(400_000_000.0),
-                }))),
-            ),
-            Observation::server(
-                "cluster_health",
-                ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(ClusterHealth {
-                    ready: Some(true),
-                    connected: Some(true),
-                    primary_component: Some(true),
-                    local_state: Some("Synced".into()),
-                    flow_control_paused: Some(0.0),
-                }))),
-            ),
-            Observation::database(
-                "wal_file",
-                ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(SqliteFileHealth {
-                    wal_bytes: Some(4096.0),
-                    before: None,
-                }))),
-            ),
-            Observation::server(
-                "clickhouse",
-                ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
-                    crate::telemetry::ClickHouseObservation::NodePressure(crate::telemetry::ClickHouseNodePressure {
-                        node: "ch-1".into(),
-                        database: "analytics".into(),
-                        metric: crate::telemetry::ClickHousePressureMetric::QuotaCpu,
-                        first_minute: 1_764_460_800,
-                        values: [0.1, 0.2, 0.3, 0.4, 0.5],
-                    }),
-                )))),
-            ),
-            Observation::engine_sample(
-                "ysql-terminated-queries",
-                "yb-term-1",
-                EngineFact::Yugabyte(YugabyteFact::Termination(Box::new(
-                    crate::telemetry::YsqlTerminationObservation {
-                        node: "yb-1".into(),
-                        database_oid: 16384,
-                        emitter_node: None,
-                        query_id: None,
-                        started_at: None,
-                        ended_at: "2026-11-30T00:00:00Z".into(),
-                        reason: crate::operations::TerminationReason::Sigkill,
-                        history_complete: true,
-                    },
-                ))),
-            ),
-        ];
-
-        let mut engine_tags = BTreeSet::new();
-        for sample in &samples {
-            let value = serde_json::to_value(sample).unwrap();
-            if let ObservationBody::Engine(_) = &sample.body {
-                assert_eq!(value["body"]["kind"], "engine");
-                let engine_tag = value["body"]["data"]["engine"].as_str().unwrap().to_owned();
-                assert!(engine_tags.insert(engine_tag), "duplicate engine tag in test matrix");
-            }
-            let decoded: Observation = serde_json::from_value(value).unwrap();
-            assert_eq!(&decoded, sample);
-        }
-        assert_eq!(engine_tags.len(), crate::Engine::ALL.len());
     }
 }

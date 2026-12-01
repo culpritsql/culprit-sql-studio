@@ -52,7 +52,7 @@ fn read() -> StatementGrantSnapshot {
             },
             source: crate::source_id::GRANTS.into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementGrants,
                 observed_from: "2020-01-01T06:02:00Z".into(),
                 observed_until: "2020-01-01T06:02:01Z".into(),
@@ -65,7 +65,9 @@ fn read() -> StatementGrantSnapshot {
 }
 
 fn header(read: &mut StatementGrantSnapshot) -> &mut StateSnapshotDescription {
-    let SourceObservation::Snapshot(snapshot) = &mut read.description.observation else { panic!("grant header") };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut read.description.observation else {
+        panic!("grant header")
+    };
     snapshot
 }
 

@@ -18,7 +18,7 @@ fn read() -> CapturedOperationalRead {
         },
         source: "original-private-operational-reader".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
@@ -166,11 +166,19 @@ fn changed_descriptor_or_proof_cannot_rebind_original_rows() {
                 *epoch = Some("changed-process".into());
             }
             "clock" => {
-                let SourceObservation::Snapshot(header) = &mut changed.description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed.description.observation
+                else {
+                    panic!()
+                };
                 header.observed_until = "2026-11-18T12:00:00.000000010Z".into();
             }
             "coverage" => {
-                let SourceObservation::Snapshot(header) = &mut changed.description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed.description.observation
+                else {
+                    panic!()
+                };
                 header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
             }
             "source" => changed.description.source = "replacement-reader".into(),
@@ -212,13 +220,20 @@ fn undeclared_duplicate_or_changed_native_rows_are_refused_without_repair() {
 #[test]
 fn native_partial_unavailable_and_unknown_member_are_independent_from_body_completion() {
     let mut original = read();
-    let SourceObservation::Snapshot(header) = &mut original.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+        &mut original.description.observation
+    else {
+        panic!()
+    };
     header.sources[0] = StateSourceCoverage::observed(crate::source_id::MEMORY_CLERKS.into(), 2, false);
     let partial = bind(original.description, original.observations, true);
     assert_eq!(partial.memory_clerk_source().unwrap().state, SourceState::Partial);
     assert!(partial.read_complete);
     let mut description = partial.description;
-    let SourceObservation::Snapshot(header) = &mut description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut description.observation
+    else {
+        panic!()
+    };
     header.sources[0] =
         StateSourceCoverage::unavailable(crate::source_id::MEMORY_CLERKS.into(), ErrorCode::PermissionDenied, None);
     header.records = 1;
@@ -228,7 +243,10 @@ fn native_partial_unavailable_and_unknown_member_are_independent_from_body_compl
         "an unidentified member cannot preserve complete coverage for another declared native source"
     );
     assert!(description.captured_range().is_err());
-    let SourceObservation::Snapshot(header) = &mut description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut description.observation
+    else {
+        panic!()
+    };
     header.sources[1] = StateSourceCoverage::observed(header.sources[1].source.clone(), 1, false);
     let unavailable = bind(description, vec![partial.observations[2].clone()], true);
     assert_eq!(unavailable.memory_clerk_source().unwrap().state, SourceState::Unavailable);
@@ -249,7 +267,11 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
         let mut observations = original.observations;
         match change {
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut description.observation
+                else {
+                    panic!()
+                };
                 header.dataset = SnapshotDataset::Settings;
             }
             "database" => {
@@ -258,7 +280,11 @@ fn generic_operational_capture_is_not_a_clerk_read_when_scope_dataset_or_family_
                 description.partition = SourcePartition::Target;
             }
             "no-clerk-source" => {
-                let SourceObservation::Snapshot(header) = &mut description.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut description.observation
+                else {
+                    panic!()
+                };
                 header.sources.remove(0);
                 header.records = 1;
                 observations.drain(..2);
@@ -283,7 +309,10 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
     for dataset in [SnapshotDataset::QueryCompilation, SnapshotDataset::StatementCounters, SnapshotDataset::TaskSpace] {
         let original = read();
         let mut description = original.description;
-        let SourceObservation::Snapshot(header) = &mut description.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut description.observation
+        else {
+            panic!()
+        };
         header.dataset = dataset;
         header.records = 0;
         header.sources =

@@ -2,6 +2,57 @@ use super::*;
 
 mod waits;
 
+fn pg_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
+    match &snapshot.observations[0].body {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+            crate::facts::PostgresFact::MaintenanceProgress(point),
+        )) => point,
+        _ => panic!(),
+    }
+}
+
+fn edit_pg_point(
+    snapshot: &mut MaintenanceProgressSnapshot,
+    f: impl FnOnce(&mut PostgresMaintenanceProgressObservation),
+) {
+    let row = &mut snapshot.observations[0];
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
+        crate::facts::PostgresFact::MaintenanceProgress(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
+    f(point);
+    if let Ok(key) = point.key() {
+        row.key = key;
+    }
+}
+
+fn base_pg_point() -> PostgresMaintenanceProgressObservation {
+    PostgresMaintenanceProgressObservation {
+        observed_at: "2020-01-01T12:00:00.5Z".into(),
+        actor: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "backend-start".into() },
+            request: Some(NativeActivityIdentity { id: "statement".into(), generation: "query-start".into() }),
+            transaction: None,
+        },
+        statement: Some(NativeIdentity::new("native-statement")),
+        database_oid: "16384".into(),
+        relation_oid: "16420".into(),
+        index_oid: Some("0".into()),
+        command: MaintenanceCommand::CreateIndex,
+        phase: "building index: scanning table".into(),
+        work: PostgresMaintenanceWork::IndexBuild {
+            progress: Box::new(PostgresIndexBuildProgress {
+                blocks_total: Some("9007199254740993".into()),
+                blocks_done: Some("0".into()),
+                current_locker_pid: Some("0".into()),
+                ..Default::default()
+            }),
+        },
+    }
+}
+
 fn snapshot() -> MaintenanceProgressSnapshot {
     let mut context = super::super::native_read_context::tests::read_context();
     context.target =
@@ -18,28 +69,7 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![MaintenanceProgressObservation {
-            observed_at: "2020-01-01T12:00:00.5Z".into(),
-            actor: ActivityKey {
-                session: NativeActivityIdentity { id: "42".into(), generation: "backend-start".into() },
-                request: Some(NativeActivityIdentity { id: "statement".into(), generation: "query-start".into() }),
-                transaction: None,
-            },
-            statement: Some(NativeIdentity::new("native-statement")),
-            database_oid: "16384".into(),
-            relation_oid: "16420".into(),
-            index_oid: Some("0".into()),
-            command: MaintenanceCommand::CreateIndex,
-            phase: "building index: scanning table".into(),
-            work: MaintenanceProgressWork::PostgreSqlIndexBuild {
-                progress: Box::new(PostgresIndexBuildProgress {
-                    blocks_total: Some("9007199254740993".into()),
-                    blocks_done: Some("0".into()),
-                    current_locker_pid: Some("0".into()),
-                    ..Default::default()
-                }),
-            },
-        }],
+        observations: vec![base_pg_point().into_observation("pg_stat_progress_create_index").unwrap()],
     }
 }
 
@@ -49,7 +79,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         (
             MaintenanceCommand::Vacuum,
             None,
-            MaintenanceProgressWork::PostgreSqlVacuum {
+            PostgresMaintenanceWork::Vacuum {
                 progress: Box::new(PostgresVacuumProgress {
                     heap_blks_scanned: Some("9007199254740993".into()),
                     max_dead_tuples: None,
@@ -63,7 +93,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         (
             MaintenanceCommand::Analyze,
             None,
-            MaintenanceProgressWork::PostgreSqlAnalyze {
+            PostgresMaintenanceWork::Analyze {
                 progress: Box::new(PostgresAnalyzeProgress {
                     sample_blks_scanned: Some("0".into()),
                     current_child_table_relid: Some("0".into()),
@@ -75,7 +105,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         (
             MaintenanceCommand::Cluster,
             Some("0".into()),
-            MaintenanceProgressWork::PostgreSqlCluster {
+            PostgresMaintenanceWork::Cluster {
                 progress: Box::new(PostgresClusterProgress {
                     heap_tuples_written: Some("9007199254740993".into()),
                     ..Default::default()
@@ -86,17 +116,19 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
     let mut keys = Vec::new();
     for (command, index_oid, work) in variants {
         let mut input = snapshot();
-        let point = &mut input.observations[0];
-        point.command = command;
-        point.index_oid = index_oid;
-        point.work = work;
+        edit_pg_point(&mut input, |point| {
+            point.command = command;
+            point.index_oid = index_oid;
+            point.work = work;
+        });
+        let point = pg_point(&input);
         assert!(point.is_valid());
         keys.push(point.key().unwrap());
         let encoded = serde_json::to_vec(point).unwrap();
-        let decoded: MaintenanceProgressObservation = serde_json::from_slice(&encoded).unwrap();
+        let decoded: PostgresMaintenanceProgressObservation = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(*point, decoded);
         assert!(input.is_valid());
-        input.observations[0].command = MaintenanceCommand::CreateIndex;
+        edit_pg_point(&mut input, |point| point.command = MaintenanceCommand::CreateIndex);
         assert!(!input.is_valid(), "an index command cannot relabel a vacuum/analyze/rewrite population");
     }
     keys.sort();
@@ -108,29 +140,31 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
 fn nonfinite_native_delay_and_non_oid_child_references_are_not_valid_progress_evidence() {
     for delay in ["NaN", "inf", "-1", "1e999", ""] {
         let mut input = snapshot();
-        let point = &mut input.observations[0];
-        point.command = MaintenanceCommand::Vacuum;
-        point.index_oid = None;
-        point.work = MaintenanceProgressWork::PostgreSqlVacuum {
-            progress: Box::new(PostgresVacuumProgress { cost_delay_ms: Some(delay.into()), ..Default::default() }),
-        };
+        edit_pg_point(&mut input, |point| {
+            point.command = MaintenanceCommand::Vacuum;
+            point.index_oid = None;
+            point.work = PostgresMaintenanceWork::Vacuum {
+                progress: Box::new(PostgresVacuumProgress { cost_delay_ms: Some(delay.into()), ..Default::default() }),
+            };
+        });
         assert!(!input.is_valid(), "{delay}");
     }
     let mut input = snapshot();
-    let point = &mut input.observations[0];
-    point.command = MaintenanceCommand::Analyze;
-    point.index_oid = None;
-    point.work = MaintenanceProgressWork::PostgreSqlAnalyze {
-        progress: Box::new(PostgresAnalyzeProgress {
-            current_child_table_relid: Some("9007199254740993".into()),
-            ..Default::default()
-        }),
-    };
+    edit_pg_point(&mut input, |point| {
+        point.command = MaintenanceCommand::Analyze;
+        point.index_oid = None;
+        point.work = PostgresMaintenanceWork::Analyze {
+            progress: Box::new(PostgresAnalyzeProgress {
+                current_child_table_relid: Some("9007199254740993".into()),
+                ..Default::default()
+            }),
+        };
+    });
     assert!(!input.is_valid(), "a large exact counter is not a PostgreSQL OID");
 }
 
 fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
-    let point = &snapshot.observations[0];
+    let point = pg_point(snapshot);
     let mut original = super::super::activity::tests::request("42");
     original.key = point.actor.clone();
     original.statement_identity = point.statement.clone();
@@ -140,7 +174,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
         partition: snapshot.context.partition.clone(),
         source: "pg_stat_activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: match &snapshot.context.partition {
                 SourcePartition::InstanceLocal { epoch, .. } => epoch.clone(),
                 _ => None,
@@ -183,7 +217,7 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
 fn exact_phase_counts_and_unknown_native_index_oid_roundtrip_without_percent_or_resource_ownership() {
     let snapshot = snapshot();
     assert!(snapshot.is_valid());
-    let point = &snapshot.observations[0];
+    let point = pg_point(&snapshot);
     assert!(point.relation_reference().is_some());
     assert!(point.index_reference().is_none());
     let encoded = serde_json::to_string(&snapshot).unwrap();
@@ -196,7 +230,7 @@ fn exact_phase_counts_and_unknown_native_index_oid_roundtrip_without_percent_or_
 
 #[test]
 fn actor_generation_and_native_objects_change_the_key_while_phase_work_does_not() {
-    let point = snapshot().observations.remove(0);
+    let point = base_pg_point();
     let key = point.key().unwrap();
     let mut changed = point.clone();
     changed.phase = "waiting for writers before build".into();
@@ -229,23 +263,28 @@ fn exact_original_member_epoch_role_actor_and_statement_are_needed_for_a_matched
     assert!(original.is_valid());
     for field in ["member", "epoch", "role", "actor", "statement", "future"] {
         let mut changed = original.clone();
-        let focus = changed.result.focus.as_mut().unwrap();
         match field {
             "member" => {
+                let focus = changed.result.focus.as_mut().unwrap();
                 let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut focus.partition else {
                     unreachable!()
                 };
                 member.native.id = "another-native-member".into();
             }
             "epoch" => {
+                let focus = changed.result.focus.as_mut().unwrap();
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut focus.partition else { unreachable!() };
                 *epoch = Some("another-process".into());
                 focus.epoch = "another-process".into();
             }
-            "role" => focus.database_writable = Some(false),
-            "actor" => changed.observations[0].actor.request.as_mut().unwrap().generation = "recycled".into(),
-            "statement" => changed.observations[0].statement = Some(NativeIdentity::new("other-statement")),
-            _ => focus.original_observed_at = "2020-01-01T12:00:02Z".into(),
+            "role" => changed.result.focus.as_mut().unwrap().database_writable = Some(false),
+            "actor" => edit_pg_point(&mut changed, |point| {
+                point.actor.request.as_mut().unwrap().generation = "recycled".into()
+            }),
+            "statement" => edit_pg_point(&mut changed, |point| {
+                point.statement = Some(NativeIdentity::new("other-statement"));
+            }),
+            _ => changed.result.focus.as_mut().unwrap().original_observed_at = "2020-01-01T12:00:02Z".into(),
         }
         assert!(!changed.is_valid(), "{field}");
     }
@@ -270,12 +309,22 @@ fn disappearance_and_unavailable_progress_never_become_a_completion_verdict() {
 #[test]
 fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     let mut snapshot = snapshot();
-    snapshot.observations[0].work = MaintenanceProgressWork::YsqlIndexBuild {
+    let base = base_pg_point();
+    let ysql = YsqlMaintenanceProgressObservation {
+        observed_at: base.observed_at,
+        actor: base.actor,
+        statement: base.statement,
+        database_oid: base.database_oid,
+        relation_oid: base.relation_oid,
+        index_oid: base.index_oid,
+        command: base.command,
+        phase: base.phase,
         progress: Box::new(YsqlIndexBuildProgress {
             tuples_done: Some("9007199254740993".into()),
             tuples_total_estimate: Some("42".into()),
         }),
     };
+    snapshot.observations = vec![ysql.into_observation(snapshot.source.clone()).unwrap()];
     assert!(!snapshot.is_valid());
     snapshot.context.target =
         crate::DatabaseIdentity::server(crate::Engine::Yugabyte, "sample", "owned.invalid", 5433, None).into();
@@ -295,16 +344,16 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
         partition: snapshot.context.partition.clone(),
         source: "postgres-maintenance-progress".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::MaintenanceProgress {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::maintenance_progress(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::MaintenanceProgress,
                 observed_from: snapshot.context.observed_from.clone(),
                 observed_until: snapshot.context.observed_until.clone(),
                 records: snapshot.coverage.records,
                 sources: vec![snapshot.coverage.clone()],
             },
-            result: Box::new(snapshot.result.clone()),
-        },
+            Box::new(snapshot.result.clone()),
+        ),
     }
 }
 

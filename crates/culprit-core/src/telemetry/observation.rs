@@ -44,19 +44,17 @@ impl TelemetryCollection {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SnapshotSelectionFocus {
+    Request(Box<ActivityRequestFocus>),
+    Wait(Box<ActivityWaitFocus>),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum CollectionSelection {
-    ClickHouseInvestigation {
-        focus: Box<ClickHouseInvestigation>,
-    },
-    CollectorConnection {
-        attempt: CaptureIdentity,
-    },
-    SourceRead {
-        focus: Box<SourceReadFocus>,
-        execution: Box<SourceReadExecutionScope>,
-    },
     QueryHistory {
         from: String,
         until: String,
@@ -69,113 +67,190 @@ pub enum CollectionSelection {
         from: String,
         until: String,
     },
-    Activity,
-    /// Six current native user-resource-pool settings, independent of optional elastic-pool membership.
-    ResourcePoolSettings,
-    FocusedBlocking {
-        focus: Box<ActivityRequestFocus>,
+    Activity {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        focus: Option<Box<ActivityRequestFocus>>,
     },
-    CacheEntryMemory {
-        focus: Box<CacheEntryMemoryFocus>,
+    Snapshot {
+        dataset: SnapshotDataset,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        source: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        focus: Option<SnapshotSelectionFocus>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        target: Option<Box<crate::facts::EngineFact>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        partition: Option<SourcePartition>,
     },
-    TableMemory {
-        target: Box<MssqlObjectIdentity>,
+    SourceRead {
+        focus: Box<SourceReadFocus>,
+        execution: Box<SourceReadExecutionScope>,
     },
-    ColumnstoreRowgroups {
-        target: Box<MssqlColumnstoreTarget>,
-    },
-    FullTextPopulations {
-        target: Box<MssqlFullTextPopulationTarget>,
-    },
-    FocusedPageWait {
-        focus: Box<ActivityWaitFocus>,
-    },
-    PageWaitTasks {
-        activity: DiagnosticCaptureRef,
-        original_context: Box<NativeReadContext>,
-        original_requests: Vec<ActivityRequestSelector>,
-    },
-    PageWaitWriters {
-        focus: Box<PageWaitWriterFocus>,
-    },
-    PageTaskHolders {
-        focus: Box<PageTaskHolderFocus>,
-    },
-    FocusedRequestMemory {
-        focus: Box<ActivityRequestFocus>,
-    },
-    MaintenanceProgress {
-        focus: Box<ActivityRequestFocus>,
-    },
-    CurrentRequestWork {
-        focus: Box<ActivityRequestFocus>,
-    },
-    FocusedCompilationAdmission {
-        focus: Box<ActivityRequestFocus>,
-    },
-    SharedCompilationAdmissionFocus {
-        focus: Box<ActivityRequestFocus>,
-        partition: SourcePartition,
-    },
-    SharedPageWaitFocus {
-        focus: Box<ActivityWaitFocus>,
-        partition: SourcePartition,
-    },
-    DerivedDiagnosis {
-        analysis_id: String,
+    CollectorConnection {
+        attempt: CaptureIdentity,
     },
     Diagnostics {
         parent: DiagnosticCaptureRef,
         controller_version: u32,
         step_id: String,
     },
-    Snapshot {
-        dataset: SnapshotDataset,
+    DerivedDiagnosis {
+        analysis_id: String,
     },
 }
+
 impl CollectionSelection {
+    pub const fn plain_activity() -> Self {
+        Self::Activity { focus: None }
+    }
+
+    pub fn focused_blocking(focus: impl Into<Box<ActivityRequestFocus>>) -> Self {
+        Self::Activity { focus: Some(focus.into()) }
+    }
+
+    pub const fn plain_snapshot(dataset: SnapshotDataset) -> Self {
+        Self::Snapshot { dataset, source: None, focus: None, target: None, partition: None }
+    }
+
+    pub fn source_snapshot(dataset: SnapshotDataset, source: impl Into<String>) -> Self {
+        Self::Snapshot { dataset, source: Some(source.into()), focus: None, target: None, partition: None }
+    }
+
+    pub fn focused_request_snapshot(dataset: SnapshotDataset, focus: impl Into<Box<ActivityRequestFocus>>) -> Self {
+        Self::Snapshot {
+            dataset,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus.into())),
+            target: None,
+            partition: None,
+        }
+    }
+
+    pub fn shared_request_snapshot(
+        dataset: SnapshotDataset,
+        focus: impl Into<Box<ActivityRequestFocus>>,
+        partition: SourcePartition,
+    ) -> Self {
+        Self::Snapshot {
+            dataset,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Request(focus.into())),
+            target: None,
+            partition: Some(partition),
+        }
+    }
+
+    pub fn focused_wait_snapshot(dataset: SnapshotDataset, focus: impl Into<Box<ActivityWaitFocus>>) -> Self {
+        Self::Snapshot {
+            dataset,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Wait(focus.into())),
+            target: None,
+            partition: None,
+        }
+    }
+
+    pub fn shared_wait_snapshot(
+        dataset: SnapshotDataset,
+        focus: impl Into<Box<ActivityWaitFocus>>,
+        partition: SourcePartition,
+    ) -> Self {
+        Self::Snapshot {
+            dataset,
+            source: None,
+            focus: Some(SnapshotSelectionFocus::Wait(focus.into())),
+            target: None,
+            partition: Some(partition),
+        }
+    }
+
+    pub fn target_snapshot(dataset: SnapshotDataset, target: impl Into<crate::facts::EngineFact>) -> Self {
+        Self::Snapshot { dataset, source: None, focus: None, target: Some(Box::new(target.into())), partition: None }
+    }
+
     pub fn collection(&self) -> TelemetryCollection {
         match self {
-            Self::ClickHouseInvestigation { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             Self::SourceRead { focus, .. } => focus.question.collection(),
-            Self::ResourcePoolSettings => TelemetryCollection::Snapshot(SnapshotDataset::Settings),
             Self::QueryHistory { .. } => TelemetryCollection::QueryHistory,
             Self::ResourceHistory { .. } => TelemetryCollection::ResourceHistory,
             Self::DeadlockHistory { .. } => TelemetryCollection::DeadlockHistory,
-            Self::Activity | Self::FocusedBlocking { .. } => TelemetryCollection::Activity,
-            Self::FocusedRequestMemory { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory),
-            Self::MaintenanceProgress { .. } => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
-            Self::CurrentRequestWork { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
-            Self::FocusedCompilationAdmission { .. } | Self::SharedCompilationAdmissionFocus { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::CompilerAdmission)
-            }
-            Self::CacheEntryMemory { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CacheEntryMemory),
-            Self::TableMemory { .. } => TelemetryCollection::Snapshot(SnapshotDataset::TableMemory),
-            Self::ColumnstoreRowgroups { .. } => TelemetryCollection::Snapshot(SnapshotDataset::ColumnstoreRowgroups),
-            Self::FullTextPopulations { .. } => TelemetryCollection::Snapshot(SnapshotDataset::FullTextPopulations),
-            Self::FocusedPageWait { .. } | Self::SharedPageWaitFocus { .. } | Self::PageWaitTasks { .. } => {
-                TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)
-            }
-            Self::PageWaitWriters { .. } => TelemetryCollection::Snapshot(SnapshotDataset::PageWaitWriters),
-            Self::PageTaskHolders { .. } => TelemetryCollection::Snapshot(SnapshotDataset::PageTaskHolders),
+            Self::Activity { .. } => TelemetryCollection::Activity,
             Self::DerivedDiagnosis { .. } => TelemetryCollection::DerivedDiagnosis,
             Self::CollectorConnection { .. } => TelemetryCollection::CollectorConnections,
             Self::Diagnostics { .. } => TelemetryCollection::Diagnostics,
-            Self::Snapshot { dataset } => TelemetryCollection::Snapshot(*dataset),
+            Self::Snapshot { dataset, .. } => TelemetryCollection::Snapshot(*dataset),
+        }
+    }
+
+    pub fn recipe_selector(&self) -> Option<RecipeSelector> {
+        match self {
+            Self::QueryHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::QueryHistory)),
+            Self::ResourceHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::ResourceHistory)),
+            Self::DeadlockHistory { .. } => Some(RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)),
+            Self::Activity { focus: None } => Some(RecipeSelector::Collection(TelemetryCollection::Activity)),
+            Self::Activity { focus: Some(_) } => Some(RecipeSelector::Focused(FocusedRecipeKind::Blocking)),
+            Self::SourceRead { focus, .. } => Some(focus.question.selector()),
+            Self::CollectorConnection { .. } => {
+                Some(RecipeSelector::Collection(TelemetryCollection::CollectorConnections))
+            }
+            Self::Diagnostics { .. } => Some(RecipeSelector::Collection(TelemetryCollection::Diagnostics)),
+            Self::DerivedDiagnosis { .. } => Some(RecipeSelector::Collection(TelemetryCollection::DerivedDiagnosis)),
+            Self::Snapshot { dataset, source, focus, target, partition } => {
+                match (dataset, source, focus, target, partition) {
+                    (dataset, None, None, None, None) => {
+                        Some(RecipeSelector::Collection(TelemetryCollection::Snapshot(*dataset)))
+                    }
+                    (dataset, Some(source), None, None, None) => Some(RecipeSelector::Source {
+                        collection: TelemetryCollection::Snapshot(*dataset),
+                        source: std::borrow::Cow::Owned(source.clone()),
+                    }),
+                    (
+                        SnapshotDataset::CurrentRequestMemory,
+                        None,
+                        Some(SnapshotSelectionFocus::Request(_)),
+                        None,
+                        None,
+                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::RequestMemory)),
+                    (
+                        SnapshotDataset::MaintenanceProgress,
+                        None,
+                        Some(SnapshotSelectionFocus::Request(_)),
+                        None,
+                        None,
+                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::MaintenanceProgress)),
+                    (
+                        SnapshotDataset::CurrentRequestWork,
+                        None,
+                        Some(SnapshotSelectionFocus::Request(_)),
+                        None,
+                        None,
+                    ) => Some(RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)),
+                    (SnapshotDataset::CompilerAdmission, None, Some(SnapshotSelectionFocus::Request(_)), None, _) => {
+                        Some(RecipeSelector::Focused(FocusedRecipeKind::CompilationAdmission))
+                    }
+                    (SnapshotDataset::PageWaitTargets, None, Some(SnapshotSelectionFocus::Wait(_)), None, _) => {
+                        Some(RecipeSelector::Focused(FocusedRecipeKind::PageWait))
+                    }
+                    (dataset, None, None, Some(target), None) => {
+                        target.selection_recipe_kind(*dataset).map(RecipeSelector::Focused)
+                    }
+                    _ => None,
+                }
+            }
         }
     }
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {
         match self {
-            Self::FocusedPageWait { focus } | Self::SharedPageWaitFocus { focus, .. } => Some(&focus.participant),
-            Self::PageWaitWriters { focus } => Some(&focus.waiter.participant),
-            Self::PageTaskHolders { focus } => Some(&focus.participant),
-            Self::FocusedRequestMemory { focus }
-            | Self::FocusedBlocking { focus }
-            | Self::MaintenanceProgress { focus }
-            | Self::CurrentRequestWork { focus }
-            | Self::FocusedCompilationAdmission { focus }
-            | Self::SharedCompilationAdmissionFocus { focus, .. } => Some(focus),
+            Self::Activity { focus } => focus.as_deref(),
+            Self::Snapshot { focus: Some(SnapshotSelectionFocus::Wait(focus)), .. } => Some(&focus.participant),
+            Self::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } => Some(focus),
+            Self::Snapshot { target: Some(target), .. } => target.selection_activity_focus(),
             _ => None,
         }
     }
@@ -183,14 +258,13 @@ impl CollectionSelection {
     /// The outbox/recovery owner must authenticate retained capture receipts before this work can begin.
     pub fn requires_authenticated_parent(&self) -> bool {
         self.focus().is_some()
-            || matches!(self, Self::SourceRead { .. } | Self::PageWaitTasks { .. } | Self::Diagnostics { .. })
+            || matches!(self, Self::SourceRead { .. } | Self::Diagnostics { .. })
+            || matches!(self, Self::Snapshot { target: Some(target), .. } if target.selection_requires_authenticated_parent())
     }
 
     pub fn shared_partition(&self) -> Option<&SourcePartition> {
         match self {
-            Self::SharedPageWaitFocus { partition, .. } | Self::SharedCompilationAdmissionFocus { partition, .. } => {
-                Some(partition)
-            }
+            Self::Snapshot { partition: Some(partition), .. } => Some(partition),
             _ => None,
         }
     }
@@ -375,7 +449,7 @@ impl SampleHistoryDescription {
             _ => false,
         }
     }
-    pub(super) fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let time = |value: &str| value.len() <= 64 && DateTime::parse_from_rfc3339(value).is_ok();
         time(&self.from)
             && time(&self.until)
@@ -434,79 +508,210 @@ impl DiagnosticCaptureDescription {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+/// The dataset keeps its logical namespace. Execution is the original source-owned native read owner,
+/// separate from query/compile population identities and from the private incident retained in lineage.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct SourceReadHeader {
+    pub question: SourceReadQuestion,
+    pub focus_key: String,
+    pub execution: Box<NativeReadContext>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
-pub enum SourceObservation {
-    CollectorConnection(CollectorConnectionDescription),
-    /// Provisional ordinary snapshot. This actual read owner supplies no global data incarnation.
-    PagedSnapshotAcquisition {
-        snapshot: PagedSnapshotDescription,
-        execution: Box<NativeReadContext>,
-        #[serde(deserialize_with = "super::settings::required_context")]
-        settings_context: Option<NativeSettingsContext>,
+pub enum FocusedSnapshotHeader {
+    RequestWork {
+        #[serde(deserialize_with = "Option::deserialize")]
+        profile: Option<CurrentRequestWorkProfile>,
+        result: Box<FocusedRequestResult>,
     },
+    RequestMemory {
+        result: Box<ActivityRequestMemoryFocusResult>,
+    },
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SnapshotCaptureHeader {
     /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
-    SnapshotAcquisition {
-        snapshot: StateSnapshotDescription,
+    Acquisition {
         execution: Box<NativeReadContext>,
         #[serde(deserialize_with = "super::settings::required_context")]
         settings_context: Option<NativeSettingsContext>,
     },
     /// Existing held local readers retain their actual native role; identity/bounds stay in the source/snapshot.
     LocalResource {
-        snapshot: StateSnapshotDescription,
         database_writable: bool,
     },
-    /// The dataset keeps its logical namespace. Execution is the original source-owned native read owner,
-    /// separate from query/compile population identities and from the private incident retained in lineage.
-    SourceRead {
-        snapshot: StateSnapshotDescription,
-        focus_key: String,
+    SourceRead(SourceReadHeader),
+    FocusedRequest(FocusedSnapshotHeader),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum PagedCaptureHeader {
+    /// Provisional ordinary snapshot. This actual read owner supplies no global data incarnation.
+    Acquisition {
         execution: Box<NativeReadContext>,
+        #[serde(deserialize_with = "super::settings::required_context")]
+        settings_context: Option<NativeSettingsContext>,
     },
-    PagedSourceRead {
+    SourceRead(SourceReadHeader),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum ActivityCaptureHeader {
+    FocusedBlocking { result: Box<ActivityBlockingFocusResult> },
+    SourceRead(SourceReadHeader),
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SampleHistoryHeader {
+    Retained(SampleHistoryDescription),
+    BoundedSource { from: String, until: String, observed_at: String, coverage: StateSourceCoverage },
+}
+
+impl SampleHistoryHeader {
+    pub fn from(&self) -> &str {
+        match self {
+            Self::Retained(history) => &history.from,
+            Self::BoundedSource { from, .. } => from,
+        }
+    }
+
+    pub fn until(&self) -> &str {
+        match self {
+            Self::Retained(history) => &history.until,
+            Self::BoundedSource { until, .. } => until,
+        }
+    }
+
+    pub fn observed_at(&self) -> &str {
+        match self {
+            Self::Retained(history) => &history.observed_at,
+            Self::BoundedSource { observed_at, .. } => observed_at,
+        }
+    }
+
+    pub fn retained(&self) -> Option<&SampleHistoryDescription> {
+        match self {
+            Self::Retained(history) => Some(history),
+            Self::BoundedSource { .. } => None,
+        }
+    }
+
+    pub fn expected_records(&self) -> u32 {
+        match self {
+            Self::Retained(history) => history.expected_samples,
+            Self::BoundedSource { coverage, .. } => coverage.records,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Retained(history) => history.is_valid(),
+            Self::BoundedSource { from, until, observed_at, coverage } => {
+                let time = |value: &str| value.len() <= 64 && DateTime::parse_from_rfc3339(value).is_ok();
+                time(from)
+                    && time(until)
+                    && time(observed_at)
+                    && DateTime::parse_from_rfc3339(from).ok() < DateTime::parse_from_rfc3339(until).ok()
+                    && (same_time(until, observed_at)
+                        || DateTime::parse_from_rfc3339(until).ok() < DateTime::parse_from_rfc3339(observed_at).ok())
+                    && coverage.is_valid()
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[ts(export)]
+pub enum SourceObservation {
+    Snapshot {
+        snapshot: StateSnapshotDescription,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        header: Option<SnapshotCaptureHeader>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scope: Option<crate::facts::EngineFact>,
+    },
+    PagedSnapshot {
         snapshot: PagedSnapshotDescription,
-        focus_key: String,
-        execution: Box<NativeReadContext>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        header: Option<PagedCaptureHeader>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scope: Option<crate::facts::EngineFact>,
+    },
+    Activity {
+        snapshot: ActivitySnapshotDescription,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        header: Option<ActivityCaptureHeader>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scope: Option<crate::facts::EngineFact>,
+    },
+    SampleHistory {
+        header: SampleHistoryHeader,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scope: Option<crate::facts::EngineFact>,
+    },
+    EventHistory {
+        history: EventHistoryDescription,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        scope: Option<crate::facts::EngineFact>,
     },
     QueryHistory(QueryHistoryDescription),
-    RetainedSamples(SampleHistoryDescription),
-    RetainedEvents(EventHistoryDescription),
-    Activity(ActivitySnapshotDescription),
-    FocusedBlocking {
-        snapshot: ActivitySnapshotDescription,
-        result: Box<ActivityBlockingFocusResult>,
-    },
-    MetadataLockContext {
-        snapshot: ActivitySnapshotDescription,
-        focus_key: String,
-        execution: Box<NativeReadContext>,
-        result: Box<MetadataLockContextDescription>,
-    },
-    FocusedRequestMemory {
-        snapshot: StateSnapshotDescription,
-        result: Box<ActivityRequestMemoryFocusResult>,
-    },
-    MaintenanceProgress {
-        snapshot: StateSnapshotDescription,
-        result: Box<FocusedRequestResult>,
-    },
-    CurrentRequestWork {
-        profile: CurrentRequestWorkProfile,
-        snapshot: StateSnapshotDescription,
-        result: Box<FocusedRequestResult>,
-    },
     Diagnostics(DiagnosticCaptureDescription),
     DerivedDiagnosis(Box<DerivedDiagnosisDescription>),
-    Snapshot(StateSnapshotDescription),
-    PagedSnapshot(PagedSnapshotDescription),
-    EngineSnapshot {
-        snapshot: StateSnapshotDescription,
-        scope: crate::facts::EngineFact,
-    },
-    EngineSamples(crate::facts::EngineFact),
+    CollectorConnection(CollectorConnectionDescription),
 }
+
+impl From<StateSnapshotDescription> for SourceObservation {
+    fn from(snapshot: StateSnapshotDescription) -> Self {
+        Self::plain_snapshot(snapshot)
+    }
+}
+
+impl From<PagedSnapshotDescription> for SourceObservation {
+    fn from(snapshot: PagedSnapshotDescription) -> Self {
+        Self::paged(snapshot)
+    }
+}
+
+impl From<ActivitySnapshotDescription> for SourceObservation {
+    fn from(snapshot: ActivitySnapshotDescription) -> Self {
+        Self::plain_activity(snapshot)
+    }
+}
+
+impl From<SampleHistoryDescription> for SourceObservation {
+    fn from(history: SampleHistoryDescription) -> Self {
+        Self::retained_samples(history)
+    }
+}
+
+impl From<EventHistoryDescription> for SourceObservation {
+    fn from(history: EventHistoryDescription) -> Self {
+        Self::event_history(history)
+    }
+}
+
 /// Closed envelope classification of [`SourceObservation`] so generic envelope, count, and timestamp consumers
 /// match the structural observation families once instead of duplicating per-engine snapshot arms.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -514,8 +719,7 @@ pub enum SourceObservationEnvelope<'a> {
     StateSnapshot(&'a StateSnapshotDescription),
     PagedSnapshot(&'a PagedSnapshotDescription),
     Activity(&'a ActivitySnapshotDescription),
-    SampleHistory(&'a SampleHistoryDescription),
-    ManagedInstanceResources(&'a MssqlManagedInstanceResourceHistory),
+    SampleHistory(&'a SampleHistoryHeader),
     EventHistory(&'a EventHistoryDescription),
     CollectorConnection(&'a CollectorConnectionDescription),
     DerivedDiagnosis(&'a DerivedDiagnosisDescription),
@@ -524,54 +728,195 @@ pub enum SourceObservationEnvelope<'a> {
 }
 
 impl SourceObservation {
-    pub fn mssql_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::MssqlFact) -> Self {
-        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Mssql(scope) }
+    pub fn plain_snapshot(snapshot: StateSnapshotDescription) -> Self {
+        Self::Snapshot { snapshot, header: None, scope: None }
     }
 
-    pub fn postgres_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::PostgresFact) -> Self {
-        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Postgres(scope) }
+    pub fn engine_snapshot(snapshot: StateSnapshotDescription, scope: impl Into<crate::facts::EngineFact>) -> Self {
+        Self::Snapshot { snapshot, header: None, scope: Some(scope.into()) }
     }
 
-    pub fn mysql_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::MysqlFact) -> Self {
-        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Mysql(scope) }
+    pub fn snapshot_acquisition(
+        snapshot: StateSnapshotDescription,
+        execution: impl Into<Box<NativeReadContext>>,
+        settings_context: Option<NativeSettingsContext>,
+    ) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { execution: execution.into(), settings_context }),
+            scope: None,
+        }
     }
 
-    pub fn clickhouse_snapshot(snapshot: StateSnapshotDescription, scope: crate::facts::ClickhouseFact) -> Self {
-        Self::EngineSnapshot { snapshot, scope: crate::facts::EngineFact::Clickhouse(scope) }
+    pub fn local_resource(snapshot: StateSnapshotDescription, database_writable: bool) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+            scope: None,
+        }
     }
 
-    pub fn mssql_samples(scope: crate::facts::MssqlFact) -> Self {
-        Self::EngineSamples(crate::facts::EngineFact::Mssql(scope))
+    pub fn source_read(
+        snapshot: StateSnapshotDescription,
+        question: SourceReadQuestion,
+        focus_key: String,
+        execution: impl Into<Box<NativeReadContext>>,
+    ) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader {
+                question,
+                focus_key,
+                execution: execution.into(),
+            })),
+            scope: None,
+        }
+    }
+
+    pub fn focused_request_memory(
+        snapshot: StateSnapshotDescription,
+        result: impl Into<Box<ActivityRequestMemoryFocusResult>>,
+    ) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory {
+                result: result.into(),
+            })),
+            scope: None,
+        }
+    }
+
+    pub fn maintenance_progress(
+        snapshot: StateSnapshotDescription,
+        result: impl Into<Box<FocusedRequestResult>>,
+    ) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                profile: None,
+                result: result.into(),
+            })),
+            scope: None,
+        }
+    }
+
+    pub fn current_request_work(
+        profile: CurrentRequestWorkProfile,
+        snapshot: StateSnapshotDescription,
+        result: impl Into<Box<FocusedRequestResult>>,
+    ) -> Self {
+        Self::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                profile: Some(profile),
+                result: result.into(),
+            })),
+            scope: None,
+        }
+    }
+
+    pub fn paged(snapshot: PagedSnapshotDescription) -> Self {
+        Self::PagedSnapshot { snapshot, header: None, scope: None }
+    }
+
+    pub fn paged_acquisition(
+        snapshot: PagedSnapshotDescription,
+        execution: impl Into<Box<NativeReadContext>>,
+        settings_context: Option<NativeSettingsContext>,
+    ) -> Self {
+        Self::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::Acquisition { execution: execution.into(), settings_context }),
+            scope: None,
+        }
+    }
+
+    pub fn paged_source_read(
+        snapshot: PagedSnapshotDescription,
+        question: SourceReadQuestion,
+        focus_key: String,
+        execution: impl Into<Box<NativeReadContext>>,
+    ) -> Self {
+        Self::PagedSnapshot {
+            snapshot,
+            header: Some(PagedCaptureHeader::SourceRead(SourceReadHeader {
+                question,
+                focus_key,
+                execution: execution.into(),
+            })),
+            scope: None,
+        }
+    }
+
+    pub fn plain_activity(snapshot: ActivitySnapshotDescription) -> Self {
+        Self::Activity { snapshot, header: None, scope: None }
+    }
+
+    pub fn focused_blocking(
+        snapshot: ActivitySnapshotDescription,
+        result: impl Into<Box<ActivityBlockingFocusResult>>,
+        scope: Option<crate::facts::EngineFact>,
+    ) -> Self {
+        Self::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result: result.into() }),
+            scope,
+        }
+    }
+
+    pub fn activity_source_read(
+        snapshot: ActivitySnapshotDescription,
+        question: SourceReadQuestion,
+        focus_key: String,
+        execution: impl Into<Box<NativeReadContext>>,
+        scope: impl Into<crate::facts::EngineFact>,
+    ) -> Self {
+        Self::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::SourceRead(SourceReadHeader {
+                question,
+                focus_key,
+                execution: execution.into(),
+            })),
+            scope: Some(scope.into()),
+        }
+    }
+
+    pub fn retained_samples(history: SampleHistoryDescription) -> Self {
+        Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None }
+    }
+
+    pub fn engine_retained_samples(
+        history: SampleHistoryDescription,
+        scope: impl Into<crate::facts::EngineFact>,
+    ) -> Self {
+        Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: Some(scope.into()) }
+    }
+
+    pub fn bounded_samples(
+        from: String,
+        until: String,
+        observed_at: String,
+        coverage: StateSourceCoverage,
+        scope: impl Into<crate::facts::EngineFact>,
+    ) -> Self {
+        Self::SampleHistory {
+            header: SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+            scope: Some(scope.into()),
+        }
+    }
+
+    pub fn event_history(history: EventHistoryDescription) -> Self {
+        Self::EventHistory { history, scope: None }
     }
 
     pub fn envelope(&self) -> SourceObservationEnvelope<'_> {
-        use crate::facts::{EngineFact, MssqlFact};
         match self {
-            Self::Snapshot(snapshot)
-            | Self::SnapshotAcquisition { snapshot, .. }
-            | Self::LocalResource { snapshot, .. }
-            | Self::SourceRead { snapshot, .. }
-            | Self::FocusedRequestMemory { snapshot, .. }
-            | Self::MaintenanceProgress { snapshot, .. }
-            | Self::CurrentRequestWork { snapshot, .. }
-            | Self::EngineSnapshot { snapshot, .. } => SourceObservationEnvelope::StateSnapshot(snapshot),
-            Self::PagedSnapshot(snapshot)
-            | Self::PagedSnapshotAcquisition { snapshot, .. }
-            | Self::PagedSourceRead { snapshot, .. } => SourceObservationEnvelope::PagedSnapshot(snapshot),
-            Self::Activity(snapshot)
-            | Self::FocusedBlocking { snapshot, .. }
-            | Self::MetadataLockContext { snapshot, .. } => SourceObservationEnvelope::Activity(snapshot),
-            Self::RetainedSamples(history) => SourceObservationEnvelope::SampleHistory(history),
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
-                    SourceObservationEnvelope::SampleHistory(&history.history)
-                }
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
-                    SourceObservationEnvelope::ManagedInstanceResources(history)
-                }
-                _ => unreachable!("invalid EngineSamples validated before envelope inspection"),
-            },
-            Self::RetainedEvents(history) => SourceObservationEnvelope::EventHistory(history),
+            Self::Snapshot { snapshot, .. } => SourceObservationEnvelope::StateSnapshot(snapshot),
+            Self::PagedSnapshot { snapshot, .. } => SourceObservationEnvelope::PagedSnapshot(snapshot),
+            Self::Activity { snapshot, .. } => SourceObservationEnvelope::Activity(snapshot),
+            Self::SampleHistory { header, .. } => SourceObservationEnvelope::SampleHistory(header),
+            Self::EventHistory { history, .. } => SourceObservationEnvelope::EventHistory(history),
             Self::CollectorConnection(description) => SourceObservationEnvelope::CollectorConnection(description),
             Self::DerivedDiagnosis(description) => SourceObservationEnvelope::DerivedDiagnosis(description),
             Self::Diagnostics(description) => SourceObservationEnvelope::Diagnostics(description),
@@ -579,435 +924,421 @@ impl SourceObservation {
         }
     }
 
-    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
-        use crate::facts::{EngineFact, MssqlFact};
+    pub fn engine_scope(&self) -> Option<&crate::facts::EngineFact> {
         match self {
-            Self::FocusedBlocking { result, .. } => Some(&result.focus),
-            Self::MetadataLockContext { result, .. } => Some(&result.request.focus),
-            Self::FocusedRequestMemory { result, .. } => Some(&result.focus),
-            Self::MaintenanceProgress { result, .. } | Self::CurrentRequestWork { result, .. } => {
-                result.focus.as_deref()
-            }
-            Self::EngineSnapshot { scope, .. } => match scope {
-                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => Some(&result.focus.participant),
-                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => Some(&focus.waiter.participant),
-                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => Some(&focus.participant),
-                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => Some(&result.focus),
-                _ => None,
-            },
+            Self::Snapshot { scope, .. }
+            | Self::PagedSnapshot { scope, .. }
+            | Self::Activity { scope, .. }
+            | Self::SampleHistory { scope, .. }
+            | Self::EventHistory { scope, .. } => scope.as_ref(),
             _ => None,
         }
     }
-    pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
-        use crate::facts::{EngineFact, MssqlFact};
+
+    pub fn engine_scope_mut(&mut self) -> Option<&mut crate::facts::EngineFact> {
         match self {
-            Self::FocusedBlocking { result, .. } => {
+            Self::Snapshot { scope, .. }
+            | Self::PagedSnapshot { scope, .. }
+            | Self::Activity { scope, .. }
+            | Self::SampleHistory { scope, .. }
+            | Self::EventHistory { scope, .. } => scope.as_mut(),
+            _ => None,
+        }
+    }
+
+    pub fn snapshot_header(&self) -> Option<&SnapshotCaptureHeader> {
+        match self {
+            Self::Snapshot { header, .. } => header.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn activity_header(&self) -> Option<&ActivityCaptureHeader> {
+        match self {
+            Self::Activity { header, .. } => header.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn source_read_header(&self) -> Option<&SourceReadHeader> {
+        match self {
+            Self::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: None, .. }
+            | Self::PagedSnapshot { header: Some(PagedCaptureHeader::SourceRead(header)), scope: None, .. }
+            | Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } => Some(header),
+            _ => None,
+        }
+    }
+
+    pub fn focused_blocking_result(&self) -> Option<(&ActivitySnapshotDescription, &ActivityBlockingFocusResult)> {
+        match self {
+            Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                Some((snapshot, result))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
+        match self {
+            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => Some(result),
+            Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
+                scope.metadata_lock_context().map(|ctx| &ctx.request)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn metadata_lock_context(
+        &self,
+    ) -> Option<(&ActivitySnapshotDescription, &SourceReadHeader, &MetadataLockContextDescription)> {
+        match self {
+            Self::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::SourceRead(header)),
+                scope: Some(scope),
+            } => scope.metadata_lock_context().map(|ctx| (snapshot, header, ctx)),
+            _ => None,
+        }
+    }
+
+    pub fn focused_request_memory_result(
+        &self,
+    ) -> Option<(&StateSnapshotDescription, &ActivityRequestMemoryFocusResult)> {
+        match self {
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+            } => Some((snapshot, result)),
+            _ => None,
+        }
+    }
+
+    pub fn maintenance_progress_result(&self) -> Option<(&StateSnapshotDescription, &FocusedRequestResult)> {
+        match self {
+            Self::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: None,
+                        result,
+                    })),
+                scope: None,
+            } => Some((snapshot, result)),
+            _ => None,
+        }
+    }
+
+    pub fn current_request_work_result(
+        &self,
+    ) -> Option<(CurrentRequestWorkProfile, &StateSnapshotDescription, &FocusedRequestResult)> {
+        match self {
+            Self::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(profile),
+                        result,
+                    })),
+                scope: None,
+            } => Some((*profile, snapshot, result)),
+            _ => None,
+        }
+    }
+
+    pub fn local_resource_writable(&self) -> Option<(&StateSnapshotDescription, bool)> {
+        match self {
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                scope: None,
+            } => Some((snapshot, *database_writable)),
+            _ => None,
+        }
+    }
+
+    pub fn focus(&self) -> Option<&ActivityRequestFocus> {
+        match self {
+            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                Some(&result.focus)
+            }
+            Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), .. } => {
+                scope.scope_activity_focus()
+            }
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+                ..
+            } => Some(&result.focus),
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                scope: None,
+                ..
+            } => result.focus.as_deref(),
+            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_activity_focus(),
+            _ => None,
+        }
+    }
+
+    pub fn diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        match self {
+            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
                 Some(DiagnosticFocus::Blocking { focus: Box::new(result.focus.clone()) })
             }
-            Self::CurrentRequestWork { result, .. } => result
+            Self::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(_),
+                        result,
+                    })),
+                scope: None,
+                ..
+            } => result
                 .focus
                 .as_deref()
                 .map(|focus| DiagnosticFocus::CurrentRequestWork { focus: Box::new(focus.clone()) }),
-            Self::FocusedRequestMemory { result, .. } => {
-                Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) })
-            }
-            Self::EngineSnapshot { scope, .. } => match scope {
-                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => {
-                    Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
-                }
-                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => Some(result.focus.clone().into()),
-                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => {
-                    Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() })
-                }
-                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => {
-                    Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() })
-                }
-                _ => None,
-            },
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+                ..
+            } => Some(DiagnosticFocus::RequestMemory { focus: Box::new(result.focus.clone()) }),
+            Self::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_diagnostic_focus(),
             _ => None,
         }
     }
+
     pub fn collection(&self) -> TelemetryCollection {
-        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact};
         match self {
             Self::QueryHistory(_) => TelemetryCollection::QueryHistory,
-            Self::RetainedSamples(_) | Self::EngineSamples(_) => TelemetryCollection::ResourceHistory,
-            Self::RetainedEvents(_) => TelemetryCollection::DeadlockHistory,
-            Self::Activity(_) | Self::FocusedBlocking { .. } | Self::MetadataLockContext { .. } => {
-                TelemetryCollection::Activity
-            }
-            Self::EngineSnapshot { snapshot, scope } => match scope {
-                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { .. }) => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::Operational)
-                }
-                EngineFact::Mssql(mssql) => match mssql {
-                    MssqlFact::CacheEntryMemoryScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::CacheEntryMemory)
-                    }
-                    MssqlFact::BackupHistoryScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::BackupHistory)
-                    }
-                    MssqlFact::SuspectPagesScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::SuspectPages),
-                    MssqlFact::TableMemoryScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::TableMemory),
-                    MssqlFact::MssqlPoolCurrentScope { .. } => TelemetryCollection::Snapshot(snapshot.dataset),
-                    MssqlFact::MssqlPoolSettingsScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::Settings)
-                    }
-                    MssqlFact::MssqlReplicationScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::Replication)
-                    }
-                    MssqlFact::ColumnstoreRowgroupsScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::ColumnstoreRowgroups)
-                    }
-                    MssqlFact::FullTextPopulationsScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::FullTextPopulations)
-                    }
-                    MssqlFact::MssqlAgentJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-                    MssqlFact::DatabasePerformanceCountersScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::DatabasePerformanceCounters)
-                    }
-                    MssqlFact::PageWaitTargetsScope { .. } | MssqlFact::FocusedPageWaitScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::PageWaitTargets)
-                    }
-                    MssqlFact::PageWaitWritersScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::PageWaitWriters)
-                    }
-                    MssqlFact::PageTaskHoldersScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::PageTaskHolders)
-                    }
-                    MssqlFact::FocusedCompilationAdmissionScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::CompilerAdmission)
-                    }
-                    _ => TelemetryCollection::Snapshot(snapshot.dataset),
-                },
-                EngineFact::Postgres(PostgresFact::TimescaleJobsScope { .. }) => {
-                    TelemetryCollection::Snapshot(SnapshotDataset::Jobs)
-                }
-                EngineFact::Mysql(mysql) => match mysql {
-                    MysqlFact::MysqlEventsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
-                    MysqlFact::GroupReplicationScope { .. } => {
-                        TelemetryCollection::Snapshot(SnapshotDataset::GroupReplication)
-                    }
-                    MysqlFact::GaleraScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Galera),
-                    _ => TelemetryCollection::Snapshot(snapshot.dataset),
-                },
-                _ => TelemetryCollection::Snapshot(snapshot.dataset),
-            },
-            Self::FocusedRequestMemory { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory),
-            Self::MaintenanceProgress { .. } => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
-            Self::CurrentRequestWork { .. } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
+            Self::SampleHistory { .. } => TelemetryCollection::ResourceHistory,
+            Self::EventHistory { .. } => TelemetryCollection::DeadlockHistory,
+            Self::Activity { .. } => TelemetryCollection::Activity,
+            Self::Snapshot { snapshot, header: None, scope: Some(scope) } => scope.snapshot_collection(snapshot),
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { .. })),
+                ..
+            } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestMemory),
+            Self::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: None, ..
+                    })),
+                ..
+            } => TelemetryCollection::Snapshot(SnapshotDataset::MaintenanceProgress),
+            Self::Snapshot {
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(_), ..
+                    })),
+                ..
+            } => TelemetryCollection::Snapshot(SnapshotDataset::CurrentRequestWork),
             Self::Diagnostics(_) => TelemetryCollection::Diagnostics,
             Self::DerivedDiagnosis(_) => TelemetryCollection::DerivedDiagnosis,
             Self::CollectorConnection(_) => TelemetryCollection::CollectorConnections,
-            Self::Snapshot(snapshot)
-            | Self::SnapshotAcquisition { snapshot, .. }
-            | Self::LocalResource { snapshot, .. }
-            | Self::SourceRead { snapshot, .. } => TelemetryCollection::Snapshot(snapshot.dataset),
-            Self::PagedSnapshot(snapshot)
-            | Self::PagedSnapshotAcquisition { snapshot, .. }
-            | Self::PagedSourceRead { snapshot, .. } => TelemetryCollection::Snapshot(snapshot.dataset),
+            Self::Snapshot { snapshot, .. } => TelemetryCollection::Snapshot(snapshot.dataset),
+            Self::PagedSnapshot { snapshot, .. } => TelemetryCollection::Snapshot(snapshot.dataset),
         }
     }
+
     /// The same retained-window semantics serve ordinary and explicitly scoped readable-member histories.
     pub fn sample_history(&self) -> Option<&SampleHistoryDescription> {
         match self {
-            Self::RetainedSamples(history) => Some(history),
-            Self::EngineSamples(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(
-                history,
-            ))) => Some(&history.history),
+            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), .. } => Some(history),
             _ => None,
         }
     }
+
+    pub fn sample_header(&self) -> Option<&SampleHistoryHeader> {
+        match self {
+            Self::SampleHistory { header, .. } => Some(header),
+            _ => None,
+        }
+    }
+
     pub fn range(&self) -> Result<TelemetryRange> {
-        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact};
+        if let Some(header) = self.source_read_header() {
+            return Ok(TelemetryRange::Focused { key: header.focus_key.clone() });
+        }
         Ok(match self {
-            Self::SourceRead { focus_key, .. }
-            | Self::PagedSourceRead { focus_key, .. }
-            | Self::MetadataLockContext { focus_key, .. } => TelemetryRange::Focused { key: focus_key.clone() },
             Self::QueryHistory(history) => TelemetryRange::NativeInterval { interval: history.interval.clone() },
-            Self::RetainedSamples(history) => {
+            Self::SampleHistory { header, scope } => {
+                if scope.as_ref().is_some_and(|scope| !scope.is_sample_history_scope(header))
+                    || (matches!(header, SampleHistoryHeader::BoundedSource { .. }) && scope.is_none())
+                {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                TelemetryRange::TimeWindow { from: header.from().to_owned(), until: header.until().to_owned() }
+            }
+            Self::EventHistory { history, scope } => {
+                if scope.is_some() {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
                 TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
             }
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => TelemetryRange::TimeWindow {
-                    from: history.history.from.clone(),
-                    until: history.history.until.clone(),
+            Self::Activity { header: None, .. } => TelemetryRange::Current,
+            Self::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
+                TelemetryRange::Focused { key: result.focus.key()? }
+            }
+            Self::Activity { header: Some(ActivityCaptureHeader::SourceRead(header)), .. } => {
+                TelemetryRange::Focused { key: header.focus_key.clone() }
+            }
+            Self::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+                ..
+            } => TelemetryRange::Focused { key: result.focus.key()? },
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                scope: None,
+            } => match &result.focus {
+                Some(focus) => TelemetryRange::Focused { key: focus.key()? },
+                None => TelemetryRange::TimeWindow {
+                    from: snapshot.observed_from.clone(),
+                    until: snapshot.observed_until.clone(),
                 },
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
-                    TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
-                }
-                _ => return Err(CollectionStop::InvalidPage.error()),
             },
-            Self::RetainedEvents(history) => {
-                TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
-            }
-            Self::Activity(_) => TelemetryRange::Current,
-            Self::FocusedBlocking { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
-            Self::FocusedRequestMemory { result, .. } => TelemetryRange::Focused { key: result.focus.key()? },
-            Self::MaintenanceProgress { snapshot, result } | Self::CurrentRequestWork { snapshot, result, .. } => {
-                match &result.focus {
-                    Some(focus) => TelemetryRange::Focused { key: focus.key()? },
-                    None => TelemetryRange::TimeWindow {
-                        from: snapshot.observed_from.clone(),
-                        until: snapshot.observed_until.clone(),
-                    },
-                }
-            }
             Self::Diagnostics(description) => TelemetryRange::Focused { key: description.work_key()? },
             Self::DerivedDiagnosis(description) => TelemetryRange::Focused { key: description.analysis_id.clone() },
             Self::CollectorConnection(description) => {
                 TelemetryRange::Focused { key: description.snapshot_sha256.clone() }
             }
-            Self::EngineSnapshot { scope, .. } => match scope {
-                EngineFact::Mssql(MssqlFact::CacheEntryMemoryScope { focus }) => {
-                    TelemetryRange::Focused { key: focus.key()? }
-                }
-                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => {
-                    TelemetryRange::Focused { key: focus.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::TableMemoryScope { target, .. }) => {
-                    TelemetryRange::Focused { key: target.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::ColumnstoreRowgroupsScope { target, .. }) => {
-                    TelemetryRange::Focused { key: target.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::FullTextPopulationsScope { target, .. }) => {
-                    TelemetryRange::Focused { key: target.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::FocusedPageWaitScope { result }) => {
-                    TelemetryRange::Focused { key: result.focus.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::PageWaitWritersScope { focus, .. }) => {
-                    TelemetryRange::Focused { key: focus.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::PageTaskHoldersScope { focus, .. }) => {
-                    TelemetryRange::Focused { key: focus.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::FocusedCompilationAdmissionScope { result }) => {
-                    TelemetryRange::Focused { key: result.focus.key()? }
-                }
-                EngineFact::Mssql(MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. }) => {
-                    TelemetryRange::Focused {
-                        key: digest(
-                            &serde_json::to_vec(&("page-wait-task-population-v1", activity))
-                                .map_err(|_| CollectionStop::InvalidPage.error())?,
-                        ),
-                    }
-                }
-                _ => TelemetryRange::Current,
+            Self::Snapshot { header: None, scope: Some(scope), .. } => match scope.scope_focus_key()? {
+                Some(key) => TelemetryRange::Focused { key },
+                None => TelemetryRange::Current,
             },
-            Self::LocalResource { .. }
-            | Self::Snapshot(_)
-            | Self::SnapshotAcquisition { .. }
-            | Self::PagedSnapshotAcquisition { .. }
-            | Self::PagedSnapshot(_) => TelemetryRange::Current,
+            Self::Snapshot { header: Some(_), scope: Some(_), .. } => {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            Self::Snapshot { .. } | Self::PagedSnapshot { .. } => TelemetryRange::Current,
         })
     }
+
     pub fn accepts_sample(&self, at: &str) -> bool {
-        use crate::facts::{EngineFact, MssqlFact};
         let (from, until) = match self {
-            Self::RetainedSamples(history) => (&history.from, &history.until),
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) if history.is_valid() => {
-                    (&history.history.from, &history.history.until)
-                }
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) if history.is_valid() => {
-                    (&history.from, &history.until)
-                }
-                _ => return false,
-            },
+            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
+                (history.from.as_str(), history.until.as_str())
+            }
+            Self::SampleHistory { header, scope: Some(scope) } if scope.is_valid_sample_header(header) => {
+                (header.from(), header.until())
+            }
             _ => return false,
         };
         let parse = |value: &str| DateTime::parse_from_rfc3339(value).ok();
-        matches!((parse(from), parse(at), parse(until)), (Some(from),Some(at),Some(until)) if from <= at && at < until)
+        matches!((parse(from), parse(at), parse(until)), (Some(from), Some(at), Some(until)) if from <= at && at < until)
     }
+
     /// A valid original may contain only a bounded prefix. Retaining that original does not permit a
     /// history scheduler to skip the unread suffix. This says nothing about native publication freshness.
     pub fn can_advance_history_window(&self) -> bool {
-        use crate::facts::{EngineFact, MssqlFact};
         match self {
-            Self::RetainedSamples(history) => history.covers_request(),
-            Self::RetainedEvents(_) => true,
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
-                    history.is_valid() && history.history.covers_request()
-                }
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
-                    history.is_valid()
-                        && history.coverage.state == crate::SourceState::Collected
-                        && history.coverage.complete_scope
-                        && history.coverage.stopped.is_none()
-                }
-                _ => false,
-            },
+            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
+                history.covers_request()
+            }
+            Self::SampleHistory { header: header @ SampleHistoryHeader::Retained(history), scope: Some(scope) } => {
+                scope.is_valid_sample_header(header) && history.covers_request()
+            }
+            Self::SampleHistory {
+                header: header @ SampleHistoryHeader::BoundedSource { coverage, .. },
+                scope: Some(scope),
+            } => {
+                scope.is_valid_sample_header(header)
+                    && coverage.state == crate::SourceState::Collected
+                    && coverage.complete_scope
+                    && coverage.stopped.is_none()
+            }
+            Self::EventHistory { scope: None, .. } => true,
             _ => false,
         }
     }
 
     pub fn native_coverage_state(&self) -> Result<Option<crate::SourceState>> {
-        use crate::facts::{EngineFact, MssqlFact};
         match self {
-            Self::RetainedEvents(history) if history.unavailable_error.is_some() => {
+            Self::EventHistory { history, scope: None } if history.unavailable_error.is_some() => {
                 Ok(Some(crate::SourceState::Unavailable))
             }
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => {
-                    Ok(Some(history.coverage.state))
-                }
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
-                    if !history.is_valid() {
-                        return Err(CollectionStop::InvalidPage.error());
-                    }
-                    // EOF and retained timestamp bounds do not supply historical member/role continuity.
-                    Ok(Some(crate::SourceState::Partial))
-                }
-                _ => Err(CollectionStop::InvalidPage.error()),
-            },
+            Self::EventHistory { scope: Some(_), .. } => Err(CollectionStop::InvalidPage.error()),
+            Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => {
+                Err(CollectionStop::InvalidPage.error())
+            }
+            Self::SampleHistory { header, scope: Some(scope) } => scope.sample_coverage_state(header).map(Some),
             _ => self.snapshot().map(StateSnapshotDescription::coverage_state).transpose(),
         }
     }
 
     pub fn covers_request(&self) -> bool {
-        use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact};
         match self {
             Self::DerivedDiagnosis(description) => description.is_valid(),
             Self::CollectorConnection(description) => description.is_valid(),
-            Self::LocalResource { snapshot, .. } => local_resource_header_is_valid(snapshot),
-            Self::SnapshotAcquisition { snapshot, execution, settings_context } => {
-                super::snapshot_acquisition::completed_header_is_valid(snapshot, execution, settings_context.as_ref())
+            Self::Snapshot { header: Some(_), scope: Some(_), .. } => false,
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), scope: None } => {
+                local_resource_header_is_valid(snapshot)
             }
-            Self::SourceRead { snapshot, focus_key, execution } => {
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
+                scope: None,
+            } => super::snapshot_acquisition::completed_header_is_valid(snapshot, execution, settings_context.as_ref()),
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), scope: None } => {
                 snapshot.is_valid()
-                    && SourceReadQuestion::for_dataset(snapshot.dataset).is_some()
-                    && valid_digest(focus_key)
-                    && SourceReadQuestion::for_dataset(snapshot.dataset)
-                        .is_some_and(|question| SourceReadExecutionScope::from_context(question, execution).is_ok())
-                    && same_time(&snapshot.observed_from, &execution.observed_from)
-                    && same_time(&snapshot.observed_until, &execution.observed_until)
+                    && header.question.accepts_dataset(snapshot.dataset)
+                    && valid_digest(&header.focus_key)
+                    && SourceReadExecutionScope::from_context(header.question, &header.execution).is_ok()
+                    && same_time(&snapshot.observed_from, &header.execution.observed_from)
+                    && same_time(&snapshot.observed_until, &header.execution.observed_until)
             }
             Self::QueryHistory(history) => history.is_valid(),
-            Self::RetainedSamples(history) => history.covers_request(),
+            Self::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } => {
+                history.covers_request()
+            }
+            Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => false,
+            Self::SampleHistory { header, scope: Some(scope) } => scope.sample_covers_request(header),
             // This proves a complete retained-source read; historical completeness is a separate explicit fact.
-            Self::RetainedEvents(_) => true,
-            Self::Activity(snapshot) => snapshot.is_valid(),
-            Self::FocusedBlocking { snapshot, result } => result.is_valid_header(snapshot),
-            Self::MetadataLockContext { snapshot, focus_key, execution, result } => {
+            Self::EventHistory { scope: None, .. } => true,
+            Self::EventHistory { scope: Some(_), .. } => false,
+            Self::Activity { snapshot, header: None, scope: None } => snapshot.is_valid(),
+            Self::Activity { header: None, scope: Some(_), .. } => false,
+            Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), scope } => {
                 result.is_valid_header(snapshot)
-                    && valid_digest(focus_key)
-                    && SourceReadExecutionScope::from_context(SourceReadQuestion::MetadataLockContext, execution)
-                        .is_ok()
-                    && same_time(&snapshot.observed_from, &execution.observed_from)
-                    && same_time(&snapshot.observed_until, &execution.observed_until)
+                    && scope.as_ref().is_none_or(|scope| scope.is_valid_focused_blocking_scope(snapshot, result))
             }
-            Self::EngineSamples(scope) => match scope {
-                EngineFact::Mssql(MssqlFact::MssqlReadableResources(history)) => {
-                    history.is_valid() && history.history.covers_request()
-                }
-                EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(history)) => history.is_valid(),
-                _ => false,
-            },
-            Self::EngineSnapshot { snapshot, scope } => match scope {
-                EngineFact::Mssql(mssql) => match mssql {
-                    MssqlFact::BackupHistoryScope { .. } => backup_history_header_is_valid(snapshot),
-                    MssqlFact::SuspectPagesScope { native_database, .. } => {
-                        suspect_pages_header_is_valid(snapshot)
-                            && validate_database_performance_identity(native_database)
-                    }
-                    MssqlFact::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
-                    MssqlFact::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
-                    MssqlFact::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
-                    MssqlFact::MssqlReplicationScope { scope, .. } => {
-                        snapshot.is_valid()
-                            && snapshot.dataset == SnapshotDataset::Replication
-                            && scope.is_valid()
-                            && snapshot.sources.iter().all(|source| {
-                                !matches!(
-                                    source.source.as_str(),
-                                    MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE
-                                ) || !source.complete_scope
-                            })
-                    }
-                    MssqlFact::TableMemoryScope { target, metadata, .. } => {
-                        table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
-                    }
-                    MssqlFact::ColumnstoreRowgroupsScope { target, index_type, .. } => {
-                        columnstore_rowgroup_header_is_valid(snapshot)
-                            && target.is_valid()
-                            && matches!(*index_type, 5 | 6)
-                    }
-                    MssqlFact::FullTextPopulationsScope { target, metadata, .. } => {
-                        full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
-                    }
-                    MssqlFact::CacheEntryMemoryScope { focus } => {
-                        snapshot.is_valid() && focus.is_valid() && snapshot.dataset == SnapshotDataset::CacheEntryMemory
-                    }
-                    MssqlFact::DatabasePerformanceCountersScope { native_database, .. } => {
-                        database_performance_header_is_valid(snapshot)
-                            && validate_database_performance_identity(native_database)
-                    }
-                    MssqlFact::PageWaitTargetsScope { original_activity, .. } => {
-                        original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
-                            && snapshot.is_valid()
-                            && snapshot.dataset == SnapshotDataset::PageWaitTargets
-                            && snapshot.sources.iter().all(|source| !source.complete_scope)
-                    }
-                    MssqlFact::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
-                    MssqlFact::PageTaskHoldersScope { focus, database_writable } => {
-                        snapshot.is_valid()
-                            && snapshot.dataset == SnapshotDataset::PageTaskHolders
-                            && snapshot.records == 1
-                            && snapshot.sources.len() == 1
-                            && !snapshot.sources[0].complete_scope
-                            && focus.is_valid()
-                            && database_writable.is_some()
-                            && *database_writable == focus.participant.database_writable
-                            && ObservationBounds::new(&focus.original_observed_until, &snapshot.observed_from).is_some()
-                    }
-                    MssqlFact::PageWaitWritersScope { focus, database_writable } => {
-                        snapshot.is_valid()
-                            && snapshot.dataset == SnapshotDataset::PageWaitWriters
-                            && snapshot.records == 1
-                            && focus.is_valid()
-                            && database_writable.is_some()
-                            && *database_writable == focus.waiter.participant.database_writable
-                    }
-                    MssqlFact::FocusedCompilationAdmissionScope { result } => {
-                        snapshot.is_valid()
-                            && result.is_valid()
-                            && snapshot.dataset == SnapshotDataset::CompilerAdmission
-                            && snapshot.records as usize
-                                == result.gateways.len()
-                                    + usize::from(result.membership == CompilationAdmissionMembership::Observed)
-                            && snapshot.observed_from == result.observed_from
-                            && snapshot.observed_until == result.observed_until
-                    }
-                    _ => false,
-                },
-                EngineFact::Postgres(PostgresFact::TimescaleJobsScope { metadata }) => {
-                    metadata.matches_snapshot(snapshot)
-                }
-                EngineFact::Mysql(mysql) => match mysql {
-                    MysqlFact::MysqlEventsScope { metadata } => metadata.matches_snapshot(snapshot),
-                    MysqlFact::GroupReplicationScope { metadata } => {
-                        group_replication_header_is_valid(snapshot) && metadata.is_valid()
-                    }
-                    MysqlFact::GaleraScope { metadata } => galera_header_is_valid(snapshot) && metadata.is_valid(),
-                    _ => false,
-                },
-                EngineFact::Clickhouse(ClickhouseFact::ClickHouseInvestigationScope { focus }) => {
-                    snapshot.is_valid() && snapshot.dataset == SnapshotDataset::Operational && focus.is_valid()
-                }
-                _ => false,
-            },
-            Self::MaintenanceProgress { snapshot, result } => {
-                snapshot.dataset == SnapshotDataset::MaintenanceProgress && result.is_valid_header(snapshot)
+            Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => {
+                scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot, header))
+                    && valid_digest(&header.focus_key)
+                    && SourceReadExecutionScope::from_context(header.question, &header.execution).is_ok()
+                    && same_time(&snapshot.observed_from, &header.execution.observed_from)
+                    && same_time(&snapshot.observed_until, &header.execution.observed_until)
             }
-            Self::CurrentRequestWork { profile, snapshot, result } => {
+            Self::Snapshot { snapshot, header: None, scope: Some(scope) } => {
+                scope.snapshot_scope_covers_request(snapshot)
+            }
+            Self::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: None,
+                        result,
+                    })),
+                scope: None,
+            } => snapshot.dataset == SnapshotDataset::MaintenanceProgress && result.is_valid_header(snapshot),
+            Self::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork {
+                        profile: Some(profile),
+                        result,
+                    })),
+                scope: None,
+            } => {
                 snapshot.dataset == SnapshotDataset::CurrentRequestWork
                     && result.is_valid_header(snapshot)
                     && result.focus.as_deref().is_none_or(|focus| profile.accepts_focus(focus))
             }
-            Self::FocusedRequestMemory { snapshot, result } => {
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+            } => {
                 snapshot.is_valid()
                     && result.is_valid()
                     && snapshot.dataset == SnapshotDataset::CurrentRequestMemory
@@ -1017,7 +1348,7 @@ impl SourceObservation {
                     && snapshot.observed_until == result.observed_until
             }
             Self::Diagnostics(description) => description.is_valid(),
-            Self::Snapshot(snapshot) => {
+            Self::Snapshot { snapshot, header: None, scope: None } => {
                 !matches!(
                     snapshot.dataset,
                     SnapshotDataset::Jobs
@@ -1029,27 +1360,38 @@ impl SourceObservation {
                         | SnapshotDataset::PageTaskHolders
                 ) && snapshot.is_valid()
             }
-            Self::PagedSnapshot(_) | Self::PagedSnapshotAcquisition { .. } | Self::PagedSourceRead { .. } => false,
+            Self::PagedSnapshot { .. } => false,
         }
     }
+
     pub fn events(&self) -> Option<&EventHistoryDescription> {
         match self.envelope() {
             SourceObservationEnvelope::EventHistory(history) => Some(history),
             _ => None,
         }
     }
+
     pub fn activity(&self) -> Option<&ActivitySnapshotDescription> {
         match self.envelope() {
             SourceObservationEnvelope::Activity(snapshot) => Some(snapshot),
             _ => None,
         }
     }
+
     pub fn snapshot(&self) -> Option<&StateSnapshotDescription> {
         match self.envelope() {
             SourceObservationEnvelope::StateSnapshot(snapshot) => Some(snapshot),
             _ => None,
         }
     }
+
+    pub fn paged_snapshot(&self) -> Option<&PagedSnapshotDescription> {
+        match self.envelope() {
+            SourceObservationEnvelope::PagedSnapshot(snapshot) => Some(snapshot),
+            _ => None,
+        }
+    }
+
     pub fn accepts_snapshot_record(&self, stream: TelemetryStream, source: &str) -> bool {
         match self.envelope() {
             SourceObservationEnvelope::StateSnapshot(snapshot) => snapshot.accepts(stream, source),
@@ -1060,6 +1402,7 @@ impl SourceObservation {
             _ => false,
         }
     }
+
     pub fn matches_file_counts(&self, files: &[CollectedFile]) -> bool {
         let count =
             |stream| files.iter().filter(|file| file.stream == stream).map(|file| u64::from(file.rows)).sum::<u64>();
@@ -1069,11 +1412,8 @@ impl SourceObservation {
             SourceObservationEnvelope::EventHistory(history) => {
                 history.unavailable_error.is_none() || count(TelemetryStream::DeadlockEvents) == 0
             }
-            SourceObservationEnvelope::SampleHistory(history) => {
-                count(TelemetryStream::ResourceSamples) == u64::from(history.expected_samples)
-            }
-            SourceObservationEnvelope::ManagedInstanceResources(history) => {
-                count(TelemetryStream::ResourceSamples) == u64::from(history.coverage.records)
+            SourceObservationEnvelope::SampleHistory(header) => {
+                count(TelemetryStream::ResourceSamples) == u64::from(header.expected_records())
             }
             SourceObservationEnvelope::Activity(snapshot) => {
                 count(TelemetryStream::ActivityObservations) == u64::from(snapshot.observations)
@@ -1107,16 +1447,15 @@ pub struct CollectionDescription {
 impl CollectionDescription {
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
-        match &self.observation {
-            SourceObservation::EngineSamples(scope) => match scope {
-                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(
-                    history,
-                )) if history.matches_source(self) => Some(history.coverage.records),
-                _ => None,
-            },
-            _ => None,
-        }
+        let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation else {
+            return None;
+        };
+        let SampleHistoryHeader::BoundedSource { coverage, .. } = header else {
+            return None;
+        };
+        scope.is_valid_sample_scope(self, header).then_some(coverage.records)
     }
+
     /// Validate one row against an already qualified source description. Collection admission, manifest reopening
     /// and archived analysis validate the complete immutable metadata before iterating rows.
     pub fn accepts_measurement(&self, key: &NativeMeasurementKey) -> bool {
@@ -1136,12 +1475,8 @@ impl CollectionDescription {
         match completion {
             SourceCompletion::Changed => Ok(None),
             SourceCompletion::Verified
-                if !matches!(
-                    self.observation,
-                    SourceObservation::PagedSnapshot(_)
-                        | SourceObservation::PagedSnapshotAcquisition { .. }
-                        | SourceObservation::PagedSourceRead { .. }
-                ) && !matches!(&self.observation,SourceObservation::QueryHistory(history) if history.acquisition_owner.is_some()) =>
+                if !matches!(self.observation, SourceObservation::PagedSnapshot { .. })
+                    && !matches!(&self.observation, SourceObservation::QueryHistory(history) if history.acquisition_owner.is_some()) =>
             {
                 Ok(Some(self.clone()))
             }
@@ -1159,44 +1494,53 @@ impl CollectionDescription {
                 }
                 Ok(Some(completed))
             }
-            SourceCompletion::SourceRead { snapshot, execution } => {
-                let SourceObservation::PagedSourceRead { snapshot: declared, focus_key, execution: initial } =
-                    &self.observation
+            SourceCompletion::Snapshot {
+                snapshot,
+                header: Some(SnapshotCompletionHeader::SourceRead { execution }),
+            } => {
+                let SourceObservation::PagedSnapshot {
+                    snapshot: declared,
+                    header: Some(PagedCaptureHeader::SourceRead(initial)),
+                    scope: None,
+                } = &self.observation
                 else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
                 if !declared.accepts_completion(&snapshot)
-                    || !SourceReadExecutionScope::from_context(
-                        SourceReadQuestion::for_dataset(snapshot.dataset)
-                            .ok_or_else(|| CollectionStop::InvalidPage.error())?,
-                        initial,
-                    )?
-                    .matches_context(&execution)
-                    || !same_time(&initial.observed_from, &execution.observed_from)
-                    || ObservationBounds::new(&initial.observed_until, &execution.observed_until).is_none()
+                    || !initial.question.accepts_dataset(snapshot.dataset)
+                    || !SourceReadExecutionScope::from_context(initial.question, &initial.execution)?
+                        .matches_context(&execution)
+                    || !same_time(&initial.execution.observed_from, &execution.observed_from)
+                    || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
                 {
                     return Err(CollectionStop::InvalidPage.error());
                 }
                 let mut completed = self.clone();
                 completed.observation =
-                    SourceObservation::SourceRead { snapshot, focus_key: focus_key.clone(), execution };
+                    SourceObservation::source_read(snapshot, initial.question, initial.focus_key.clone(), execution);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
                 Ok(Some(completed))
             }
-            SourceCompletion::SnapshotAcquisition { snapshot, execution, settings_context } => {
-                super::snapshot_acquisition::complete(self, snapshot, execution, settings_context).map(Some)
-            }
-            SourceCompletion::LocalResource { snapshot, execution } => {
-                let SourceObservation::PagedSnapshot(declared) = &self.observation else {
+            SourceCompletion::Snapshot {
+                snapshot,
+                header: Some(SnapshotCompletionHeader::Acquisition { execution, settings_context }),
+            } => super::snapshot_acquisition::complete(self, snapshot, execution, settings_context).map(Some),
+            SourceCompletion::Snapshot {
+                snapshot,
+                header: Some(SnapshotCompletionHeader::LocalResource { execution }),
+            } => {
+                let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
+                    &self.observation
+                else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
                 let Some(database_writable) = execution.database_writable else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
                 if !snapshot.dataset.is_mssql_database_catalog()
-                    || self.target.engine() != crate::Engine::Mssql
+                    || !super::mssql::supports_database_local_catalog_owner(self.target.engine())
                     || self.target.database().is_none()
                     || !declared.accepts_completion(&snapshot)
                     || !execution.has_qualified_local_owner()
@@ -1210,21 +1554,23 @@ impl CollectionDescription {
                     return Err(CollectionStop::InvalidPage.error());
                 }
                 let mut completed = self.clone();
-                completed.observation = SourceObservation::LocalResource { snapshot, database_writable };
+                completed.observation = SourceObservation::local_resource(snapshot, database_writable);
                 if !completed.partition_is_consistent() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
                 Ok(Some(completed))
             }
-            SourceCompletion::Snapshot(snapshot) => {
-                let SourceObservation::PagedSnapshot(declared) = &self.observation else {
+            SourceCompletion::Snapshot { snapshot, header: None } => {
+                let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
+                    &self.observation
+                else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
                 if !declared.accepts_completion(&snapshot) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
                 let mut completed = self.clone();
-                completed.observation = SourceObservation::Snapshot(snapshot);
+                completed.observation = SourceObservation::plain_snapshot(snapshot);
                 if !completed.partition_is_consistent() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
@@ -1233,12 +1579,14 @@ impl CollectionDescription {
             SourceCompletion::Verified => Err(CollectionStop::InvalidPage.error()),
         }
     }
+
     pub fn query_history(&self) -> Option<&QueryHistoryDescription> {
         match &self.observation {
             SourceObservation::QueryHistory(history) => Some(history),
             _ => None,
         }
     }
+
     pub fn matches_request(&self, request: &CollectionRequest) -> bool {
         if request.validate().is_err()
             || self.source.is_empty()
@@ -1248,57 +1596,74 @@ impl CollectionDescription {
             return false;
         }
         if let (
-            SourceObservation::MetadataLockContext { snapshot, focus_key, execution: actual, result },
+            SourceObservation::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::SourceRead(header)),
+                scope: Some(scope),
+            },
             CollectionSelection::SourceRead { focus, execution: expected },
         ) = (&self.observation, &request.selection)
         {
-            return focus.question == SourceReadQuestion::MetadataLockContext
+            let Some(result) = scope.metadata_lock_context() else {
+                return false;
+            };
+            return focus.question == header.question
+                && focus.question == SourceReadQuestion::MetadataLockContext
                 && focus.metadata_lock_request() == Some(&result.request.focus)
-                && focus.key().ok().as_ref() == Some(focus_key)
-                && result.is_valid_source(self, snapshot)
+                && focus.key().ok().as_ref() == Some(&header.focus_key)
+                && scope.is_valid_activity_source_read_source(self, snapshot, header)
                 && self.observation.covers_request()
                 && expected.accepts_question(focus.question)
-                && expected.matches_context(actual)
+                && expected.matches_context(&header.execution)
                 && expected.matches_target(&self.target)
                 && expected.partition() == &self.partition
                 && snapshot.coverage.source == self.source
                 && snapshot.observations <= request.budget.max_snapshot_rows;
         }
         if let CollectionSelection::SourceRead { focus, execution: expected } = &request.selection {
-            let Some(actual) = self.observation.execution_context() else {
-                return false;
-            };
-            let (dataset, observed_rows, focus_key, valid) = match &self.observation {
-                SourceObservation::SourceRead { snapshot, focus_key, .. } => {
-                    (snapshot.dataset, snapshot.records, focus_key, self.observation.covers_request())
-                }
-                SourceObservation::PagedSourceRead { snapshot, focus_key, .. } => {
-                    (snapshot.dataset, 0, focus_key, snapshot.is_valid())
-                }
+            let (dataset, observed_rows, header, valid) = match &self.observation {
+                SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                    scope: None,
+                } => (snapshot.dataset, snapshot.records, header, self.observation.covers_request()),
+                SourceObservation::PagedSnapshot {
+                    snapshot,
+                    header: Some(PagedCaptureHeader::SourceRead(header)),
+                    scope: None,
+                } => (snapshot.dataset, 0, header, snapshot.is_valid()),
                 _ => return false,
             };
             return valid
+                && header.question == focus.question
                 && focus.question.accepts_dataset(dataset)
-                && focus.key().ok().as_ref() == Some(focus_key)
+                && focus.key().ok().as_ref() == Some(&header.focus_key)
                 && expected.accepts_question(focus.question)
-                && expected.matches_context(actual)
+                && expected.matches_context(&header.execution)
                 && expected.matches_target(&self.target)
                 && self.partition == SourcePartition::Target
                 && observed_rows <= request.budget.max_snapshot_rows;
         }
         if let (
-            SourceObservation::FocusedBlocking { snapshot, result },
-            CollectionSelection::FocusedBlocking { focus },
+            SourceObservation::Activity {
+                snapshot,
+                header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+                ..
+            },
+            CollectionSelection::Activity { focus: Some(focus) },
         ) = (&self.observation, &request.selection)
         {
-            return result.is_valid_source(self, snapshot)
+            return self.observation.covers_request()
+                && result.is_valid_source(self, snapshot)
                 && &result.focus == focus.as_ref()
                 && request.subject == CollectionSubject::Database
                 && snapshot.coverage.source == self.source
                 && snapshot.observations <= request.budget.max_snapshot_rows;
         }
-        if let (SourceObservation::Activity(snapshot), CollectionSelection::Activity) =
-            (&self.observation, &request.selection)
+        if let (
+            SourceObservation::Activity { snapshot, header: None, scope: None },
+            CollectionSelection::Activity { focus: None },
+        ) = (&self.observation, &request.selection)
         {
             return snapshot.is_valid()
                 && snapshot.coverage.source == self.source
@@ -1307,87 +1672,6 @@ impl CollectionDescription {
                     || snapshot.native_rows == request.budget.max_snapshot_rows.saturating_add(1)
                         && snapshot.coverage.state == crate::SourceState::Partial
                         && snapshot.coverage.stopped == Some(CollectionStop::RowLimit));
-        }
-        if let (
-            SourceObservation::EngineSnapshot { snapshot, scope },
-            CollectionSelection::FocusedPageWait { focus } | CollectionSelection::SharedPageWaitFocus { focus, .. },
-        ) = (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result }) = scope
-        {
-            return snapshot.is_valid()
-                && result.is_valid()
-                && &result.focus == focus.as_ref()
-                && focus.is_valid_for(&request.subject)
-                && focus.matches_capture_scope(self)
-                && request.selection.shared_partition().is_none_or(|partition| self.partition == *partition)
-                && snapshot.dataset == SnapshotDataset::PageWaitTargets
-                && snapshot.records <= request.budget.max_snapshot_rows
-                && snapshot.observed_from == result.observed_from
-                && snapshot.observed_until == result.observed_until;
-        }
-        if let (
-            SourceObservation::EngineSnapshot { snapshot, scope },
-            CollectionSelection::FocusedCompilationAdmission { focus }
-            | CollectionSelection::SharedCompilationAdmissionFocus { focus, .. },
-        ) = (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result }) =
-                scope
-        {
-            return self.observation.covers_request()
-                && &result.focus == focus.as_ref()
-                && focus.matches_capture_scope(self)
-                && request.selection.shared_partition().is_none_or(|partition| self.partition == *partition)
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::FocusedRequestMemory { snapshot, result },
-            CollectionSelection::FocusedRequestMemory { focus },
-        ) = (&self.observation, &request.selection)
-        {
-            return self.observation.covers_request()
-                && &result.focus == focus.as_ref()
-                && focus.matches_capture_scope(self)
-                && request.subject == CollectionSubject::Database
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::PageTaskHolders { focus }) =
-            (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
-                focus: original,
-                ..
-            }) = scope
-        {
-            return self.observation.covers_request()
-                && original == focus
-                && request.subject == CollectionSubject::Database
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::PageWaitWriters { focus }) =
-            (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
-                focus: original,
-                ..
-            }) = scope
-        {
-            return self.observation.covers_request()
-                && original == focus
-                && request.subject == CollectionSubject::Database
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::MaintenanceProgress { snapshot, result },
-            CollectionSelection::MaintenanceProgress { focus },
-        )
-        | (
-            SourceObservation::CurrentRequestWork { snapshot, result, .. },
-            CollectionSelection::CurrentRequestWork { focus },
-        ) = (&self.observation, &request.selection)
-        {
-            return result.is_valid_source(self, snapshot)
-                && result.focus.as_deref() == Some(focus.as_ref())
-                && request.subject == CollectionSubject::Database
-                && focus.target.telemetry_id().ok() == self.target.telemetry_id().ok()
-                && snapshot.records <= request.budget.max_snapshot_rows;
         }
         if let (
             SourceObservation::CollectorConnection(description),
@@ -1417,167 +1701,76 @@ impl CollectionDescription {
                 && description.records.saturating_add(description.checkpoint_records)
                     <= request.budget.max_snapshot_rows;
         }
-        if matches!(request.selection, CollectionSelection::ClickHouseInvestigation { .. })
-            || matches!(
-                &self.observation,
-                SourceObservation::EngineSnapshot {
-                    scope: crate::facts::EngineFact::Clickhouse(
-                        crate::facts::ClickhouseFact::ClickHouseInvestigationScope { .. }
-                    ),
-                    ..
-                }
-            )
-        {
-            return matches!(
-                (&self.observation, &request.selection),
-                (
-                    SourceObservation::EngineSnapshot {
-                        snapshot,
-                        scope: crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::ClickHouseInvestigationScope { focus }),
-                    },
-                    CollectionSelection::ClickHouseInvestigation { focus: requested }
-                ) if focus == requested
-                    && self.target == CollectionTarget::Database(requested.target.clone())
-                    && snapshot.records <= request.budget.max_snapshot_rows
-            );
-        }
-        if matches!(&request.selection, CollectionSelection::TableMemory { .. })
-            || matches!(
-                &self.observation,
-                SourceObservation::EngineSnapshot { scope, .. }
-                    if matches!(scope, crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { .. }))
-            )
-        {
-            let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::TableMemory { target }) =
-                (&self.observation, &request.selection)
-            else {
-                return false;
-            };
-            let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope { target: original, .. }) =
-                scope
-            else {
-                return false;
-            };
-            return original == target
-                && table_memory_context(self).is_ok()
-                && snapshot.records <= request.budget.max_snapshot_rows;
+        if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {
+            return scope.matches_selection_scope(self, snapshot, request);
         }
         if let (
-            SourceObservation::EngineSnapshot { snapshot, scope },
-            CollectionSelection::ColumnstoreRowgroups { target },
-        ) = (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                target: original,
-                ..
-            }) = scope
-        {
-            return original == target
-                && columnstore_rowgroup_context(self).is_ok()
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::EngineSnapshot { snapshot, scope },
-            CollectionSelection::FullTextPopulations { target },
-        ) = (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
-                target: original,
-                ..
-            }) = scope
-        {
-            return original == target
-                && full_text_population_context(self).is_ok()
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::CacheEntryMemory { focus }) =
-            (&self.observation, &request.selection)
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CacheEntryMemoryScope { focus: original }) =
-                scope
-        {
-            return focus.is_valid()
-                && original == focus
-                && snapshot.is_valid()
-                && snapshot.dataset == SnapshotDataset::CacheEntryMemory
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (
-            SourceObservation::EngineSnapshot { snapshot, scope },
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::Jobs },
+            SourceObservation::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
+            },
+            CollectionSelection::Snapshot {
+                dataset: SnapshotDataset::CurrentRequestMemory,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            },
         ) = (&self.observation, &request.selection)
         {
-            return match scope {
-                crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata }) => {
-                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
-                }
-                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata }) => {
-                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
-                }
-                crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata }) => {
-                    metadata.matches_source(self, snapshot) && snapshot.records <= request.budget.max_snapshot_rows
-                }
-                _ => false,
-            };
-        }
-        if let SourceObservation::EngineSnapshot { snapshot, scope } = &self.observation
-            && let crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
-                original_activity,
-                ..
-            }) = scope
-        {
-            let associated = match &request.selection {
-                CollectionSelection::PageWaitTasks { activity, original_context, .. } => {
-                    request.subject == CollectionSubject::Database
-                        && original_activity.as_ref() == Some(activity)
-                        && NativeReadContext::from_snapshot(self)
-                            .is_ok_and(|current| current.matches_earlier_scope(original_context))
-                }
-                CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets } => {
-                    original_activity.is_none()
-                }
-                _ => false,
-            };
-            return associated
-                && self.observation.covers_request()
+            return self.observation.covers_request()
+                && &result.focus == focus.as_ref()
+                && focus.matches_capture_scope(self)
+                && request.subject == CollectionSubject::Database
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
         if let (
-            SourceObservation::Snapshot(snapshot)
-            | SourceObservation::SnapshotAcquisition { snapshot, .. }
-            | SourceObservation::LocalResource { snapshot, .. },
-            CollectionSelection::Snapshot { dataset },
+            SourceObservation::Snapshot {
+                snapshot,
+                header:
+                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { profile, result })),
+                scope: None,
+            },
+            CollectionSelection::Snapshot {
+                dataset,
+                source: None,
+                focus: Some(SnapshotSelectionFocus::Request(focus)),
+                target: None,
+                partition: None,
+            },
+        ) = (&self.observation, &request.selection)
+            && ((*dataset == SnapshotDataset::MaintenanceProgress && profile.is_none())
+                || (*dataset == SnapshotDataset::CurrentRequestWork && profile.is_some()))
+        {
+            return self.observation.covers_request()
+                && result.is_valid_source(self, snapshot)
+                && result.focus.as_deref() == Some(focus.as_ref())
+                && request.subject == CollectionSubject::Database
+                && focus.target.telemetry_id().ok() == self.target.telemetry_id().ok()
+                && snapshot.records <= request.budget.max_snapshot_rows;
+        }
+        if let (
+            SourceObservation::Snapshot {
+                snapshot,
+                header:
+                    None | Some(SnapshotCaptureHeader::Acquisition { .. } | SnapshotCaptureHeader::LocalResource { .. }),
+                scope: None,
+            },
+            CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None },
         ) = (&self.observation, &request.selection)
         {
             return self.observation.covers_request()
                 && snapshot.dataset == *dataset
                 && snapshot.records <= request.budget.max_snapshot_rows;
         }
-        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::Snapshot { dataset }) =
-            (&self.observation, &request.selection)
-            && matches!(
-                scope,
-                crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlPoolCurrentScope { .. }
-                        | crate::facts::MssqlFact::BackupHistoryScope { .. }
-                        | crate::facts::MssqlFact::MssqlReplicationScope { .. }
-                        | crate::facts::MssqlFact::SuspectPagesScope { .. }
-                        | crate::facts::MssqlFact::DatabasePerformanceCountersScope { .. }
-                ) | crate::facts::EngineFact::Mysql(
-                    crate::facts::MysqlFact::GroupReplicationScope { .. } | crate::facts::MysqlFact::GaleraScope { .. }
-                )
-            )
-        {
-            return self.observation.covers_request()
-                && snapshot.dataset == *dataset
-                && snapshot.records <= request.budget.max_snapshot_rows;
-        }
-        if let (SourceObservation::EngineSnapshot { snapshot, scope }, CollectionSelection::ResourcePoolSettings) =
-            (&self.observation, &request.selection)
-            && matches!(scope, crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope { .. }))
-        {
-            return self.observation.covers_request() && snapshot.records <= request.budget.max_snapshot_rows;
-        }
         if let (
-            SourceObservation::PagedSnapshot(snapshot) | SourceObservation::PagedSnapshotAcquisition { snapshot, .. },
-            CollectionSelection::Snapshot { dataset },
+            SourceObservation::PagedSnapshot {
+                snapshot,
+                header: None | Some(PagedCaptureHeader::Acquisition { .. }),
+                scope: None,
+            },
+            CollectionSelection::Snapshot { dataset, source: None, focus: None, target: None, partition: None },
         ) = (&self.observation, &request.selection)
         {
             return snapshot.is_valid() && snapshot.dataset == *dataset;
@@ -1588,35 +1781,29 @@ impl CollectionDescription {
         let expected = TelemetryRange::TimeWindow { from: from.to_rfc3339(), until: until.to_rfc3339() }.canonical();
         let (start, end, valid) = match (&self.observation, request.collection()) {
             (SourceObservation::QueryHistory(history), TelemetryCollection::QueryHistory) => {
-                (&history.interval.from, &history.interval.until, history.is_valid())
+                (history.interval.from.as_str(), history.interval.until.as_str(), history.is_valid())
             }
-            (SourceObservation::RetainedSamples(history), TelemetryCollection::ResourceHistory) => {
-                (&history.from, &history.until, history.is_valid())
+            (
+                SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None },
+                TelemetryCollection::ResourceHistory,
+            ) => (history.from.as_str(), history.until.as_str(), history.is_valid()),
+            (SourceObservation::SampleHistory { header, scope: Some(scope) }, TelemetryCollection::ResourceHistory) => {
+                (
+                    header.from(),
+                    header.until(),
+                    scope.is_valid_sample_scope(self, header)
+                        && header.expected_records() <= request.budget.max_snapshot_rows,
+                )
             }
-            (SourceObservation::EngineSamples(scope), TelemetryCollection::ResourceHistory) => match scope {
-                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(history)) => (
-                    &history.history.from,
-                    &history.history.until,
-                    history.matches_source(self)
-                        && history.history.expected_samples <= request.budget.max_snapshot_rows,
-                ),
-                crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(
-                    history,
-                )) => (
-                    &history.from,
-                    &history.until,
-                    history.matches_source(self) && history.coverage.records <= request.budget.max_snapshot_rows,
-                ),
-                _ => return false,
-            },
-            (SourceObservation::RetainedEvents(history), TelemetryCollection::DeadlockHistory) => {
-                (&history.from, &history.until, history.is_valid())
+            (SourceObservation::EventHistory { history, scope: None }, TelemetryCollection::DeadlockHistory) => {
+                (history.from.as_str(), history.until.as_str(), history.is_valid())
             }
             _ => return false,
         };
         valid
             && !self.source.is_empty()
             && self.target.is_valid()
-            && TelemetryRange::TimeWindow { from: start.clone(), until: end.clone() }.canonical().ok() == expected.ok()
+            && TelemetryRange::TimeWindow { from: start.to_owned(), until: end.to_owned() }.canonical().ok()
+                == expected.ok()
     }
 }

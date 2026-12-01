@@ -95,20 +95,25 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
     let wait = focus();
     let original = &wait.participant;
     for selection in [
-        CollectionSelection::FocusedBlocking { focus: Box::new(original.clone()) },
-        CollectionSelection::FocusedPageWait { focus: Box::new(wait.clone()) },
-        CollectionSelection::FocusedRequestMemory { focus: Box::new(original.clone()) },
-        CollectionSelection::MaintenanceProgress { focus: Box::new(original.clone()) },
-        CollectionSelection::CurrentRequestWork { focus: Box::new(original.clone()) },
-        CollectionSelection::FocusedCompilationAdmission { focus: Box::new(original.clone()) },
-        CollectionSelection::SharedCompilationAdmissionFocus {
-            focus: Box::new(original.clone()),
-            partition: original.partition.clone(),
-        },
-        CollectionSelection::SharedPageWaitFocus {
-            focus: Box::new(wait.clone()),
-            partition: original.partition.clone(),
-        },
+        CollectionSelection::focused_blocking(Box::new(original.clone())),
+        CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, Box::new(wait.clone())),
+        CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestMemory,
+            Box::new(original.clone()),
+        ),
+        CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(original.clone())),
+        CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(original.clone())),
+        CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(original.clone())),
+        CollectionSelection::shared_request_snapshot(
+            SnapshotDataset::CompilerAdmission,
+            Box::new(original.clone()),
+            original.partition.clone(),
+        ),
+        CollectionSelection::shared_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Box::new(wait.clone()),
+            original.partition.clone(),
+        ),
     ] {
         assert_eq!(selection.focus().unwrap().parent, original.parent);
         assert!(selection.requires_authenticated_parent());
@@ -119,14 +124,14 @@ fn retained_request_selections_require_parent_authentication_independently_of_di
 fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_an_activity_focus() {
     let parent = focus().participant.parent.capture_ref();
     for selection in [
-        CollectionSelection::PageWaitTasks {
-            activity: parent.clone(),
-            original_context: Box::new(super::super::native_read_context::tests::read_context()),
-            original_requests: vec![ActivityRequestSelector {
+        crate::facts::MssqlFact::page_wait_tasks_selection(
+            parent.clone(),
+            Box::new(super::super::native_read_context::tests::read_context()),
+            vec![ActivityRequestSelector {
                 key: focus().participant.original.key,
                 statement_identity: focus().participant.statement_identity,
             }],
-        },
+        ),
         CollectionSelection::Diagnostics {
             parent,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
@@ -145,12 +150,12 @@ fn paired_population_and_derived_diagnostics_need_their_capture_parent_without_a
 fn ordinary_raw_page_targets_do_not_require_a_retained_parent() {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();
     assert!(!request.selection.requires_authenticated_parent());
-    assert!(!CollectionSelection::Activity.requires_authenticated_parent());
+    assert!(!CollectionSelection::plain_activity().requires_authenticated_parent());
 }
 
 #[test]
@@ -194,15 +199,15 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
         partition: original.partition.clone(),
         source: crate::source_id::COMPILATION_GATEWAYS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::engine_snapshot(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::CompilerAdmission,
                 observed_from: "2020-01-01T00:00:01Z".into(),
                 observed_until: "2020-01-01T00:00:02Z".into(),
                 records: 0,
                 sources: vec![StateSourceCoverage::collected(crate::source_id::COMPILATION_GATEWAYS.into(), 0)],
             },
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 result: Box::new(ActivityCompilationAdmissionFocusResult {
                     focus: original,
                     observed_from: "2020-01-01T00:00:01Z".into(),
@@ -212,13 +217,15 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
                     gateways: vec![],
                 }),
             }),
-        },
+        ),
     };
     let scope = source.captured_range().unwrap().scope_id;
     let record = source.scoped_id("native-observation", &"native-row").unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result }),
+        header: None,
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -227,8 +234,12 @@ fn compiler_capture_namespaces_bind_the_exact_original_question_and_ignore_follo
     result.observed_until = snapshot.observed_until.clone();
     assert_eq!(source.captured_range().unwrap().scope_id, scope);
     assert_eq!(source.scoped_id("native-observation", &"native-row").unwrap(), record);
-    let SourceObservation::EngineSnapshot {
-        scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. }),
+    let SourceObservation::Snapshot {
+        header: None,
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
+                result, ..
+            })),
         ..
     } = &mut source.observation
     else {
@@ -255,13 +266,14 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
     };
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: resource.clone() },
-        selection: CollectionSelection::SharedPageWaitFocus {
-            focus: Box::new(original.clone()),
-            partition: SourcePartition::InstanceLocal {
+        selection: CollectionSelection::shared_wait_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Box::new(original.clone()),
+            SourcePartition::InstanceLocal {
                 member: Some(resource.clone()),
                 epoch: Some("native-shared-process-epoch".into()),
             },
-        },
+        ),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();
@@ -283,9 +295,9 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
         },
         source: "page-targets".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
-            snapshot: snapshot.clone(),
-            scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+        observation: SourceObservation::engine_snapshot(
+            snapshot.clone(),
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: original.clone(),
                     observed_from: snapshot.observed_from.clone(),
@@ -295,7 +307,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
                     wait: PageWaitRelation::Unqualified,
                 }),
             }),
-        },
+        ),
     };
     assert!(source.matches_request(&request));
     assert!(original.participant.target.database().is_some(), "the original waiter stays in its application database");

@@ -9,13 +9,9 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     }
     // The private original selected DB/member proof is indivisible; sharing cannot recreate it from labels.
     read.mssql_scope = None;
-    read.observations.retain(|row| {
-        !matches!(
-            &row.fact,
-            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::HyperscaleReplica(_) | crate::facts::MssqlFact::AzureReplicaState(_)
-            ))
-        )
+    read.observations.retain(|row| match &row.fact {
+        ReplicationFact::Engine(fact) => !fact.is_withheld_replication_fact(),
+        ReplicationFact::Native(_) => true,
     });
     for source in &mut read.sources {
         if matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE) {
@@ -27,35 +23,11 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     }
     for row in &mut read.observations {
         match &mut row.fact {
-            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
-                sample,
-            ))) => availability(sample),
-            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(sample))) => {
-                pseudonymize(&mut sample.partner_server);
-                pseudonymize(&mut sample.partner_database);
-            }
+            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,
             ReplicationFact::Native(sample) => native(sample)?,
-            _ => return Err(CollectionStop::InvalidPage.error()),
         }
     }
     read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
-}
-
-fn availability(sample: &mut AvailabilityReplicaSample) {
-    // Native GUIDs are already opaque identifiers with a validated representation. Keep their equality/key.
-    for name in [&mut sample.database_name, &mut sample.native_name] {
-        pseudonymize(name);
-    }
-    if let Some(group) = &mut sample.group {
-        pseudonymize(&mut group.name);
-        pseudonymize(&mut group.primary_replica);
-    }
-    if let Some(replica) = &mut sample.replica {
-        for url in [&mut replica.endpoint_url, &mut replica.read_only_routing_url, &mut replica.read_write_routing_url]
-        {
-            pseudonymize(url);
-        }
-    }
 }
 
 fn native(sample: &mut NativeReplicationSample) -> Result<()> {

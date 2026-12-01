@@ -88,7 +88,11 @@ fn fresh_participant_and_native_owner_are_required_and_old_or_ended_answers_do_n
         let mut record = row.record.clone();
         match change {
             "role" => {
-                let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 frame.database_writable = None;
             }
             "member" => {
@@ -100,7 +104,9 @@ fn fresh_participant_and_native_owner_are_required_and_old_or_ended_answers_do_n
             "process" => {
                 let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
                 *epoch = Some("foreign-process".into());
-                if let SourceObservation::Activity(frame) = &mut source.observation {
+                if let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                    &mut source.observation
+                {
                     frame.epoch = Some("foreign-process".into());
                 }
             }
@@ -264,7 +270,7 @@ fn actual_intent_uses_the_same_exact_observation_key_and_unqualified_or_foreign_
     recipe.selector = focus.question.selector();
     let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
     receipt.recipe_id = recipe.id.clone();
-    receipt.selector = recipe.selector;
+    receipt.selector = recipe.selector.clone();
     receipt.scope = RecipeCostScope::NativeRead(execution.clone());
     let intent = DiagnosticInvestigationIntent::new_source_read(
         &episode,

@@ -2,6 +2,8 @@
 //! The generation identifies an instant inside its lifetime, never an inferred exact start.
 use super::*;
 
+pub(super) const ENGINE: Engine = Engine::Clickhouse;
+
 pub fn clickhouse_running_actor(user: &str, query_id: &str, witness: &str) -> Result<ActivityKey> {
     let generation = NativeIdentity::new(query_id).qualified("witness_us", witness).key()?;
     Ok(ActivityKey {
@@ -66,5 +68,79 @@ impl ClickHouseProcessInterval {
         } else {
             Err(CollectionStop::SourceUnavailable.error())
         }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ClickHouseCurrentRequestWorkObservation {
+    pub observed_at: String,
+    pub actor: ActivityKey,
+    pub database: String,
+    /// Request schema and session default schema are different source facts.
+    pub scope: ActivityScopeBasis,
+    pub statement_identity: NativeIdentity,
+    pub statement: DefinitionPayload,
+    pub work: Box<RequestResourceCounters>,
+    pub interval: ClickHouseProcessInterval,
+}
+
+impl ClickHouseCurrentRequestWorkObservation {
+    pub fn is_valid(&self) -> bool {
+        valid_request_work_envelope(
+            &self.observed_at,
+            &self.actor,
+            &self.database,
+            self.scope,
+            &self.statement_identity,
+            &self.statement,
+            CurrentRequestWorkProfile::ClickHouseProcess,
+        ) && self.work.is_valid()
+            && self.actor.request.as_ref().is_some_and(|request| {
+                self.work.elapsed_us.parse().is_ok_and(|elapsed| {
+                    matches!(self.interval.binding(elapsed, &request.generation), Ok(FocusedRequestBinding::Matched))
+                })
+            })
+    }
+
+    pub fn key(&self) -> Result<String> {
+        request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope)
+    }
+
+    pub fn fits_source_scope(&self, source: &CollectionDescription) -> bool {
+        request_work_fits_source(CurrentRequestWorkProfile::ClickHouseProcess, source, |context, result| {
+            self.matches_result(context, result)
+        })
+    }
+
+    pub(crate) fn matches_result(&self, context: &NativeReadContext, result: &FocusedRequestResult) -> bool {
+        request_work_matches_result(
+            self.is_valid(),
+            ENGINE,
+            &self.database,
+            &self.actor,
+            &self.statement_identity,
+            &self.observed_at,
+            context,
+            result,
+        )
+    }
+
+    pub fn redact(&mut self) {
+        redact_request_statement(&mut self.statement, ENGINE);
+    }
+
+    pub fn into_observation(self, source: impl Into<crate::SourceId>) -> Result<crate::Observation> {
+        let key = self.key()?;
+        let obs = crate::Observation::engine_sample(
+            source,
+            key,
+            crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::CurrentRequestWork(Box::new(self))),
+        );
+        if !obs.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        Ok(obs)
     }
 }

@@ -22,6 +22,12 @@ pub enum PostgresFact {
     TimescaleJobState(Box<TimescaleJobState>),
     TimescaleJobRun(Box<TimescaleJobRun>),
     TimescaleContinuousAggregate(Box<TimescaleContinuousAggregate>),
+    Retention(Box<RetentionObservation>),
+    RetentionCoverage(RetentionCoverage),
+    ReadableSecondaryRecovery(Box<PostgresReadableSecondaryRecoveryPoint>),
+    CurrentRequestWork(Box<PostgresCopyWorkObservation>),
+    MaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
+    BlockingMaintenanceProgress(Box<PostgresMaintenanceProgressObservation>),
     TimescaleJobsScope { metadata: Box<TimescaleJobsMetadata> },
 }
 
@@ -33,6 +39,11 @@ impl PostgresFact {
             Self::TimescaleJobState(point) => point.is_valid(),
             Self::TimescaleJobRun(point) => point.is_valid(),
             Self::TimescaleContinuousAggregate(point) => point.is_valid(),
+            Self::Retention(retainer) => retainer.is_valid(),
+            Self::RetentionCoverage(coverage) => coverage.is_valid(),
+            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
     }
@@ -44,6 +55,11 @@ impl PostgresFact {
             Self::TimescaleJobState(point) => point.key(),
             Self::TimescaleJobRun(point) => point.key(),
             Self::TimescaleContinuousAggregate(point) => point.key(),
+            Self::Retention(retainer) => retainer.key(),
+            Self::RetentionCoverage(coverage) => coverage.key(),
+            Self::ReadableSecondaryRecovery(point) => point.key(),
+            Self::CurrentRequestWork(point) => point.key(),
+            Self::MaintenanceProgress(point) => point.key(),
             _ => return false,
         };
         expected.is_ok_and(|expected| expected == key)
@@ -56,6 +72,11 @@ impl PostgresFact {
             Self::TimescaleJobState(_) => source == TIMESCALE_JOBS_SOURCE,
             Self::TimescaleJobRun(_) => source == TIMESCALE_JOB_RUNS_SOURCE,
             Self::TimescaleContinuousAggregate(_) => source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
+            Self::Retention(retainer) => retainer.source == source,
+            Self::RetentionCoverage(_) => source == RetentionCoverage::SOURCE,
+            Self::ReadableSecondaryRecovery(_) => source == source_id::READABLE_SECONDARY_RECOVERY,
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
     }
@@ -64,6 +85,8 @@ impl PostgresFact {
         match self {
             Self::PostgresLog(obs) => obs.redact(),
             Self::PostgresTransactionMetadata(obs) => obs.redact(engine),
+            Self::ReadableSecondaryRecovery(point) => point.redact(),
+            Self::CurrentRequestWork(obs) => obs.redact(),
             _ => {}
         }
     }
@@ -85,9 +108,492 @@ impl PostgresFact {
                 pointer: format!("{prefix}/statement").into(),
                 payload: &value.statement,
             }],
+            Self::ReadableSecondaryRecovery(value) => vec![DefinitionReference {
+                kind: DefinitionContentKind::Sql,
+                pointer: format!("{prefix}/focus/original/statement").into(),
+                payload: &value.focus.original.statement,
+            }],
+            Self::CurrentRequestWork(value) => vec![DefinitionReference {
+                kind: DefinitionContentKind::Sql,
+                pointer: format!("{prefix}/statement").into(),
+                payload: &value.statement,
+            }],
             _ => Vec::new(),
         }
     }
+
+    pub(crate) fn default_sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::PostgresLog(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    pub(crate) fn jobs_from_source(
+        &self,
+        source: &CollectionDescription,
+        observations: Vec<Observation>,
+        read_complete: bool,
+    ) -> crate::Result<Self> {
+        match self {
+            Self::TimescaleJobsScope { .. } => {
+                let snapshot = TimescaleJobsSnapshot::from_source(source, observations)?;
+                if !snapshot.is_valid_read(read_complete) {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                Ok(Self::TimescaleJobs { snapshot: Box::new(snapshot), read_complete })
+            }
+            _ => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
+    pub(crate) fn is_valid_jobs_read(&self) -> bool {
+        match self {
+            Self::TimescaleJobs { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn jobs_context(&self) -> Option<&NativeReadContext> {
+        match self {
+            Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_valid_native_failures_read(&self) -> bool {
+        match self {
+            Self::LogFailures(s) => s.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn native_failures_count(&self) -> Option<usize> {
+        match self {
+            Self::LogFailures(s) => Some(s.observations.len()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_operational_health(&self) -> bool {
+        matches!(self, Self::MultixactFreezeAge(_))
+    }
+
+    pub(crate) fn is_jobs_fact(&self) -> bool {
+        matches!(self, Self::TimescaleJobs { .. })
+    }
+
+    pub(crate) fn is_native_failures_fact(&self) -> bool {
+        matches!(self, Self::LogFailures(_))
+    }
+
+    pub(crate) fn maintenance_progress(&self) -> Option<&MaintenanceProgressSnapshot> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_ref()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
+        match self {
+            Self::MaintenanceProgressRead(v) => Some(v.as_mut()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn render_messages(&mut self) {}
+
+    pub(crate) fn clear_recorded_text(&mut self) {}
+
+    pub(crate) fn as_multixact(&self) -> Option<&FreezeAge> {
+        match self {
+            Self::MultixactFreezeAge(age) => Some(age),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_file_health(&self) -> Option<&crate::operations::SqliteFileHealth> {
+        None
+    }
+
+    pub(crate) fn as_cluster_health(&self) -> Option<&crate::operations::ClusterHealth> {
+        None
+    }
+
+    pub(crate) fn singleton_envelope(&self) -> Option<(&str, MeasurementScope)> {
+        match self {
+            Self::SettingsRead(_) => Some((source_id::SETTINGS, MeasurementScope::Database)),
+            Self::TimescaleJobs { .. } => Some((TIMESCALE_JOBS_SOURCE, MeasurementScope::Database)),
+            Self::LogFailures(v) => Some((v.source.as_str(), MeasurementScope::Server)),
+            Self::MaintenanceProgressRead(v) => Some((v.source.as_str(), MeasurementScope::Database)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_sample_history_scope(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_header(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_covers_request(&self, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_sample_scope(&self, _source: &CollectionDescription, _header: &SampleHistoryHeader) -> bool {
+        false
+    }
+
+    pub(crate) fn sample_coverage_state(&self, _header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn accepts_resource_sample(
+        &self,
+        _source: &CollectionDescription,
+        _header: &SampleHistoryHeader,
+        _row: &ResourceMeasurement,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
+        None
+    }
+
+    pub(crate) fn is_valid_focused_blocking_scope(
+        &self,
+        snapshot: &ActivitySnapshotDescription,
+        result: &ActivityBlockingFocusResult,
+    ) -> bool {
+        match self {
+            Self::BlockingMaintenanceProgress(point) => {
+                result.binding == FocusedRequestBinding::Matched
+                    && result.membership == FocusedRequestMembership::Observed
+                    && result.request_end == BlockingRequestState::SameStatement
+                    && point.matches_waiter(&result.focus)
+                    && ObservationBounds::new(&snapshot.at, &snapshot.observed_until)
+                        .is_some_and(|bounds| bounds.contains(&point.observed_at))
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_valid_activity_source_read_header(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_source(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
+        false
+    }
+
+    pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+        match self {
+            Self::TimescaleJobsScope { .. } => TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
+            _ => TelemetryCollection::Snapshot(snapshot.dataset),
+        }
+    }
+
+    pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        None
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+        Ok(None)
+    }
+
+    pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+        match self {
+            Self::TimescaleJobsScope { metadata } => metadata.matches_snapshot(snapshot),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::TimescaleJobsScope { metadata } => metadata.database_writable,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn investigation_database_writable(&self, _is_shared_target: bool) -> Option<Option<bool>> {
+        None
+    }
+
+    pub(crate) fn scope_partition_is_consistent(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+    ) -> bool {
+        match self {
+            Self::TimescaleJobsScope { metadata } => metadata.matches_source(source, snapshot),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_selection_scope(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        request: &CollectionRequest,
+    ) -> bool {
+        match (self, &request.selection) {
+            (
+                Self::TimescaleJobsScope { metadata },
+                CollectionSelection::Snapshot {
+                    dataset: SnapshotDataset::Jobs,
+                    source: None,
+                    focus: None,
+                    target: None,
+                    partition: None,
+                },
+            ) => metadata.matches_source(source, snapshot) && snapshot.records <= request.budget.max_snapshot_rows,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn selection_recipe_kind(&self, _dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+        None
+    }
+
+    pub(crate) fn is_valid_snapshot_selection(&self, _subject: &CollectionSubject, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        None
+    }
+
+    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn selection_diagnostic_focus(&self, _dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
+        None
+    }
+
+    pub(crate) fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_scoped_operational_row(
+        &self,
+        _source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        row: &Observation,
+    ) -> crate::Result<Option<bool>> {
+        match self {
+            Self::TimescaleJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn fits_focused_request_memory_source(
+        &self,
+        _source: &CollectionDescription,
+        _result: &ActivityRequestMemoryFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_restricted_source_read(
+        &self,
+        source: &CollectionDescription,
+        dataset: SnapshotDataset,
+        _execution: &NativeReadContext,
+    ) -> bool {
+        match (dataset, self) {
+            (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
+                point.fits_source(source)
+            }
+            (SnapshotDataset::TransactionMetadata, Self::PostgresTransactionMetadata(point)) => {
+                point.fits_source_scope(source)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_change_capture_sample(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MaintenanceProgress(_) => false,
+            Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
+            Self::PostgresTransactionMetadata(point) => point.fits_source_scope(source),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn fits_readable_secondary_recovery_request(
+        &self,
+        request: &ActivityRequestFocus,
+        source: &CollectionDescription,
+    ) -> bool {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.focus.as_ref() == request && point.fits_source(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => answer.matches_postgres_point(point),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn withdraw_for_sharing(&mut self) -> crate::redact::FactShareDisposition {
+        crate::redact::postgres::withdraw_for_sharing(self)
+    }
+
+    pub(crate) fn redact_for_sharing(
+        &mut self,
+        _engine: crate::Engine,
+        obs_source: &mut crate::SourceId,
+        _sources: &mut [crate::SourceOutcome],
+    ) -> crate::redact::FactShareDisposition {
+        crate::redact::postgres::redact_for_sharing(self, obs_source)
+    }
+
+    pub(crate) fn is_withheld_replication_fact(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn redact_replication_for_sharing(&mut self) -> crate::Result<()> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+
+    pub(crate) fn is_current_request_work(&self) -> bool {
+        matches!(self, Self::CurrentRequestWork(_))
+    }
+
+    pub(crate) fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::CurrentRequestWork(point) => point.fits_source_scope(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_current_request_work_snapshot(
+        &self,
+        profile: CurrentRequestWorkProfile,
+        context: &NativeReadContext,
+        result: &FocusedRequestResult,
+    ) -> bool {
+        match self {
+            Self::CurrentRequestWork(point) => {
+                profile == CurrentRequestWorkProfile::PostgresCopy && point.matches_result(context, result)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_maintenance_progress_sample(&self) -> bool {
+        matches!(self, Self::MaintenanceProgress(_))
+    }
+
+    pub(crate) fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::MaintenanceProgress(point) => point.fits_source_scope(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_maintenance_progress_snapshot(
+        &self,
+        context: &NativeReadContext,
+        result: &FocusedRequestResult,
+    ) -> bool {
+        match self {
+            Self::MaintenanceProgress(point) => point.matches_result(context, result),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn redact_maintenance_statement(&mut self, redact_fn: fn(&mut NativeIdentity)) {
+        if let Self::MaintenanceProgress(point) = self
+            && let Some(statement) = &mut point.statement
+        {
+            redact_fn(statement);
+        }
+    }
+
+    pub(crate) fn tuning_key(&self) -> String {
+        String::new()
+    }
+
+    pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_tuning_fact(&self) -> bool {
+        false
+    }
+
+    pub fn focused_blocking_with_maintenance_progress(
+        snapshot: ActivitySnapshotDescription,
+        result: impl Into<Box<ActivityBlockingFocusResult>>,
+        progress: Option<Box<PostgresMaintenanceProgressObservation>>,
+    ) -> SourceObservation {
+        focused_blocking_with_maintenance_progress(snapshot, result, progress)
+    }
+
+    pub fn blocking_maintenance_progress(
+        observation: &SourceObservation,
+    ) -> Option<&PostgresMaintenanceProgressObservation> {
+        blocking_maintenance_progress(observation)
+    }
+
+    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+}
+
+pub(super) fn native_failures_from_observations(
+    source: String,
+    observed_from: String,
+    observed_until: String,
+    resource: Option<SharedResourceIdentity>,
+    observations: &[Observation],
+) -> crate::Result<PostgresFact> {
+    let invalid = || CollectionStop::InvalidPage.error();
+    let mut rows = observations
+        .iter()
+        .map(|obs| match &obs.body {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => Ok(row.as_ref().clone()),
+            _ => Err(invalid()),
+        })
+        .collect::<crate::Result<Vec<_>>>()?;
+    rows.sort_by_key(|row| row.position);
+    let snapshot = PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource, observations: rows };
+    snapshot.is_valid().then(|| PostgresFact::LogFailures(Box::new(snapshot))).ok_or_else(invalid)
 }
 
 fn set_singleton(
@@ -235,4 +741,29 @@ pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<Main
         |f| matches!(f, PostgresFact::MaintenanceProgressRead(_)),
         value.map(|v| PostgresFact::MaintenanceProgressRead(Box::new(v))),
     );
+}
+
+pub fn focused_blocking_with_maintenance_progress(
+    snapshot: ActivitySnapshotDescription,
+    result: impl Into<Box<ActivityBlockingFocusResult>>,
+    progress: Option<Box<PostgresMaintenanceProgressObservation>>,
+) -> SourceObservation {
+    SourceObservation::focused_blocking(
+        snapshot,
+        result,
+        progress.map(|point| EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
+    )
+}
+
+pub fn blocking_maintenance_progress(
+    observation: &SourceObservation,
+) -> Option<&PostgresMaintenanceProgressObservation> {
+    match observation {
+        SourceObservation::Activity {
+            header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
+            scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
+            ..
+        } => Some(point),
+        _ => None,
+    }
 }

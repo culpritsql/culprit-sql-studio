@@ -101,13 +101,8 @@ impl DatabaseIdentity {
             incarnation: None,
         }
     }
-    pub fn file(database: &str, path: String) -> Self {
-        Self {
-            engine: Engine::Sqlite,
-            database: database.into(),
-            location: DatabaseLocation::File { path },
-            incarnation: None,
-        }
+    pub fn file(engine: Engine, database: impl Into<String>, path: String) -> Self {
+        Self { engine, database: database.into(), location: DatabaseLocation::File { path }, incarnation: None }
     }
     pub fn comparison(&self, other: &Self) -> Comparison {
         use ComparisonReason::*;
@@ -707,8 +702,8 @@ mod telemetry_measurement {
             let mut b = a.clone();
             b.incarnation = Some("replacement".into());
             assert!(!a.comparison(&b).allows_comparison());
-            let a = DatabaseIdentity::file("shop", "/apps/one/shop.sqlite".into());
-            let b = DatabaseIdentity::file("shop", "/apps/two/shop.sqlite".into());
+            let a = DatabaseIdentity::file(Engine::Sqlite, "shop", "/apps/one/shop.sqlite".into());
+            let b = DatabaseIdentity::file(Engine::Sqlite, "shop", "/apps/two/shop.sqlite".into());
             assert!(!a.comparison(&b).allows_comparison());
         }
         #[test]

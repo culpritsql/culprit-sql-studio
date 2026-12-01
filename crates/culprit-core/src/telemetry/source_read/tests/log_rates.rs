@@ -77,7 +77,9 @@ fn log_followup_cannot_borrow_a_current_row_epoch_updateability_or_compiler_cost
     execution.database_writable = !execution.database_writable;
     assert!(!value.focus.matches_basis(&value.source, &value.row, &execution.into()));
     let mut source = value.source.clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.database_writable = None;
     assert!(
         matches!(
@@ -102,7 +104,7 @@ fn log_followup_cannot_borrow_a_current_row_epoch_updateability_or_compiler_cost
     );
     qualified.selector = value.focus.question.selector();
     let RecipeAdmission::Measured(receipt) = &mut qualified.admission else { panic!() };
-    receipt.selector = qualified.selector;
+    receipt.selector = qualified.selector.clone();
     assert!(
         DiagnosticInvestigationIntent::new_source_read(
             &enrolled,
@@ -127,14 +129,22 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
     assert!(enrolled.has_owed_question(), "recovery does not erase the original incident");
     let collecting = enrolled.transition_source_read(&value.focus, SourceReadStageState::Collecting).unwrap();
     let mut source = description(&value, "2020-01-01T12:00:03Z");
-    let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { question, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
+    *question = value.focus.question;
     snapshot.dataset = SnapshotDataset::HyperscaleLogComponents;
     let mut capture = result_capture(&value);
     capture.source_scope_id = source.captured_range().unwrap().scope_id;
     let (mut qualified, component) = recipe(&original());
     qualified.selector = value.focus.question.selector();
     let RecipeAdmission::Measured(receipt) = &mut qualified.admission else { panic!() };
-    receipt.selector = qualified.selector;
+    receipt.selector = qualified.selector.clone();
     let intent = DiagnosticInvestigationIntent::new_source_read(
         &enrolled,
         &qualified,

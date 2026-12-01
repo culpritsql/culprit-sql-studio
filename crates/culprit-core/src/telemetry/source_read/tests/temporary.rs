@@ -15,16 +15,16 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         partition: context.partition.clone(),
         source: "native-cleanup-capture".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::LocalResource {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::local_resource(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::Cleanup,
                 observed_from: context.observed_from.clone(),
                 observed_until: context.observed_until.clone(),
                 records: 1,
                 sources: vec![StateSourceCoverage::observed("native-cleanup-horizon".into(), 1, true)],
             },
-            database_writable: true,
-        },
+            true,
+        ),
     };
     let transaction = MssqlCleanupTransaction {
         session: NativeActivityIdentity { id: "57".into(), generation: "2020-01-01T10:00:00.003".into() },
@@ -146,17 +146,18 @@ fn result(
         partition: SourcePartition::Target,
         source: crate::source_id::TASK_SPACE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::SourceRead {
-            snapshot: StateSnapshotDescription {
+        observation: SourceObservation::source_read(
+            StateSnapshotDescription {
                 dataset: SnapshotDataset::TaskSpace,
                 observed_from: execution.observed_from.clone(),
                 observed_until: execution.observed_until.clone(),
                 records: tasks.len() as u32,
                 sources: vec![coverage],
             },
-            execution: Box::new(execution),
-            focus_key: fixture.focus.key().unwrap(),
-        },
+            SourceReadQuestion::TemporarySpaceContributors,
+            fixture.focus.key().unwrap(),
+            Box::new(execution),
+        ),
     };
     let capture = capture("task-space-answer");
     let manifest = digest(b"task-space-answer-manifest");
@@ -235,7 +236,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
 fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority() {
     let original = fixture(true);
     let mut historical = original.source.clone();
-    historical.observation = SourceObservation::Snapshot(historical.observation.snapshot().unwrap().clone());
+    historical.observation = SourceObservation::plain_snapshot(historical.observation.snapshot().unwrap().clone());
     let before = NativeReadContext::from_snapshot(&historical).unwrap();
     assert_eq!(before.database_writable, None);
     assert!(original.execution.matches_original_context(&before));
@@ -354,7 +355,13 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
                 rows.pop();
             }
             "member" | "epoch" | "clock" => {
-                let SourceObservation::SourceRead { execution, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot {
+                    header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
+                    ..
+                } = &mut source.observation
+                else {
+                    panic!()
+                };
                 match defect {
                     "member" => {
                         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut execution.partition
@@ -410,7 +417,11 @@ fn observed_boundary(
     previous: Option<&DiagnosticCheckpoint>,
 ) -> (CollectionDescription, ExportedRecord, DiagnosticObservationUpdate) {
     let mut source = seed.source.clone();
-    let SourceObservation::LocalResource { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.observed_from = at.into();
     snapshot.observed_until = at.into();
     let mut record = seed.original.record.clone();
@@ -502,19 +513,23 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
     let original = fixture(true);
     let mut request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         budget: CollectionBudget::default(),
     };
     assert!(original.source.matches_request(&request));
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::TaskSpace };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::TaskSpace);
     assert!(!original.source.matches_request(&request));
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup);
     request.budget.max_snapshot_rows = 0;
     assert!(!original.source.matches_request(&request));
     request.budget = CollectionBudget::default();
-    request.selection = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let mut foreign = original.source;
-    let SourceObservation::LocalResource { snapshot, .. } = &mut foreign.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
+        &mut foreign.observation
+    else {
+        panic!()
+    };
     snapshot.dataset = SnapshotDataset::Operational;
     assert!(!foreign.matches_request(&request), "a local role header cannot qualify an unrelated source family");
 }

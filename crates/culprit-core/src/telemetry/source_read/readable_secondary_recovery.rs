@@ -6,7 +6,7 @@ impl ActivityRequestFocus {
         self.is_current_request_work_focus()
             && self.database_writable == Some(false)
             && matches!(self.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
-            && matches!(self.target.engine(), crate::Engine::Postgres | crate::Engine::Mssql)
+            && crate::telemetry::supports_readable_secondary_recovery(self.target.engine())
             && self.original.key.request.is_some()
     }
 }
@@ -82,14 +82,20 @@ impl ReadableSecondaryRecoveryAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         let request = focus.readable_secondary_request().ok_or_else(invalid)?;
-        let SourceObservation::SourceRead { snapshot, focus_key, execution } = &source.observation else {
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(header)),
+            scope: None,
+        } = &source.observation
+        else {
             return Err(invalid());
         };
-        let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
+        let authority = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
         if !focus.matches_basis(original_source, original, &authority)
             || !source.partition_is_consistent()
             || !source.observation.covers_request()
-            || *focus_key != focus.key()?
+            || header.question != focus.question
+            || header.focus_key != focus.key()?
             || !capture.is_valid()
             || capture.capture == focus.basis.capture
             || source.captured_range()?.scope_id != capture.source_scope_id
@@ -103,8 +109,7 @@ impl ReadableSecondaryRecoveryAnswer {
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
                 let TelemetryRecord::Operational(crate::Observation {
-                    body: crate::ObservationBody::ReadableSecondaryRecovery(point),
-                    ..
+                    body: crate::ObservationBody::Engine(fact), ..
                 }) = &row.record
                 else {
                     return Err(invalid());
@@ -114,8 +119,7 @@ impl ReadableSecondaryRecoveryAnswer {
                     || row.payload_sha256()? != reference.payload_sha256
                     || reference.capture_ref() != *capture
                     || reference.row_ordinal != 0
-                    || point.focus.as_ref() != request
-                    || !point.fits_source(source)
+                    || !fact.fits_readable_secondary_recovery_request(request, source)
                 {
                     return Err(invalid());
                 }
@@ -127,7 +131,7 @@ impl ReadableSecondaryRecoveryAnswer {
             basis: focus.basis.as_ref().clone(),
             basis_context: focus.original_context(original_source)?,
             result: capture.clone(),
-            result_context: execution.as_ref().clone(),
+            result_context: header.execution.as_ref().clone(),
             source_state: snapshot.coverage_state()?,
             observation,
         };
@@ -144,7 +148,7 @@ impl ReadableSecondaryRecoveryAnswer {
             && self.result.is_valid() && self.result.capture != self.basis.capture
             && self.result.source_scope_id != self.basis.source_scope_id
             && ObservationBounds::new(&self.basis_context.observed_until, &self.result_context.observed_from).is_some()
-            && matches!(self.result_context.target.engine(), crate::Engine::Postgres | crate::Engine::Mssql)
+            && crate::telemetry::supports_readable_secondary_recovery(self.result_context.target.engine())
             && self.observation.as_ref().is_none_or(|r| r.is_valid() && r.capture_ref() == self.result
                 && r.stream == TelemetryStream::OperationalSamples && matches!(&r.native_key,
                     NativeRecordIdentity::Operational {source, ..} if source == crate::source_id::READABLE_SECONDARY_RECOVERY))
@@ -154,13 +158,19 @@ impl ReadableSecondaryRecoveryAnswer {
                 _ => self.observation.is_none(),
             }
     }
-    pub fn matches_point(&self, point: &ReadableSecondaryRecoveryPoint) -> bool {
+    fn matches_point_fields(
+        &self,
+        valid: bool,
+        context: &NativeReadContext,
+        focus: &ActivityRequestFocus,
+        key: Result<String>,
+    ) -> bool {
         self.is_valid()
-            && point.is_valid()
-            && point.context == self.result_context
-            && point.focus.parent == self.basis
+            && valid
+            && context == &self.result_context
+            && focus.parent == self.basis
             && self.observation.as_ref().is_some_and(|r| {
-                point.key().is_ok_and(|key| {
+                key.is_ok_and(|key| {
                     r.native_key
                         == NativeRecordIdentity::Operational {
                             source: crate::source_id::READABLE_SECONDARY_RECOVERY.into(),
@@ -168,6 +178,18 @@ impl ReadableSecondaryRecoveryAnswer {
                         }
                 })
             })
+    }
+
+    pub fn matches_mssql_point(&self, point: &MssqlReadableSecondaryRecoveryPoint) -> bool {
+        self.matches_point_fields(point.is_valid(), &point.context, &point.focus, point.key())
+    }
+
+    pub fn matches_postgres_point(&self, point: &PostgresReadableSecondaryRecoveryPoint) -> bool {
+        self.matches_point_fields(point.is_valid(), &point.context, &point.focus, point.key())
+    }
+
+    pub fn matches_observation(&self, row: &crate::Observation) -> bool {
+        row.body.engine_fact().is_some_and(|fact| fact.matches_readable_secondary_recovery_answer(self))
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())

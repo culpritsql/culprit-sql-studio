@@ -1,0 +1,892 @@
+//! SQL Server telemetry capture scope, selection target, and row-admission helpers.
+
+use super::MssqlFact;
+use crate::facts::EngineFact;
+use crate::telemetry::*;
+
+impl MssqlFact {
+    pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
+        CollectionSelection::target_snapshot(SnapshotDataset::TableMemory, Self::TableMemorySelection(target.into()))
+    }
+
+    pub fn columnstore_rowgroups_selection(target: impl Into<Box<MssqlColumnstoreTarget>>) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::ColumnstoreRowgroups,
+            Self::ColumnstoreRowgroupsSelection(target.into()),
+        )
+    }
+
+    pub fn full_text_populations_selection(
+        target: impl Into<Box<MssqlFullTextPopulationTarget>>,
+    ) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::FullTextPopulations,
+            Self::FullTextPopulationsSelection(target.into()),
+        )
+    }
+
+    pub fn cache_entry_memory_selection(focus: impl Into<Box<CacheEntryMemoryFocus>>) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::CacheEntryMemory,
+            Self::CacheEntryMemorySelection(focus.into()),
+        )
+    }
+
+    pub fn page_wait_tasks_selection(
+        activity: DiagnosticCaptureRef,
+        original_context: impl Into<Box<NativeReadContext>>,
+        original_requests: Vec<ActivityRequestSelector>,
+    ) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::PageWaitTargets,
+            Self::PageWaitTasksSelection { activity, original_context: original_context.into(), original_requests },
+        )
+    }
+
+    pub fn page_wait_writers_selection(focus: impl Into<Box<PageWaitWriterFocus>>) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::PageWaitWriters,
+            Self::PageWaitWritersSelection(focus.into()),
+        )
+    }
+
+    pub fn page_task_holders_selection(focus: impl Into<Box<PageTaskHolderFocus>>) -> CollectionSelection {
+        CollectionSelection::target_snapshot(
+            SnapshotDataset::PageTaskHolders,
+            Self::PageTaskHoldersSelection(focus.into()),
+        )
+    }
+
+    pub fn resource_pool_settings_selection() -> CollectionSelection {
+        CollectionSelection::source_snapshot(SnapshotDataset::Settings, MSSQL_POOL_SETTINGS_SOURCE)
+    }
+
+    pub const fn resource_pool_settings_selector() -> RecipeSelector {
+        RecipeSelector::source(TelemetryCollection::Snapshot(SnapshotDataset::Settings), MSSQL_POOL_SETTINGS_SOURCE)
+    }
+
+    pub(crate) fn is_sample_history_scope(&self, header: &SampleHistoryHeader) -> bool {
+        match (self, header) {
+            (Self::MssqlReadableResources(history), SampleHistoryHeader::Retained(retained)) => {
+                retained == &history.history
+            }
+            (
+                Self::MssqlManagedInstanceResourcesScope(history),
+                SampleHistoryHeader::BoundedSource { from, until, observed_at, coverage },
+            ) => {
+                from == &history.from
+                    && until == &history.until
+                    && observed_at == &history.observed_at
+                    && coverage == &history.coverage
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_valid_sample_header(&self, header: &SampleHistoryHeader) -> bool {
+        self.is_sample_history_scope(header)
+            && match self {
+                Self::MssqlReadableResources(history) => history.is_valid(),
+                Self::MssqlManagedInstanceResourcesScope(history) => history.is_valid(),
+                _ => false,
+            }
+    }
+
+    pub(crate) fn sample_covers_request(&self, header: &SampleHistoryHeader) -> bool {
+        self.is_valid_sample_header(header)
+            && match self {
+                Self::MssqlReadableResources(history) => history.history.covers_request(),
+                Self::MssqlManagedInstanceResourcesScope(_) => true,
+                _ => false,
+            }
+    }
+
+    pub(crate) fn is_valid_sample_scope(&self, source: &CollectionDescription, header: &SampleHistoryHeader) -> bool {
+        self.is_valid_sample_header(header)
+            && match self {
+                Self::MssqlReadableResources(history) => history.matches_source(source),
+                Self::MssqlManagedInstanceResourcesScope(history) => history.matches_source(source),
+                _ => false,
+            }
+    }
+
+    pub(crate) fn sample_coverage_state(&self, header: &SampleHistoryHeader) -> crate::Result<crate::SourceState> {
+        if !self.is_sample_history_scope(header) {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        match self {
+            Self::MssqlManagedInstanceResourcesScope(history) => Ok(history.coverage.state),
+            Self::MssqlReadableResources(history) => {
+                if !history.is_valid() {
+                    return Err(CollectionStop::InvalidPage.error());
+                }
+                // EOF and retained timestamp bounds do not supply historical member/role continuity.
+                Ok(crate::SourceState::Partial)
+            }
+            _ => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
+
+    pub(crate) fn accepts_resource_sample(
+        &self,
+        source: &CollectionDescription,
+        header: &SampleHistoryHeader,
+        row: &ResourceMeasurement,
+    ) -> bool {
+        self.is_valid_sample_scope(source, header)
+            && match self {
+                Self::MssqlReadableResources(history) => history.accepts(row),
+                Self::MssqlManagedInstanceResourcesScope(history) => history.accepts(row),
+                _ => false,
+            }
+    }
+
+    pub(crate) fn metadata_lock_context(&self) -> Option<&MetadataLockContextDescription> {
+        None
+    }
+
+    pub(crate) fn is_valid_focused_blocking_scope(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _result: &ActivityBlockingFocusResult,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_header(
+        &self,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn is_valid_activity_source_read_source(
+        &self,
+        _source: &CollectionDescription,
+        _snapshot: &ActivitySnapshotDescription,
+        _header: &SourceReadHeader,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_activity_row(&self, _row: &ActivityObservation) -> bool {
+        false
+    }
+
+    pub(crate) fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {
+        let dataset = match self {
+            Self::CacheEntryMemoryScope { .. } => SnapshotDataset::CacheEntryMemory,
+            Self::BackupHistoryScope { .. } => SnapshotDataset::BackupHistory,
+            Self::SuspectPagesScope { .. } => SnapshotDataset::SuspectPages,
+            Self::TableMemoryScope { .. } => SnapshotDataset::TableMemory,
+            Self::MssqlPoolSettingsScope { .. } => SnapshotDataset::Settings,
+            Self::MssqlReplicationScope { .. } => SnapshotDataset::Replication,
+            Self::ColumnstoreRowgroupsScope { .. } => SnapshotDataset::ColumnstoreRowgroups,
+            Self::FullTextPopulationsScope { .. } => SnapshotDataset::FullTextPopulations,
+            Self::MssqlAgentJobsScope { .. } => SnapshotDataset::Jobs,
+            Self::DatabasePerformanceCountersScope { .. } => SnapshotDataset::DatabasePerformanceCounters,
+            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => SnapshotDataset::PageWaitTargets,
+            Self::PageWaitWritersScope { .. } => SnapshotDataset::PageWaitWriters,
+            Self::PageTaskHoldersScope { .. } => SnapshotDataset::PageTaskHolders,
+            Self::FocusedCompilationAdmissionScope { .. } => SnapshotDataset::CompilerAdmission,
+            _ => snapshot.dataset,
+        };
+        TelemetryCollection::Snapshot(dataset)
+    }
+
+    pub(crate) fn scope_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        match self {
+            Self::FocusedPageWaitScope { result } => Some(&result.focus.participant),
+            Self::PageWaitWritersScope { focus, .. } => Some(&focus.waiter.participant),
+            Self::PageTaskHoldersScope { focus, .. } => Some(&focus.participant),
+            Self::FocusedCompilationAdmissionScope { result } => Some(&result.focus),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn scope_diagnostic_focus(&self) -> Option<DiagnosticFocus> {
+        match self {
+            Self::FocusedCompilationAdmissionScope { result } => {
+                Some(DiagnosticFocus::CompilationAdmission { focus: Box::new(result.focus.clone()) })
+            }
+            Self::FocusedPageWaitScope { result } => Some(result.focus.clone().into()),
+            Self::PageWaitWritersScope { focus, .. } => Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() }),
+            Self::PageTaskHoldersScope { focus, .. } => Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn scope_focus_key(&self) -> crate::Result<Option<String>> {
+        match self {
+            Self::CacheEntryMemoryScope { focus } => focus.key().map(Some),
+            Self::TableMemoryScope { target, .. } => target.key().map(Some),
+            Self::ColumnstoreRowgroupsScope { target, .. } => target.key().map(Some),
+            Self::FullTextPopulationsScope { target, .. } => target.key().map(Some),
+            Self::FocusedPageWaitScope { result } => result.focus.key().map(Some),
+            Self::PageWaitWritersScope { focus, .. } => focus.key().map(Some),
+            Self::PageTaskHoldersScope { focus, .. } => focus.key().map(Some),
+            Self::FocusedCompilationAdmissionScope { result } => result.focus.key().map(Some),
+            Self::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
+                serde_json::to_vec(&("page-wait-task-population-v1", activity))
+                    .map(|bytes| Some(digest(&bytes)))
+                    .map_err(|_| CollectionStop::InvalidPage.error())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
+        match self {
+            Self::BackupHistoryScope { .. } => backup_history_header_is_valid(snapshot),
+            Self::SuspectPagesScope { native_database, .. } => {
+                suspect_pages_header_is_valid(snapshot) && validate_database_performance_identity(native_database)
+            }
+            Self::MssqlAgentJobsScope { metadata } => metadata.matches_snapshot(snapshot),
+            Self::MssqlPoolCurrentScope { authority } => authority.matches_snapshot(snapshot),
+            Self::MssqlPoolSettingsScope { membership } => membership.matches_snapshot(snapshot),
+            Self::MssqlReplicationScope { scope, .. } => {
+                snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::Replication
+                    && scope.is_valid()
+                    && snapshot.sources.iter().all(|source| {
+                        !matches!(
+                            source.source.as_str(),
+                            MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE
+                        ) || !source.complete_scope
+                    })
+            }
+            Self::TableMemoryScope { target, metadata, .. } => {
+                table_memory_header_is_valid(snapshot) && target.is_valid() && metadata.is_valid()
+            }
+            Self::ColumnstoreRowgroupsScope { target, index_type, .. } => {
+                columnstore_rowgroup_header_is_valid(snapshot) && target.is_valid() && matches!(*index_type, 5 | 6)
+            }
+            Self::FullTextPopulationsScope { target, metadata, .. } => {
+                full_text_population_header_is_valid(snapshot, metadata) && target.is_valid()
+            }
+            Self::CacheEntryMemoryScope { focus } => {
+                snapshot.is_valid() && focus.is_valid() && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+            }
+            Self::DatabasePerformanceCountersScope { native_database, .. } => {
+                database_performance_header_is_valid(snapshot)
+                    && validate_database_performance_identity(native_database)
+            }
+            Self::PageWaitTargetsScope { original_activity, .. } => {
+                original_activity.as_ref().is_none_or(DiagnosticCaptureRef::is_valid)
+                    && snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::PageWaitTargets
+                    && snapshot.sources.iter().all(|source| !source.complete_scope)
+            }
+            Self::FocusedPageWaitScope { result } => snapshot.is_valid() && result.is_valid(),
+            Self::PageTaskHoldersScope { focus, database_writable } => {
+                snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::PageTaskHolders
+                    && snapshot.records == 1
+                    && snapshot.sources.len() == 1
+                    && !snapshot.sources[0].complete_scope
+                    && focus.is_valid()
+                    && database_writable.is_some()
+                    && *database_writable == focus.participant.database_writable
+                    && ObservationBounds::new(&focus.original_observed_until, &snapshot.observed_from).is_some()
+            }
+            Self::PageWaitWritersScope { focus, database_writable } => {
+                snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::PageWaitWriters
+                    && snapshot.records == 1
+                    && focus.is_valid()
+                    && database_writable.is_some()
+                    && *database_writable == focus.waiter.participant.database_writable
+            }
+            Self::FocusedCompilationAdmissionScope { result } => {
+                snapshot.is_valid()
+                    && result.is_valid()
+                    && snapshot.dataset == SnapshotDataset::CompilerAdmission
+                    && snapshot.records as usize
+                        == result.gateways.len()
+                            + usize::from(result.membership == CompilationAdmissionMembership::Observed)
+                    && snapshot.observed_from == result.observed_from
+                    && snapshot.observed_until == result.observed_until
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::MssqlPoolCurrentScope { authority } => Some(authority.before.database_writable),
+            Self::MssqlPoolSettingsScope { membership } => Some(membership.database_writable),
+            Self::MssqlReplicationScope { database_writable, .. }
+            | Self::SuspectPagesScope { database_writable, .. }
+            | Self::DatabasePerformanceCountersScope { database_writable, .. }
+            | Self::BackupHistoryScope { database_writable, .. }
+            | Self::ColumnstoreRowgroupsScope { database_writable, .. }
+            | Self::FullTextPopulationsScope { database_writable, .. }
+            | Self::TableMemoryScope { database_writable, .. } => Some(*database_writable),
+            Self::PageWaitTargetsScope { database_writable, .. }
+            | Self::PageWaitWritersScope { database_writable, .. }
+            | Self::PageTaskHoldersScope { database_writable, .. } => *database_writable,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn investigation_database_writable(&self, is_shared_target: bool) -> Option<Option<bool>> {
+        match self {
+            Self::FocusedPageWaitScope { result } => {
+                if is_shared_target {
+                    None
+                } else {
+                    Some(result.focus.participant().database_writable)
+                }
+            }
+            Self::FocusedCompilationAdmissionScope { result } => {
+                if is_shared_target {
+                    None
+                } else {
+                    Some(result.focus.database_writable)
+                }
+            }
+            Self::CacheEntryMemoryScope { .. } => Some(Some(true)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn scope_partition_is_consistent(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+    ) -> bool {
+        let partial = |coverage: &StateSourceCoverage| {
+            !coverage.complete_scope
+                && matches!(
+                    coverage.state,
+                    crate::SourceState::Partial | crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                )
+        };
+        match self {
+            Self::MssqlPoolCurrentScope { .. } => {
+                mssql_pool_current_authority(source).is_ok_and(|authority| authority.is_some())
+            }
+            Self::SuspectPagesScope { .. } => suspect_page_context(source).is_ok(),
+            Self::DatabasePerformanceCountersScope { .. } => database_performance_context(source).is_ok(),
+            Self::BackupHistoryScope { .. } => backup_history_context(source).is_ok(),
+            Self::MssqlAgentJobsScope { metadata } => metadata.matches_source(source, snapshot),
+            Self::PageWaitTargetsScope { database_writable, original_activity } => {
+                source.observation.covers_request()
+                    && (source.target.database().is_some()
+                        || (database_writable.is_none() && original_activity.is_none()))
+                    && (source.is_partition_qualified() || snapshot.sources.iter().all(partial))
+            }
+            Self::PageTaskHoldersScope { focus, .. } => {
+                source.observation.covers_request()
+                    && source.target == focus.participant.target
+                    && source.partition == focus.participant.partition
+                    && matches!(
+                        (&focus.page.native_key, snapshot.sources.as_slice()),
+                        (NativeRecordIdentity::Operational { source, .. }, [coverage]) if coverage.source == *source
+                    )
+                    && matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+            }
+            Self::PageWaitWritersScope { focus, .. } => {
+                let original = &focus.waiter.participant;
+                source.observation.covers_request()
+                    && source.target == original.target
+                    && source.partition == original.partition
+                    && matches!(source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) })
+            }
+            Self::MssqlPoolSettingsScope { .. } => {
+                mssql_pool_settings_membership(source).is_ok() && source.is_partition_qualified()
+            }
+            Self::MssqlReplicationScope { .. } => {
+                mssql_replication_scope(source).is_ok() && source.is_partition_qualified()
+            }
+            Self::TableMemoryScope { .. } => table_memory_context(source).is_ok() && source.is_partition_qualified(),
+            Self::ColumnstoreRowgroupsScope { .. } => {
+                columnstore_rowgroup_context(source).is_ok() && source.is_partition_qualified()
+            }
+            Self::FullTextPopulationsScope { .. } => {
+                full_text_population_context(source).is_ok() && source.is_partition_qualified()
+            }
+            Self::CacheEntryMemoryScope { focus } => {
+                focus.is_valid()
+                    && focus.context.target == source.target
+                    && focus.context.partition == source.partition
+                    && snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                    && ObservationBounds::new(&focus.context.observed_until, &snapshot.observed_from).is_some()
+                    && source.is_partition_qualified()
+            }
+            Self::FocusedPageWaitScope { .. } => {
+                snapshot.dataset == SnapshotDataset::PageWaitTargets && source.is_partition_qualified()
+            }
+            Self::FocusedCompilationAdmissionScope { .. } => {
+                snapshot.dataset == SnapshotDataset::CompilerAdmission && source.is_partition_qualified()
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_selection_scope(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        request: &CollectionRequest,
+    ) -> bool {
+        let CollectionSelection::Snapshot {
+            dataset,
+            source: requested_source,
+            focus: requested_focus,
+            target: requested_target,
+            partition: requested_partition,
+        } = &request.selection
+        else {
+            return false;
+        };
+        match self {
+            Self::FocusedPageWaitScope { result } => {
+                let (SnapshotDataset::PageWaitTargets, None, Some(SnapshotSelectionFocus::Wait(focus)), None) =
+                    (dataset, requested_source, requested_focus, requested_target)
+                else {
+                    return false;
+                };
+                snapshot.is_valid()
+                    && result.is_valid()
+                    && &result.focus == focus.as_ref()
+                    && focus.is_valid_for(&request.subject)
+                    && focus.matches_capture_scope(source)
+                    && requested_partition.as_ref().is_none_or(|partition| source.partition == *partition)
+                    && snapshot.dataset == SnapshotDataset::PageWaitTargets
+                    && snapshot.records <= request.budget.max_snapshot_rows
+                    && snapshot.observed_from == result.observed_from
+                    && snapshot.observed_until == result.observed_until
+            }
+            Self::FocusedCompilationAdmissionScope { result } => {
+                let (SnapshotDataset::CompilerAdmission, None, Some(SnapshotSelectionFocus::Request(focus)), None) =
+                    (dataset, requested_source, requested_focus, requested_target)
+                else {
+                    return false;
+                };
+                source.observation.covers_request()
+                    && &result.focus == focus.as_ref()
+                    && focus.matches_capture_scope(source)
+                    && requested_partition.as_ref().is_none_or(|partition| source.partition == *partition)
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::PageTaskHoldersScope { focus: original, .. } => {
+                let (
+                    SnapshotDataset::PageTaskHolders,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::PageTaskHoldersSelection(focus))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                source.observation.covers_request()
+                    && original == focus
+                    && request.subject == CollectionSubject::Database
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::PageWaitWritersScope { focus: original, .. } => {
+                let (
+                    SnapshotDataset::PageWaitWriters,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::PageWaitWritersSelection(focus))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                source.observation.covers_request()
+                    && original == focus
+                    && request.subject == CollectionSubject::Database
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::TableMemoryScope { target: original, .. } => {
+                let (
+                    SnapshotDataset::TableMemory,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::TableMemorySelection(target))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                original == target
+                    && table_memory_context(source).is_ok()
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::ColumnstoreRowgroupsScope { target: original, .. } => {
+                let (
+                    SnapshotDataset::ColumnstoreRowgroups,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::ColumnstoreRowgroupsSelection(target))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                original == target
+                    && columnstore_rowgroup_context(source).is_ok()
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::FullTextPopulationsScope { target: original, .. } => {
+                let (
+                    SnapshotDataset::FullTextPopulations,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::FullTextPopulationsSelection(target))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                original == target
+                    && full_text_population_context(source).is_ok()
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::CacheEntryMemoryScope { focus: original } => {
+                let (
+                    SnapshotDataset::CacheEntryMemory,
+                    None,
+                    None,
+                    Some(EngineFact::Mssql(Self::CacheEntryMemorySelection(focus))),
+                    None,
+                ) = (dataset, requested_source, requested_focus, requested_target.as_deref(), requested_partition)
+                else {
+                    return false;
+                };
+                focus.is_valid()
+                    && original == focus
+                    && snapshot.is_valid()
+                    && snapshot.dataset == SnapshotDataset::CacheEntryMemory
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::MssqlAgentJobsScope { metadata } => {
+                matches!(
+                    (dataset, requested_source, requested_focus, requested_target, requested_partition),
+                    (SnapshotDataset::Jobs, None, None, None, None)
+                ) && metadata.matches_source(source, snapshot)
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::PageWaitTargetsScope { original_activity, .. } => {
+                let associated = match (
+                    dataset,
+                    requested_source,
+                    requested_focus,
+                    requested_target.as_deref(),
+                    requested_partition,
+                ) {
+                    (
+                        SnapshotDataset::PageWaitTargets,
+                        None,
+                        None,
+                        Some(EngineFact::Mssql(Self::PageWaitTasksSelection { activity, original_context, .. })),
+                        None,
+                    ) => {
+                        request.subject == CollectionSubject::Database
+                            && original_activity.as_ref() == Some(activity)
+                            && NativeReadContext::from_snapshot(source)
+                                .is_ok_and(|current| current.matches_earlier_scope(original_context))
+                    }
+                    (SnapshotDataset::PageWaitTargets, None, None, None, None) => original_activity.is_none(),
+                    _ => false,
+                };
+                associated
+                    && source.observation.covers_request()
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::MssqlPoolCurrentScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::SuspectPagesScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. } => {
+                requested_source.is_none()
+                    && requested_focus.is_none()
+                    && requested_target.is_none()
+                    && requested_partition.is_none()
+                    && source.observation.covers_request()
+                    && snapshot.dataset == *dataset
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            Self::MssqlPoolSettingsScope { .. } => {
+                *dataset == SnapshotDataset::Settings
+                    && requested_source.as_deref() == Some(MSSQL_POOL_SETTINGS_SOURCE)
+                    && requested_focus.is_none()
+                    && requested_target.is_none()
+                    && requested_partition.is_none()
+                    && source.observation.covers_request()
+                    && snapshot.records <= request.budget.max_snapshot_rows
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
+        match (dataset, self) {
+            (SnapshotDataset::TableMemory, Self::TableMemorySelection(_)) => Some(FocusedRecipeKind::TableMemory),
+            (SnapshotDataset::ColumnstoreRowgroups, Self::ColumnstoreRowgroupsSelection(_)) => {
+                Some(FocusedRecipeKind::ColumnstoreRowgroups)
+            }
+            (SnapshotDataset::FullTextPopulations, Self::FullTextPopulationsSelection(_)) => {
+                Some(FocusedRecipeKind::FullTextPopulations)
+            }
+            (SnapshotDataset::CacheEntryMemory, Self::CacheEntryMemorySelection(_)) => {
+                Some(FocusedRecipeKind::CacheEntryMemory)
+            }
+            (SnapshotDataset::PageWaitTargets, Self::PageWaitTasksSelection { .. }) => {
+                Some(FocusedRecipeKind::PageWaitTasks)
+            }
+            (SnapshotDataset::PageWaitWriters, Self::PageWaitWritersSelection(_)) => {
+                Some(FocusedRecipeKind::PageWaitWriters)
+            }
+            (SnapshotDataset::PageTaskHolders, Self::PageTaskHoldersSelection(_)) => {
+                Some(FocusedRecipeKind::PageTaskHolders)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
+        if *subject != CollectionSubject::Database || self.selection_recipe_kind(dataset).is_none() {
+            return false;
+        }
+        match self {
+            Self::TableMemorySelection(target) => {
+                target.is_valid() && target.database_id <= i32::MAX as u32 && target.object_id <= i32::MAX as u32
+            }
+            Self::ColumnstoreRowgroupsSelection(target) => target.is_valid(),
+            Self::FullTextPopulationsSelection(target) => target.is_valid(),
+            Self::CacheEntryMemorySelection(focus) => focus.is_valid(),
+            Self::PageWaitTasksSelection { activity, original_context, original_requests } => {
+                activity.is_valid()
+                    && ActivityRequestSelector::is_canonical(original_requests)
+                    && original_context.has_qualified_local_owner()
+                    && original_context.target.database().is_some()
+                    && original_context.database_writable.is_some()
+            }
+            Self::PageWaitWritersSelection(focus) => focus.is_valid(),
+            Self::PageTaskHoldersSelection(focus) => focus.is_valid(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn selection_activity_focus(&self) -> Option<&ActivityRequestFocus> {
+        match self {
+            Self::PageWaitWritersSelection(focus) => Some(&focus.waiter.participant),
+            Self::PageTaskHoldersSelection(focus) => Some(&focus.participant),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn selection_requires_authenticated_parent(&self) -> bool {
+        matches!(
+            self,
+            Self::PageWaitTasksSelection { .. } | Self::PageWaitWritersSelection(_) | Self::PageTaskHoldersSelection(_)
+        )
+    }
+
+    pub(crate) fn selection_diagnostic_focus(&self, dataset: SnapshotDataset) -> Option<DiagnosticFocus> {
+        match (dataset, self) {
+            (SnapshotDataset::PageWaitWriters, Self::PageWaitWritersSelection(focus)) => {
+                Some(DiagnosticFocus::PageWaitWriters { focus: focus.clone() })
+            }
+            (SnapshotDataset::PageTaskHolders, Self::PageTaskHoldersSelection(focus)) => {
+                Some(DiagnosticFocus::PageTaskHolders { focus: focus.clone() })
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_recorded_execution_selection(&self, _dataset: SnapshotDataset) -> bool {
+        false
+    }
+
+    pub(crate) fn matches_recorded_execution_scope(&self, _dataset: SnapshotDataset, _scope: &DiagnosticScope) -> bool {
+        false
+    }
+
+    pub(crate) fn accepts_scoped_operational_row(
+        &self,
+        source: &CollectionDescription,
+        snapshot: &StateSnapshotDescription,
+        row: &crate::Observation,
+    ) -> crate::Result<Option<bool>> {
+        use crate::ObservationBody;
+        match self {
+            Self::MssqlPoolCurrentScope { authority } => {
+                if authority.native.is_some() {
+                    Ok(Some(authority.accepts_operational(snapshot, row)))
+                } else {
+                    Ok(Some(false))
+                }
+            }
+            Self::MssqlAgentJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
+            Self::PageTaskHoldersScope { focus, .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
+                    Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::PageWaitWritersScope { focus, .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageWaitWriters(point))) => {
+                    Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::TableMemoryScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::ColumnstoreRowgroupsScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlColumnstoreRowgroup(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::FullTextPopulationsScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::DatabasePerformanceCountersScope { .. } => match &row.body {
+                ObservationBody::CounterSet(sample) if database_performance_candidate(sample) => {
+                    Ok(Some(database_performance_sample_fits_source(sample, source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::BackupHistoryScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlBackupHistory(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::SuspectPagesScope { .. } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::SuspectPageHistory(point))) => {
+                    Ok(Some(point.fits_source(source)))
+                }
+                _ => Ok(Some(false)),
+            },
+            Self::FocusedPageWaitScope { result } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
+                    page.fits_source_scope(source)
+                        && result.focus.matches_capture_scope(source)
+                        && result.accepts_observation(page),
+                )),
+                _ => Ok(None),
+            },
+            Self::CacheEntryMemoryScope { focus } => match &row.body {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCacheEntryMemory(entry))) => Ok(Some(
+                    ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                        .is_some_and(|bounds| bounds.contains(&entry.observed_at))
+                        && focus.accepts_entry(entry),
+                )),
+                _ => Ok(Some(false)),
+            },
+            Self::FocusedCompilationAdmissionScope { result } => {
+                Ok(Some(result.focus.matches_capture_scope(source) && result.accepts_observation(row)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn fits_focused_request_memory_source(
+        &self,
+        source: &CollectionDescription,
+        result: &ActivityRequestMemoryFocusResult,
+    ) -> bool {
+        match self {
+            Self::ExecutionGrant(row) => {
+                result.focus.matches_capture_scope(source) && result.accepts_observation(row) && row.fits_source(source)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn fits_restricted_source_read(
+        &self,
+        source: &CollectionDescription,
+        dataset: SnapshotDataset,
+        execution: &NativeReadContext,
+    ) -> bool {
+        match (dataset, self) {
+            (SnapshotDataset::CurrentRequestMemory, Self::ExecutionGrant(grant)) => {
+                RequestMemorySnapshot::acquisition_context(source).is_ok_and(|context| context == *execution)
+                    && grant.fits_context(execution)
+                    && grant.fits_source(source)
+                    && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
+                        .is_some_and(|bounds| bounds.contains(&grant.observed_at))
+                    && source.target.database().is_some_and(|database| grant.fits_database_capture(&database.database))
+            }
+            (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
+                point.fits_source(source)
+            }
+            (SnapshotDataset::WorkerStarvation, Self::MssqlWorkerStarvation(point)) => point.fits_source(source),
+            (SnapshotDataset::CurrentExecutionProfile, Self::MssqlCurrentExecutionProfile(point)) => {
+                point.fits_source(source)
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_change_capture_sample(&self) -> bool {
+        matches!(self, Self::MssqlCdc(_) | Self::MssqlChangeFeed(_))
+    }
+
+    pub(crate) fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
+        match self {
+            Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::PageTaskHolders(_)
+            | Self::PageWaitWriters(_)
+            | Self::CompilerWaiter(_)
+            | Self::MssqlCacheEntryMemory(_)
+            | Self::CurrentRequestWork(_) => false,
+            Self::ReadableSecondaryRecovery(point) => point.fits_source(source),
+            Self::MssqlWorkerStarvation(point) => point.fits_source(source),
+            Self::MssqlCurrentExecutionProfile(point) => point.fits_source(source),
+            Self::MssqlTableMemory(point) => point.fits_source(source),
+            Self::MssqlColumnstoreRowgroup(point) => point.fits_source(source),
+            Self::MssqlFullTextPopulation(point) => point.fits_source(source),
+            Self::MssqlCdc(point) => point.fits_source(source),
+            Self::MssqlChangeFeed(point) => point.fits_source(source),
+            Self::MssqlBackupHistory(point) => point.fits_source(source),
+            Self::ConfiguredLogRateLimits(point) => point.fits_source(source),
+            Self::HyperscaleLogComponent(point) => point.fits_source(source),
+            Self::DatabaseProperties(point) => point.fits_source(source),
+            Self::SuspectPageHistory(point) => point.fits_source(source),
+            Self::MssqlDatabaseFile(point) => point.fits_source(source),
+            Self::MssqlInstanceResources(point) => point.fits_source(source),
+            Self::PageWait(page) => page.fits_source_scope(source),
+            Self::ExecutionGrant(point) => point.fits_source(source),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn fits_readable_secondary_recovery_request(
+        &self,
+        request: &ActivityRequestFocus,
+        source: &CollectionDescription,
+    ) -> bool {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => point.focus.as_ref() == request && point.fits_source(source),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => answer.matches_mssql_point(point),
+            _ => false,
+        }
+    }
+}

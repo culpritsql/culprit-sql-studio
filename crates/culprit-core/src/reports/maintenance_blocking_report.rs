@@ -22,11 +22,10 @@ pub fn maintenance_blocking_focus<'a>(
     maintenance: &'a CollectionDescription,
     blocking: &CollectionDescription,
 ) -> Result<&'a ActivityRequestFocus> {
-    let SourceObservation::MaintenanceProgress { snapshot: earlier, result: progress } = &maintenance.observation
-    else {
+    let Some((earlier, progress)) = maintenance.observation.maintenance_progress_result() else {
         return Err(invalid());
     };
-    let SourceObservation::FocusedBlocking { snapshot: later, result: closure } = &blocking.observation else {
+    let Some((later, closure)) = blocking.observation.focused_blocking_result() else {
         return Err(invalid());
     };
     let original = progress.focus.as_deref().ok_or_else(invalid)?;

@@ -144,9 +144,15 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
         let completion = self.inner.finish().await?;
         if completion != SourceCompletion::Changed {
             let final_context = match &completion {
-                SourceCompletion::SourceRead { execution, .. }
-                | SourceCompletion::LocalResource { execution, .. }
-                | SourceCompletion::SnapshotAcquisition { execution, .. } => execution.as_ref(),
+                SourceCompletion::Snapshot {
+                    header:
+                        Some(
+                            SnapshotCompletionHeader::SourceRead { execution }
+                            | SnapshotCompletionHeader::LocalResource { execution }
+                            | SnapshotCompletionHeader::Acquisition { execution, .. },
+                        ),
+                    ..
+                } => execution.as_ref(),
                 _ => self.initial.as_ref().ok_or_else(changed)?,
             };
             self.guard.verify_final(final_context, self.guard.observed_generation())?;

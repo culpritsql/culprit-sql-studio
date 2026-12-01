@@ -145,7 +145,7 @@ impl MetadataQueueCandidate {
 }
 
 pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence> {
-    if let SourceObservation::MetadataLockContext { result, .. } = &frame.source().observation {
+    if let Some((_, _, result)) = frame.source().observation.metadata_lock_context() {
         return candidates::explain(frame, result);
     }
     let mut issues = BTreeSet::new();
@@ -181,10 +181,12 @@ pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueue
     })
 }
 fn qualified_original(frame: &ActivityFrameEvidence<'_>) -> bool {
-    matches!(&frame.source().observation,SourceObservation::FocusedBlocking {result,..}
-        if result.binding==FocusedRequestBinding::Matched && result.membership==FocusedRequestMembership::Observed
-        && result.request_end==BlockingRequestState::SameStatement && result.closure.status==BlockingClosureStatus::Observed)
-        && frame.context().has_qualified_local_owner()
+    frame.source().observation.focused_blocking_result().is_some_and(|(_, result)| {
+        result.binding == FocusedRequestBinding::Matched
+            && result.membership == FocusedRequestMembership::Observed
+            && result.request_end == BlockingRequestState::SameStatement
+            && result.closure.status == BlockingClosureStatus::Observed
+    }) && frame.context().has_qualified_local_owner()
         && frame.is_qualified()
         && frame.native().coverage.error_code != Some(crate::ErrorCode::PermissionDenied)
 }

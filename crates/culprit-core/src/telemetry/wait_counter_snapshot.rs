@@ -50,8 +50,11 @@ impl WaitCounterSnapshot {
         {
             return false;
         }
-        let pool_target = self.context.as_ref().and_then(ObservationReadContext::native).is_some_and(|context|
-            matches!(&context.target, CollectionTarget::Shared(pool) if pool.engine == crate::Engine::Mssql && pool.kind == SharedResourceKind::Pool));
+        let pool_target = self
+            .context
+            .as_ref()
+            .and_then(ObservationReadContext::native)
+            .is_some_and(|context| is_mssql_pool_shared_target(&context.target));
         if pool_target != self.pool_current.is_some()
             || self.pool_current.as_ref().is_some_and(|authority| {
                 !authority.accepts_sources(&self.sources)
@@ -110,7 +113,7 @@ impl WaitCounterSnapshot {
 
     pub fn is_valid_for(&self, engine: crate::Engine) -> bool {
         self.is_valid()
-            && (engine != crate::Engine::Mssql
+            && (!is_mssql_pool_engine(engine)
                 || !self.observations.iter().any(|row| row.scope == crate::MeasurementScope::Pool)
                 || self.pool_current.is_some())
             && self

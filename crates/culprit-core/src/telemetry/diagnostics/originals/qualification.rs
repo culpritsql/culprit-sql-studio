@@ -65,25 +65,17 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Err(Issue::InvalidSource);
     }
     if let SourceObservation::QueryHistory(history) = &source.observation {
-        if source.source != crate::source_id::QUERY_STORE || source.target.engine() != crate::Engine::Mssql {
-            return Err(Issue::UnsupportedSource);
-        }
-        if query_store_database_namespace(&source.target, &source.partition).is_none() {
-            return Err(Issue::HistoricalNamespaceUnavailable);
-        }
-        let owner = history.acquisition_owner.as_deref().ok_or(Issue::DatabaseReadOwnerUnavailable)?;
-        if !owner.has_qualified_local_owner() || owner.target != source.target {
-            return Err(Issue::DatabaseReadOwnerUnavailable);
-        }
-        return (history.is_valid() && source.partition_is_consistent())
-            .then_some(DiagnosticSourceKind::QueryHistory)
-            .ok_or(Issue::InvalidSource);
+        return super::mssql::qualify_query_history(source, history);
     }
-    if let SourceObservation::RetainedEvents(events) = &source.observation {
+    if let SourceObservation::EventHistory { history: events, scope: None } = &source.observation {
         if events.unavailable_error.is_some() {
             return Err(Issue::OriginalSourceUnavailable);
         }
-        if !matches!(source.target.engine(), crate::Engine::Mssql | crate::Engine::Mysql | crate::Engine::Postgres) {
+        let engine = source.target.engine();
+        if !(super::mssql::supports_retained_or_native_failures(engine)
+            || super::mysql::supports_retained_or_native_failures(engine)
+            || super::postgres::supports_retained_or_native_failures(engine))
+        {
             return Err(Issue::UnsupportedSource);
         }
         if !events.is_valid() || !source.partition.is_valid_for(&source.target) {
@@ -118,43 +110,19 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
         return Ok(DiagnosticSourceKind::Provider(input));
     }
     let snapshot = source.observation.snapshot().ok_or(Issue::UnsupportedSource)?;
-    let kind = match snapshot.dataset {
-        SnapshotDataset::Operational
-            if (matches!(source.observation, SourceObservation::Snapshot(_))
-                || (matches!(
-                    source.source.as_str(),
-                    "clickhouse-system-tables-v1" | "clickhouse-system-tables-v2"
-                ) && matches!(
-                    source.observation,
-                    SourceObservation::EngineSnapshot {
-                        scope: crate::facts::EngineFact::Clickhouse(
-                            crate::facts::ClickhouseFact::ClickHouseInvestigationScope { .. }
-                        ),
-                        ..
-                    }
-                )))
-                && source.target.engine() == crate::Engine::Clickhouse
-                && is_clickhouse_operational_source(&source.source) =>
-        {
-            DiagnosticSourceKind::ClickHouseOperational
-        }
-        SnapshotDataset::Operational if source.target.engine() == crate::Engine::Mssql => {
-            DiagnosticSourceKind::WorkerQueues
-        }
-        SnapshotDataset::MemoryFailures if source.target.engine() == crate::Engine::Mssql => {
-            DiagnosticSourceKind::MemoryFailures
-        }
-        SnapshotDataset::NativeFailures
-            if matches!(
-                source.target.engine(),
-                crate::Engine::Mysql | crate::Engine::Postgres | crate::Engine::Mssql
-            ) =>
-        {
-            DiagnosticSourceKind::NativeFailures
-        }
-        SnapshotDataset::Cleanup if source.target.engine() == crate::Engine::Mssql => DiagnosticSourceKind::Cleanup,
-        SnapshotDataset::TaskSpace if source.target.engine() == crate::Engine::Mssql => DiagnosticSourceKind::TaskSpace,
-        _ => return Err(Issue::UnsupportedSource),
+    let engine = source.target.engine();
+    let kind = if super::clickhouse::is_operational_snapshot(source, snapshot.dataset) {
+        DiagnosticSourceKind::ClickHouseOperational
+    } else if snapshot.dataset == SnapshotDataset::NativeFailures
+        && (super::mssql::supports_retained_or_native_failures(engine)
+            || super::mysql::supports_retained_or_native_failures(engine)
+            || super::postgres::supports_retained_or_native_failures(engine))
+    {
+        DiagnosticSourceKind::NativeFailures
+    } else if let Some(kind) = super::mssql::snapshot_dataset_kind(engine, snapshot.dataset) {
+        kind
+    } else {
+        return Err(Issue::UnsupportedSource);
     };
     if !snapshot.is_valid() || !source.partition.is_valid_for(&source.target) {
         return Err(Issue::InvalidSource);
@@ -212,7 +180,7 @@ fn qualify(source: &CollectionDescription) -> std::result::Result<DiagnosticSour
             }
         }
         (CollectionTarget::Database(database), DiagnosticSourceKind::NativeFailures)
-            if database.engine == crate::Engine::Mssql && source.source == MSSQL_DATABASE_EVENTS_SOURCE =>
+            if super::mssql::is_mssql_database_events(database, &source.source) =>
         {
             if database.incarnation.is_none() {
                 return Err(Issue::DatabaseReadOwnerUnavailable);

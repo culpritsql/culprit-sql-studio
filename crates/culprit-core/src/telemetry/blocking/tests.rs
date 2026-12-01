@@ -60,7 +60,6 @@ pub(crate) fn fixture(
     ];
     let rows = vec![waiter, owner];
     let result = ActivityBlockingFocusResult {
-        maintenance_progress: None,
         focus,
         binding: if qualified_parent {
             FocusedRequestBinding::Matched
@@ -81,8 +80,8 @@ pub(crate) fn fixture(
         partition,
         source: "focused-blocking".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::FocusedBlocking {
-            snapshot: ActivitySnapshotDescription {
+        observation: SourceObservation::focused_blocking(
+            ActivitySnapshotDescription {
                 epoch: Some("original-native-epoch".into()),
                 database_writable: Some(true),
                 observed_from: "2026-11-13T11:00:00Z".into(),
@@ -94,8 +93,9 @@ pub(crate) fn fixture(
                 observations: rows.len() as u32,
                 coverage: StateSourceCoverage::observed("focused-blocking".into(), rows.len() as u32, false),
             },
-            result: Box::new(result.clone()),
-        },
+            Box::new(result.clone()),
+            None,
+        ),
     };
     assert!(source.partition_is_consistent());
     (source, result, rows)
@@ -116,11 +116,13 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     assert!(edges.iter().any(|edge| !edge.owner_observed && matches!(&edge.owner, ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared } if native_id == "0")));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) },
+        selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
         budget: CollectionBudget::default(),
     };
     assert!(source.matches_request(&request));
-    assert!(!source.matches_request(&CollectionRequest { selection: CollectionSelection::Activity, ..request }));
+    assert!(
+        !source.matches_request(&CollectionRequest { selection: CollectionSelection::plain_activity(), ..request })
+    );
     for row in &rows {
         assert!(
             ExportedRecord::new(
@@ -141,7 +143,11 @@ fn current_native_authority_does_not_upgrade_the_original_target_namespace() {
     assert_eq!(result.focus.partition, SourcePartition::Target);
     assert_eq!(result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     let mut changed = source.clone();
-    let SourceObservation::FocusedBlocking { result, .. } = &mut changed.observation else { unreachable!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut changed.observation
+    else {
+        unreachable!()
+    };
     result.binding = FocusedRequestBinding::Matched;
     assert!(!changed.partition_is_consistent());
 }
@@ -156,7 +162,7 @@ fn unrelated_actors_missing_waiters_and_statement_changes_cannot_become_a_comple
     );
     let mut unrelated = source.clone();
     rows.push(frames::request("44"));
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut unrelated.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut unrelated.observation else { unreachable!() };
     snapshot.native_rows += 1;
     snapshot.observations += 1;
     snapshot.coverage.records += 1;
@@ -183,9 +189,7 @@ fn role_member_epoch_and_source_bounds_are_not_repaired_by_a_current_frame() {
                 *epoch = Some("new-process".into());
             }
             _ => {
-                let SourceObservation::FocusedBlocking { snapshot, .. } = &mut changed.observation else {
-                    unreachable!()
-                };
+                let SourceObservation::Activity { snapshot, .. } = &mut changed.observation else { unreachable!() };
                 match field {
                     "role" => snapshot.database_writable = Some(false),
                     "clock" => snapshot.observed_from = "2026-11-13T09:00:00Z".into(),
@@ -201,7 +205,11 @@ fn role_member_epoch_and_source_bounds_are_not_repaired_by_a_current_frame() {
 fn final_request_disappearance_preserves_the_observed_frame_without_claiming_incident_recovery() {
     let (mut source, _, rows) = fixture(true);
     for state in [BlockingRequestState::Changed, BlockingRequestState::Missing] {
-        let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { unreachable!() };
+        let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+            &mut source.observation
+        else {
+            unreachable!()
+        };
         result.request_end = state;
         let result = result.as_ref().clone();
         let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
@@ -384,7 +392,11 @@ fn unverified_original_scope_never_becomes_a_matched_incident_through_later_curr
 fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery_or_borrowed_context() {
     let (mut source, focus_result, rows) = fixture(true);
     let (_, checkpoint) = original_checkpoint(&focus_result.focus);
-    let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     result.request_end = BlockingRequestState::Missing;
     let references = current_references(&source, &rows);
     let observed = rows
@@ -470,7 +482,11 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
     peer.wait = None;
     peer.waiting_on_lock = None;
     rows[1] = peer;
-    let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     let (_, checkpoint) = original_checkpoint(&result.focus);
     let result = result.as_ref().clone();
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();

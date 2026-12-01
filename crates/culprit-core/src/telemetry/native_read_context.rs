@@ -72,113 +72,18 @@ impl NativeReadContext {
             observed_from: snapshot.observed_from.clone(),
             observed_until: snapshot.observed_until.clone(),
             database_writable: match &source.observation {
-                SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolCurrentScope {
-                            authority, ..
-                        }),
-                    ..
-                } => Some(authority.before.database_writable),
-                SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlPoolSettingsScope {
-                            membership, ..
-                        }),
-                    ..
-                } => Some(membership.database_writable),
-                SourceObservation::LocalResource { database_writable, .. }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReplicationScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPagesScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FullTextPopulationsScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TableMemoryScope {
-                            database_writable, ..
-                        }),
+                SourceObservation::Snapshot {
+                    header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                    scope: None,
                     ..
                 } => Some(*database_writable),
-                SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope {
-                            metadata, ..
-                        }),
+                SourceObservation::Snapshot {
+                    header:
+                        Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+                    scope: None,
                     ..
-                } => metadata.database_writable,
-                SourceObservation::EngineSnapshot {
-                    scope: crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata, .. }),
-                    ..
-                } => Some(metadata.database_writable),
-                SourceObservation::MaintenanceProgress { result, .. }
-                | SourceObservation::CurrentRequestWork { result, .. } => result.database_writable,
-                SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                }
-                | SourceObservation::EngineSnapshot {
-                    scope:
-                        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope {
-                            database_writable,
-                            ..
-                        }),
-                    ..
-                } => *database_writable,
+                } => result.database_writable,
+                SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.scope_database_writable(),
                 _ => None,
             },
         };
@@ -191,50 +96,38 @@ impl NativeReadContext {
     #[cfg(feature = "telemetry")]
     pub fn from_investigation_description(source: &CollectionDescription) -> Result<Self> {
         match &source.observation {
-            SourceObservation::SourceRead { execution, .. } | SourceObservation::PagedSourceRead { execution, .. } => {
-                if !source.partition_is_consistent() || !execution.is_valid() {
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::SourceRead(header)),
+                scope: None,
+                ..
+            }
+            | SourceObservation::PagedSnapshot {
+                header: Some(PagedCaptureHeader::SourceRead(header)),
+                scope: None,
+                ..
+            } => {
+                if !source.partition_is_consistent() || !header.execution.is_valid() {
                     return Err(CollectionStop::InvalidPage.error());
                 }
-                Ok(execution.as_ref().clone())
+                Ok(header.execution.as_ref().clone())
             }
-            SourceObservation::Activity(_)
-            | SourceObservation::FocusedBlocking { .. }
-            | SourceObservation::MetadataLockContext { .. } => Self::from_activity(source),
-            SourceObservation::EngineSnapshot {
-                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            SourceObservation::Activity { .. } => Self::from_activity(source),
+            SourceObservation::Snapshot {
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+                scope: None,
                 ..
             } => {
-                let mut context = Self::from_snapshot(source)?;
-                if !matches!(source.target, CollectionTarget::Shared(_)) {
-                    context.database_writable = result.focus.participant().database_writable;
-                }
-                Ok(context)
-            }
-            SourceObservation::EngineSnapshot {
-                scope:
-                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                        result,
-                        ..
-                    }),
-                ..
-            } => {
-                let mut context = Self::from_snapshot(source)?;
-                if !matches!(source.target, CollectionTarget::Shared(_)) {
-                    context.database_writable = result.focus.database_writable;
-                }
-                Ok(context)
-            }
-            SourceObservation::FocusedRequestMemory { result, .. } => {
                 let mut context = Self::from_snapshot(source)?;
                 context.database_writable = result.focus.database_writable;
                 Ok(context)
             }
-            SourceObservation::EngineSnapshot {
-                scope: crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CacheEntryMemoryScope { .. }),
-                ..
-            } => {
+            SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => {
                 let mut context = Self::from_snapshot(source)?;
-                context.database_writable = Some(true);
+                if let Some(writable) =
+                    scope.investigation_database_writable(matches!(source.target, CollectionTarget::Shared(_)))
+                {
+                    context.database_writable = writable;
+                }
                 Ok(context)
             }
             _ => Self::from_snapshot(source),

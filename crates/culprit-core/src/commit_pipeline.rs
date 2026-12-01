@@ -74,7 +74,6 @@ pub enum CommitPipelineFact {
     FileIo { original: CommitPipelineOriginal, point: Box<FileIoCounters> },
     Allocation { original: CommitPipelineOriginal, point: Box<OperationalSpace> },
     Replica { original: CommitPipelineOriginal, entry: Box<ReplicationEntry> },
-    Maintenance { original: CommitPipelineOriginal, point: Box<MaintenanceProgressObservation> },
     ConfiguredRates { original: CommitPipelineOriginal, point: Box<ConfiguredLogRateLimits> },
     Engine { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
 }
@@ -85,7 +84,6 @@ impl CommitPipelineFact {
             | Self::FileIo { original, .. }
             | Self::Allocation { original, .. }
             | Self::Replica { original, .. }
-            | Self::Maintenance { original, .. }
             | Self::ConfiguredRates { original, .. }
             | Self::Engine { original, .. } => original,
         }
