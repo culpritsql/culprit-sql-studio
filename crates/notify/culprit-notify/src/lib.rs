@@ -27,7 +27,8 @@ pub use store::{
     PendingRouteDelivery,
 };
 pub use transport::{
-    HttpMethod, NotificationTransport, OutboundHttpRequest, OutboundHttpResponse, RecordedCall, RecordedTransport,
+    HttpMethod, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, RecordedCall,
+    RecordedTransport, ResponseBodyError,
 };
 
 pub const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
@@ -172,6 +173,9 @@ pub struct SinkDeliveryReceipt {
     pub sink_kind: String,
     pub status_code: u16,
     pub external_id: Option<String>,
+    /// Operator action needed after a successful delivery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[async_trait]
@@ -241,6 +245,9 @@ pub struct RouteDeliveryOutcome {
     pub transition: AlertTransition,
     pub status_code: u16,
     pub external_id: Option<String>,
+    /// Operator action needed after a successful delivery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// Pluggable sink registry (`Notifier::new().with_sink(...)`). External embedders register custom channels
@@ -254,6 +261,40 @@ pub struct Notifier {
 pub struct DispatchBatchResult {
     pub deliveries: Vec<RouteDeliveryOutcome>,
     pub failures: Vec<(String, Error)>,
+}
+
+/// Operator notices from the journal and from deliveries that have already succeeded.
+#[derive(Default)]
+pub struct DeliveryWarnings(Vec<String>);
+
+impl DeliveryWarnings {
+    pub fn with_notice(notice: Option<String>) -> Self {
+        Self(notice.into_iter().collect())
+    }
+
+    pub fn finish<T>(self, result: Result<T>) -> Result<(T, Option<String>)> {
+        if self.0.is_empty() {
+            return result.map(|value| (value, None));
+        }
+        let warning = self.0.join("\n");
+        match result {
+            Ok(value) => Ok((value, Some(warning))),
+            Err(error) => {
+                let hint = error.hint.as_ref().map_or_else(|| warning.clone(), |hint| format!("{hint}\n{warning}"));
+                Err(error.with_hint(hint))
+            }
+        }
+    }
+}
+
+impl DispatchBatchResult {
+    pub fn into_deliveries(self, warnings: &mut DeliveryWarnings) -> Result<Vec<RouteDeliveryOutcome>> {
+        warnings.0.extend(self.deliveries.iter().filter_map(|delivery| delivery.warning.clone()));
+        match self.failures.into_iter().next() {
+            Some((_, error)) => Err(error),
+            None => Ok(self.deliveries),
+        }
+    }
 }
 
 impl Notifier {
@@ -374,6 +415,7 @@ impl Notifier {
                         transition: item.event.transition,
                         status_code: receipt.status_code,
                         external_id: receipt.external_id,
+                        warning: receipt.warning,
                     });
                 }
                 Err(err) => {
@@ -399,10 +441,9 @@ impl Notifier {
         let queued_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         self.enqueue_events(events, routes, &queued_at, &mut state)?;
         let batch = self.dispatch_pending(&mut state, routes, credentials, transport, cancellation).await;
-        if let Some((_, first_err)) = batch.failures.into_iter().next() {
-            return Err(first_err);
-        }
-        Ok(batch.deliveries)
+        let mut warnings = DeliveryWarnings::default();
+        let deliveries = batch.into_deliveries(&mut warnings);
+        warnings.finish(deliveries).map(|(deliveries, _)| deliveries)
     }
 }
 

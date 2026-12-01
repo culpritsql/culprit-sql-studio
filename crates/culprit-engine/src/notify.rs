@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
 use culprit_core::{Error, ErrorCode, Result, t, telemetry::CollectionStop};
 use culprit_notify::{
-    AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DurableFileDeduplicationStore,
-    HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier, OutboundHttpRequest,
-    OutboundHttpResponse, RouteDeliveryOutcome, SanitizedAlertEvent,
+    AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DeliveryWarnings,
+    DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier,
+    ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, RouteDeliveryOutcome, SanitizedAlertEvent,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,14 @@ impl NotificationTransport for EngineNotificationTransport {
         request: OutboundHttpRequest<'_>,
         cancellation: &CollectionCancellation,
     ) -> Result<OutboundHttpResponse> {
+        self.send_http_observed(request, cancellation).await?.into_complete()
+    }
+
+    async fn send_http_observed(
+        &self,
+        request: OutboundHttpRequest<'_>,
+        cancellation: &CollectionCancellation,
+    ) -> Result<ObservedHttpResponse> {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
@@ -101,17 +109,7 @@ impl NotificationTransport for EngineNotificationTransport {
             .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;
 
             let status = response.status().as_u16();
-            let mut out = Vec::new();
-            response
-                .body_mut()
-                .as_reader()
-                .take((max_bytes + 1) as u64)
-                .read_to_end(&mut out)
-                .map_err(|_| Error::internal(t!("notify.delivery.response_too_large")))?;
-            if out.len() > max_bytes {
-                return Err(Error::internal(t!("notify.delivery.response_too_large")));
-            }
-            Ok(OutboundHttpResponse { status, body: out })
+            Ok(ObservedHttpResponse::read(status, response.body_mut().as_reader(), max_bytes))
         })
         .await
         .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?
@@ -238,7 +236,7 @@ impl NotifierConfig {
         let store = DurableFileDeduplicationStore::open(&self.state)?;
         let loaded = store.load()?;
         let mut state = loaded.state;
-        let warning = loaded.discarded.then(|| t!("notify.store.discarded"));
+        let mut warnings = DeliveryWarnings::with_notice(loaded.discarded.then(|| t!("notify.store.discarded")));
         let result = async {
             let events = evaluator.evaluate_validated(validated, &mut state)?;
             notifier.enqueue_events(&events, &self.routes, &batch.evaluated_at, &mut state)?;
@@ -247,21 +245,13 @@ impl NotifierConfig {
             }
             let dispatched =
                 notifier.dispatch_pending(&mut state, &self.routes, credentials, transport, cancellation).await;
+            let deliveries = dispatched.into_deliveries(&mut warnings);
             // Publish the remaining outbox before surfacing a route failure.
             store.save(&state)?;
-            if let Some((_, err)) = dispatched.failures.into_iter().next() {
-                return Err(err);
-            }
-            Ok((events, dispatched.deliveries))
+            Ok((events, deliveries?))
         }
         .await;
-        let (events, deliveries) = result.map_err(|err| match &warning {
-            Some(warning) => {
-                let hint = err.hint.as_ref().map_or_else(|| warning.clone(), |hint| format!("{hint}\n{warning}"));
-                err.with_hint(hint)
-            }
-            None => err,
-        })?;
+        let ((events, deliveries), warning) = warnings.finish(result)?;
         Ok(NotifyRunReport { events_emitted: events.len(), deliveries, events, warning })
     }
 }

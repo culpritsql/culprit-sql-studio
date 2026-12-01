@@ -124,6 +124,7 @@ impl NotificationSink for PagerDutySink {
             sink_kind: self.kind().into(),
             status_code: response.status,
             external_id: Some(event.dedup_key.clone()),
+            warning: None,
         })
     }
 }

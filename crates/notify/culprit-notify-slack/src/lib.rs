@@ -187,7 +187,12 @@ impl NotificationSink for SlackSink {
                 t!("notify.delivery.http_failed", sink = self.kind(), status = response.status.to_string()),
             ));
         }
-        Ok(SinkDeliveryReceipt { sink_kind: self.kind().into(), status_code: response.status, external_id: None })
+        Ok(SinkDeliveryReceipt {
+            sink_kind: self.kind().into(),
+            status_code: response.status,
+            external_id: None,
+            warning: None,
+        })
     }
 }
 

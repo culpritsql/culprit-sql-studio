@@ -244,6 +244,70 @@ mod tests {
         assert_eq!(retry.events_emitted, 0);
         assert_eq!(retry.deliveries.len(), 1);
         assert!(retry.warning.is_none());
+        check_github_label_warning(cfg, &batch, &FixedCred, &journal, old).await;
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    async fn check_github_label_warning(
+        mut cfg: NotifierConfig,
+        batch: &AlertBatchInput,
+        credentials: &dyn culprit_auth::CredentialResolver,
+        journal: &Path,
+        discarded_journal: &[u8],
+    ) {
+        use culprit_notify::{HttpMethod, OutboundHttpResponse};
+        use serde_json::json;
+
+        cfg.routes.insert(
+            0,
+            serde_json::from_value(json!({
+                "name": "issues", "sink": "github-issues", "categories": ["incident"],
+                "settings": { "owner": "example", "repo": "shop", "token_credential": "wh_secret" }
+            }))
+            .unwrap(),
+        );
+        let notifier = culprit_engine::notify::builtin_notifier();
+        let cancellation = CollectionCancellation::default();
+        let evaluate = async |transport: &RecordedTransport| {
+            cfg.evaluate_with_credentials(batch, false, &notifier, credentials, transport, &cancellation).await
+        };
+        let repair = t!("notify.github.repair_label", number = "42", label = "culprit");
+        let warnings = format!("{}\n{repair}", t!("notify.store.discarded"));
+
+        for webhook_status in [200, 503] {
+            std::fs::write(journal, discarded_journal).unwrap();
+            let replies = [
+                (200, json!([])),
+                (200, json!({"permissions":{"push":true}})),
+                (200, json!({"name":"culprit"})),
+                (201, json!({"number":42, "labels":[]})),
+                (200, json!([])),
+                (webhook_status, json!({})),
+                (200, json!({})),
+            ];
+            let transport =
+                RecordedTransport::with_replies(replies.map(|(status, value)| {
+                    Ok(OutboundHttpResponse { status, body: serde_json::to_vec(&value).unwrap() })
+                }));
+            let run = evaluate(&transport).await;
+            if webhook_status == 200 {
+                let report = run.unwrap();
+                assert_eq!(report.warning.as_deref(), Some(warnings.as_str()));
+                let output = serde_json::to_value(report).unwrap();
+                assert_eq!(output["warning"], warnings);
+                assert_eq!(output["deliveries"][0]["external_id"], "42");
+                assert_eq!(output["deliveries"][0]["warning"], repair);
+                assert!(output["deliveries"][1].get("warning").is_none());
+            } else {
+                assert_eq!(run.unwrap_err().hint.as_deref(), Some(warnings.as_str()));
+            }
+            assert_eq!(transport.calls().len(), 6);
+            assert_eq!(transport.calls()[4].method, HttpMethod::Post);
+            assert!(transport.calls()[4].url.ends_with("/issues/42/labels"));
+            let next = evaluate(&transport).await.unwrap();
+            assert!(next.warning.is_none());
+            assert!(next.deliveries.iter().all(|delivery| delivery.sink == "webhook"));
+            assert_eq!(transport.calls().len(), if webhook_status == 200 { 6 } else { 7 });
+        }
     }
 }

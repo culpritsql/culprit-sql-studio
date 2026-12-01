@@ -3,6 +3,26 @@ use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredentia
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+#[tokio::test]
+async fn transports_requiring_a_complete_body_keep_their_original_error() {
+    let transport = RecordedTransport::with_observed_replies([
+        Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]) }),
+        Ok(ObservedHttpResponse { status: 202, body: Err(ResponseBodyError::Interrupted) }),
+    ]);
+    for _ in 0..2 {
+        let request = OutboundHttpRequest {
+            method: HttpMethod::Post,
+            url: "https://example.test/events",
+            headers: vec![],
+            body: None,
+            max_response_bytes: 10,
+        };
+        let error = transport.send_http(request, &CollectionCancellation::default()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+    }
+}
+
 #[derive(Default)]
 struct FakeCredentials {
     secrets: BTreeMap<String, String>,
@@ -70,6 +90,7 @@ impl NotificationSink for CustomSink {
             sink_kind: self.kind().into(),
             status_code: resp.status,
             external_id: Some("id-1".into()),
+            warning: None,
         })
     }
 }
@@ -706,7 +727,12 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
             if self.fail.load(Ordering::SeqCst) {
                 return Err(Error::new(ErrorCode::ConnectionFailed, "webhook down"));
             }
-            Ok(SinkDeliveryReceipt { sink_kind: self.kind_name.into(), status_code: 200, external_id: None })
+            Ok(SinkDeliveryReceipt {
+                sink_kind: self.kind_name.into(),
+                status_code: 200,
+                external_id: None,
+                warning: None,
+            })
         }
     }
 

@@ -1,17 +1,20 @@
 //! GitHub Issues adapter creating, updating, and auto-closing deduplicated issues by `dedup_key` marker.
 
+mod issues;
+
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_core::{Error, Result, t};
 use culprit_notify::{
-    HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
-    SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text,
+    NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text,
 };
 use culprit_read::cancellation::CollectionCancellation;
+use issues::{ALERT_LABEL, GitHubIssues};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use zeroize::Zeroizing;
+
+const SINK_KIND: &str = "github-issues";
 
 #[derive(Default)]
 pub struct GitHubIssueSink;
@@ -155,21 +158,12 @@ impl GitHubIssueSink {
         }
         lines.join("\n")
     }
-
-    fn auth_headers(token: &str) -> Vec<(&'static str, Zeroizing<String>)> {
-        vec![
-            ("Authorization", Zeroizing::new(format!("Bearer {token}"))),
-            ("Accept", Zeroizing::new("application/vnd.github+json".into())),
-            ("X-GitHub-Api-Version", Zeroizing::new("2022-11-28".into())),
-            ("Content-Type", Zeroizing::new("application/json".into())),
-        ]
-    }
 }
 
 #[async_trait]
 impl NotificationSink for GitHubIssueSink {
     fn kind(&self) -> &'static str {
-        "github-issues"
+        SINK_KIND
     }
 
     fn validate_config(&self, config: &Value, credentials: &dyn CredentialResolver) -> Result<()> {
@@ -189,128 +183,62 @@ impl NotificationSink for GitHubIssueSink {
         let token = credentials.password(&cfg.token_credential)?;
         let marker = Self::fingerprint_marker(&event.dedup_key);
 
-        // 1. Check open issues (up to 30) for an existing matching marker so we deduplicate or auto-close cleanly.
-        let list_url = format!("{origin}/repos/{}/{}/issues?state=open&per_page=30", cfg.owner, cfg.repo);
-        let list_resp = transport
-            .send_http(
-                OutboundHttpRequest {
-                    method: HttpMethod::Get,
-                    url: &list_url,
-                    headers: Self::auth_headers(token.password.as_str()),
-                    body: None,
-                    max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
-                },
-                cancellation,
-            )
-            .await?;
-        if !(200..300).contains(&list_resp.status) {
-            return Err(Error::new(
-                ErrorCode::QueryFailed,
-                t!("notify.delivery.http_failed", sink = self.kind(), status = list_resp.status.to_string()),
-            ));
-        }
-        let open_issues: Vec<Value> = serde_json::from_slice(&list_resp.body).unwrap_or_default();
-        let existing_number = open_issues.iter().find_map(|issue| {
-            let body = issue.get("body").and_then(Value::as_str)?;
-            (body.lines().next() == Some(marker.as_str()))
-                .then(|| issue.get("number").and_then(Value::as_u64))
-                .flatten()
-        });
-
-        if event.transition.is_resolution() {
-            let Some(number) = existing_number else {
-                return Ok(SinkDeliveryReceipt {
-                    sink_kind: self.kind().into(),
-                    status_code: list_resp.status,
-                    external_id: None,
-                });
-            };
-            let close_url = format!("{origin}/repos/{}/{}/issues/{number}", cfg.owner, cfg.repo);
-            let close_body = serde_json::to_vec(&json!({ "state": "closed", "state_reason": "completed" }))
-                .map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-            let resp = transport
-                .send_http(
-                    OutboundHttpRequest {
-                        method: HttpMethod::Patch,
-                        url: &close_url,
-                        headers: Self::auth_headers(token.password.as_str()),
-                        body: Some(&close_body),
-                        max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
-                    },
-                    cancellation,
-                )
-                .await?;
-            if !(200..300).contains(&resp.status) {
-                return Err(Error::new(
-                    ErrorCode::QueryFailed,
-                    t!("notify.delivery.http_failed", sink = self.kind(), status = resp.status.to_string()),
-                ));
+        let issues = GitHubIssues::new(
+            format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo),
+            &token.password,
+            transport,
+            cancellation,
+        );
+        let existing = issues.find_open(&marker).await?;
+        if let Some(number) = existing {
+            if event.transition.is_resolution() {
+                issues.close(number).await?;
             }
-            return Ok(SinkDeliveryReceipt {
-                sink_kind: self.kind().into(),
-                status_code: resp.status,
-                external_id: Some(number.to_string()),
-            });
+            return Ok(receipt(200, Some(number), None));
+        }
+        if event.transition.is_resolution() {
+            return Ok(receipt(200, None, None));
         }
 
-        if let Some(number) = existing_number {
-            return Ok(SinkDeliveryReceipt {
-                sink_kind: self.kind().into(),
-                status_code: list_resp.status,
-                external_id: Some(number.to_string()),
-            });
-        }
-
-        let create_url = format!("{origin}/repos/{}/{}/issues", cfg.owner, cfg.repo);
-        let mut labels = cfg.labels.clone();
-        if !labels.iter().any(|l| l == "culprit") {
-            labels.push("culprit".into());
+        let mut labels = cfg.labels;
+        if !labels.iter().any(|label| label.eq_ignore_ascii_case(ALERT_LABEL)) {
+            labels.push(ALERT_LABEL.into());
         }
         let create_payload = json!({
             "title": format!("[Culprit] {}: {}", title_field(&event.resource_alias), title_field(&event.headline)),
             "body": Self::render_body(event),
             "labels": labels,
         });
-        let create_bytes =
-            serde_json::to_vec(&create_payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let create_resp = transport
-            .send_http(
-                OutboundHttpRequest {
-                    method: HttpMethod::Post,
-                    url: &create_url,
-                    headers: Self::auth_headers(token.password.as_str()),
-                    body: Some(&create_bytes),
-                    max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
-                },
-                cancellation,
-            )
-            .await?;
-        if !(200..300).contains(&create_resp.status) {
-            return Err(Error::new(
-                ErrorCode::QueryFailed,
-                t!("notify.delivery.http_failed", sink = self.kind(), status = create_resp.status.to_string()),
-            ));
-        }
-        let created: Value = serde_json::from_slice(&create_resp.body).unwrap_or(Value::Null);
-        let issue_number = created.get("number").and_then(Value::as_u64).map(|n| n.to_string());
-        Ok(SinkDeliveryReceipt {
-            sink_kind: self.kind().into(),
-            status_code: create_resp.status,
-            external_id: issue_number,
-        })
+        issues.create(&create_payload).await
+    }
+}
+
+fn receipt(status_code: u16, number: Option<u64>, warning: Option<String>) -> SinkDeliveryReceipt {
+    SinkDeliveryReceipt {
+        sink_kind: SINK_KIND.into(),
+        status_code,
+        external_id: number.map(|n| n.to_string()),
+        warning,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    mod delivery;
+    mod lookup;
+
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, OutboundHttpResponse, RecordedTransport, RedactedAlertEvent,
+        AlertCategory, AlertSeverity, AlertTransition, HttpMethod, OutboundHttpResponse, RecordedTransport,
+        RedactedAlertEvent,
     };
     use std::sync::Arc;
+    use zeroize::Zeroizing;
 
-    struct Creds;
+    struct Creds(&'static str);
+    const USER_CREDENTIALS: Creds = Creds("ghp_testtoken");
+
     impl CredentialResolver for Creds {
         fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
             Err(Error::invalid("no"))
@@ -323,7 +251,7 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new("ghp_testtoken".into()) })
+            Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new(self.0.into()) })
         }
     }
 
@@ -372,7 +300,7 @@ mod tests {
     async fn github_sink_creates_issue_with_marker_and_closes_matching_issue_on_resolution() {
         let sink = GitHubIssueSink::new();
         let cfg = config();
-        sink.validate_config(&cfg, &Creds).unwrap();
+        sink.validate_config(&cfg, &USER_CREDENTIALS).unwrap();
         assert!(
             sink.validate_config(
                 &json!({
@@ -380,7 +308,7 @@ mod tests {
                     "repo": "orders-service",
                     "token_credential": "gh_bot"
                 }),
-                &Creds
+                &USER_CREDENTIALS
             )
             .is_err()
         );
@@ -392,7 +320,9 @@ mod tests {
         assert_eq!(marker, "<!-- culprit-alert-hex:73686f705c6e2d2d3e606974656d60 -->");
         let transport = RecordedTransport::with_replies([
             Ok(OutboundHttpResponse { status: 200, body: b"[]".to_vec() }),
-            Ok(OutboundHttpResponse { status: 201, body: serde_json::to_vec(&json!({ "number": 77 })).unwrap() }),
+            Ok(OutboundHttpResponse { status: 200, body: br#"{"permissions":{"push":true}}"#.to_vec() }),
+            Ok(OutboundHttpResponse { status: 200, body: br#"{"name":"culprit"}"#.to_vec() }),
+            Ok(OutboundHttpResponse { status: 201, body: br#"{"number":77,"labels":[{"name":"culprit"}]}"#.to_vec() }),
             Ok(OutboundHttpResponse {
                 status: 200,
                 body: serde_json::to_vec(&json!([{ "number": 77, "body": format!("{marker}\nexisting") }])).unwrap(),
@@ -403,10 +333,13 @@ mod tests {
             }),
         ]);
 
-        let created =
-            sink.deliver(&triggered, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let created = sink
+            .deliver(&triggered, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+            .await
+            .unwrap();
         let calls = transport.calls();
-        let issue: Value = serde_json::from_slice(calls[1].body.as_deref().unwrap()).unwrap();
+        let issue: Value = serde_json::from_slice(calls[3].body.as_deref().unwrap()).unwrap();
+        assert_eq!(issue["labels"], json!(["database", "culprit"]));
         assert_eq!(issue["title"], "[Culprit] orders-prod: `` Missing index on `orders` ``");
         let body = issue["body"].as_str().unwrap();
         assert_eq!(body.lines().next(), Some(marker.as_str()));
@@ -417,11 +350,13 @@ mod tests {
         assert_eq!(created.external_id.as_deref(), Some("77"));
 
         let resolved = event(unsafe_key, AlertTransition::Resolved, AlertSeverity::Info);
-        let closed =
-            sink.deliver(&resolved, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+        let closed = sink
+            .deliver(&resolved, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+            .await
+            .unwrap();
         assert_eq!(closed.external_id.as_deref(), Some("77"));
-        assert_eq!(transport.calls().len(), 4);
-        assert_eq!(transport.calls()[3].method, HttpMethod::Patch);
+        assert_eq!(transport.calls().len(), 6);
+        assert_eq!(transport.calls()[5].method, HttpMethod::Patch);
     }
 
     #[tokio::test]
@@ -446,8 +381,10 @@ mod tests {
                 Ok(OutboundHttpResponse { status: 200, body: Vec::new() }),
             ]);
             let resolution = event(key, AlertTransition::Resolved, AlertSeverity::Info);
-            let receipt =
-                sink.deliver(&resolution, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
+            let receipt = sink
+                .deliver(&resolution, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+                .await
+                .unwrap();
             let number = index + 10;
             assert_eq!(receipt.external_id, Some(number.to_string()));
             assert_eq!(

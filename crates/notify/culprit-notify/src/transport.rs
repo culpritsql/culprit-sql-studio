@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::{Error, Result, t, telemetry::CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, io::Read, sync::Mutex};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,51 @@ pub struct OutboundHttpResponse {
     pub body: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResponseBodyError {
+    TooLarge,
+    Interrupted,
+}
+
+/// Headers have arrived. A failed body read cannot undo a mutation acknowledged by the status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedHttpResponse {
+    pub status: u16,
+    pub body: std::result::Result<Vec<u8>, ResponseBodyError>,
+}
+
+impl From<OutboundHttpResponse> for ObservedHttpResponse {
+    fn from(response: OutboundHttpResponse) -> Self {
+        Self { status: response.status, body: Ok(response.body) }
+    }
+}
+
+impl ObservedHttpResponse {
+    pub fn read(status: u16, reader: impl Read, limit: usize) -> Self {
+        let mut bytes = Vec::new();
+        let body = reader
+            .take((limit as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+            .map_err(|_| ResponseBodyError::Interrupted);
+        Self { status, body }.bounded(limit)
+    }
+
+    /// Discard an oversized buffered body while retaining the HTTP status.
+    pub fn bounded(mut self, limit: usize) -> Self {
+        if self.body.as_ref().is_ok_and(|body| body.len() > limit) {
+            self.body = Err(ResponseBodyError::TooLarge);
+        }
+        self
+    }
+
+    /// The original transport contract requires a complete body for every status.
+    pub fn into_complete(self) -> Result<OutboundHttpResponse> {
+        let body = self.body.map_err(|_| Error::internal(t!("notify.delivery.response_too_large")))?;
+        Ok(OutboundHttpResponse { status: self.status, body })
+    }
+}
+
 #[async_trait]
 pub trait NotificationTransport: Send + Sync {
     async fn send_http(
@@ -32,6 +77,15 @@ pub trait NotificationTransport: Send + Sync {
         request: OutboundHttpRequest<'_>,
         cancellation: &CollectionCancellation,
     ) -> Result<OutboundHttpResponse>;
+
+    /// Transports that can observe headers separately retain the status on body failures.
+    async fn send_http_observed(
+        &self,
+        request: OutboundHttpRequest<'_>,
+        cancellation: &CollectionCancellation,
+    ) -> Result<ObservedHttpResponse> {
+        self.send_http(request, cancellation).await.map(Into::into)
+    }
 }
 
 /// Recorded HTTP request with header names only (header values stay zeroized and are never retained in plain logs),
@@ -48,12 +102,16 @@ pub struct RecordedCall {
 /// Deterministic in-memory transport double for 100% offline sink unit testing.
 #[derive(Default)]
 pub struct RecordedTransport {
-    replies: Mutex<VecDeque<Result<OutboundHttpResponse>>>,
+    replies: Mutex<VecDeque<Result<ObservedHttpResponse>>>,
     calls: Mutex<Vec<RecordedCall>>,
 }
 
 impl RecordedTransport {
     pub fn with_replies(replies: impl IntoIterator<Item = Result<OutboundHttpResponse>>) -> Self {
+        Self::with_observed_replies(replies.into_iter().map(|reply| reply.map(Into::into)))
+    }
+
+    pub fn with_observed_replies(replies: impl IntoIterator<Item = Result<ObservedHttpResponse>>) -> Self {
         Self { replies: Mutex::new(replies.into_iter().collect()), calls: Mutex::new(Vec::new()) }
     }
 
@@ -73,6 +131,14 @@ impl NotificationTransport for RecordedTransport {
         request: OutboundHttpRequest<'_>,
         cancellation: &CollectionCancellation,
     ) -> Result<OutboundHttpResponse> {
+        self.send_http_observed(request, cancellation).await?.into_complete()
+    }
+
+    async fn send_http_observed(
+        &self,
+        request: OutboundHttpRequest<'_>,
+        cancellation: &CollectionCancellation,
+    ) -> Result<ObservedHttpResponse> {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
@@ -95,10 +161,7 @@ impl NotificationTransport for RecordedTransport {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pop_front()
-            .unwrap_or_else(|| Ok(OutboundHttpResponse { status: 200, body: b"{}".to_vec() }))?;
-        if reply.body.len() > request.max_response_bytes {
-            return Err(Error::internal(t!("notify.delivery.response_too_large")));
-        }
-        Ok(reply)
+            .unwrap_or_else(|| Ok(ObservedHttpResponse { status: 200, body: Ok(b"{}".to_vec()) }))?;
+        Ok(reply.bounded(request.max_response_bytes))
     }
 }
