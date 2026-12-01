@@ -375,6 +375,50 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             shared_ui_type.unlink()
 
+            # Top-of-file `#[cfg(test)] mod tests;` must NOT hide production code below it.
+            core_leak = root / "crates/culprit-core/src/redact/mod.rs"
+            core_leak.parent.mkdir(parents=True, exist_ok=True)
+            core_leak.write_text(
+                "#[cfg(test)]\nmod tests;\n"
+                "pub fn prod_leak(fact: &EngineFact) -> bool { matches!(fact, EngineFact::Mssql(_)) }\n"
+            )
+            with self.assertRaisesRegex(RuntimeError, "references engine-specific facts outside <engine>/"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            core_leak.unlink()
+
+            # `facts/mod.rs` may delegate 6-way on `EngineFact`, never inspect `<Engine>Fact::<Variant>`.
+            facts_mod = root / "crates/culprit-core/src/facts/mod.rs"
+            facts_mod.parent.mkdir(parents=True, exist_ok=True)
+            facts_mod.write_text(
+                "pub fn bad(fact: &EngineFact) -> bool { matches!(fact, EngineFact::Mssql(MssqlFact::AgentJobs { .. })) }\n"
+            )
+            with self.assertRaisesRegex(RuntimeError, "inspects <Engine>Fact variants directly"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            facts_mod.unlink()
+
+            # Cross-engine fact leak inside an `<engine>/` directory is rejected.
+            cross_engine = root / "crates/culprit-checks/src/pipeline/mssql/cleanup.rs"
+            cross_engine.parent.mkdir(parents=True, exist_ok=True)
+            cross_engine.write_text("fn bad(f: PostgresFact) { let _ = f; }\n")
+            with self.assertRaisesRegex(RuntimeError, "references foreign engine fact"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            cross_engine.unlink()
+
+            # Adding a single-engine variant to ObservationBody or SourceObservation is rejected.
+            obs_rs = root / "crates/culprit-core/src/observation.rs"
+            obs_rs.parent.mkdir(parents=True, exist_ok=True)
+            obs_rs.write_text("pub enum ObservationBody {\n    Space,\n    ConfiguredLogRateLimits,\n}\n")
+            with self.assertRaisesRegex(RuntimeError, "adds non-portable variant"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            obs_rs.unlink()
+
+            src_obs = root / "crates/culprit-core/src/telemetry/observation.rs"
+            src_obs.parent.mkdir(parents=True, exist_ok=True)
+            src_obs.write_text("pub enum SourceObservation {\n    Snapshot,\n    FocusedRequestMemory,\n}\n")
+            with self.assertRaisesRegex(RuntimeError, "adds non-portable variant"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            src_obs.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

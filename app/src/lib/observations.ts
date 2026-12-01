@@ -7,7 +7,6 @@ import type { PostureSnapshot } from "../gen/PostureSnapshot";
 import type { RecordedProviderAcquisition } from "../gen/RecordedProviderAcquisition";
 import type { RecordedSourceAcquisition } from "../gen/RecordedSourceAcquisition";
 import type { SequenceCapacity } from "../gen/SequenceCapacity";
-import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SpaceUsage } from "../gen/SpaceUsage";
 import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
@@ -43,7 +42,6 @@ export const counters = (snapshot: HasObservations): OperationalCounter[] => all
 export const sequences = (snapshot: HasObservations): SequenceCapacity[] => allOfKind(snapshot, "sequence");
 export const logFailures = (snapshot: HasObservations): LoggedFailure[] => allOfKind(snapshot, "log-failure");
 export const indexUsageScope = (snapshot: HasObservations): IndexUsageScope | null => firstOfKind(snapshot, "index-usage-scope");
-export const sessionMemory = (snapshot: HasObservations): SessionMemorySnapshot | null => firstOfKind(snapshot, "session-memory-snapshot");
 export const posture = (snapshot: HasObservations): PostureSnapshot | null => firstOfKind(snapshot, "posture");
 export const sourceAcquisitions = (snapshot: HasObservations): RecordedSourceAcquisition[] => allOfKind(snapshot, "source-acquisition");
 export const providerAcquisition = (snapshot: HasObservations): RecordedProviderAcquisition | null => firstOfKind(snapshot, "provider-acquisition");

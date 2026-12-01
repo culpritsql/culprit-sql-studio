@@ -12,12 +12,13 @@ import { findingStatus, transactionState, worstFinding } from "../lib/health";
 import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { sessionMemory as sessionMemoryOf, statementWork as statementWorkOf } from "../lib/observations";
+import { statementWork as statementWorkOf } from "../lib/observations";
 import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
 import {
   extractNativeCleanupReads,
   extractNativeFailures,
   extractNativeJobs,
+  extractNativeSessionMemory,
   hasNativeHealthEvidence,
   hasNativeHealthReadIssue,
   hasNativeInstanceResourceOriginals,
@@ -118,7 +119,7 @@ export function HealthTab({
   const requests = report.snapshot.pressure?.request_memory;
   const requestReport = report.request_memory;
   const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.options?.collect_request_memory === true);
-  const sessions = sessionMemoryOf(report.snapshot);
+  const sessions = extractNativeSessionMemory(report.snapshot);
   const sessionReport = report.session_memory;
   const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.options?.collect_session_memory === true);
   const jobsSources = sources.filter((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));

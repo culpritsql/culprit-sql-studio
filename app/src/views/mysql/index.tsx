@@ -8,6 +8,7 @@ import type { MysqlErrorLogSnapshot } from "../../gen/MysqlErrorLogSnapshot";
 import type { MysqlEventsSnapshot } from "../../gen/MysqlEventsSnapshot";
 import type { ObservationBody } from "../../gen/ObservationBody";
 import type { Report } from "../../gen/Report";
+import type { SessionMemorySnapshot } from "../../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { percent } from "../../lib/format";
@@ -89,6 +90,14 @@ export const mysqlViews: NativeEngineViews = {
   OperationalHealthCards: MysqlOperationalHealthCards,
   hasHealthEvidence: (report: Report) => (report.group_replication?.length ?? 0) > 0 || (report.galera?.length ?? 0) > 0,
   HealthPanels: MysqlHealthPanels,
+  extractSessionMemory: (snapshot): SessionMemorySnapshot | null => {
+    for (const obs of snapshot.observations ?? []) {
+      if (obs.body.kind === "engine" && obs.body.data.engine === "mysql" && obs.body.data.fact.kind === "session-memory-snapshot") {
+        return obs.body.data.fact.data;
+      }
+    }
+    return null;
+  },
   jobSources: [MYSQL_EVENTS_SOURCE],
   extractJobs: (snapshot) => {
     for (const obs of snapshot.observations ?? []) {

@@ -3,9 +3,10 @@ import type { ActivityHistory } from "./ActivityHistory";
 import type { MaintenanceProgressSnapshot } from "./MaintenanceProgressSnapshot";
 import type { NodeResources } from "./NodeResources";
 import type { TerminationHistory } from "./TerminationHistory";
+import type { YsqlMaintenanceProgressObservation } from "./YsqlMaintenanceProgressObservation";
 import type { YsqlTerminationObservation } from "./YsqlTerminationObservation";
 
 /**
  * Closed catalog of YugabyteDB facts across live scans, captures, and warehouse storage.
  */
-export type YugabyteFact = { "kind": "ysql-termination", "data": YsqlTerminationObservation } | { "kind": "activity-history", "data": ActivityHistory } | { "kind": "termination-history", "data": TerminationHistory } | { "kind": "node-resources", "data": NodeResources } | { "kind": "maintenance-progress-read", "data": MaintenanceProgressSnapshot };
+export type YugabyteFact = { "kind": "ysql-termination", "data": YsqlTerminationObservation } | { "kind": "maintenance-progress", "data": YsqlMaintenanceProgressObservation } | { "kind": "activity-history", "data": ActivityHistory } | { "kind": "termination-history", "data": TerminationHistory } | { "kind": "node-resources", "data": NodeResources } | { "kind": "maintenance-progress-read", "data": MaintenanceProgressSnapshot };

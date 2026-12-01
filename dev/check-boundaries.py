@@ -340,6 +340,68 @@ FORBIDDEN_SOURCE_LITERALS = (
 )
 
 ENGINE_DIRS = {"mssql", "postgres", "mysql", "yugabyte", "clickhouse", "sqlite"}
+ENGINE_FACT_TOKENS = {
+    "mssql": ("MssqlFact", "EngineFact::Mssql", "facts::mssql"),
+    "postgres": ("PostgresFact", "EngineFact::Postgres", "facts::postgres"),
+    "mysql": ("MysqlFact", "EngineFact::Mysql", "facts::mysql"),
+    "yugabyte": ("YugabyteFact", "EngineFact::Yugabyte", "facts::yugabyte"),
+    "clickhouse": ("ClickhouseFact", "EngineFact::Clickhouse", "facts::clickhouse"),
+    "sqlite": ("SqliteFact", "EngineFact::Sqlite", "facts::sqlite"),
+}
+PORTABLE_OBSERVATION_BODIES = {
+    "CatalogCounters",
+    "Counter",
+    "CounterSample",
+    "CounterSet",
+    "DiagnosticRevision",
+    "Engine",
+    "IndexUsageScope",
+    "LogFailure",
+    "OperationalSpace",
+    "Posture",
+    "ProviderAcquisition",
+    "RuntimeDistribution",
+    "Sequence",
+    "SourceAcquisition",
+    "Space",
+    "StatementCounters",
+    "StatementWork",
+}
+STRUCTURAL_SOURCE_OBSERVATIONS = {
+    "Activity",
+    "CollectorConnection",
+    "DerivedDiagnosis",
+    "Diagnostics",
+    "EventHistory",
+    "PagedSnapshot",
+    "QueryHistory",
+    "SampleHistory",
+    "Snapshot",
+}
+STRUCTURAL_OBSERVATION_ENVELOPES = {
+    "Activity",
+    "CollectorConnection",
+    "DerivedDiagnosis",
+    "Diagnostics",
+    "EventHistory",
+    "PagedSnapshot",
+    "QueryHistory",
+    "SampleHistory",
+    "StateSnapshot",
+}
+STRUCTURAL_COLLECTION_SELECTIONS = {
+    "Activity",
+    "CollectorConnection",
+    "DeadlockHistory",
+    "DerivedDiagnosis",
+    "Diagnostics",
+    "QueryHistory",
+    "ResourceHistory",
+    "Snapshot",
+    "SourceRead",
+}
+STRUCTURAL_RECIPE_SELECTORS = {"Collection", "Focused", "Source", "SourceRead"}
+STRUCTURAL_SOURCE_COMPLETIONS = {"Changed", "QueryHistory", "Snapshot", "Verified"}
 FRONTEND_ENGINE_SWITCH_CEILINGS: dict[str, int] = {}
 CHECKS_VIEW_ENGINE_CEILINGS: dict[str, int] = {}
 RETIRED_MODEL_TYPES = (
@@ -361,12 +423,184 @@ RETIRED_MODEL_TYPES = (
     "MemoryFailureRecord",
     "DatabasePropertiesProfile",
     "MssqlCommitPipelineFact",
+    "ReadableSecondaryRecoveryNative",
+    "ReadableSecondaryRecoveryPoint",
+    "CurrentRequestWorkNative",
+    "CurrentRequestWorkObservation",
+    "MaintenanceProgressWork",
+    "MaintenanceProgressObservation",
 )
 RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
+CHAR_LITERAL_RE = re.compile(r"b?'(?:\\.|[^'\\\n])'")
 
 
 def _strip_rust_test_tail(text: str) -> str:
-    return re.split(r"\n#\[cfg\([^\]]*\btest\b[^\]]*\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\b", text, maxsplit=1)[0]
+    """Blank `#[cfg(...test...)]` items (both `mod tests;` and `{ ... }`) while preserving exact line numbers."""
+    out = list(text)
+    n = len(text)
+    i = 0
+
+    def skip_comment_or_literal(pos: int) -> int:
+        if text.startswith("//", pos):
+            nl = text.find("\n", pos)
+            return n if nl == -1 else nl + 1
+        if text.startswith("/*", pos):
+            depth = 1
+            pos += 2
+            while pos < n and depth > 0:
+                if text.startswith("/*", pos):
+                    depth += 1
+                    pos += 2
+                elif text.startswith("*/", pos):
+                    depth -= 1
+                    pos += 2
+                else:
+                    pos += 1
+            return pos
+        char_match = CHAR_LITERAL_RE.match(text, pos)
+        if char_match:
+            return char_match.end()
+        if text[pos] == '"':
+            pos += 1
+            while pos < n:
+                if text[pos] == "\\":
+                    pos += 2
+                elif text[pos] == '"':
+                    return pos + 1
+                else:
+                    pos += 1
+            return pos
+        if text[pos] in ("r", "b"):
+            p = pos + (2 if text.startswith("br", pos) else 1)
+            hashes = 0
+            while p < n and text[p] == "#":
+                hashes += 1
+                p += 1
+            if p < n and text[p] == '"':
+                p += 1
+                closing = '"' + ("#" * hashes)
+                end = text.find(closing, p)
+                return n if end == -1 else end + len(closing)
+        return pos
+
+    def skip_ws_and_comments(pos: int) -> int:
+        while pos < n:
+            if text[pos].isspace():
+                pos += 1
+            elif text.startswith("//", pos) or text.startswith("/*", pos):
+                pos = skip_comment_or_literal(pos)
+            else:
+                break
+        return pos
+
+    def read_attribute(pos: int) -> int:
+        p = pos + 2
+        depth = 1
+        while p < n and depth > 0:
+            nxt = skip_comment_or_literal(p)
+            if nxt > p:
+                p = nxt
+            elif text[p] == "[":
+                depth += 1
+                p += 1
+            elif text[p] == "]":
+                depth -= 1
+                p += 1
+            else:
+                p += 1
+        return p
+
+    def blank_range(start: int, end: int):
+        for k in range(start, end):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        nxt = skip_comment_or_literal(i)
+        if nxt > i:
+            i = nxt
+            continue
+        if text.startswith("#[", i):
+            attr_start = i
+            p = read_attribute(i)
+            attr_body = text[attr_start + 2 : max(attr_start + 2, p - 1)].strip()
+            if (
+                attr_body.startswith("cfg(")
+                and re.search(r"\btest\b", attr_body)
+                and not re.search(r"\bnot\s*\(\s*test\s*\)", attr_body)
+            ):
+                q = skip_ws_and_comments(p)
+                while q < n and text.startswith("#[", q):
+                    q = skip_ws_and_comments(read_attribute(q))
+                while q < n:
+                    lit = skip_comment_or_literal(q)
+                    if lit > q:
+                        q = lit
+                    elif text[q] == ";":
+                        q += 1
+                        blank_range(attr_start, q)
+                        i = q
+                        break
+                    elif text[q] == "{":
+                        brace_depth = 1
+                        q += 1
+                        while q < n and brace_depth > 0:
+                            inner = skip_comment_or_literal(q)
+                            if inner > q:
+                                q = inner
+                            elif text[q] == "{":
+                                brace_depth += 1
+                                q += 1
+                            elif text[q] == "}":
+                                brace_depth -= 1
+                                q += 1
+                            else:
+                                q += 1
+                        blank_range(attr_start, q)
+                        i = q
+                        break
+                    else:
+                        q += 1
+                else:
+                    i = p
+                continue
+            i = p
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _extract_pub_enum_variants(text: str, enum_name: str) -> set[str] | None:
+    match = re.search(rf"\bpub\s+enum\s+{enum_name}\b(?:\s*<[^>]*>)?\s*\{{", text)
+    if not match:
+        return None
+    pos = match.end()
+    depth = 1
+    body_chars = []
+    while pos < len(text) and depth > 0:
+        ch = text[pos]
+        if ch == "{":
+            depth += 1
+            body_chars.append(" ")
+        elif ch == "}":
+            depth -= 1
+            if depth > 0:
+                body_chars.append(" ")
+        else:
+            body_chars.append(ch if depth == 1 else " ")
+        pos += 1
+    top = re.sub(r"//[^\n]*", "", "".join(body_chars))
+    top = re.sub(r"#\[[^\]]*\]", "", top)
+    out = []
+    pdepth = 0
+    for ch in top:
+        if ch == "(":
+            pdepth += 1
+        elif ch == ")":
+            pdepth -= 1
+        elif pdepth == 0:
+            out.append(ch)
+    return set(re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", "".join(out)))
 
 
 def _iter_non_test_rust(directory: Path):
@@ -444,12 +678,66 @@ def verify_semantic_boundaries(root=ROOT):
         r"|\bEngineFact::(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)\b"
         r"|\bfacts::(?:mssql|postgres|mysql|yugabyte|clickhouse|sqlite)\b"
     )
+    other_engine_fact_res = {
+        owner: re.compile(
+            r"\b(?:"
+            + "|".join(re.escape(tok) for other, toks in ENGINE_FACT_TOKENS.items() if other != owner for tok in toks)
+            + r")\b"
+        )
+        for owner in ENGINE_DIRS
+    }
     checks_src = root / "crates/culprit-checks/src"
     for path, body in _iter_non_test_rust(checks_src):
         rel_checks = path.relative_to(checks_src)
-        if any(part in ENGINE_DIRS for part in rel_checks.parts):
-            continue
         rel = path.relative_to(root).as_posix()
+        owners = [part for part in rel_checks.parts if part in ENGINE_DIRS]
+        if path.stem in ENGINE_DIRS:
+            owners.append(path.stem)
+        if owners:
+            foreign_re = other_engine_fact_res[owners[-1]]
+            for lineno, line in enumerate(body.splitlines(), 1):
+                match = foreign_re.search(line.split("//")[0])
+                if match:
+                    raise RuntimeError(
+                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                    )
+            continue
+        for lineno, line in enumerate(body.splitlines(), 1):
+            code = line.split("//")[0]
+            if checks_engine_re.search(code):
+                raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use EngineSpec or move to <engine>/")
+            if engine_fact_re.search(code):
+                raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
+
+    core_src = root / "crates/culprit-core/src"
+    fact_variant_re = re.compile(r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|Sqlite)Fact::")
+    for path, body in _iter_non_test_rust(core_src):
+        rel_core = path.relative_to(core_src)
+        rel = path.relative_to(root).as_posix()
+        owners = [part for part in rel_core.parts if part in ENGINE_DIRS]
+        if path.stem in ENGINE_DIRS:
+            owners.append(path.stem)
+        if owners:
+            foreign_re = other_engine_fact_res[owners[-1]]
+            for lineno, line in enumerate(body.splitlines(), 1):
+                match = foreign_re.search(line.split("//")[0])
+                if match:
+                    raise RuntimeError(
+                        f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
+                    )
+            continue
+        if rel == "crates/culprit-core/src/engines/mod.rs":
+            for lineno, line in enumerate(body.splitlines(), 1):
+                if engine_fact_re.search(line.split("//")[0]):
+                    raise RuntimeError(f"{rel}:{lineno} references engine-specific facts in Engine::spec dispatcher")
+            continue
+        if rel == "crates/culprit-core/src/facts/mod.rs":
+            for lineno, line in enumerate(body.splitlines(), 1):
+                if fact_variant_re.search(line.split("//")[0]):
+                    raise RuntimeError(
+                        f"{rel}:{lineno} inspects <Engine>Fact variants directly; delegate to facts/<engine>/"
+                    )
+            continue
         for lineno, line in enumerate(body.splitlines(), 1):
             code = line.split("//")[0]
             if checks_engine_re.search(code):
@@ -478,8 +766,34 @@ def verify_semantic_boundaries(root=ROOT):
                         f"crates/culprit-core/src/facts/{engine}.rs must define exactly one pub enum (<Engine>Fact), found: {enums}"
                     )
 
+    for enum_rel, enum_name, allowed_variants in (
+        ("crates/culprit-core/src/observation.rs", "ObservationBody", PORTABLE_OBSERVATION_BODIES),
+        ("crates/culprit-core/src/telemetry/observation.rs", "SourceObservation", STRUCTURAL_SOURCE_OBSERVATIONS),
+        (
+            "crates/culprit-core/src/telemetry/observation.rs",
+            "SourceObservationEnvelope",
+            STRUCTURAL_OBSERVATION_ENVELOPES,
+        ),
+        (
+            "crates/culprit-core/src/telemetry/observation.rs",
+            "CollectionSelection",
+            STRUCTURAL_COLLECTION_SELECTIONS,
+        ),
+        ("crates/culprit-core/src/telemetry/recipes.rs", "RecipeSelector", STRUCTURAL_RECIPE_SELECTORS),
+        ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
+    ):
+        enum_file = root / enum_rel
+        if enum_file.is_file():
+            variants = _extract_pub_enum_variants(_strip_rust_test_tail(enum_file.read_text()), enum_name)
+            if variants is not None and not (variants <= allowed_variants):
+                extra = sorted(variants - allowed_variants)
+                raise RuntimeError(
+                    f"{enum_rel} adds non-portable variant(s) to {enum_name}: {extra}; move engine specifics to EngineFact"
+                )
+
     for tagged_rel in (
         "crates/culprit-core/src/observation.rs",
+        "crates/culprit-core/src/telemetry/observation.rs",
         "crates/culprit-core/src/telemetry/observations.rs",
         "crates/culprit-core/src/telemetry/record.rs",
     ):

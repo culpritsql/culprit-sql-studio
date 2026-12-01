@@ -4,14 +4,9 @@ import type { BlockingClosureDescription } from "./BlockingClosureDescription";
 import type { BlockingRequestState } from "./BlockingRequestState";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
-import type { MaintenanceProgressObservation } from "./MaintenanceProgressObservation";
 
 export type ActivityBlockingFocusResult = { focus: ActivityRequestFocus, binding: FocusedRequestBinding, membership: FocusedRequestMembership, 
 /**
  * Final request guard, separate from the earlier native point and from incident recovery.
  */
-request_end: BlockingRequestState, closure: BlockingClosureDescription, 
-/**
- * A separately timed native progress point for the original waiter. The blocker graph retains its own clock.
- */
-maintenance_progress?: MaintenanceProgressObservation, };
+request_end: BlockingRequestState, closure: BlockingClosureDescription, };

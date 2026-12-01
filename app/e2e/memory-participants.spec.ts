@@ -62,7 +62,9 @@ async function inject(page: Page, evidence: SessionMemorySnapshot | null, view: 
     report.snapshot.options.collect_session_memory = true;
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.observations = evidence ? [{ source: evidence.source, scope: "database", body: { kind: "session-memory-snapshot", data: evidence } }] : [];
+    report.snapshot.observations = evidence
+      ? [{ source: evidence.source, scope: "server", body: { kind: "engine", data: { engine: "mysql", fact: { kind: "session-memory-snapshot", data: evidence } } } }]
+      : [];
     report.snapshot.sources = [source];
     report.memory_failures = undefined;
     report.native_failures = undefined;

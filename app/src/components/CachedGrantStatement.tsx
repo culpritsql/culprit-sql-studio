@@ -17,7 +17,7 @@ export function CachedGrantStatement({ snapshot, reference }: { snapshot: Snapsh
   if (observation.kind !== "snapshot" || partition.kind !== "instance-local") return null;
   return <section aria-label={t("ui.statement_grants.evidence")}>
     <h3>{t("ui.statement_grants.evidence")}</h3>
-    <p className="muted">{t("ui.statement_grants.read", { source: read.description.source, from: observation.data.observed_from, until: observation.data.observed_until })}</p>
+    <p className="muted">{t("ui.statement_grants.read", { source: read.description.source, from: observation.data.snapshot.observed_from, until: observation.data.snapshot.observed_until })}</p>
     {partition.member && <p className="muted">{t("ui.statement_grants.member", { member: partition.member.native.id })}</p>}
     {(!partition.member || !partition.epoch) && <p className="muted">{t("view.statement_grants.limit.owner")}</p>}
     {row.statement.state === "available"

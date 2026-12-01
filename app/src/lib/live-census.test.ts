@@ -11,7 +11,7 @@ function singleCurrentState() {
   const read = state.activity_census!;
   read.observations = read.observations.slice(0, 1);
   if (read.source.observation.kind === "activity") {
-    const native = read.source.observation.data;
+    const native = read.source.observation.data.snapshot;
     native.observations = 1;
     native.native_rows = 1;
     native.coverage.records = 1;

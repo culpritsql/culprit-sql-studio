@@ -3,7 +3,7 @@ import type { ActivityRequestFocus } from "./ActivityRequestFocus";
 import type { BlockingRequestState } from "./BlockingRequestState";
 import type { FocusedRequestBinding } from "./FocusedRequestBinding";
 import type { FocusedRequestMembership } from "./FocusedRequestMembership";
+import type { MssqlRecoveryEndpoint } from "./MssqlRecoveryEndpoint";
 import type { NativeReadContext } from "./NativeReadContext";
-import type { ReadableSecondaryRecoveryNative } from "./ReadableSecondaryRecoveryNative";
 
-export type ReadableSecondaryRecoveryPoint = { context: NativeReadContext, focus: ActivityRequestFocus, observed_at: string, checked_until: string, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, native: ReadableSecondaryRecoveryNative, };
+export type MssqlReadableSecondaryRecoveryPoint = { context: NativeReadContext, focus: ActivityRequestFocus, observed_at: string, checked_until: string, binding: FocusedRequestBinding, membership: FocusedRequestMembership, request_end: BlockingRequestState, before: MssqlRecoveryEndpoint | null, after: MssqlRecoveryEndpoint | null, };

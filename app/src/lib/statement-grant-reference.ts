@@ -39,14 +39,14 @@ function sameEntry(left: CachedStatementIdentity, right: CachedStatementIdentity
 function eligibleRead(snapshot: Snapshot, read: StatementGrantSnapshot): boolean {
   const source = read.description;
   if (source.source !== GRANT_SOURCE || source.target.scope !== "database" || source.partition.kind !== "instance-local"
-    || source.observation.kind !== "snapshot" || source.observation.data.dataset !== "statement-grants") return false;
+    || source.observation.kind !== "snapshot" || source.observation.data.snapshot.dataset !== "statement-grants") return false;
   const database = source.target.identity;
   if (database.engine !== snapshot.server.engine) return false;
   if (snapshot.identity != null) {
     if (snapshot.identity.engine !== snapshot.server.engine || snapshot.identity.database !== snapshot.server.database
       || !sameDatabase(database, snapshot.identity)) return false;
   } else if (database.database !== snapshot.server.database) return false;
-  const frame = source.observation.data;
+  const frame = source.observation.data.snapshot;
   if (frame.sources.length !== 1 || frame.records !== read.observations.length) return false;
   const coverage = frame.sources[0]!;
   if (coverage.source !== source.source || coverage.records !== frame.records) return false;

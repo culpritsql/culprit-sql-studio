@@ -2,6 +2,8 @@
 import type { ClusterHealth } from "./ClusterHealth";
 import type { MariadbGaleraMetadata } from "./MariadbGaleraMetadata";
 import type { MariadbGaleraPoint } from "./MariadbGaleraPoint";
+import type { MetadataLockContextDescription } from "./MetadataLockContextDescription";
+import type { MysqlCurrentRequestWorkObservation } from "./MysqlCurrentRequestWorkObservation";
 import type { MysqlErrorLogObservation } from "./MysqlErrorLogObservation";
 import type { MysqlErrorLogSnapshot } from "./MysqlErrorLogSnapshot";
 import type { MysqlEventsMetadata } from "./MysqlEventsMetadata";
@@ -10,8 +12,10 @@ import type { MysqlGroupReplicationMetadata } from "./MysqlGroupReplicationMetad
 import type { MysqlGroupReplicationPoint } from "./MysqlGroupReplicationPoint";
 import type { MysqlScheduledEvent } from "./MysqlScheduledEvent";
 import type { RecordedOperationalRead } from "./RecordedOperationalRead";
+import type { SessionMemoryObservation } from "./SessionMemoryObservation";
+import type { SessionMemorySnapshot } from "./SessionMemorySnapshot";
 
 /**
  * Closed catalog of MySQL and MariaDB facts across live scans, captures, and warehouse storage.
  */
-export type MysqlFact = { "kind": "cluster-health", "data": ClusterHealth } | { "kind": "group-replication", "data": RecordedOperationalRead } | { "kind": "galera", "data": RecordedOperationalRead } | { "kind": "scheduled-events", "data": { snapshot: MysqlEventsSnapshot, read_complete: boolean, } } | { "kind": "error-log", "data": MysqlErrorLogSnapshot } | { "kind": "mysql-error-log", "data": MysqlErrorLogObservation } | { "kind": "mysql-scheduled-event", "data": MysqlScheduledEvent } | { "kind": "mysql-group-replication", "data": MysqlGroupReplicationPoint } | { "kind": "mariadb-galera", "data": MariadbGaleraPoint } | { "kind": "mysql-events-scope", "data": { metadata: MysqlEventsMetadata, } } | { "kind": "group-replication-scope", "data": { metadata: MysqlGroupReplicationMetadata, } } | { "kind": "galera-scope", "data": { metadata: MariadbGaleraMetadata, } };
+export type MysqlFact = { "kind": "cluster-health", "data": ClusterHealth } | { "kind": "session-memory-snapshot", "data": SessionMemorySnapshot } | { "kind": "group-replication", "data": RecordedOperationalRead } | { "kind": "galera", "data": RecordedOperationalRead } | { "kind": "scheduled-events", "data": { snapshot: MysqlEventsSnapshot, read_complete: boolean, } } | { "kind": "error-log", "data": MysqlErrorLogSnapshot } | { "kind": "mysql-error-log", "data": MysqlErrorLogObservation } | { "kind": "mysql-scheduled-event", "data": MysqlScheduledEvent } | { "kind": "mysql-group-replication", "data": MysqlGroupReplicationPoint } | { "kind": "mariadb-galera", "data": MariadbGaleraPoint } | { "kind": "session-memory", "data": SessionMemoryObservation } | { "kind": "current-request-work", "data": MysqlCurrentRequestWorkObservation } | { "kind": "mysql-events-scope", "data": { metadata: MysqlEventsMetadata, } } | { "kind": "group-replication-scope", "data": { metadata: MysqlGroupReplicationMetadata, } } | { "kind": "galera-scope", "data": { metadata: MariadbGaleraMetadata, } } | { "kind": "metadata-lock-context-scope", "data": MetadataLockContextDescription };

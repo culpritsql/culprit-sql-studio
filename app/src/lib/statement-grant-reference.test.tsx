@@ -80,7 +80,7 @@ test("wrong dataset source target engine member scope or read coverage never ren
   const frame = (index: number) => {
     const observation = invalid[index]!.description.observation;
     if (observation.kind !== "snapshot") throw new Error("snapshot fixture");
-    return observation.data;
+    return observation.data.snapshot;
   };
   frame(0).dataset = "statement-counters";
   invalid[1]!.description.source = "unknown native source";

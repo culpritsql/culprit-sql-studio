@@ -4,8 +4,7 @@ import type { CommitPipelineOriginal } from "./CommitPipelineOriginal";
 import type { ConfiguredLogRateLimits } from "./ConfiguredLogRateLimits";
 import type { EngineFact } from "./EngineFact";
 import type { FileIoCounters } from "./FileIoCounters";
-import type { MaintenanceProgressObservation } from "./MaintenanceProgressObservation";
 import type { OperationalSpace } from "./OperationalSpace";
 import type { ReplicationEntry } from "./ReplicationEntry";
 
-export type CommitPipelineFact = { "kind": "counters", original: CommitPipelineOriginal, values: Array<CommitPipelineCounter>, } | { "kind": "file-io", original: CommitPipelineOriginal, point: FileIoCounters, } | { "kind": "allocation", original: CommitPipelineOriginal, point: OperationalSpace, } | { "kind": "replica", original: CommitPipelineOriginal, entry: ReplicationEntry, } | { "kind": "maintenance", original: CommitPipelineOriginal, point: MaintenanceProgressObservation, } | { "kind": "configured-rates", original: CommitPipelineOriginal, point: ConfiguredLogRateLimits, } | { "kind": "engine", original: CommitPipelineOriginal, fact: EngineFact, };
+export type CommitPipelineFact = { "kind": "counters", original: CommitPipelineOriginal, values: Array<CommitPipelineCounter>, } | { "kind": "file-io", original: CommitPipelineOriginal, point: FileIoCounters, } | { "kind": "allocation", original: CommitPipelineOriginal, point: OperationalSpace, } | { "kind": "replica", original: CommitPipelineOriginal, entry: ReplicationEntry, } | { "kind": "configured-rates", original: CommitPipelineOriginal, point: ConfiguredLogRateLimits, } | { "kind": "engine", original: CommitPipelineOriginal, fact: EngineFact, };

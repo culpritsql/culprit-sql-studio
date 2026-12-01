@@ -13,6 +13,7 @@ import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
+import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { SharedResourceIdentity } from "../gen/SharedResourceIdentity";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
@@ -84,6 +85,7 @@ export type NativeEngineViews = {
   fromNativeFailureFact?: (fact: EngineFact) => NativeFailureViewEvidence | null;
   matchNativeFailureRow?: (fact: EngineFact, position: number) => NativeFailureRowPresentation | null;
   extractActivityHistory?: (snapshot: Pick<Snapshot, "observations">) => ActivityHistory | null;
+  extractSessionMemory?: (snapshot: Pick<Snapshot, "observations">) => SessionMemorySnapshot | null;
   hasTerminationHistory?: (snapshot: Pick<Snapshot, "observations">) => boolean;
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "observations" | "sources">) => "available" | "unavailable" | null;
 };
@@ -242,6 +244,14 @@ export function extractNativeActivityHistory(snapshot: Pick<Snapshot, "observati
   for (const engine of ENGINES) {
     const activity = REGISTRY[engine].extractActivityHistory?.(snapshot);
     if (activity) return activity;
+  }
+  return null;
+}
+
+export function extractNativeSessionMemory(snapshot: Pick<Snapshot, "observations">): SessionMemorySnapshot | null {
+  for (const engine of ENGINES) {
+    const memory = REGISTRY[engine].extractSessionMemory?.(snapshot);
+    if (memory) return memory;
   }
   return null;
 }
