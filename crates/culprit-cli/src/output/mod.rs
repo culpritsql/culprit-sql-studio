@@ -164,21 +164,41 @@ impl Out {
     }
 
     pub fn done(&self, message: &str) {
+        self.done_with_warnings(message, &[]);
+    }
+
+    pub fn warning(&self, message: &str) {
+        if matches!(self.format, Format::Text | Format::Md) {
+            let _ = writeln!(std::io::stderr(), "{message}");
+        }
+    }
+
+    pub fn done_with_warnings(&self, message: &str, warnings: &[String]) {
         match self.format {
-            Format::Json => self.json(&json!({ "ok": true, "message": message })),
+            Format::Json => self.json_with_warnings(json!({ "ok": true, "message": message }), warnings),
             _ => println!("{message}"),
         }
     }
 
+    fn json_with_warnings(&self, mut body: Value, warnings: &[String]) {
+        if !warnings.is_empty() {
+            body["warnings"] = json!(warnings);
+        }
+        self.json(&body);
+    }
+
     pub fn error(&self, error: &Error) {
+        let mut stderr = std::io::stderr().lock();
         if self.format == Format::Json {
             let body = json!({ "error": error });
-            eprintln!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+            if serde_json::to_writer_pretty(&mut stderr, &body).is_ok() {
+                let _ = writeln!(stderr);
+            }
             return;
         }
-        eprintln!("{} {}", self.paint(RED, &t!("cli.error")), error.message);
+        let _ = writeln!(stderr, "{} {}", self.paint(RED, &t!("cli.error")), error.message);
         if let Some(hint) = &error.hint {
-            eprintln!("{} {hint}", self.paint(DIM, &t!("cli.hint")));
+            let _ = writeln!(stderr, "{} {hint}", self.paint(DIM, &t!("cli.hint")));
         }
     }
 
@@ -229,9 +249,10 @@ impl Out {
         info: &ConnectionInfo,
         server: Option<&ServerInfo>,
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
+        warnings: &[String],
     ) {
         if self.format == Format::Json {
-            return self.json(&json!({"connection":info,"provider_acquisition":acquisition}));
+            return self.json_with_warnings(json!({"connection":info,"provider_acquisition":acquisition}), warnings);
         }
         let engine = server.map(|s| s.name()).unwrap_or(engine_name(info));
         let name = self.paint(BOLD, &info.name);

@@ -175,7 +175,7 @@ async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_withou
         .await
         .unwrap();
     assert_eq!(summary[0].state, RecipeQualificationState::Refused);
-    ws.remove_connection("renamed").unwrap();
+    ws.remove_connection("renamed").unwrap().report_retirement.unwrap();
     assert!(ws.revoke_recipe_qualification("measured", &fixture.recipe.id, &outbox.delivery()).await.unwrap());
     assert_eq!(
         ws.recipe_qualification_status("measured", &outbox.delivery(), &CollectionCancellation::default())

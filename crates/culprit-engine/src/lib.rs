@@ -88,7 +88,7 @@ use culprit_core::{
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 /// The extensions a SQLite database file usually has (the app's file picker filters on them).
-pub use connection::DATABASE_FILE_EXTENSIONS;
+pub use connection::{ConnectionRemoval, DATABASE_FILE_EXTENSIONS};
 pub use culprit_checks::{agent_brief, index_advice, query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_core::SshConfig;
 pub use culprit_plans::view::plan_type_schema;
@@ -424,8 +424,8 @@ impl Workspace {
         self.connection_service().add_connection(new)
     }
 
-    /// Explicitly replace an existing connection with the same alias, retiring its saved reports and deleting its secret.
-    pub fn replace_connection(&self, new: NewConnection) -> Result<ConnectionInfo> {
+    /// Replace a connection and retire its reports. Return a warning if its password may still be in the keychain.
+    pub fn replace_connection(&self, new: NewConnection) -> Result<(ConnectionInfo, Option<String>)> {
         self.connection_service().replace_connection(new)
     }
 
@@ -434,7 +434,8 @@ impl Workspace {
         self.connection_service().set_password(name, password)
     }
 
-    pub fn remove_connection(&self, name: &str) -> Result<()> {
+    /// Remove a connection. After the metadata commit, return the report retirement result and password cleanup warning.
+    pub fn remove_connection(&self, name: &str) -> Result<ConnectionRemoval> {
         self.connection_service().remove_connection(name)
     }
 

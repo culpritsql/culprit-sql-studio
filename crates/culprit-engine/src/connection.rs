@@ -19,6 +19,14 @@ mod discovery;
 mod route;
 pub(crate) use route::SavedRoute;
 
+/// Cleanup results after the connection metadata has been removed.
+#[derive(Debug)]
+#[must_use = "inspect the password cleanup warning and report retirement result"]
+pub struct ConnectionRemoval {
+    pub warning: Option<String>,
+    pub report_retirement: Result<()>,
+}
+
 /// Conventional SQLite file suffixes, also exposed by the public workspace API.
 pub const DATABASE_FILE_EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
 
@@ -324,14 +332,14 @@ impl Connections<'_> {
     }
 
     pub(crate) fn add_connection(&self, new: NewConnection) -> Result<ConnectionInfo> {
-        self.save_connection(new, false)
+        self.save_connection(new, false).map(|(info, _)| info)
     }
 
-    pub(crate) fn replace_connection(&self, new: NewConnection) -> Result<ConnectionInfo> {
+    pub(crate) fn replace_connection(&self, new: NewConnection) -> Result<(ConnectionInfo, Option<String>)> {
         self.save_connection(new, true)
     }
 
-    fn save_connection(&self, new: NewConnection, replace: bool) -> Result<ConnectionInfo> {
+    fn save_connection(&self, new: NewConnection, replace: bool) -> Result<(ConnectionInfo, Option<String>)> {
         store::validate_name(&new.name)?;
         if !replace && self.store.get_optional(&new.name)?.is_some() {
             return Err(Error::invalid(t!("engine.connection.name_taken", name = &new.name))
@@ -368,22 +376,23 @@ impl Connections<'_> {
         let replaced = match self.store.insert_or_replace(&new.name, stored, replace) {
             Ok(previous) => previous,
             Err(err) => {
-                if password.is_some() {
-                    let _ = self.secrets.delete(&id);
-                }
-                return Err(err);
+                let warning = password.and_then(|_| self.delete_password(&id));
+                return Err(with_password_cleanup_warning(err, warning.as_deref()));
             }
         };
+        let mut warning = None;
         if let Some(old) = replaced {
-            if old.auth == AuthKind::Password && old.password_env.is_none() && old.password_saved != Some(false) {
-                let _ = self.secrets.delete(&old.id);
-            }
-            self.retire_reports_for_id(&new.name, &old.id)?;
+            warning = self.delete_saved_password(&old);
+            self.retire_reports_for_id(&new.name, &old.id)
+                .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         }
-        self.retire_legacy_alias_reports(&new.name)?;
+        self.retire_legacy_alias_reports(&new.name)
+            .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         self.evict_cached_provider(&new.name);
         self.discover_query_log(&new.name);
-        self.connection(&new.name)
+        let info =
+            self.connection(&new.name).map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
+        Ok((info, warning))
     }
 
     /// Store the password for a password-authenticated connection in the OS keychain.
@@ -404,22 +413,28 @@ impl Connections<'_> {
         self.connection(name)
     }
 
-    /// Forget a connection. Its password goes first: when the keychain refuses, the connection stays as it was and can
-    /// be removed again, instead of disappearing with its password left behind. Saved reports are retired to
-    /// `reports/.removed/` under the alias so nothing is deleted and a future connection under the same alias starts clean.
-    pub(crate) fn remove_connection(&self, name: &str) -> Result<()> {
-        let stored = self.store.get(name)?;
-        if stored.auth == AuthKind::Password && stored.password_env.is_none() {
-            let deleted = self.secrets.delete(&stored.id);
-            // Culprit saved no password for it, so there is nothing to wait for, and no connection without a saved
-            // password reads one from the keychain (`resolve_secrets`).
-            if stored.password_saved != Some(false) {
-                deleted?;
-            }
-        }
+    /// Forget the connection and retire its saved reports. Return a warning if its password may still be in the keychain.
+    pub(crate) fn remove_connection(&self, name: &str) -> Result<ConnectionRemoval> {
+        let stored = self.store.remove(name)?;
         self.evict_cached_provider(name);
-        self.store.remove(name)?;
-        self.retire_reports_for_id(name, &stored.id)
+        let warning = self.delete_saved_password(&stored);
+        let report_retirement = self.retire_reports_for_id(name, &stored.id);
+        Ok(ConnectionRemoval { warning, report_retirement })
+    }
+
+    fn delete_saved_password(&self, stored: &StoredConnection) -> Option<String> {
+        let saved = stored.password_saved.unwrap_or(stored.auth == AuthKind::Password && stored.password_env.is_none());
+        if saved { self.delete_password(&stored.id) } else { None }
+    }
+
+    fn delete_password(&self, account: &str) -> Option<String> {
+        self.secrets.delete(account).err().map(|_| {
+            t!(
+                "engine.connection.password_cleanup_warning",
+                service = crate::secrets::KEYCHAIN_SERVICE,
+                account = account
+            )
+        })
     }
 
     fn retire_reports_for_id(&self, alias: &str, id: &str) -> Result<()> {
@@ -921,6 +936,17 @@ pub(crate) fn database_file_input(path: &std::path::Path) -> String {
 #[cfg(feature = "collector")]
 pub(crate) use discovery::resolve_cloud_target;
 
+fn with_password_cleanup_warning(error: Error, warning: Option<&str>) -> Error {
+    match (error.hint.as_deref(), warning) {
+        (Some(hint), Some(warning)) => {
+            let hint = format!("{hint} {warning}");
+            error.with_hint(hint)
+        }
+        (None, Some(warning)) => error.with_hint(warning),
+        (_, None) => error,
+    }
+}
+
 fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
     let mut spec = connstr::parse_as(new.input.expose_secret(), new.engine)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
@@ -1043,6 +1069,8 @@ fn file_connection_name(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    mod passwords;
+
     use super::*;
     use crate::Workspace;
 

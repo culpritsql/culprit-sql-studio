@@ -9,6 +9,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+native-test-support = []
+
 [dependencies]
 culprit-plans.workspace = true
 culprit-core.workspace = true

@@ -20,6 +20,40 @@ pub fn parse(input: &str) -> Result<ConnectionSpec> {
     read(input).spec
 }
 
+/// Recognize password syntax even when the complete connection string cannot be parsed.
+pub fn has_password(input: &str, engine: Option<Engine>) -> bool {
+    has_password_syntax(input) || parse_as(input, engine).is_ok_and(|spec| spec.password.is_some())
+}
+
+fn has_password_syntax(input: &str) -> bool {
+    let input = input.trim();
+    let file_path = sqlite_prefixed_path(input);
+    let address = match file_path {
+        Some(path) => path.strip_prefix("//").unwrap_or(path),
+        None => {
+            input.split_once("://").filter(|(scheme, _)| !scheme.contains(['/', '\\'])).map_or(input, |(_, rest)| rest)
+        }
+    };
+    let userinfo_password = address
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .and_then(|authority| authority.rsplit_once('@'))
+        .is_some_and(|(userinfo, _)| userinfo.contains(':'));
+    let properties = file_path.unwrap_or(input);
+    userinfo_password
+        || properties.match_indices('=').any(|(index, _)| {
+            let key = properties[..index]
+                .trim_end()
+                .rsplit(|character: char| {
+                    character.is_whitespace() || matches!(character, '?' | '&' | ';' | '(' | ')' | ',')
+                })
+                .next()
+                .unwrap_or_default();
+            let key = decode(key);
+            key.eq_ignore_ascii_case("password") || key.eq_ignore_ascii_case("pwd")
+        })
+}
+
 /// What a person pasted after picking the engine: the text's own word wins (a URL's scheme, libpq's key=value pairs, a
 /// SQLite file's name), and the pick settles what the text leaves open: a bare host or an unknown port, an ADO.NET
 /// string (SqlClient, Npgsql and MySqlConnector all read one), a path whatever its name.
@@ -49,12 +83,12 @@ fn read(input: &str) -> ParsedInput {
     }
     let lower = input.to_ascii_lowercase();
     let explicit = |spec| ParsedInput { syntax: ConnectionSyntax::Explicit, spec };
-    if let Some(rest) = strip_any(&lower, input, &["jdbc:sqlite:", "sqlite://", "sqlite:", "file:"]) {
-        return explicit(sqlite(rest.strip_prefix("file:").unwrap_or(rest)));
+    if let Some(path) = sqlite_prefixed_path(input) {
+        return explicit(sqlite(input, path));
     }
     if is_anchored_path(&lower) {
         return if has_sqlite_extension(&lower) {
-            explicit(sqlite(input))
+            explicit(sqlite(input, input))
         } else {
             ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
         };
@@ -69,7 +103,7 @@ fn read(input: &str) -> ParsedInput {
         return read_properties(input);
     }
     if has_sqlite_extension(&lower) {
-        return explicit(sqlite(input));
+        return explicit(sqlite(input, input));
     }
     ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
 }
@@ -88,10 +122,10 @@ fn read_properties(input: &str) -> ParsedInput {
 pub fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     let input = input.trim();
     if let Some(path) = input.strip_prefix("file:") {
-        return sqlite(path);
+        return sqlite(input, path);
     }
     if is_anchored_path(&input.to_ascii_lowercase()) {
-        return sqlite(input);
+        return sqlite(input, input);
     }
     let ParsedInput { syntax, spec } = read(input);
     if syntax != ConnectionSyntax::Inferred {
@@ -100,12 +134,25 @@ pub fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
             _ => Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
         };
     }
-    sqlite(input)
+    sqlite(input, input)
+}
+
+fn sqlite_prefixed_path(input: &str) -> Option<&str> {
+    ["jdbc:sqlite:", "sqlite://", "sqlite:", "file:"]
+        .iter()
+        .find_map(|prefix| {
+            let (head, path) = input.split_at_checked(prefix.len())?;
+            head.eq_ignore_ascii_case(prefix).then_some(path)
+        })
+        .map(|path| path.strip_prefix("file:").unwrap_or(path))
 }
 
 /// A SQLite file: `sqlite:///abs/app.db`, `sqlite:app.db`, or a path ending in `.db`, `.sqlite` or `.sqlite3`. No host,
 /// no sign-in: the path is the database.
-fn sqlite(path: &str) -> Result<ConnectionSpec> {
+fn sqlite(raw_input: &str, path: &str) -> Result<ConnectionSpec> {
+    if has_password_syntax(raw_input) {
+        return Err(Error::invalid(t!("engine.connstr.sqlite_path")));
+    }
     let path = path.split('?').next().unwrap_or(path).trim();
     if path.is_empty() {
         return Err(Error::invalid(t!("engine.connstr.sqlite_path")));
@@ -167,10 +214,6 @@ fn read_server_url(input: &str, lower: &str) -> Option<Result<ConnectionSpec>> {
     Some(parsed.map_err(|_| Error::invalid(t!("engine.connstr.invalid_url"))))
 }
 
-fn strip_any<'a>(lower: &str, input: &'a str, prefixes: &[&str]) -> Option<&'a str> {
-    prefixes.iter().find(|p| lower.starts_with(*p)).map(|p| &input[p.len()..])
-}
-
 fn decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -197,9 +240,15 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
         Some((u, h)) => (Some(u), h),
         None => (None, authority),
     };
+    if path.contains([';', '=', '@', '#']) {
+        return Err(invalid_url());
+    }
     let mut spec = ConnectionSpec { engine: Some(engine), ..Default::default() };
     if let Some(userinfo) = userinfo {
         let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+        if user.contains([';', '=', '@', '#', '(', ')']) {
+            return Err(invalid_url());
+        }
         if !user.is_empty() {
             spec.user = Some(decode(user));
         }
@@ -207,7 +256,7 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
             spec.password = Some(decode(password).into());
         }
     }
-    let (host, port) = split_host_port(hostport, ':')?;
+    let (host, port) = split_url_host_port(hostport)?;
     spec.host = host;
     spec.port = port;
     let database = decode(path.trim_matches('/'));
@@ -252,17 +301,17 @@ fn parse_ado(input: &str) -> Result<ConnectionSpec> {
 
 fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionSpec> {
     let (hostport, props) = rest.split_once(';').unwrap_or((rest, ""));
-    let (host, port) = split_host_port(hostport, ':')?;
+    let (host, port) = split_url_host_port(hostport)?;
     let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), host, port, ..Default::default() };
-    for segment in props.split(';') {
-        let Some((k, v)) = segment.split_once('=') else {
-            continue;
-        };
-        match k.trim().to_ascii_lowercase().as_str() {
-            "databasename" | "database" => spec.database = Some(v.trim().to_string()),
-            "user" | "username" => spec.user = Some(v.trim().to_string()),
-            "password" => spec.password = Some(v.trim().to_string().into()),
-            _ => absorb_option(&mut spec, k.trim(), v.trim()),
+    for (key, value) in properties::parse(props, properties::Grammar::Ado)? {
+        if value.starts_with('{') {
+            return Err(invalid_url());
+        }
+        match key.to_ascii_lowercase().as_str() {
+            "databasename" | "database" => spec.database = Some(value),
+            "user" | "username" => spec.user = Some(value),
+            "password" | "pwd" => spec.password = Some(value.into()),
+            _ => absorb_option(&mut spec, key, &value),
         }
     }
     finish(spec)
@@ -295,8 +344,14 @@ fn finish_properties(spec: ConnectionSpec) -> Result<ConnectionSpec> {
 }
 
 fn parse_bare(input: &str) -> Result<ConnectionSpec> {
+    if input.contains(['@', ';', '?', '#']) {
+        return Err(invalid_url());
+    }
     let (hostport, database) = input.split_once('/').unwrap_or((input, ""));
     let (host, port) = split_host_port(hostport, if hostport.contains(',') { ',' } else { ':' })?;
+    if host.chars().any(char::is_whitespace) || host.contains(['(', ')']) {
+        return Err(invalid_url());
+    }
     let engine = guess_engine(&host, port);
     let spec = ConnectionSpec {
         engine,
@@ -322,22 +377,41 @@ fn guess_engine(host: &str, port: Option<u16>) -> Option<Engine> {
     None
 }
 
+fn invalid_url() -> Error {
+    Error::invalid(t!("engine.connstr.invalid_url"))
+}
+
+fn split_url_host_port(raw: &str) -> Result<(String, Option<u16>)> {
+    if raw.chars().any(char::is_whitespace) || raw.contains(['(', ')', '=', ';', '@', '%', '/', '\\', '#', ',']) {
+        return Err(invalid_url());
+    }
+    split_host_port(raw, ':')
+}
+
 fn split_host_port(raw: &str, separator: char) -> Result<(String, Option<u16>)> {
     let raw = raw.trim();
     if let Some(stripped) = raw.strip_prefix('[') {
         let (host, rest) =
             stripped.split_once(']').ok_or_else(|| Error::invalid(t!("engine.connstr.unclosed_ipv6")))?;
-        let port = rest.trim_start_matches(separator).parse().ok();
+        let port = if rest.is_empty() {
+            None
+        } else {
+            let port = rest.strip_prefix(separator).ok_or_else(invalid_url)?;
+            Some(parse_port(port)?)
+        };
         return Ok((host.to_string(), port));
     }
     match raw.rsplit_once(separator) {
         Some((host, port)) => {
-            let port: u16 =
-                port.trim().parse().map_err(|_| Error::invalid(t!("engine.connstr.bad_port", port = port)))?;
+            let port = parse_port(port)?;
             Ok((host.trim().to_string(), Some(port)))
         }
         None => Ok((raw.to_string(), None)),
     }
+}
+
+fn parse_port(port: &str) -> Result<u16> {
+    port.trim().parse().map_err(|_| Error::invalid(t!("engine.connstr.bad_port")))
 }
 
 fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str) {
@@ -756,7 +830,86 @@ mod tests {
         assert_eq!(said("  "), "Paste a connection string or a host name");
         assert_eq!(said("sqlite:"), "A SQLite connection needs the database file's path");
         assert_eq!(said("[::1"), "Unclosed IPv6 address");
-        assert_eq!(said("db.example:abc"), "'abc' is not a valid port");
+        assert_eq!(said("db.example:abc"), "The database port must be a number between 0 and 65535.");
         assert_eq!(said("postgres://"), "Use a complete database URL with a supported scheme.");
+    }
+}
+
+#[cfg(test)]
+mod credential_boundaries {
+    use super::*;
+
+    #[test]
+    fn sqlite_rejects_credentials_before_using_input_as_a_path() {
+        for input in [
+            "sqlite://reader:example-password@db.invalid/shop.db",
+            "jdbc:sqlite://reader:example-password@db.invalid/shop.db",
+            "sqlite:shop.db;Password=example-password",
+            "reader:example-password@db.invalid",
+            "file:shop.db?P%77d=example-password",
+        ] {
+            for result in [parse_sqlite(input), parse_as(input, Some(Engine::Sqlite))] {
+                let error = result.err().expect("credentials must never become part of the database path");
+                assert_eq!(error.message, t!("engine.connstr.sqlite_path"));
+            }
+            let error = parse(input).err().expect("explicit SQLite formats must refuse credentials");
+            assert!(!serde_json::to_string(&error).unwrap().contains("example-password"));
+        }
+    }
+
+    #[test]
+    fn ordinary_sqlite_paths_retain_their_original_spelling() {
+        for (input, path) in [
+            ("shop.db", "shop.db"),
+            ("./data/shop.db", "./data/shop.db"),
+            ("/var/data/shop.db", "/var/data/shop.db"),
+            ("my data/shop.db", "my data/shop.db"),
+            ("team@local/shop.db", "team@local/shop.db"),
+            (r"C:\data\app.db", r"C:\data\app.db"),
+            (r"C:\data\team@local\app.db", r"C:\data\team@local\app.db"),
+            ("sqlite:shop.db", "shop.db"),
+            ("sqlite://team@local/shop.db", "team@local/shop.db"),
+            ("sqlite:///var/data/shop.db", "/var/data/shop.db"),
+            ("jdbc:sqlite:shop.db", "shop.db"),
+            ("jdbc:sqlite://store/shop.db", "//store/shop.db"),
+            ("file:/var/my data/shop.db", "/var/my data/shop.db"),
+            ("file:team@local/shop.db", "team@local/shop.db"),
+        ] {
+            for result in [parse(input), parse_as(input, Some(Engine::Sqlite)), parse_sqlite(input)] {
+                let spec = result.unwrap();
+                assert_eq!(spec.engine, Some(Engine::Sqlite), "{input}");
+                assert_eq!(spec.database.as_deref(), Some(path), "{input}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_per_host_connector_j_credentials() {
+        for input in [
+            "jdbc:mysql://address=(host=db.invalid)(port=3306)(user=reader)(password=example-password)/shop",
+            "jdbc:mysql://(host=db.invalid,port=3306,user=reader,password=example-password)/shop",
+        ] {
+            let error = parse(input).err().expect("unsupported authority must never become a host");
+            assert_eq!(error.message, t!("engine.connstr.invalid_url"));
+        }
+    }
+
+    #[test]
+    fn malformed_host_and_database_layouts_return_fixed_errors() {
+        for input in [
+            "postgres://db.invalid/shop;password=example-password",
+            "postgres://db.invalid;password=example-password/shop",
+            "postgres://[::1]password=example-password/shop",
+            "jdbc:sqlserver://db.invalid;databaseName=shop password=example-password",
+            "jdbc:sqlserver://db.invalid;user=reader password=example-password",
+            "jdbc:sqlserver://db.invalid;databaseName={shop;password=example-password}",
+            "reader:example-password@db.invalid",
+            "db.invalid example-password",
+        ] {
+            let error = parse_as(input, Some(Engine::Postgres)).err().expect("unsupported layout must fail");
+            assert_eq!(error.message, t!("engine.connstr.invalid_url"));
+        }
+        let error = parse("db.invalid:example-password").err().expect("invalid port must fail");
+        assert_eq!(error.message, t!("engine.connstr.bad_port"));
     }
 }

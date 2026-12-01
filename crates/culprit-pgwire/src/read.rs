@@ -540,4 +540,5 @@ impl SettledSession for ReadSession {
 #[cfg(test)]
 mod acquisition_tests;
 
+#[cfg(any(test, feature = "native-test-support"))]
 pub mod native_acceptance;

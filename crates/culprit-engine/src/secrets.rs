@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use culprit_core::{Error, ErrorCode, Result, t};
 
-const KEYCHAIN_SERVICE: &str = "culprit";
+pub(crate) const KEYCHAIN_SERVICE: &str = "culprit";
 
 pub use culprit_auth::{Memory, SecretStore};
 

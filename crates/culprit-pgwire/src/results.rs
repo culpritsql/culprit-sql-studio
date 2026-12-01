@@ -93,13 +93,27 @@ mod tests {
     }
 
     // A protocol peer exercises the real streaming driver without needing a live database or executing SQL.
-    async fn peer(values: Vec<String>, late_error: bool) -> (Client, tokio::task::JoinHandle<()>) {
+    async fn connected_peer() -> (Client, tokio::task::JoinHandle<()>, tokio::io::DuplexStream) {
         let (client_io, mut socket) = tokio::io::duplex(64 * 1024);
-        let server = tokio::spawn(async move {
+        let startup = async {
             let length = socket.read_u32().await.unwrap() as usize;
             socket.read_exact(&mut vec![0; length - 4]).await.unwrap();
             message(&mut socket, b'R', &0u32.to_be_bytes()).await;
             message(&mut socket, b'Z', b"I").await;
+        };
+        let mut config = tokio_postgres::Config::new();
+        config.user("test").ssl_mode(tokio_postgres::config::SslMode::Disable);
+        let (connected, ()) = tokio::join!(config.connect_raw(client_io, tokio_postgres::NoTls), startup);
+        let (client, connection) = connected.unwrap();
+        let driver = tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        (client, driver, socket)
+    }
+
+    async fn peer(values: Vec<String>, late_error: bool) -> (Client, tokio::task::JoinHandle<()>) {
+        let (client, _driver, mut socket) = connected_peer().await;
+        let server = tokio::spawn(async move {
             assert_eq!(socket.read_u8().await.unwrap(), b'Q');
             let length = socket.read_u32().await.unwrap() as usize;
             socket.read_exact(&mut vec![0; length - 4]).await.unwrap();
@@ -123,16 +137,39 @@ mod tests {
             }
             message(&mut socket, b'Z', b"I").await;
         });
-        let (client, connection) = tokio_postgres::Config::new()
-            .user("test")
-            .ssl_mode(tokio_postgres::config::SslMode::Disable)
-            .connect_raw(client_io, tokio_postgres::NoTls)
-            .await
-            .unwrap();
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
         (client, server)
+    }
+
+    #[tokio::test]
+    async fn abandoning_an_in_flight_read_fences_the_connection_even_during_finish() {
+        use crate::connect::{ObservedSession, SettledClient};
+
+        for finishing in [false, true] {
+            let (client, connection, mut socket) = connected_peer().await;
+            let fence = culprit_read::ReadFence::default();
+            let client = SettledClient::from_observed(ObservedSession {
+                client,
+                notices: Default::default(),
+                connection,
+                fence: fence.clone(),
+            });
+            let mut query = Box::pin(client.simple_query("SELECT 1"));
+            // Confirm the query reached the peer before dropping the caller without its response.
+            tokio::select! {
+                result = &mut query => panic!("query returned before the peer replied: {result:?}"),
+                tag = socket.read_u8() => assert_eq!(tag.unwrap(), b'Q'),
+            }
+            drop(query);
+            assert!(fence.ensure_available().is_ok());
+            if finishing {
+                let mut finish = Box::pin(client.finish(Ok(())));
+                assert!(futures_util::poll!(&mut finish).is_pending());
+                drop(finish);
+            } else {
+                drop(client);
+            }
+            assert!(fence.ensure_available().is_err());
+        }
     }
 
     #[tokio::test]

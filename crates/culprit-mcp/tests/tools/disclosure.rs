@@ -358,7 +358,7 @@ async fn blocking_alias_reassignment_keeps_the_original_grant() {
 async fn removing_the_original_connection_hides_all_three_in_flight_responses() {
     for tool in ["query", "live", "blocking"] {
         let (error, value) = paused_read(tool, "removed", AgentAccess::Query, Options::default(), |ws| {
-            ws.remove_connection(CONNECTION).unwrap();
+            ws.remove_connection(CONNECTION).unwrap().report_retirement.unwrap();
             ws.rename_connection("replay-hidden", CONNECTION).unwrap();
             ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         })
@@ -402,7 +402,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             },
             |ws| {
                 // If admission lets this read start, only the Query-granted duplicate will survive to publication.
-                ws.remove_connection(CONNECTION).unwrap();
+                ws.remove_connection(CONNECTION).unwrap().report_retirement.unwrap();
             },
         )
         .await;

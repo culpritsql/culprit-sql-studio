@@ -1,9 +1,11 @@
 $ culprit --format text conn list
 No saved connections. Add one with:
   culprit conn add <name> --url '<connection string>' --env development
-$ culprit --format text conn add shop --url postgres://reader@db.invalid/shop --env staging --no-test
+$ culprit --format text conn add shop --url postgres://reader:example-password@db.invalid/shop --env staging --no-test
 Saved shop (PostgreSQL, reader@db.invalid/shop).
 Next: culprit scan shop
+[stderr]
+A password in --url can appear in process listings and shell history, so use --password-stdin or --password-env instead.
 $ culprit --format text conn add files --url Server=tcp:db.invalid;Database=files;User Id=reader --no-test
 Saved files (SQL Server, reader@db.invalid/files).
 Next: culprit scan files

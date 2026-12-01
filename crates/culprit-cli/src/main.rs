@@ -526,6 +526,11 @@ fn entrypoint(cli: Cli) -> ExitCode {
     // Markdown is written by the commands whose output is meant for a pull request or a ticket; elsewhere it would be
     // plain text under a Markdown label.
     if format == Format::Md && !writes_markdown(&cli.command) {
+        if let Command::Conn(conn_cmd::ConnCommand::Add(args)) = &cli.command
+            && let Some(warning) = args.argv_password_warning(None)
+        {
+            out.warning(&warning);
+        }
         out.error(&Error::invalid(t!("cli.no_markdown")).with_hint(t!("cli.no_markdown_hint")));
         return ExitCode::FAILURE;
     }

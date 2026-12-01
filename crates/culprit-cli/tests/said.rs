@@ -6,7 +6,7 @@
 
 use super::workspace::home;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 #[path = "../../../tests/support/paths.rs"]
 mod paths;
@@ -42,21 +42,7 @@ fn without_ages(text: &str) -> String {
 /// Runs `culprit <args>` in `home` and says what it printed: the command, its standard output, its standard error and
 /// its exit code when not 0.
 fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> String {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_culprit"));
-    command
-        .args(args)
-        .env("CULPRIT_HOME", home)
-        .env("NO_COLOR", "1")
-        .env_remove("CULPRIT_LANG")
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("the culprit binary");
-    if let Some(text) = stdin {
-        use std::io::Write;
-        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = execute(home, args, stdin);
     let mut said = format!("$ culprit {}\n{}", args.join(" "), String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !stderr.is_empty() {
@@ -67,6 +53,25 @@ fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> String {
     }
     let said = paths::normalize(&said, &[(&repo(), "<repo>"), (home, "<home>")]);
     without_ages(&said)
+}
+
+fn execute(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_culprit"));
+    command
+        .args(args)
+        .env("CULPRIT_HOME", home)
+        .env("CULPRIT_KEYCHAIN", "off")
+        .env("NO_COLOR", "1")
+        .env_remove("CULPRIT_LANG")
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("the culprit binary");
+    if let Some(text) = stdin {
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    }
+    child.wait_with_output().unwrap()
 }
 
 /// `text` is what `tests/said/<name>.txt` holds, word for word; with `CULPRIT_PIN_RECORD` set, it is written there.
@@ -116,7 +121,7 @@ fn connections_and_saved_queries_say_what_they_said() {
                 "add",
                 "shop",
                 "--url",
-                "postgres://reader@db.invalid/shop",
+                "postgres://reader:example-password@db.invalid/shop",
                 "--env",
                 "staging",
                 "--no-test",
@@ -164,6 +169,72 @@ fn connections_and_saved_queries_say_what_they_said() {
         ],
     );
     pin("connections", &said);
+}
+
+#[test]
+fn json_connection_warnings_stay_in_the_right_document() {
+    let h = home("connection-warnings");
+    let url = "postgres://reader:example-password@db.invalid/shop";
+    let add = ["--format", "json", "conn", "add", "shop", "--no-test", "--url", url];
+    let success = execute(&h.0, &add, None);
+    assert!(success.status.success());
+    assert!(success.stderr.is_empty());
+    let body: serde_json::Value = serde_json::from_slice(&success.stdout).unwrap();
+    assert_eq!(body["warnings"], serde_json::json!([culprit_core::t!("cli.password_in_url_warning")]));
+    assert_eq!(body["connection"]["host"], "db.invalid");
+    assert!(body["provider_acquisition"].is_null());
+    assert!(!String::from_utf8_lossy(&success.stdout).contains("example-password"));
+
+    let failure = execute(&h.0, &add, None);
+    assert_eq!(failure.status.code(), Some(1));
+    assert!(failure.stdout.is_empty());
+    let body: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
+    assert_eq!(body.as_object().unwrap().len(), 1);
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(!String::from_utf8_lossy(&failure.stderr).contains("example-password"));
+
+    let markdown = execute(&h.0, &["--format", "md", "conn", "add", "shop", "--no-test", "--url", url], None);
+    assert_eq!(markdown.status.code(), Some(1));
+    assert!(markdown.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&markdown.stderr).starts_with(&culprit_core::t!("cli.password_in_url_warning")));
+
+    let removed = execute(&h.0, &["--format", "json", "conn", "rm", "shop"], None);
+    assert!(removed.status.success());
+    assert!(removed.stderr.is_empty());
+    let body: serde_json::Value = serde_json::from_slice(&removed.stdout).unwrap();
+    assert_eq!(body, serde_json::json!({"ok": true, "message": culprit_core::t!("cli.removed", name = "shop")}));
+}
+
+#[test]
+fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
+    let h = home("sqlite-input");
+    let saved =
+        execute(&h.0, &["--format", "json", "conn", "add", "keep", "--no-test", "--url", "sqlite:keep.db"], None);
+    assert!(saved.status.success());
+    let file = h.0.join("connections.toml");
+    let before = std::fs::read(&file).unwrap();
+    let result = execute(
+        &h.0,
+        &[
+            "--format",
+            "json",
+            "conn",
+            "add",
+            "shop",
+            "--engine",
+            "sqlite",
+            "--no-test",
+            "--url",
+            "reader:example-password@db.invalid",
+        ],
+        None,
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    let body: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(body["error"]["message"], culprit_core::t!("engine.connstr.sqlite_path"));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("example-password"));
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }
 
 #[test]

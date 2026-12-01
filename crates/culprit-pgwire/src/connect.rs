@@ -84,9 +84,10 @@ impl SettledClient {
 
     pub async fn finish<T>(mut self, result: Result<T>) -> Result<T> {
         drop(self.client.take());
-        let handle = self.connection.take().expect("SettledClient connection task missing");
+        let handle = self.connection.as_mut().expect("SettledClient connection task missing");
         let confirmed =
             matches!(tokio::time::timeout(CLOSE_TIMEOUT, handle).await, Ok(Ok(()))) && !self.fence.is_uncertain();
+        drop(self.connection.take());
         if !confirmed {
             self.fence.mark_uncertain();
             return match result {
@@ -106,11 +107,12 @@ impl std::ops::Deref for SettledClient {
     }
 }
 
-#[cfg(debug_assertions)]
 impl Drop for SettledClient {
     fn drop(&mut self) {
-        if !std::thread::panicking() && self.client.is_some() {
-            panic!("SettledClient dropped without calling finish()");
+        // Keep the handle in self until finish observes the outcome. A cancelled finish can have dropped the client
+        // already while the driver still has work to drain.
+        if self.connection.is_some() {
+            self.fence.mark_uncertain();
         }
     }
 }

@@ -63,7 +63,12 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
             };
             // SAFETY: on macOS the platform webview is the window's WKWebView, alive for this call.
             let view: &WKWebView = unsafe { &*platform.inner().cast() };
+            // SAFETY: the main-thread marker establishes that this WebKit configuration is created on the main thread.
             let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+            // SAFETY: the live configuration is on the main thread. The setter stores a CGRect by value with
+            // finite coordinates and positive, capped dimensions. View containment affects the snapshot content,
+            // since the setter neither indexes the view nor dereferences any part of the rectangle.
+            // The shipped Apple Silicon app runs on macOS versions that support setAfterScreenUpdates.
             unsafe {
                 config.setRect(CGRect::new(CGPoint::new(area.x, area.y), CGSize::new(area.width, area.height)));
                 // The UI hides the screenshot button (and any toast) first; wait for that frame.
@@ -82,6 +87,8 @@ pub async fn copy(webview: &tauri::Webview, area: Area) -> Result<()> {
                     });
                 send(result);
             });
+            // SAFETY: the view and configuration are live on the main thread. The heap block has WebKit's expected
+            // NSImage/NSError signature and WebKit retains it for its asynchronous main-thread completion.
             unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
         })
         .map_err(|e| Error::internal(t!("desktop.screenshot.window_unreachable", error = e.to_string())))?;
@@ -100,6 +107,7 @@ mod macos {
         let failed = || Error::internal(t!("desktop.screenshot.png_failed"));
         let tiff = image.TIFFRepresentation().ok_or_else(failed)?;
         let bitmap = NSBitmapImageRep::imageRepWithData(&tiff).ok_or_else(failed)?;
+        // SAFETY: PNG is a supported bitmap representation type. The empty properties dictionary supplies no overrides.
         unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
             .ok_or_else(failed)
     }
@@ -108,6 +116,7 @@ mod macos {
     pub fn copy(png: &NSData) -> Result<()> {
         let board = NSPasteboard::generalPasteboard();
         board.clearContents();
+        // SAFETY: AppKit exports NSPasteboardTypePNG as an immutable process-lifetime pasteboard type string.
         if board.setData_forType(Some(png), unsafe { NSPasteboardTypePNG }) {
             Ok(())
         } else {

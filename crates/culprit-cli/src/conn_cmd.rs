@@ -1,13 +1,14 @@
-use culprit_core::Secret;
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{AuthKind, Engine, Environment, Error};
+use culprit_core::{AuthKind, Engine, Environment, Error, Secret};
 use culprit_engine::{ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
 use crate::{agents, ssh};
+
+mod password;
 
 #[derive(Subcommand)]
 pub(crate) enum ConnCommand {
@@ -121,6 +122,17 @@ pub(crate) struct AddArgs {
     pub(crate) query_log: Option<PathBuf>,
 }
 
+impl AddArgs {
+    fn url_text(&self) -> &str {
+        self.url.expose_secret()
+    }
+
+    pub(crate) fn argv_password_warning(&self, engine: Option<Engine>) -> Option<String> {
+        culprit_engine::connstr::has_password(self.url_text(), engine)
+            .then(|| culprit_core::t!("cli.password_in_url_warning"))
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum EnvArg {
     Production,
@@ -231,22 +243,43 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             Ok(0)
         }
         ConnCommand::SetPassword { name } => {
-            let password = read_password(&format!("{} ", culprit_core::t!("cli.password_prompt", name = &name)))?;
+            let prompt = culprit_core::t!("cli.password_prompt", name = &name);
+            let password = match password::read(&prompt).await? {
+                password::PasswordInput::Line(password) => password,
+                password::PasswordInput::Interrupted(status) => return Ok(status),
+            };
             let info = ws.set_password(&name, &password)?;
             out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
             Ok(0)
         }
         ConnCommand::Set(args) => agents::set(ws, args, out),
         ConnCommand::Rm { name } => {
-            ws.remove_connection(&name)?;
-            out.done(&culprit_core::t!("cli.removed", name = &name));
+            let removal = ws.remove_connection(&name)?;
+            cleanup_result(removal.report_retirement, removal.warning.as_deref())?;
+            if let Some(warning) = &removal.warning {
+                out.warning(warning);
+            }
+            out.done_with_warnings(&culprit_core::t!("cli.removed", name = &name), removal.warning.as_slice());
             Ok(0)
         }
         ConnCommand::Add(args) => {
+            let engine = args.engine.map(|e| match e {
+                EngineArg::Clickhouse => Engine::Clickhouse,
+                EngineArg::Postgres => Engine::Postgres,
+                EngineArg::Yugabyte => Engine::Yugabyte,
+                EngineArg::Mssql => Engine::Mssql,
+                EngineArg::Mysql => Engine::Mysql,
+                EngineArg::Sqlite => Engine::Sqlite,
+            });
+            let argv_warning = args.argv_password_warning(engine);
+            if let Some(warning) = &argv_warning {
+                out.warning(warning);
+            }
             if !args.replace && ws.connection(&args.name).is_ok() {
                 return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
                     .with_hint(culprit_core::t!("engine.connection.replace_hint")));
             }
+            culprit_engine::connstr::parse_as(args.url_text(), engine)?;
             let password = if args.password_stdin {
                 let mut buf = String::new();
                 std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
@@ -264,14 +297,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                     EnvArg::Development => Environment::Development,
                     EnvArg::Local => Environment::Local,
                 },
-                engine: args.engine.map(|e| match e {
-                    EngineArg::Clickhouse => Engine::Clickhouse,
-                    EngineArg::Postgres => Engine::Postgres,
-                    EngineArg::Yugabyte => Engine::Yugabyte,
-                    EngineArg::Mssql => Engine::Mssql,
-                    EngineArg::Mysql => Engine::Mysql,
-                    EngineArg::Sqlite => Engine::Sqlite,
-                }),
+                engine,
                 ssh: args.ssh.config(),
                 database: args.database,
                 user: args.user,
@@ -297,14 +323,20 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 }
                 Some(attempt)
             };
-            let mut info = if args.replace { ws.replace_connection(new)? } else { ws.add_connection(new)? };
+            let (mut info, cleanup_warning) =
+                if args.replace { ws.replace_connection(new)? } else { (ws.add_connection(new)?, None) };
             if let Some(log) = args.query_log.as_deref() {
-                info = ws.set_query_log(&info.name, Some(log))?;
+                info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
             }
+            if let Some(warning) = &cleanup_warning {
+                out.warning(warning);
+            }
+            let warnings: Vec<_> = argv_warning.into_iter().chain(cleanup_warning).collect();
             out.connection_added(
                 &info,
                 attempt.as_ref().and_then(|attempt| attempt.require_connected().ok()),
                 attempt.as_ref().map(|attempt| &attempt.acquisition),
+                &warnings,
             );
             if let Some(attempt) = &attempt {
                 out.current_acquisition(&attempt.acquisition);
@@ -314,52 +346,64 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
     }
 }
 
-/// One line from stdin. When stdin is a terminal the typed characters are hidden and a prompt goes to stderr.
-fn read_password(prompt: &str) -> culprit_core::Result<Secret> {
-    use std::io::{BufRead, Write};
-    let interactive = std::io::stdin().is_terminal();
-    let hide = |on: bool| {
-        if interactive {
-            echo_input(!on);
+fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> culprit_core::Result<T> {
+    result.map_err(|error| {
+        let Some(warning) = warning else { return error };
+        let hint = error.hint.as_deref().map_or_else(|| warning.to_owned(), |hint| format!("{hint} {warning}"));
+        error.with_hint(hint)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use culprit_engine::connstr::has_password;
+
+    #[test]
+    fn cleanup_warning_survives_a_failed_follow_up() {
+        let warning = "cleanup warning";
+        let error = super::cleanup_result::<()>(
+            Err(culprit_core::Error::internal("retirement failed").with_hint("original hint")),
+            Some(warning),
+        )
+        .unwrap_err();
+        let json = serde_json::json!({ "error": error });
+        assert_eq!(json["error"]["hint"], format!("original hint {warning}"));
+        assert_eq!(json["error"]["message"], "retirement failed");
+    }
+
+    #[test]
+    fn warns_about_passwords_in_connection_input_in_each_supported_form() {
+        for (form, input) in [
+            ("URL authority", "postgres://reader:example-password@db.invalid/shop"),
+            ("ADO", "Server=db.invalid;Database=shop;User Id=reader;Pwd=example-password"),
+            ("JDBC", "jdbc:sqlserver://db.invalid;databaseName=shop;user=reader;password=example-password"),
+            ("URL query", "jdbc:postgresql://db.invalid/shop?user=reader&pass%77ord=example-password"),
+            ("encoded password alias", "postgres://db.invalid/shop?P%77D=example-password"),
+            ("libpq", "host=db.invalid dbname=shop user=reader password=example-password"),
+        ] {
+            assert!(has_password(input, None), "{form}");
         }
-    };
-    if interactive {
-        eprint!("{prompt}");
-        let _ = std::io::stderr().flush();
+        for input in [
+            "postgres://reader@db.invalid/shop",
+            "postgres://reader@db.invalid/shop?application_name=password=example",
+            "shop.sqlite",
+        ] {
+            assert!(!has_password(input, None), "{input}");
+        }
     }
-    hide(true);
-    let mut line = String::new();
-    let read = std::io::stdin().lock().read_line(&mut line);
-    hide(false);
-    if interactive {
-        eprintln!();
-    }
-    read.map_err(|e| Error::invalid(e.to_string()))?;
-    Ok(line.trim_end_matches(['\r', '\n']).into())
-}
 
-/// Turn the terminal's echo of typed characters on or off.
-#[cfg(unix)]
-fn echo_input(on: bool) {
-    let _ = std::process::Command::new("stty").arg(if on { "echo" } else { "-echo" }).status();
-}
-
-/// Turn the console's echo of typed characters on or off.
-#[cfg(windows)]
-fn echo_input(on: bool) {
-    use windows_sys::Win32::System::Console::{
-        CONSOLE_MODE, ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
-    };
-    // SAFETY: GetStdHandle returns this process's console input handle (or an invalid one, which GetConsoleMode then
-    // rejects), and the mode is only written back to the same handle.
-    unsafe {
-        let input = GetStdHandle(STD_INPUT_HANDLE);
-        let mut mode: CONSOLE_MODE = 0;
-        if GetConsoleMode(input, &mut mode) != 0 {
-            SetConsoleMode(input, if on { mode | ENABLE_ECHO_INPUT } else { mode & !ENABLE_ECHO_INPUT });
+    #[test]
+    fn recognizes_password_syntax_before_rejecting_connection_input() {
+        for (form, input) in [
+            ("invalid port", "postgres://reader:example-password@db.invalid:bogus/shop"),
+            ("unescaped at sign in userinfo", "postgres://read@er:example-password@db.invalid/shop"),
+            ("quoted ADO", "Server=db.invalid;Database=shop;Password=\"example://password\""),
+            ("short JDBC", "jdbc:postgresql:shop?user=reader&password=example-password"),
+            ("per-host address", "jdbc:mysql://address=(host=db.invalid)(password=example-password)/shop"),
+            ("parenthesized list", "jdbc:mysql://(host=db.invalid,PwD = example-password)/shop"),
+        ] {
+            assert!(culprit_engine::connstr::parse(input).is_err(), "{form}");
+            assert!(has_password(input, None), "{form}");
         }
     }
 }
-
-#[cfg(not(any(unix, windows)))]
-fn echo_input(_on: bool) {}

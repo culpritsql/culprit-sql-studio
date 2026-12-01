@@ -39,66 +39,8 @@ fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
         ws.secrets.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
         "credential did not match the fixture"
     );
-    ws.remove_connection("shop-main").unwrap();
+    ws.remove_connection("shop-main").unwrap().report_retirement.unwrap();
     assert!(ws.secrets.get(&shop_id).unwrap().is_none());
-    let _ = std::fs::remove_dir_all(home);
-}
-
-/// A keychain that refuses deletes while `refuse` is set, as one does when the person denies its prompt.
-#[derive(Default)]
-struct Refusing {
-    secrets: secrets::Memory,
-    refuse: std::sync::atomic::AtomicBool,
-}
-
-impl SecretStore for Refusing {
-    fn get(&self, account: &str) -> Result<Option<Secret>> {
-        self.secrets.get(account)
-    }
-    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
-        self.secrets.set(account, secret)
-    }
-    fn delete(&self, account: &str) -> Result<()> {
-        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::new(ErrorCode::Internal, "OS keychain: denied"));
-        }
-        self.secrets.delete(account)
-    }
-}
-
-#[test]
-fn a_refused_password_delete_keeps_the_whole_connection_so_removing_it_again_works() {
-    let home = temp_home("refused-delete");
-    let keychain = Arc::new(Refusing::default());
-    let ws = Workspace::with_paths(Paths { config: home.clone(), data: home.clone() }, keychain.clone());
-    let add = |name: &str, input: &str| {
-        ws.add_connection(NewConnection { name: name.into(), input: input.into(), ..Default::default() }).unwrap()
-    };
-    add("shop", "postgres://app:s3cret@db.example:5432/shop");
-    let shop_id = ws.connection_id("shop").unwrap();
-    keychain.refuse.store(true, std::sync::atomic::Ordering::SeqCst);
-
-    // Renaming only updates connections.toml and never touches the keychain, so a refusing keychain cannot break rename.
-    ws.rename_connection("shop", "shop-renamed").unwrap();
-    ws.rename_connection("shop-renamed", "shop").unwrap();
-
-    assert!(ws.remove_connection("shop").is_err());
-    assert!(ws.connection("shop").unwrap().has_secret);
-    assert!(
-        keychain.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
-        "credential did not match the fixture"
-    );
-
-    // Nothing was saved for a connection added without a password: the keychain's answer doesn't hold it up.
-    let imported = add("imported", "postgres://app@db.example:5432/shop");
-    assert_eq!((imported.auth, imported.has_secret), (AuthKind::Password, false));
-    ws.remove_connection("imported").unwrap();
-    assert_eq!(ws.connection("imported").unwrap_err().code, ErrorCode::NotFound);
-
-    keychain.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
-    ws.remove_connection("shop").unwrap();
-    assert_eq!(ws.connection("shop").unwrap_err().code, ErrorCode::NotFound);
-    assert!(keychain.get(&shop_id).unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -223,7 +165,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 
     // Removing and re-adding under the same alias also assigns a fresh ID and retires the removed reports.
     leave_report(&ws, "prod", "replaced-scan");
-    ws.remove_connection("prod").unwrap();
+    ws.remove_connection("prod").unwrap().report_retirement.unwrap();
     add("prod", "new-server.example");
     assert_eq!(last_report_id(&ws, "prod"), None);
     assert_eq!(retired().len(), 2);
@@ -231,7 +173,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     // Renaming into a name a removed connection used keeps the renamed connection's own ID and reports untouched.
     add("gone", "old-server.example");
     leave_report(&ws, "gone", "gone-scan");
-    ws.remove_connection("gone").unwrap();
+    ws.remove_connection("gone").unwrap().report_retirement.unwrap();
     assert_eq!(retired().len(), 3);
     add("staging", "staging.example");
     let staging_id = ws.connection_id("staging").unwrap();

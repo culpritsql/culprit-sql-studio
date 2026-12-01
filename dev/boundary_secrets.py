@@ -34,7 +34,7 @@ ACCESS_CEILINGS = {
     "culprit-auth-azure": (7, 5),
     "culprit-blob-azure": (4, 1),
     "culprit-blob-s3": (8, 1),
-    "culprit-cli": (0, 1),
+    "culprit-cli": (1, 1),
     "culprit-clickhouse": (2, 0),
     "culprit-core": (0, 2),
     "culprit-engine": (19, 5),

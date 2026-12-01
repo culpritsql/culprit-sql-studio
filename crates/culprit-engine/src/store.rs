@@ -296,13 +296,12 @@ impl Store {
         self.save(&file)
     }
 
-    pub fn remove(&self, name: &str) -> Result<()> {
+    pub fn remove(&self, name: &str) -> Result<StoredConnection> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load()?;
-        if file.connections.remove(name).is_none() {
-            return Err(Error::not_found(culprit_core::t!("engine.store.not_found", name = name)));
-        }
-        self.save(&file)
+        let removed = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
+        self.save(&file)?;
+        Ok(removed)
     }
 }
 

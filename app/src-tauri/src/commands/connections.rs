@@ -8,6 +8,7 @@ use culprit_engine::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSource, NewConnection, ParsedConnection,
 };
 use tauri::State;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub(crate) struct ConnectionTests(requests::WindowRequests);
 impl Default for ConnectionTests {
@@ -83,8 +84,12 @@ pub(crate) async fn add_connection(ws: Ws<'_>, input: NewConnection) -> Result<C
     blocking_workspace(ws.inner().clone(), move |ws| ws.add_connection(input)).await
 }
 #[tauri::command]
-pub(crate) async fn remove_connection(ws: Ws<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.remove_connection(&name)).await
+pub(crate) async fn remove_connection(app: tauri::AppHandle, ws: Ws<'_>, name: String) -> Result<()> {
+    let removal = blocking_workspace(ws.inner().clone(), move |ws| ws.remove_connection(&name)).await?;
+    if let Some(warning) = removal.warning {
+        app.dialog().message(warning).kind(MessageDialogKind::Warning).show(|_| {});
+    }
+    removal.report_retirement
 }
 #[tauri::command]
 pub(crate) async fn set_connection_settings(
