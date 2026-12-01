@@ -1,7 +1,7 @@
 //! Maps an engine to its provider. New engines plug in here behind a cargo feature.
 
 use crate::ProviderRegistration;
-use culprit_core::{ConnectionSpec, Engine, Error, ErrorCode, Provider, Result, Source, t};
+use culprit_core::{ConnectionSpec, Engine, Error, Provider, Result, Source, t};
 #[cfg(any(
     feature = "mssql",
     feature = "postgres",
@@ -28,7 +28,14 @@ pub fn sources(engine: Engine) -> &'static [Source] {
         Engine::Mysql => culprit_mysql::sources::ALL,
         #[cfg(feature = "sqlite")]
         Engine::Sqlite => culprit_sqlite::sources::ALL,
-        #[allow(unreachable_patterns)]
+        #[cfg(not(all(
+            feature = "mssql",
+            feature = "postgres",
+            feature = "yugabyte",
+            feature = "mysql",
+            feature = "sqlite",
+            feature = "clickhouse"
+        )))]
         _ => &[],
     }
 }
@@ -70,8 +77,18 @@ pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_sqlite::telemetry_recipes(),
         ),
-        #[allow(unreachable_patterns)]
-        other => Err(Error::new(ErrorCode::Unsupported, t!("engine.registry.unsupported", engine = other.label()))),
+        #[cfg(not(all(
+            feature = "mssql",
+            feature = "postgres",
+            feature = "yugabyte",
+            feature = "mysql",
+            feature = "sqlite",
+            feature = "clickhouse"
+        )))]
+        other => Err(Error::new(
+            culprit_core::ErrorCode::Unsupported,
+            t!("engine.registry.unsupported", engine = other.label()),
+        )),
     }
 }
 
@@ -159,13 +176,14 @@ fn mssql_registration() -> Result<ProviderRegistration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::ErrorCode;
 
     #[test]
     fn builtins_declare_only_the_selected_feature_gated_provider_catalog() {
         for engine in Engine::ALL {
             match registration(engine) {
                 Ok(registration) => {
-                    assert!(!sources(engine).is_empty());
+                    assert!(!sources(engine).is_empty(), "{engine:?} has no sources");
                     assert!(culprit_core::telemetry::recipe_catalog_is_valid(registration.telemetry_recipes()));
                     #[cfg(feature = "mssql")]
                     if engine == Engine::Mssql {
@@ -177,10 +195,11 @@ mod tests {
                         "{engine:?} hides implemented native sources"
                     );
                 }
-                Err(error) => {
+                Err(error) if !cfg!(feature = "default") => {
                     assert!(sources(engine).is_empty());
                     assert_eq!(error.code, ErrorCode::Unsupported);
                 }
+                Err(error) => panic!("missing default registration for {engine:?}: {error}"),
             }
         }
     }
