@@ -20,8 +20,12 @@ import subprocess
 import sys
 import tomllib
 
+from pathlib import Path
+from browser_inputs import BrowserInputs
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(ROOT, "app")
+INPUTS = BrowserInputs(Path(ROOT))
+APP = INPUTS.path("ui", "manifest").parent
 OUT = os.path.join(ROOT, "target", "licenses")
 # Native release platforms and the standalone browser package: include target-specific dependencies in one notice.
 TARGETS = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu",
@@ -36,7 +40,7 @@ def run(cmd):
 
 def policy():
     """deny.toml's licenses: those any dependency may use, and those allowed for named crates only."""
-    with open(os.path.join(ROOT, "deny.toml"), "rb") as f:
+    with open(INPUTS.path("notices", "policy"), "rb") as f:
         licenses = tomllib.load(f)["licenses"]
     return licenses["allow"], {e["crate"]: e["allow"] for e in licenses.get("exceptions", [])}
 
@@ -106,7 +110,7 @@ def ui_packages(allow, names):
                 return None
             here = os.path.dirname(here)
 
-    with open(os.path.join(APP, "package.json")) as f:
+    with open(INPUTS.path("ui", "manifest")) as f:
         pending = [(name, APP) for name in json.load(f).get("dependencies", {})]
     seen, problems = {}, []
     while pending:
@@ -172,7 +176,7 @@ def main():
     n_packages = sum(len(users) for _, users, _ in ui)
     if "Unicode-3.0" not in allow:
         sys.exit("The CLDR data requires Unicode-3.0 in deny.toml")
-    with open(os.path.join(ROOT, "locales", ".cldr", "LICENSE"), encoding="utf-8") as f:
+    with open(INPUTS.path("notices", "cldr_license"), encoding="utf-8") as f:
         data = [("Unicode License v3", ["Unicode CLDR 49 cardinal rules"], f.read())]
     lines = [
         "Third-party software in Culprit",

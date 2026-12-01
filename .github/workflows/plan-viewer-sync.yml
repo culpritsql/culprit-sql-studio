@@ -1,8 +1,8 @@
 name: Plan Viewer Package Sync
 
 # Builds, browser-tests, and syncs @culpritsql/plan-viewer to https://github.com/culpritsql/culprit-plan-viewer.
-# Automatically computes a monotonic semver (using Cargo.toml major.minor as floor and auto-incrementing patch)
-# and tags + publishes to npm ONLY when shipped pkg/ artifacts (.js, .css, models/*.d.ts) changed since the last tag.
+# The next version uses the package floor and the published patch increment.
+# A release requires a change in shipped pkg/ contents or the public export map.
 on:
   push:
     branches: [main]
@@ -12,13 +12,40 @@ on:
       - "locales/en.json"
       - "locales/.cldr/**"
       - ".github/plan-viewer-repo/**"
-      - ".github/scripts/stage_plan_viewer_repo.py"
       - ".github/workflows/plan-viewer-sync.yml"
       - "dev/build-plan-viewer.py"
       - "dev/ts_model_declarations.py"
       - "dev/smoke-plan-viewer.mjs"
       - "dev/licenses.py"
       - "dev/check-boundaries.py"
+      - ".cargo/config.toml"
+      - ".github/actions/install-cargo-about/**"
+      - ".github/actions/install-wasm-bindgen/**"
+      - ".github/wasm-repo/**"
+      - ".github/workflows/browser-consumers.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "app/bun.lock"
+      - "app/package.json"
+      - "app/src-tauri/Cargo.toml"
+      - "crates/**/Cargo.toml"
+      - "crates/culprit-core/**"
+      - "crates/culprit-plans/**"
+      - "crates/culprit-wasm/**"
+      - "deny.toml"
+      - "dev/browser-inputs.toml"
+      - "dev/browser_inputs.py"
+      - "dev/browser_import_policy.py"
+      - "dev/browser/**"
+      - "dev/browser_cli.py"
+      - ".github/scripts/check_browser_surface.py"
+      - ".github/scripts/stage_wasm_repo.py"
+      - ".github/scripts/stage_plan_viewer_repo.py"
+      - "dev/build-wasm.py"
+      - "dev/check-browser-consumers.py"
+      - "packages/browser-version-floors.json"
+      - "packages/culprit-wasm/**"
+      - "rust-toolchain.toml"
   workflow_dispatch:
 
 permissions:
@@ -32,7 +59,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  consumers:
+    permissions:
+      contents: read
+    # This call runs downstream code. Deny cache access, including default-branch saves.
+    cache-mode: none
+    uses: ./.github/workflows/browser-consumers.yml
+    with:
+      package: plan-viewer
   sync:
+    permissions:
+      contents: read
+    needs: consumers
     name: Build, verify, and sync @culpritsql/plan-viewer
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,19 +89,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - name: Install the exact verified wasm-bindgen CLI
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
-            https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
-            --output "$archive"
-          printf '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  %s\n' "$archive" | sha256sum --check
-          tool="$RUNNER_TEMP/wasm-bindgen-0.2.129"
-          mkdir -p "$tool"
-          tar -xzf "$archive" --strip-components=1 -C "$tool"
-          test "$("$tool/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.129'
-          echo "WASM_BINDGEN=$tool/wasm-bindgen" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/install-wasm-bindgen
       - name: Configure the Ubuntu package mirror
         run: sudo python3 .github/scripts/configure_ubuntu_mirror.py
       - name: Install frozen UI tools and Chromium
@@ -91,22 +117,25 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/app/node_modules" "$STAGE_PARENT/node_modules"
           python3 -B .github/scripts/stage_plan_viewer_repo.py --omit-workflows "$STAGE_PARENT/repo"
           node "$STAGE_PARENT/repo/test/smoke.mjs" --require-pkg
-      - name: Upload staged npm package artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: culprit-plan-viewer-staged
-          path: ${{ runner.temp }}/pv-stage/repo/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
       - name: Sync changed artifacts, auto-tag release, and notify downstream consumers
+        id: sync
         env:
           DEDICATED_TOKEN: ${{ secrets.CULPRIT_PLAN_VIEWER_SYNC_TOKEN }}
           SHARED_TOKEN: ${{ secrets.CULPRIT_PLANS_SYNC_TOKEN }}
+          VERIFIED_RECEIPT: ${{ needs.consumers.outputs.receipt }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           SYNC_TOKEN="${DEDICATED_TOKEN:-$SHARED_TOKEN}"
+          git clone --branch main https://github.com/culpritsql/culprit-plan-viewer.git "$RUNNER_TEMP/target-repo"
+          git -C "$RUNNER_TEMP/target-repo" fetch --tags origin
+
+          RELEASE_JSON="$(python3 -B "$GITHUB_WORKSPACE/.github/scripts/stage_plan_viewer_repo.py" "$RUNNER_TEMP/pv-stage/repo" --resolve-release "$RUNNER_TEMP/target-repo" --receipt "$VERIFIED_RECEIPT")"
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+          echo "Resolved release metadata: $RELEASE_JSON"
+          VERSION="$(node -p 'JSON.parse(process.argv[1]).version' "$RELEASE_JSON")"
+          SHOULD_TAG="$(node -p 'String(JSON.parse(process.argv[1]).should_tag)' "$RELEASE_JSON")"
+
           if [ -z "$SYNC_TOKEN" ]; then
             echo "::warning::Neither CULPRIT_PLAN_VIEWER_SYNC_TOKEN nor CULPRIT_PLANS_SYNC_TOKEN is configured; skipping push."
             exit 0
@@ -115,14 +144,6 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="$AUTH_HEADER"
-
-          git clone --branch main https://github.com/culpritsql/culprit-plan-viewer.git "$RUNNER_TEMP/target-repo"
-          git -C "$RUNNER_TEMP/target-repo" fetch --tags origin
-
-          RELEASE_JSON="$(python3 -B "$GITHUB_WORKSPACE/.github/scripts/stage_plan_viewer_repo.py" "$RUNNER_TEMP/pv-stage/repo" --resolve-release "$RUNNER_TEMP/target-repo")"
-          echo "Resolved release metadata: $RELEASE_JSON"
-          VERSION="$(node -p 'JSON.parse(process.argv[1]).version' "$RELEASE_JSON")"
-          SHOULD_TAG="$(node -p 'String(JSON.parse(process.argv[1]).should_tag)' "$RELEASE_JSON")"
 
           SYNC_DIFF="$(python3 -B "$GITHUB_WORKSPACE/.github/scripts/stage_plan_viewer_repo.py" "$RUNNER_TEMP/pv-stage/repo" --compare-sync "$RUNNER_TEMP/target-repo")"
           SHORT_SHA="${SOURCE_SHA:0:8}"
@@ -176,3 +197,12 @@ jobs:
               echo "::warning::Timed out waiting for @culpritsql/plan-viewer@${VERSION} on npm; scheduled downstream checks will pick it up."
             fi
           fi
+      - name: Upload staged npm package artifact
+        if: ${{ !cancelled() && steps.sync.outputs.verified == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: culprit-plan-viewer-staged
+          path: ${{ runner.temp }}/pv-stage/repo/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

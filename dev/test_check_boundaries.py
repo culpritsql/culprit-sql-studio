@@ -16,6 +16,168 @@ BOUNDARIES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARIES)
 
 
+class BrowserWorkflowInputTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.write("dev/browser_inputs.py", (BOUNDARIES.ROOT / "dev/browser_inputs.py").read_text())
+        for path in ("dev/browser/inputs.py", "dev/browser/__init__.py", "dev/browser_import_policy.py"):
+            self.write(path, (BOUNDARIES.ROOT / path).read_text())
+        spec = "dev/browser-inputs.toml"
+        self.write(spec, (BOUNDARIES.ROOT / spec).read_text())
+        for group in BOUNDARIES.BrowserInputs(self.root).groups.values():
+            for value in group.values():
+                if value.endswith("/"):
+                    (self.root / value).mkdir(parents=True, exist_ok=True)
+                else:
+                    self.write(value, "")
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/*"]')
+        for crate in BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
+            self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"')
+        for name in ("Cargo.lock", "rust-toolchain.toml", "locales/en.json", "locales/.cldr/cardinals.json"):
+            self.write(name, "")
+        for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            workflow = ".github/workflows/" + name
+            self.write(workflow, (BOUNDARIES.ROOT / workflow).read_text())
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def compiler_reads(self, path):
+        escaped = str(path).replace(" ", "\\ ")
+        self.write(f"target/{BOUNDARIES.WASM_TARGET}/release/culprit_wasm.d", f"parser.wasm: {escaped}\n")
+
+    def test_compiler_input_moved_out_of_filtered_paths_fails_both_publishers(self):
+        source = self.write("crates/culprit-wasm/model.rs", "")
+        self.compiler_reads(source)
+        BOUNDARIES.verify_browser_filters(self.root, compiled=True)
+        moved = self.root / "shared model.rs"
+        source.rename(moved)
+        self.compiler_reads(moved)
+        for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            with self.assertRaisesRegex(RuntimeError, rf"{name}.*shared model.rs"):
+                BOUNDARIES.verify_browser_filters(self.root, compiled=True)
+            path = self.root / ".github/workflows" / name
+            path.write_text(path.read_text().replace("    paths:\n", '    paths:\n      - "shared model.rs"\n'))
+        BOUNDARIES.verify_browser_filters(self.root, compiled=True)
+
+    def test_relocated_packaged_stack_policy_is_read_and_required_in_both_filters(self):
+        spec = self.root / "dev/browser-inputs.toml"
+        old = "crates/culprit-core/src/plan/decode_stack_mib.txt"
+        moved = "policy/decoder-stack.txt"
+        self.write(old, "9")
+        (self.root / moved).parent.mkdir()
+        (self.root / old).rename(self.root / moved)
+        spec.write_text(spec.read_text().replace(old, moved))
+        for script in ("dev/browser_inputs.py", "dev/build-wasm.py"):
+            self.write(script, (BOUNDARIES.ROOT / script).read_text())
+        output = subprocess.check_output(
+            [sys.executable, "-B", "-c",
+             "import runpy; print(runpy.run_path('build-wasm.py')['SAVED_PLAN_STACK_BYTES'])"],
+            cwd=self.root / "dev", text=True)
+        self.assertEqual(int(output), 9 * 1024 * 1024)
+        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            with self.assertRaisesRegex(RuntimeError, rf"{workflow}.*policy/decoder-stack.txt"):
+                BOUNDARIES.verify_browser_filters(self.root)
+            path = self.root / ".github/workflows" / workflow
+            path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{moved}"\n'))
+        BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_stylesheet_relocated_behind_relative_symlink_is_rejected(self):
+        declared = self.root / "packages/culprit-plan-viewer/src/styles.css"
+        moved = self.root / "design/viewer-theme.css"
+        moved.parent.mkdir()
+        declared.rename(moved)
+        declared.symlink_to("../../../design/viewer-theme.css")
+        self.assertTrue(declared.samefile(moved))
+        with self.assertRaisesRegex(RuntimeError, r"packages/culprit-plan-viewer/src/styles.css"):
+            BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_imported_declaration_implementation_must_be_in_both_filters(self):
+        builder = "dev/build-plan-viewer.py"
+        self.write(builder, (BOUNDARIES.ROOT / builder).read_text())
+        module = "dev/model_support/declarations.py"
+        self.write(module, (BOUNDARIES.ROOT / "dev/ts_model_declarations.py").read_text())
+        self.write("dev/ts_model_declarations.py", "from model_support.declarations import declaration_closure, digest")
+        for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+            with self.assertRaisesRegex(RuntimeError, rf"{workflow}.*{module}"):
+                BOUNDARIES.verify_browser_filters(self.root)
+            path = self.root / ".github/workflows" / workflow
+            path.write_text(path.read_text().replace("    paths:\n", f'    paths:\n      - "{module}"\n'))
+        BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_star_import_with_all_naming_a_submodule_is_refused(self):
+        self.write("dev/build-plan-viewer.py", "from ts_model_declarations import declaration_closure")
+        self.write("dev/ts_model_declarations.py", "from model_support import *")
+        self.write("dev/model_support/__init__.py", '__all__ = ["declarations"]')
+        self.write("dev/model_support/declarations.py", "def declaration_closure(): pass")
+        with self.assertRaisesRegex(RuntimeError, r"dev/ts_model_declarations.py:1: star import.*import names explicitly"):
+            BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_search_path_cannot_shadow_the_explicit_declaration_generator(self):
+        self.write("dev/model_support/ts_model_declarations.py", "def declaration_closure(): pass")
+        self.write("dev/ts_model_declarations.py", "def declaration_closure(): pass")
+        self.write("dev/build-plan-viewer.py", "import sys\nsys.path.insert(0, 'dev/model_support')\n"
+                   "from ts_model_declarations import declaration_closure")
+        with self.assertRaisesRegex(RuntimeError, r"dev/build-plan-viewer.py:2: .*sys.path.*import names explicitly"):
+            BOUNDARIES.verify_browser_filters(self.root)
+        self.write("dev/build-plan-viewer.py", "from ts_model_declarations import declaration_closure")
+        BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_path_mutations_and_literal_loads_inside_imported_code_are_refused(self):
+        self.write("dev/build-plan-viewer.py", "from ts_model_declarations import digest")
+        cases = [
+            ("import sys as s", "s.path = []", "sys.path"),
+            ("import sys", "sys.path[:] = []", "sys.path"),
+            ("import sys", "add_tool_directory(sys.path)", "sys.path"),
+            ("from sys import path as paths", "paths += ['elsewhere']", "sys.path"),
+            ("from sys import path", "del path[0]", "sys.path"),
+            ("from site import addsitedir as add", "add('new')", "site.addsitedir"),
+            ("import os", "os.environ['PYTHONPATH'] = 'new'", "PYTHONPATH"),
+            ("import os", "os.putenv('PYTHONPATH', 'new')", "PYTHONPATH"),
+            ("import subprocess", "subprocess.run(['python'], env={'PYTHONPATH': 'new'})", "PYTHONPATH"),
+            ("import os", "env = dict(os.environ, PYTHONPATH='new')", "PYTHONPATH"),
+            ("import subprocess", "subprocess.run('PYTHONPATH=new python build.py', shell=True)", "PYTHONPATH"),
+            ("import importlib as lib", "lib.import_module('other')", "importlib.import_module"),
+            ("from importlib.util import spec_from_file_location as spec", "spec('other', 'new.py')", "spec_from_file_location"),
+        ]
+        for imports, statement, reason in cases:
+            with self.subTest(statement=statement):
+                self.write("dev/ts_model_declarations.py", f"{imports}\ndef digest():\n    {statement}")
+                with self.assertRaisesRegex(RuntimeError, rf"dev/ts_model_declarations.py:3: .*{reason}.*import names explicitly"):
+                    BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_read_only_paths_and_computed_module_names_remain_outside_the_refusals(self):
+        self.write("dev/build-plan-viewer.py", "import importlib, os, sys\ndef tool(name):\n"
+                   "    print(tuple(sys.path), os.getenv('PYTHONPATH'), 'from sample import *')\n"
+                   "    return importlib.import_module(name)")
+        BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_new_portable_owner_requires_coverage_at_its_manifest_location(self):
+        self.write("crates/new-layout/Cargo.toml", '[package]\nname = "culprit-model"')
+        owners = BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {"culprit-model"}
+        with patch.dict(BOUNDARIES.PORTABLE_OWNERS, {"culprit-wasm": owners}):
+            with self.assertRaisesRegex(RuntimeError, r"wasm-sync.yml.*crates/new-layout/\*\*"):
+                BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_missing_inputs_and_filters_in_other_yaml_sections_cannot_pass(self):
+        workflow = self.root / ".github/workflows/wasm-sync.yml"
+        workflow.write_text(workflow.read_text().replace('      - "Cargo.lock"\n', '') +
+                            '\nunused:\n  paths: ["Cargo.lock"]\n')
+        with self.assertRaisesRegex(RuntimeError, "wasm-sync.yml.*missing.*Cargo.lock"):
+            BOUNDARIES.verify_browser_filters(self.root)
+        workflow.unlink()
+        with self.assertRaisesRegex(RuntimeError, "missing.*wasm-sync.yml"):
+            BOUNDARIES.verify_browser_filters(self.root)
+        (self.root / "locales/en.json").unlink()
+        with self.assertRaisesRegex(RuntimeError, "missing.*locales/en.json"):
+            BOUNDARIES.verify_browser_filters(self.root)
+
+
 class DependencyBoundaryTests(unittest.TestCase):
     def test_every_source_provider_is_discovered_and_excluded_from_shared_consumers(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -129,6 +291,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
                 patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, \
+                patch.object(BOUNDARIES, "verify_browser_filters") as filters, \
                 patch.object(BOUNDARIES, "tree_output", return_value=[]), \
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
@@ -142,6 +305,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         english.assert_any_call(None)
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
+        filters.assert_called_once()
         run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
                                     cwd=BOUNDARIES.ROOT, check=True)
 
@@ -249,6 +413,12 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
     def test_closed_distribution_hashes_and_generated_models_are_accepted(self):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
+
+    def test_verified_wasm_bytes_cannot_exceed_budget(self):
+        binary = self.output / "native/culprit_wasm_bg.wasm"
+        with patch.object(BOUNDARIES, "WASM_MAX_BYTES", binary.stat().st_size - 1):
+            with self.assertRaisesRegex(RuntimeError, "above the .*byte budget"):
+                BOUNDARIES.verify_wasm_artifacts(self.root)
 
     def test_missing_or_changed_shared_notices_cannot_be_distributed(self):
         notices = self.output / "THIRD-PARTY-LICENSES.txt"

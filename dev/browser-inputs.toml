@@ -1,0 +1,40 @@
+# Repository inputs to the public package builders, staging steps and shared notices.
+# A trailing slash declares an entire source tree.
+[wasm]
+package = "packages/culprit-wasm/"
+stack_policy = "crates/culprit-core/src/plan/decode_stack_mib.txt"
+template = ".github/wasm-repo/"
+
+[viewer]
+package = "packages/culprit-plan-viewer/"
+stylesheet = "packages/culprit-plan-viewer/src/styles.css"
+template = ".github/plan-viewer-repo/"
+english = "locales/en.json"
+cardinals = "locales/.cldr/cardinals.json"
+
+[ui]
+bindings = "app/src/gen/"
+manifest = "app/package.json"
+lock = "app/bun.lock"
+
+[cargo]
+manifest = "Cargo.toml"
+lock = "Cargo.lock"
+config = ".cargo/config.toml"
+toolchain = "rust-toolchain.toml"
+
+[notices]
+policy = "deny.toml"
+cldr_license = "locales/.cldr/LICENSE"
+
+[tools]
+wasm_builder = "dev/build-wasm.py"
+viewer_builder = "dev/build-plan-viewer.py"
+public_cli = "dev/browser_cli.py"
+surface_check = ".github/scripts/check_browser_surface.py"
+consumer_check = "dev/check-browser-consumers.py"
+notices = "dev/licenses.py"
+wasm_stage = ".github/scripts/stage_wasm_repo.py"
+viewer_stage = ".github/scripts/stage_plan_viewer_repo.py"
+bindgen = ".github/actions/install-wasm-bindgen/"
+cargo_about = ".github/actions/install-cargo-about/"

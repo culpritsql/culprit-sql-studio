@@ -15,6 +15,7 @@ from boundary_rust import (
     containing_block, import_paths, manifest_site, mask_tokens, module_surface, path_parts, production_source, without_doc_attributes,
 )
 from boundary_typescript import TypeScriptSource
+from browser_inputs import BrowserInputs, export_map
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -45,6 +46,8 @@ FLEET = STORES | RECOVERY | {"culprit-collector"}
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
+# 5,051,905 packaged bytes with the pinned compiler, plus 10% rounded up.
+WASM_MAX_BYTES = 5_560_000
 PORTABLE_OWNERS = {"culprit-plans": {"culprit-core"}, "culprit-wasm": {"culprit-core", "culprit-plans"}}
 DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres-types", "mysql_async",
                     "mysql_common", "sqlx", "sqlx-core", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite",
@@ -198,7 +201,68 @@ def verify_wasm_build_selection(root=ROOT):
         raise RuntimeError("standalone Wasm stack policy must apply only to the selected final crate")
 
 
+def browser_crate_paths(root):
+    # The same allowlist as the Cargo graph check; locate each member by its manifest name.
+    owners = PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}
+    paths = {}
+    for manifest in BrowserInputs(root).workspace_manifests():
+        name = tomllib.loads(manifest.read_text())["package"]["name"]
+        if name in owners:
+            paths[name] = manifest.parent.relative_to(root).as_posix() + "/**"
+    if missing := owners - paths.keys():
+        raise RuntimeError(f"missing browser workspace manifests for {', '.join(sorted(missing))}")
+    return set(paths.values())
+
+
+def compiled_browser_inputs(root):
+    root = root.resolve()
+    depfile = root / f"target/{WASM_TARGET}/release/culprit_wasm.d"
+    _, separator, prerequisites = depfile.read_text().strip().partition(": ")
+    if not separator or not prerequisites:
+        raise RuntimeError(f"missing build prerequisites in {depfile}")
+    inputs = set()
+    # Cargo's Make dep-info escapes spaces. Normalize paths through crate-relative include!s.
+    for token in re.findall(r"(?:\\ |[^ ])+", prerequisites):
+        path = (root / token.replace("\\ ", " ")).resolve()
+        if not path.is_relative_to(root) or path.is_relative_to(root / "target") or path.is_dir():
+            continue
+        if not path.is_file():
+            raise RuntimeError(f"missing compiler input {path}")
+        inputs.add(path.relative_to(root).as_posix())
+    if not inputs:
+        raise RuntimeError(f"no workspace source inputs in {depfile}")
+    return inputs
+
+
+def verify_browser_filters(root=ROOT, *, compiled=False):
+    required = BrowserInputs(root).filter_inputs() | browser_crate_paths(root)
+    if compiled:
+        required.update(compiled_browser_inputs(root))
+    for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+        path = root / ".github/workflows" / workflow
+        if not path.is_file():
+            raise RuntimeError(f"missing browser publishing workflow {path}")
+        query = "console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(Bun.argv[1]).text()).on?.push?.paths ?? null))"
+        filters = json.loads(subprocess.check_output(["bun", "-e", query, str(path)], text=True))
+        if not isinstance(filters, list) or any(p.startswith("!") for p in filters):
+            raise RuntimeError(f"{workflow}: expected additive on.push.paths for browser inputs")
+        # Directory requirements must cover the entire subtree. Match concrete file paths
+        # (including workspace notices manifests) with slash-aware globstar semantics.
+        match = """
+          const [paths, patterns] = JSON.parse(await Bun.stdin.text());
+          const globs = patterns.map(pattern => new Bun.Glob(pattern));
+          console.log(JSON.stringify(paths.filter(path => path.endsWith('/**')
+            ? !patterns.some(p => p.endsWith('/**') && path.startsWith(p.slice(0, -2)))
+            : !globs.some(glob => glob.match(path)))));
+        """
+        missing = json.loads(subprocess.check_output(["bun", "-e", match], text=True,
+                             input=json.dumps([sorted(required), filters])))
+        if missing:
+            raise RuntimeError(f"{workflow}: on.push.paths missing browser inputs: {', '.join(missing)}")
+
+
 def verify_portable_graphs():
+    verify_browser_filters()
     for package, allowed in PORTABLE_OWNERS.items():
         verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
         verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
@@ -251,6 +315,9 @@ def verify_wasm_report(root, files):
         if (report["artifacts"][name].get("bytes") != len(body)
                 or report["artifacts"][name].get("sha256") != hashlib.sha256(body).hexdigest()):
             raise RuntimeError(f"Wasm executable/report digest mismatch: {name}")
+    size = report["artifacts"]["native/culprit_wasm_bg.wasm"]["bytes"]
+    if size > WASM_MAX_BYTES:
+        raise RuntimeError(f"packaged Wasm is {size} bytes, above the {WASM_MAX_BYTES}-byte budget")
     models = report.get("models", [])
     names = [row["name"] for row in models]
     if (not WASM_MODEL_ROOTS <= set(names) or len(names) != len(set(names))
@@ -268,7 +335,7 @@ def verify_wasm_artifacts(root=ROOT):
     manifest = json.loads((package / "package.json").read_text())
     exports = {".": {"types": "./pkg/index.d.ts", "import": "./pkg/index.js"}}
     if (manifest.get("type") != "module" or manifest.get("private") is not True
-            or manifest.get("files") != ["pkg"] or manifest.get("exports") != exports
+            or manifest.get("files") != ["pkg"] or export_map(manifest) != export_map({"exports": exports})
             or any(manifest.get(name) for name in ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"])):
         raise RuntimeError("Wasm package must expose only its standalone typed ESM entry without runtime packages")
     files = wasm_package_files(package)
@@ -288,7 +355,7 @@ def verify_plan_viewer_artifacts(root=ROOT):
         "./styles.css": "./pkg/styles.css",
     }
     if (manifest.get("type") != "module" or manifest.get("private") is not True
-            or manifest.get("files") != ["pkg"] or manifest.get("exports") != exports
+            or manifest.get("files") != ["pkg"] or export_map(manifest) != export_map({"exports": exports})
             or set(manifest.get("dependencies", {})) != {"lucide-react"}
             or set(manifest.get("peerDependencies", {})) != {"react"}
             or any(manifest.get(name) for name in ["optionalDependencies", "devDependencies"])):
@@ -1541,6 +1608,7 @@ if __name__ == "__main__":
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
     elif options.wasm_artifacts:
         verify_wasm_artifacts()
+        verify_browser_filters(compiled=True)
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()
     elif options.portable:

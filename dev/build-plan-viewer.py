@@ -12,15 +12,18 @@ import subprocess
 
 from ts_model_declarations import declaration_closure, digest
 
+from browser_inputs import BrowserInputs
+
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "packages/culprit-plan-viewer"
+INPUTS = BrowserInputs(ROOT)
+PACKAGE = INPUTS.path("viewer", "package")
 SRC = PACKAGE / "src"
 OUTPUT = PACKAGE / "pkg"
 SCRATCH = ROOT / "target/plan-viewer-build"
-BINDINGS = ROOT / "app/src/gen"
+BINDINGS = INPUTS.path("ui", "bindings")
 ENGINES_JSON = BINDINGS / "engines.json"
-ENGLISH_JSON = ROOT / "locales/en.json"
-CARDINALS_JSON = ROOT / "locales/.cldr/cardinals.json"
+ENGLISH_JSON = INPUTS.path("viewer", "english")
+CARDINALS_JSON = INPUTS.path("viewer", "cardinals")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 
 TS_GEN_EXPORT = re.compile(
@@ -39,12 +42,12 @@ def prerequisites() -> dict[str, object]:
     missing: list[str] = []
     if shutil.which("node") is None:
         missing.append("node")
-    tsc = ROOT / "app/node_modules/typescript/bin/tsc"
+    tsc = INPUTS.node_modules / "typescript/bin/tsc"
     if not tsc.is_file():
         missing.append("existing app TypeScript installation (cd app && bun install --frozen-lockfile)")
-    if not (ROOT / "app/node_modules/@types/react/index.d.ts").is_file():
+    if not (INPUTS.node_modules / "@types/react/index.d.ts").is_file():
         missing.append("existing app @types/react installation")
-    if not (ROOT / "app/node_modules/lucide-react/dist/lucide-react.d.ts").is_file():
+    if not (INPUTS.node_modules / "lucide-react/dist/lucide-react.d.ts").is_file():
         missing.append("existing app lucide-react installation")
     for required_file, label in (
         (ENGINES_JSON, "generated engines.json (cargo test --locked -p culprit-core --lib)"),
@@ -237,9 +240,9 @@ def build() -> None:
             "outDir": str(OUTPUT),
             "types": [],
             "paths": {
-                "react": [str(ROOT / "app/node_modules/@types/react/index.d.ts")],
-                "react/jsx-runtime": [str(ROOT / "app/node_modules/@types/react/jsx-runtime.d.ts")],
-                "lucide-react": [str(ROOT / "app/node_modules/lucide-react/dist/lucide-react.d.ts")],
+                "react": [str(INPUTS.node_modules / "@types/react/index.d.ts")],
+                "react/jsx-runtime": [str(INPUTS.node_modules / "@types/react/jsx-runtime.d.ts")],
+                "lucide-react": [str(INPUTS.node_modules / "lucide-react/dist/lucide-react.d.ts")],
             },
         },
         "include": ["src/**/*.ts", "src/**/*.tsx"],
@@ -247,10 +250,10 @@ def build() -> None:
     tsconfig_path = SCRATCH / "tsconfig.json"
     tsconfig_path.write_text(json.dumps(build_tsconfig, indent=2) + "\n")
 
-    tsc_bin = str(ROOT / "app/node_modules/typescript/bin/tsc")
+    tsc_bin = str(INPUTS.node_modules / "typescript/bin/tsc")
     run("node", tsc_bin, "--project", str(tsconfig_path))
 
-    shutil.copyfile(SRC / "styles.css", OUTPUT / "styles.css")
+    shutil.copyfile(INPUTS.path("viewer", "stylesheet"), OUTPUT / "styles.css")
     shutil.copyfile(THIRD_PARTY_NOTICES, OUTPUT / THIRD_PARTY_NOTICES.name)
 
     verify_closed_imports()
@@ -258,7 +261,7 @@ def build() -> None:
 
     shutil.rmtree(SCRATCH)
 
-    ts_version = json.loads((ROOT / "app/node_modules/typescript/package.json").read_text())["version"]
+    ts_version = json.loads((INPUTS.node_modules / "typescript/package.json").read_text())["version"]
     lucide_version = json.loads((PACKAGE / "package.json").read_text())["dependencies"]["lucide-react"]
     artifacts = sizes()
     report = {

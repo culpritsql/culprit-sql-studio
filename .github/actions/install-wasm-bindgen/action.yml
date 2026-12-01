@@ -1,0 +1,19 @@
+name: Install wasm-bindgen
+description: Supply the verified Linux CLI matching the locked browser build.
+runs:
+  using: composite
+  steps:
+    - name: Install the exact verified wasm-bindgen CLI
+      shell: bash
+      run: |
+        archive="$RUNNER_TEMP/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz"
+        # Official immutable release and its published asset digest; no installer or unpinned action.
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+          https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
+          --output "$archive"
+        printf '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  %s\n' "$archive" | sha256sum --check
+        tool="$RUNNER_TEMP/wasm-bindgen-0.2.129"
+        mkdir -p "$tool"
+        tar -xzf "$archive" --strip-components=1 -C "$tool"
+        test "$("$tool/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.129'
+        echo "WASM_BINDGEN=$tool/wasm-bindgen" >> "$GITHUB_ENV"

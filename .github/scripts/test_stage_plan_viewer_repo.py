@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stage_plan_viewer_repo import has_meaningful_changes, has_pkg_changes, resolve_next_version, stage_repository
+from dev.browser.stage_plan_viewer_repo import has_meaningful_changes, has_pkg_changes, stage_repository
 
 
 class StagePlanViewerRepoTests(unittest.TestCase):
@@ -14,6 +14,9 @@ class StagePlanViewerRepoTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "monorepo"
         self.out = Path(self.temp.name) / "staged"
+        spec = Path("dev/browser-inputs.toml")
+        (self.root / spec).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(__file__).resolve().parents[2] / spec, self.root / spec)
         package = self.root / "packages/culprit-plan-viewer"
         template = self.root / ".github/plan-viewer-repo"
         (package / "src").mkdir(parents=True)
@@ -132,13 +135,6 @@ class StagePlanViewerRepoTests(unittest.TestCase):
         css.write_bytes(css.read_bytes() + b"\n")
         with self.assertRaisesRegex(RuntimeError, "artifact digest mismatch"):
             stage_repository(self.out, root=self.root)
-
-    def test_monotonic_version_resolution_across_patches_and_minor_trains(self) -> None:
-        self.assertEqual(resolve_next_version("0.5.6", [], pkg_changed=True), ("0.5.6", True))
-        self.assertEqual(resolve_next_version("0.5.6", ["v0.5.6", "v0.5.8"], pkg_changed=False), ("0.5.8", False))
-        self.assertEqual(resolve_next_version("0.5.6", ["v0.5.6", "v0.5.8"], pkg_changed=True), ("0.5.9", True))
-        self.assertEqual(resolve_next_version("0.5.7", ["v0.5.6", "v0.5.8"], pkg_changed=True), ("0.5.9", True))
-        self.assertEqual(resolve_next_version("0.6.0", ["v0.5.6", "v0.5.8"], pkg_changed=True), ("0.6.0", True))
 
 
 if __name__ == "__main__":

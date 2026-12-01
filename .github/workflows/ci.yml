@@ -21,6 +21,8 @@ env:
 
 jobs:
   fmt:
+    permissions:
+      contents: read
     name: Format
     runs-on: ubuntu-latest
     steps:
@@ -32,6 +34,7 @@ jobs:
           toolchain: 1.100.1
           components: rustfmt
       - run: cargo fmt --all --check
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Python tooling and translation freshness
         run: |
           python3 -B -m unittest discover -s dev -p test_catalog.py
@@ -42,6 +45,8 @@ jobs:
           python3 dev/catalog.py stale --check
 
   check:
+    permissions:
+      contents: read
     name: Lint and test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -60,6 +65,7 @@ jobs:
       # The desktop app crate needs the frontend build and, on Linux, WebKitGTK; the `app` job covers it.
       - name: Clippy
         run: cargo clippy --locked --workspace --exclude culprit-app --all-targets -- -D warnings
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Adapter build dependency boundaries
         if: runner.os == 'Linux'
         run: python3 -B dev/check-boundaries.py
@@ -82,7 +88,6 @@ jobs:
             echo "$untracked"
             exit 1
           fi
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Typecheck, test and lint the UI
         working-directory: app
         run: |
@@ -92,6 +97,8 @@ jobs:
           bun run lint
 
   wasm:
+    permissions:
+      contents: read
     name: Standalone parsers (WASM and browser)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -107,20 +114,7 @@ jobs:
         with:
           key: standalone-wasm-english
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Install the exact verified wasm-bindgen CLI
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz"
-          # Official immutable release and its published asset digest; no installer or unpinned action.
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
-            https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/wasm-bindgen-0.2.129-x86_64-unknown-linux-musl.tar.gz \
-            --output "$archive"
-          printf '82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  %s\n' "$archive" | sha256sum --check
-          tool="$RUNNER_TEMP/wasm-bindgen-0.2.129"
-          mkdir -p "$tool"
-          tar -xzf "$archive" --strip-components=1 -C "$tool"
-          test "$("$tool/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.129'
-          echo "WASM_BINDGEN=$tool/wasm-bindgen" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/install-wasm-bindgen
       - name: Pure normal/build graphs and selected English-only wrapper
         run: python3 -B dev/check-boundaries.py --portable
       - name: Configure the Ubuntu package mirror

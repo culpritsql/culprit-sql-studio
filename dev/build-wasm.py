@@ -12,13 +12,16 @@ import shutil
 import subprocess
 import tomllib
 
+from browser_inputs import BrowserInputs
+
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "packages/culprit-wasm"
+INPUTS = BrowserInputs(ROOT)
+PACKAGE = INPUTS.path("wasm", "package")
 OUTPUT = PACKAGE / "pkg"
-BINDINGS = ROOT / "app/src/gen"
+BINDINGS = INPUTS.path("ui", "bindings")
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 PACKAGED_WASM_STACK_BYTES = 32 * 1024 * 1024
-SAVED_PLAN_STACK_BYTES = int((ROOT / "crates/culprit-core/src/plan/decode_stack_mib.txt").read_text()) * 1024 * 1024
+SAVED_PLAN_STACK_BYTES = int((INPUTS.path("wasm", "stack_policy")).read_text()) * 1024 * 1024
 MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat", "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error")
 IMPORT = re.compile(r'(from\s+["\'])(\./[^"\']+)(["\'])')
 
@@ -40,12 +43,12 @@ def prerequisites(bindgen: str) -> dict[str, object]:
     targets = run("rustup", "target", "list", "--installed", capture=True).stdout.splitlines() if shutil.which("rustup") else []
     if "wasm32-unknown-unknown" not in targets:
         missing.append("rust target wasm32-unknown-unknown")
-    compiler = ROOT / "app/node_modules/typescript/bin/tsc"
+    compiler = INPUTS.node_modules / "typescript/bin/tsc"
     if not compiler.is_file():
         missing.append("existing app TypeScript installation")
     if not THIRD_PARTY_NOTICES.is_file() or THIRD_PARTY_NOTICES.stat().st_size == 0:
         missing.append("shared third-party notices: python3 dev/licenses.py")
-    lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
+    lock = tomllib.loads((INPUTS.path("cargo", "lock")).read_text())
     versions = sorted({p["version"] for p in lock["package"] if p["name"] == "wasm-bindgen"})
     actual = run(bindgen, "--version", capture=True).stdout.strip().split()[-1] if bindgen_path else None
     if actual is not None and versions != [actual]:
@@ -112,9 +115,9 @@ def build(bindgen: str) -> None:
     run("cargo", "rustc", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features", "--target", "wasm32-unknown-unknown", "--release", "--", "-C", f"link-arg=-zstack-size={PACKAGED_WASM_STACK_BYTES}")
     run(bindgen, str(ROOT / "target/wasm32-unknown-unknown/release/culprit_wasm.wasm"), "--target", "web", "--typescript", "--out-name", "culprit_wasm", "--out-dir", str(native))
     models = declaration_closure()
-    run("node", str(ROOT / "app/node_modules/typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.json"))
-    run("node", str(ROOT / "app/node_modules/typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.contract.json"))
-    report = {"target": "wasm32-unknown-unknown", "profile": "release", "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(ROOT / "Cargo.lock"), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
+    run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.json"))
+    run("node", str(INPUTS.node_modules / "typescript/bin/tsc"), "--project", str(PACKAGE / "tsconfig.contract.json"))
+    report = {"target": "wasm32-unknown-unknown", "profile": "release", "stack_policy": {"linear_stack_bytes": PACKAGED_WASM_STACK_BYTES, "scope": "final wasm crate only", "vm_call_stack": "requires actual browser acceptance"}, "tools": available, "cargo_lock_sha256": digest(INPUTS.path("cargo", "lock")), "models": models, "compression": {"gzip_level":9,"brotli_quality":11}, "artifacts": sizes(), "native_or_database_work": False}
     (OUTPUT / "build-report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({"package": str(PACKAGE), "models": len(models), "artifacts": report["artifacts"]}, indent=2))
 
