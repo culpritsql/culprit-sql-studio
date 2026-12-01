@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod identifiers;
+
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);

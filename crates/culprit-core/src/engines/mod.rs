@@ -15,6 +15,7 @@ mod existing_index;
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod mssql;
 mod mysql;
+mod pg_identifiers;
 mod postgres;
 mod presentation;
 mod products;

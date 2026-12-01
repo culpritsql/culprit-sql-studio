@@ -1,6 +1,6 @@
 //! YugabyteDB YSQL recorded-statement ownership checks over `pg_stat_statements` and `gv$pg_stat_statements`.
-use culprit_core::Result;
-use culprit_pgwire::{QueryRead, quote_ident, trust::own_statement_sql};
+use culprit_core::{Engine, Result};
+use culprit_pgwire::{QueryRead, rows::quote_ident_for, trust::own_statement_sql};
 
 /// Generation-independent statement ownership using the authenticated role's own YSQL statistics row.
 pub(crate) async fn own_ysql_text_from(
@@ -23,7 +23,7 @@ pub(crate) async fn own_ysql_text_from(
         let Some(schema) = rows.first().and_then(|row| row.text("schema")) else {
             return Ok(None);
         };
-        format!("{}.pg_stat_statements", quote_ident(&schema))
+        format!("{}.pg_stat_statements", quote_ident_for(Engine::Yugabyte, &schema))
     };
     Ok(reader.query(&own_statement_sql(&relation, &id.to_string()), 1).await?.first().and_then(|row| row.text("query")))
 }

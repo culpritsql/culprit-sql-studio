@@ -1,5 +1,5 @@
 use culprit_core::{
-    Result,
+    Engine, Result,
     limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS},
     telemetry::CollectionStop,
 };
@@ -147,12 +147,11 @@ pub fn iso(expression: &str) -> String {
 }
 
 pub fn quote_ident(name: &str) -> String {
-    let plain = name.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if plain {
-        return name.to_string();
-    }
-    format!("\"{}\"", name.replace('"', "\"\""))
+    quote_ident_for(Engine::Postgres, name)
+}
+
+pub fn quote_ident_for(engine: Engine, name: &str) -> String {
+    if name.is_empty() { culprit_core::quote_strict(engine, name) } else { engine.dialect().quote(name) }
 }
 
 #[cfg(test)]
@@ -161,6 +160,11 @@ mod tests {
 
     #[test]
     fn identifiers_quote_only_when_needed() {
+        assert_eq!(quote_ident(""), "\"\"");
+        assert_eq!(quote_ident_for(Engine::Yugabyte, ""), "\"\"");
+        assert_eq!(quote_ident("order"), r#""order""#);
+        assert_eq!(quote_ident("nonconcurrently"), "nonconcurrently");
+        assert_eq!(quote_ident_for(Engine::Yugabyte, "nonconcurrently"), r#""nonconcurrently""#);
         assert_eq!(quote_ident("app_user"), "app_user");
         assert_eq!(quote_ident("AppUser"), "\"AppUser\"");
         assert_eq!(quote_ident("we\"ird"), "\"we\"\"ird\"");

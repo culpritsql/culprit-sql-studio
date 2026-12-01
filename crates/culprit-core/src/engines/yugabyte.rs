@@ -1,5 +1,4 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
-use super::postgres::Postgres;
 use super::*;
 use crate::dialect::{NewIndex, included, unique};
 
@@ -512,7 +511,7 @@ fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) ->
 
 impl Dialect for Yugabyte {
     fn quote(&self, name: &str) -> String {
-        Postgres.quote(name)
+        pg_identifiers::quote(name, pg_identifiers::YSQL)
     }
     fn create_index(&self, index: &NewIndex) -> Option<String> {
         // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.

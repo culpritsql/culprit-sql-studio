@@ -36,6 +36,7 @@ pub const EXECUTION: SessionLimits =
 
 #[derive(Clone)]
 pub struct Connector {
+    wire_engine: Engine,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
     transport: Option<Arc<dyn ConnectionTransport>>,
@@ -115,6 +116,10 @@ impl Drop for SettledClient {
 }
 
 impl Connector {
+    pub(crate) fn dialect(&self) -> &'static dyn culprit_core::Dialect {
+        self.wire_engine.dialect()
+    }
+
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
         self.observation = context;
         self
@@ -185,6 +190,7 @@ impl Connector {
         let (ssl_mode, tls) = tls_for(spec)?;
         config.ssl_mode(ssl_mode);
         Ok(Connector {
+            wire_engine,
             fence: culprit_read::ReadFence::default(),
             observation: culprit_core::ProviderReadContext::unobserved(),
             config,

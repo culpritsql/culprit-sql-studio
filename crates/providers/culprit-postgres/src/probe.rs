@@ -390,6 +390,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn grant_fix_quotes_a_reserved_role() {
+        let mut probe = probe(StatementsAccess::Failed("permission denied".into()));
+        probe.user = "select".into();
+        assert_eq!(
+            missing(&probe, Capability::PgStatStatements).1.as_deref(),
+            Some(r#"GRANT pg_read_all_stats TO "select";"#)
+        );
+    }
+
     // Why each capability is locked and how to unlock it, word for word.
     #[test]
     fn locked_capabilities_in_english() {

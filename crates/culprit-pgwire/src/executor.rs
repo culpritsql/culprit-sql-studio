@@ -153,6 +153,11 @@ impl SqlExecutor {
         }
     }
 
+    fn hypopg_statements(&self, namespace: &str) -> (String, String) {
+        let schema = self.connector.dialect().quote(namespace);
+        (format!("SELECT {schema}.hypopg_reset()"), format!("SELECT * FROM {schema}.hypopg_create_index($1)"))
+    }
+
     /// Run a HypoPG virtual-index explain on `client` (already opened and preflight-checked by the provider).
     pub async fn hypothetical_on_client(&self, client: &Client, sql: &str, indexes: &[String]) -> Result<Plan> {
         let statement = single_statement(sql)?;
@@ -166,9 +171,7 @@ impl SqlExecutor {
             return Err(Error::new(culprit_core::ErrorCode::Unsupported, t!("provider.postgres.error.no_hypopg"))
                 .with_hint(t!("provider.postgres.error.no_hypopg_hint")));
         };
-        let q_schema = Engine::Postgres.dialect().quote(&ext_schema);
-        let reset_sql = format!("SELECT {q_schema}.hypopg_reset()");
-        let create_sql = format!("SELECT * FROM {q_schema}.hypopg_create_index($1)");
+        let (reset_sql, create_sql) = self.hypopg_statements(&ext_schema);
         let mut cleanup_needed = false;
         let result = async {
             let elevated = trust::elevated(client).await?;
@@ -380,6 +383,25 @@ mod tests {
                 "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
             ),
             "CREATE UNIQUE INDEX idx_orders_open ON public.orders (user_id) WHERE status = 'in  progress'"
+        );
+    }
+
+    #[test]
+    fn extension_sql_uses_the_connectors_wire_dialect() {
+        let spec = ConnectionSpec { engine: Some(Engine::Mysql), host: "offline.invalid".into(), ..Default::default() };
+        let executor = SqlExecutor::new(&spec).unwrap();
+        assert_eq!(executor.hypopg_statements("public").0, "SELECT public.hypopg_reset()");
+        assert_eq!(
+            executor.hypopg_statements("system_user").1,
+            r#"SELECT * FROM "system_user".hypopg_create_index($1)"#
+        );
+
+        let ysql = ConnectionSpec { engine: Some(Engine::Yugabyte), ..spec.clone() };
+        let executor = SqlExecutor::with_connector(&spec, Connector::new(&ysql).unwrap());
+        assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
+        assert_eq!(
+            executor.hypopg_statements("nonconcurrently").1,
+            r#"SELECT * FROM "nonconcurrently".hypopg_create_index($1)"#
         );
     }
 }

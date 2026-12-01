@@ -690,9 +690,7 @@ pub(super) fn postgres_compatible_type_widening(
 
 impl Dialect for Postgres {
     fn quote(&self, ident: &str) -> String {
-        let simple = ident.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-            && !ident.starts_with(|c: char| c.is_ascii_digit());
-        if simple { ident.to_string() } else { format!("\"{}\"", ident.replace('"', "\"\"")) }
+        pg_identifiers::quote(ident, pg_identifiers::POSTGRES)
     }
 
     fn create_index(&self, index: &NewIndex) -> Option<String> {
