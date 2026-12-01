@@ -1,14 +1,13 @@
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, RedactedAlertEvent, SanitizedAlertEvent, deterministic_dedup_key,
     store::{
-        DeduplicationState, EpisodeAlertStatus, TrackedAvailability, TrackedEpisode, TrackedFinding, valid_finding_key,
-        valid_history_key,
+        DeduplicationState, EpisodeAlertStatus, TrackedAvailability, TrackedEpisode, TrackedFinding, valid_history_key,
     },
 };
 use chrono::{DateTime, Duration, Utc};
 use culprit_core::{Result, t};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, btree_map::Entry};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,12 +134,6 @@ pub struct FindingAlertInput {
     pub verification: Option<String>,
 }
 
-impl FindingAlertInput {
-    fn storage_key(&self) -> String {
-        format!("{}|{}", self.resource_id, self.finding_id)
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegressionAlertInput {
@@ -160,12 +153,6 @@ pub struct RegressionAlertInput {
     /// Co-occurring timeline events (`culprit mark` deploy markers, index/setting changes) in the window.
     #[serde(default)]
     pub proximity_marks: Vec<String>,
-}
-
-impl RegressionAlertInput {
-    fn storage_key(&self) -> String {
-        format!("{}|{}", self.resource_id, self.regression_id)
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -211,8 +198,13 @@ pub struct ValidatedAlertBatch<'a>(&'a AlertBatchInput);
 impl AlertBatchInput {
     pub fn validate_history_keys(&self) -> Result<ValidatedAlertBatch<'_>> {
         if self.incidents.iter().all(|incident| valid_history_key(&incident.canonical_storage_key()))
-            && self.findings.iter().all(|finding| valid_finding_key(&finding.storage_key()))
-            && self.regressions.iter().all(|regression| valid_history_key(&regression.storage_key()))
+            && self
+                .findings
+                .iter()
+                .all(|finding| valid_history_key(&finding.resource_id) && valid_history_key(&finding.finding_id))
+            && self.regressions.iter().all(|regression| {
+                valid_history_key(&regression.resource_id) && valid_history_key(&regression.regression_id)
+            })
             && self.availability.iter().all(|item| valid_history_key(&item.resource_id))
             && self.assessed_finding_resources.iter().all(|resource| valid_history_key(resource))
         {
@@ -388,7 +380,7 @@ impl AlertEvaluator {
         state: &mut DeduplicationState,
         emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
-        let mut active_keys_seen = BTreeSet::new();
+        let mut active_findings = BTreeSet::new();
         for finding in findings {
             let actionable = matches!(finding.actionability.as_str(), "needs-attention" | "optional-improvement");
             if finding.inactive || finding.severity != "high" || !actionable {
@@ -398,13 +390,10 @@ impl AlertEvaluator {
             if obs_until < horizon_cutoff {
                 continue;
             }
-            let storage_key = finding.storage_key();
-            active_keys_seen.insert(storage_key.clone());
-            let dedup_key =
-                deterministic_dedup_key(AlertCategory::HighFinding, &[&finding.resource_id, &finding.finding_id]);
+            active_findings.insert((finding.resource_id.as_str(), finding.finding_id.as_str()));
 
-            let entry = state.findings.entry(storage_key).or_insert_with(|| TrackedFinding {
-                dedup_key: dedup_key.clone(),
+            let resource_findings = state.findings.entry(finding.resource_id.clone()).or_default();
+            let entry = resource_findings.entry(finding.finding_id.clone()).or_insert_with(|| TrackedFinding {
                 consecutive_windows: 0,
                 last_window_until: String::new(),
                 alerted: false,
@@ -422,7 +411,7 @@ impl AlertEvaluator {
                 entry.alerted = true;
                 emitted.push(
                     RedactedAlertEvent {
-                        dedup_key,
+                        dedup_key: finding_dedup_key(&finding.resource_id, &finding.finding_id),
                         category: AlertCategory::HighFinding,
                         transition: AlertTransition::Triggered,
                         severity: AlertSeverity::High,
@@ -446,39 +435,20 @@ impl AlertEvaluator {
         }
 
         // Resolve previously alerted findings whose resource was completely evaluated without the finding recurring.
-        let mut cleared = Vec::new();
-        for (storage_key, tracked) in &state.findings {
-            let Some((resource_id, _)) = storage_key.split_once('|') else { continue };
-            if assessed_resources.contains(resource_id) && !active_keys_seen.contains(storage_key) {
-                if tracked.alerted {
-                    emitted.push(
-                        RedactedAlertEvent {
-                            dedup_key: tracked.dedup_key.clone(),
-                            category: AlertCategory::HighFinding,
-                            transition: AlertTransition::Resolved,
-                            severity: AlertSeverity::Info,
-                            engine: None,
-                            resource_alias: tracked.resource_alias.clone(),
-                            database_name: tracked.database_name.clone(),
-                            environment: tracked.environment.clone(),
-                            headline: tracked.headline.clone(),
-                            summary: t!("notify.event.finding_resolved", alias = &tracked.resource_alias),
-                            culprit_query: None,
-                            victim_summary: None,
-                            developer_action: None,
-                            verification: None,
-                            proximity_marks: Vec::new(),
-                            observed_at: evaluated_at.to_string(),
-                            deep_link: self.policy.deep_link(&tracked.resource_alias),
-                        }
-                        .sanitized(),
-                    );
+        for resource in assessed_resources {
+            let Some(records) = state.findings.get_mut(resource) else { continue };
+            records.retain(|id, tracked| {
+                if active_findings.contains(&(resource.as_str(), id.as_str())) {
+                    return true;
                 }
-                cleared.push(storage_key.clone());
+                if tracked.alerted {
+                    emitted.push(finding_resolution(&self.policy, resource, id, tracked, evaluated_at));
+                }
+                false
+            });
+            if records.is_empty() {
+                state.findings.remove(resource);
             }
-        }
-        for key in cleared {
-            state.findings.remove(&key);
         }
         Ok(())
     }
@@ -492,11 +462,9 @@ impl AlertEvaluator {
     ) -> Result<()> {
         for regression in regressions {
             let obs_until = parse_utc(&regression.observed_until)?;
-            let storage_key = regression.storage_key();
-            if state.regressions.contains_key(&storage_key) {
-                continue;
-            }
-            state.regressions.insert(storage_key, regression.observed_until.clone());
+            let resource_regressions = state.regressions.entry(regression.resource_id.clone()).or_default();
+            let Entry::Vacant(record) = resource_regressions.entry(regression.regression_id.clone()) else { continue };
+            record.insert(regression.observed_until.clone());
             if obs_until < horizon_cutoff {
                 continue;
             }
@@ -577,6 +545,39 @@ impl AlertEvaluator {
             }
         }
     }
+}
+
+fn finding_dedup_key(resource_id: &str, finding_id: &str) -> String {
+    deterministic_dedup_key(AlertCategory::HighFinding, &[resource_id, finding_id])
+}
+
+fn finding_resolution(
+    policy: &AlertEvaluationPolicy,
+    resource_id: &str,
+    finding_id: &str,
+    tracked: &TrackedFinding,
+    evaluated_at: &str,
+) -> SanitizedAlertEvent {
+    RedactedAlertEvent {
+        dedup_key: finding_dedup_key(resource_id, finding_id),
+        category: AlertCategory::HighFinding,
+        transition: AlertTransition::Resolved,
+        severity: AlertSeverity::Info,
+        engine: None,
+        resource_alias: tracked.resource_alias.clone(),
+        database_name: tracked.database_name.clone(),
+        environment: tracked.environment.clone(),
+        headline: tracked.headline.clone(),
+        summary: t!("notify.event.finding_resolved", alias = &tracked.resource_alias),
+        culprit_query: None,
+        victim_summary: None,
+        developer_action: None,
+        verification: None,
+        proximity_marks: Vec::new(),
+        observed_at: evaluated_at.to_string(),
+        deep_link: policy.deep_link(&tracked.resource_alias),
+    }
+    .sanitized()
 }
 
 fn availability_event(

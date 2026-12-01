@@ -3,6 +3,8 @@ use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredentia
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
+mod resource_history;
+
 #[tokio::test]
 async fn transports_requiring_a_complete_body_keep_their_original_error() {
     let transport = RecordedTransport::with_observed_replies([
@@ -323,7 +325,7 @@ fn finding_hysteresis_and_separate_availability_routing_stay_independent() {
     let store = DurableFileDeduplicationStore::open(dir.path()).unwrap();
     let mut loaded = store.load().unwrap();
     assert!(!loaded.discarded);
-    assert_eq!(loaded.state.findings["res-1|missing-index:dbo.Orders(CustomerId)"].headline, title);
+    assert_eq!(loaded.state.findings["res-1"]["missing-index:dbo.Orders(CustomerId)"].headline, title);
     let cleared = AlertBatchInput {
         evaluated_at: "2026-11-25T12:10:00Z".into(),
         assessed_finding_resources: BTreeSet::from(["res-1".to_string()]),
@@ -431,7 +433,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     let path = dir.path().join("notify-dedup.json");
     let empty = DeduplicationState::default();
     store.save(&empty).unwrap();
-    let empty_v2 = std::fs::read(&path).unwrap();
+    let empty_v3 = std::fs::read(&path).unwrap();
     let stamp = "2026-11-25T12:00:00Z";
     let mut state = store.load().unwrap().state;
     let mut finding = sample_finding("Slow orders", stamp);
@@ -440,6 +442,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         evaluated_at: stamp.into(),
         incidents: vec![sample_incident("1", "active", stamp, stamp)],
         findings: vec![finding],
+        regressions: vec![sample_regression(stamp)],
         availability: vec![sample_availability(stamp)],
         ..Default::default()
     };
@@ -450,21 +453,16 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         .into_iter()
         .find(|event| event.category == AlertCategory::Incident)
         .unwrap();
-    state.regressions.insert("res-1|query-regression:q99".into(), stamp.into());
     state.pending_deliveries.push(PendingRouteDelivery { route: "ops".into(), queued_at: stamp.into(), event });
     store.save(&state).unwrap();
     let reloaded = store.load().unwrap();
     assert!(!reloaded.discarded);
     assert_eq!(reloaded.state, state);
-    assert!(reloaded.state.findings.contains_key("res-1|slow-query:shop|orders"));
+    assert!(reloaded.state.findings["res-1"].contains_key("slow-query:shop|orders"));
     let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current["format"], "culprit.notify.v2");
+    assert_eq!(current["format"], "culprit.notify.v3");
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "bad\nstamp".into();
-    assert!(store.save(&invalid_writer_state).is_err());
-    let mut invalid_writer_state = state.clone();
-    let finding = state.findings.values().next().unwrap().clone();
-    invalid_writer_state.findings.insert("missing-separator".into(), finding);
     assert!(store.save(&invalid_writer_state).is_err());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.availability.insert("bad\tresource".into(), state.availability["res-2"].clone());
@@ -498,7 +496,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         ("/state/pending_deliveries/1/queued_at", json!("yesterday")),
         ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
         ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
-        ("/format", json!("culprit.notify.v3")),
+        ("/format", json!("culprit.notify.v4")),
         ("/state/pending_deliveries/0/event/headline", json!("line\nbreak")),
         ("/state/pending_deliveries/0/event/summary", json!("x".repeat(1025))),
         ("/state/pending_deliveries/0/event/engine", Value::Null),
@@ -514,12 +512,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         bad.pointer_mut(pointer).unwrap()["unknown"] = json!(true);
         invalid.push(serde_json::to_vec(&bad).unwrap());
     }
-    for (map, keys) in [
-        ("episodes", &["", "bad\nepisode"][..]),
-        ("findings", &["", "no-separator", "|finding", "resource|", "resource|bad\tfinding"][..]),
-        ("regressions", &["", "resource|bad\rregression"][..]),
-        ("availability", &["", "bad\tresource"][..]),
-    ] {
+    for (map, keys) in [("episodes", &["", "bad\nepisode"][..]), ("availability", &["", "bad\tresource"][..])] {
         let valid_record = current["state"][map].as_object().unwrap().values().next().unwrap();
         for key in keys {
             let mut bad = current.clone();
@@ -527,13 +520,27 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
             invalid.push(serde_json::to_vec(&bad).unwrap());
         }
     }
+    for (resource, id) in resource_history::INVALID_PAIRS {
+        let mut bad_findings = state.clone();
+        let finding = state.findings["res-1"]["slow-query:shop|orders"].clone();
+        bad_findings.findings.entry(resource.into()).or_default().insert(id.into(), finding);
+        let mut bad_regressions = state.clone();
+        bad_regressions.regressions.entry(resource.into()).or_default().insert(id.into(), stamp.into());
+        for bad in [bad_findings, bad_regressions] {
+            assert!(store.save(&bad).is_err());
+            assert_eq!(store.load().unwrap().state, valid_pair.state);
+            invalid.push(serde_json::to_vec(&json!({"format": current["format"], "state": bad})).unwrap());
+        }
+    }
     let mut bad_time = current.clone();
     bad_time["state"]["episodes"].as_object_mut().unwrap().values_mut().next().unwrap()["first_observed_at"] =
         json!("yesterday");
     invalid.push(serde_json::to_vec(&bad_time).unwrap());
     let mut too_many = current.clone();
-    too_many["state"]["regressions"] =
-        (0..=16_384).map(|index| (format!("shop|q{index}"), json!(stamp))).collect::<serde_json::Map<_, _>>().into();
+    too_many["state"]["regressions"]["shop"] = (0..store::MAX_TRACKED_KEYS)
+        .map(|index| (format!("q{index}"), json!(stamp)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     invalid.push(serde_json::to_vec(&too_many).unwrap());
     too_many = current.clone();
     too_many["state"]["pending_deliveries"] = json!(vec![current["state"]["pending_deliveries"][0].clone(); 4_097]);
@@ -546,7 +553,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         let loaded = store.load().unwrap();
         assert!(loaded.discarded);
         assert_eq!(loaded.state, empty);
-        assert_eq!(std::fs::read(&path).unwrap(), empty_v2);
+        assert_eq!(std::fs::read(&path).unwrap(), empty_v3);
     }
 }
 

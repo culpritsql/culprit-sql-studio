@@ -244,6 +244,27 @@ mod tests {
         assert_eq!(retry.events_emitted, 0);
         assert_eq!(retry.deliveries.len(), 1);
         assert!(retry.warning.is_none());
+
+        // An episode-only v2 journal has the same state shape, including this already-triggered episode.
+        let mut v2: serde_json::Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+        v2["format"] = "culprit.notify.v2".into();
+        let v2 = serde_json::to_vec(&v2).unwrap();
+        std::fs::write(&journal, &v2).unwrap();
+        let calls = transport.calls().len();
+        let preview = evaluate(true).await.unwrap();
+        assert_eq!(preview.events_emitted, 1);
+        assert!(preview.warning.is_none());
+        assert_eq!(transport.calls().len(), calls);
+        assert_eq!(std::fs::read(&journal).unwrap(), v2);
+        let replaced = evaluate(false).await.unwrap();
+        assert_eq!(replaced.events_emitted, 1);
+        assert_eq!(replaced.warning, Some(warning));
+        assert_eq!(transport.calls().len(), calls + 1);
+        let next = evaluate(false).await.unwrap();
+        assert!(next.warning.is_none());
+        assert_eq!(next.events_emitted, 0);
+        assert_eq!(transport.calls().len(), calls + 1);
+
         check_github_label_warning(cfg, &batch, &FixedCred, &journal, old).await;
         let _ = std::fs::remove_dir_all(&temp);
     }

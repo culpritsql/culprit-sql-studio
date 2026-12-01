@@ -10,7 +10,7 @@ use std::{
 
 const STATE_FILE: &str = "notify-dedup.json";
 const MAX_STATE_FILE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_TRACKED_KEYS: usize = 16_384;
+pub(super) const MAX_TRACKED_KEYS: usize = 16_384;
 const MAX_PENDING_DELIVERIES: usize = 4_096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,6 @@ pub struct TrackedEpisode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrackedFinding {
-    pub dedup_key: String,
     pub consecutive_windows: u32,
     pub last_window_until: String,
     pub alerted: bool,
@@ -68,9 +67,20 @@ pub(crate) fn valid_history_key(key: &str) -> bool {
     !key.is_empty() && !key.contains(char::is_control)
 }
 
-pub(crate) fn valid_finding_key(key: &str) -> bool {
-    valid_history_key(key)
-        && key.split_once('|').is_some_and(|(resource, finding)| !resource.is_empty() && !finding.is_empty())
+/// Resource ID → finding or regression ID → tracked record.
+pub type ResourceHistory<T> = BTreeMap<String, BTreeMap<String, T>>;
+
+fn record_count<T>(history: &ResourceHistory<T>) -> usize {
+    history.values().map(BTreeMap::len).sum()
+}
+
+fn valid_resource_history<T>(history: &ResourceHistory<T>, valid_record: impl Fn(&T) -> bool) -> bool {
+    record_count(history) <= MAX_TRACKED_KEYS
+        && history.iter().all(|(resource, records)| {
+            valid_history_key(resource)
+                && !records.is_empty()
+                && records.iter().all(|(id, record)| valid_history_key(id) && valid_record(record))
+        })
 }
 
 // Only the private journal decoder instantiates these records with fields awaiting validation.
@@ -89,16 +99,15 @@ mod journal {
     #[serde(deny_unknown_fields)]
     pub struct State<Event> {
         pub episodes: BTreeMap<String, TrackedEpisode>,
-        pub findings: BTreeMap<String, TrackedFinding>,
-        pub regressions: BTreeMap<String, String>,
+        pub findings: ResourceHistory<TrackedFinding>,
+        pub regressions: ResourceHistory<String>,
         pub availability: BTreeMap<String, TrackedAvailability>,
         pub pending_deliveries: Vec<RouteDelivery<Event>>,
     }
     impl<Event> State<Event> {
         pub(super) fn valid_metadata(&self) -> bool {
-            let history_sizes =
-                [self.episodes.len(), self.findings.len(), self.regressions.len(), self.availability.len()];
-            history_sizes.into_iter().all(|len| len <= MAX_TRACKED_KEYS)
+            self.episodes.len() <= MAX_TRACKED_KEYS
+                && self.availability.len() <= MAX_TRACKED_KEYS
                 && self.pending_deliveries.len() <= MAX_PENDING_DELIVERIES
                 && self.pending_deliveries.iter().all(|delivery| {
                     crate::valid_route_name(&delivery.route) && crate::valid_queue_timestamp(&delivery.queued_at)
@@ -109,16 +118,11 @@ mod journal {
                         && !episode.updated_at.contains(char::is_control)
                         && !episode.dedup_key.contains(char::is_control)
                 })
-                && self.findings.iter().all(|(key, finding)| {
-                    valid_finding_key(key)
-                        && !finding.dedup_key.contains(char::is_control)
-                        && ((finding.last_window_until.is_empty() && finding.consecutive_windows == 0)
-                            || crate::evaluator::parse_utc(&finding.last_window_until).is_ok())
+                && valid_resource_history(&self.findings, |finding| {
+                    (finding.last_window_until.is_empty() && finding.consecutive_windows == 0)
+                        || crate::evaluator::parse_utc(&finding.last_window_until).is_ok()
                 })
-                && self
-                    .regressions
-                    .iter()
-                    .all(|(key, stamp)| valid_history_key(key) && crate::evaluator::parse_utc(stamp).is_ok())
+                && valid_resource_history(&self.regressions, |stamp| crate::evaluator::parse_utc(stamp).is_ok())
                 && self.availability.iter().all(|(key, item)| {
                     valid_history_key(key)
                         && !item.updated_at.contains(char::is_control)
@@ -131,12 +135,12 @@ mod journal {
     #[derive(Serialize, Deserialize)]
     #[serde(tag = "format", content = "state", deny_unknown_fields)]
     pub(super) enum Journal<State> {
-        #[serde(rename = "culprit.notify.v2")]
-        V2(State),
+        #[serde(rename = "culprit.notify.v3")]
+        V3(State),
     }
 
     pub(super) fn decode(bytes: &[u8]) -> Option<DeduplicationState> {
-        let Journal::V2(state): Journal<journal::State<crate::RedactedAlertEvent>> =
+        let Journal::V3(state): Journal<journal::State<crate::RedactedAlertEvent>> =
             serde_json::from_slice(bytes).ok()?;
         if !state.valid_metadata() {
             return None;
@@ -178,10 +182,10 @@ impl Default for DeduplicationState {
 impl DeduplicationState {
     /// Enforce bounded state growth by evicting the oldest entries if capacity is reached.
     pub fn enforce_bounds(&mut self) {
-        trim_map(&mut self.episodes, MAX_TRACKED_KEYS, |entry| entry.updated_at.clone());
-        trim_map(&mut self.findings, MAX_TRACKED_KEYS, |entry| entry.last_window_until.clone());
-        trim_map(&mut self.regressions, MAX_TRACKED_KEYS, Clone::clone);
-        trim_map(&mut self.availability, MAX_TRACKED_KEYS, |entry| entry.updated_at.clone());
+        trim_map(&mut self.episodes, |entry| &entry.updated_at);
+        trim_resource_history(&mut self.findings, |entry| &entry.last_window_until);
+        trim_resource_history(&mut self.regressions, String::as_str);
+        trim_map(&mut self.availability, |entry| &entry.updated_at);
         if self.pending_deliveries.len() > MAX_PENDING_DELIVERIES {
             let drop_count = self.pending_deliveries.len() - MAX_PENDING_DELIVERIES;
             self.pending_deliveries.drain(..drop_count);
@@ -189,18 +193,35 @@ impl DeduplicationState {
     }
 }
 
-fn trim_map<V>(map: &mut BTreeMap<String, V>, limit: usize, key_time: impl Fn(&V) -> String) {
-    while map.len() > limit {
-        let oldest = map
-            .iter()
-            .min_by(|(ka, va), (kb, vb)| key_time(va).cmp(&key_time(vb)).then_with(|| ka.cmp(kb)))
-            .map(|(k, _)| k.clone());
-        if let Some(key) = oldest {
-            map.remove(&key);
-        } else {
-            break;
-        }
+fn trim_map<T>(map: &mut BTreeMap<String, T>, timestamp: impl Fn(&T) -> &str) {
+    let entries = map.iter().map(|(key, record)| (timestamp(record), key));
+    let Some((time, key)) = eviction_cutoff(map.len(), entries) else { return };
+    let cutoff = (time.to_owned(), key.clone());
+    map.retain(|key, record| (timestamp(record), key) > (cutoff.0.as_str(), &cutoff.1));
+}
+
+fn trim_resource_history<T>(history: &mut ResourceHistory<T>, timestamp: impl Fn(&T) -> &str) {
+    let timestamp = &timestamp;
+    let entries = history
+        .iter()
+        .flat_map(|(resource, records)| records.iter().map(move |(id, record)| (timestamp(record), resource, id)));
+    let Some((time, resource, id)) = eviction_cutoff(record_count(history), entries) else { return };
+    let cutoff = (time.to_owned(), resource.clone(), id.clone());
+    history.retain(|resource, records| {
+        records.retain(|id, record| (timestamp(record), resource, id) > (cutoff.0.as_str(), &cutoff.1, &cutoff.2));
+        !records.is_empty()
+    });
+}
+
+/// The last record to evict, ordered by timestamp and then by its unique identity.
+fn eviction_cutoff<K: Ord>(count: usize, entries: impl Iterator<Item = K>) -> Option<K> {
+    if count <= MAX_TRACKED_KEYS {
+        return None;
     }
+    let mut by_age: Vec<_> = entries.collect();
+    let last_evicted = count - MAX_TRACKED_KEYS - 1;
+    by_age.select_nth_unstable(last_evicted);
+    Some(by_age.swap_remove(last_evicted))
 }
 
 /// The outcome of opening the journal for a real evaluation and delivery run.
@@ -274,7 +295,7 @@ impl DurableFileDeduplicationStore {
         if !next.valid_metadata() {
             return Err(Error::internal(t!("notify.store.failed")));
         }
-        let bytes = durable_fs::json_bytes(&journal::Journal::V2(next), MAX_STATE_FILE_BYTES)
+        let bytes = durable_fs::json_bytes(&journal::Journal::V3(next), MAX_STATE_FILE_BYTES)
             .map_err(|_| Error::internal(t!("notify.store.failed")))?;
         let _ = std::fs::remove_file(self.state_path.with_file_name(".notify-dedup.json.new"));
         durable_fs::replace_file(&self.state_path, &bytes).map_err(|_| Error::internal(t!("notify.store.failed")))
