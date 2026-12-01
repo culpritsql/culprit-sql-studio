@@ -34,11 +34,14 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
     let names = statement.map(aliases).unwrap_or_default();
     let mut next_id = 0;
     let mut index = 0;
-    let mut root = build(&lines, &mut index, &names, schema, &mut next_id);
+    let (mut root, first_depth) = build(&lines, &mut index, &names, schema, &mut next_id, 1)?;
     // Several top-level lines (rare) hang under one synthetic root.
     while index < lines.len() {
-        let sibling = build(&lines, &mut index, &names, schema, &mut next_id);
+        let (sibling, _) = build(&lines, &mut index, &names, schema, &mut next_id, 2)?;
         if root.op != "Query" {
+            if first_depth == culprit_core::MAX_PLAN_DEPTH {
+                return Err(culprit_core::plan::too_deep());
+            }
             let mut wrapper = blank(next_id, "Query", NodeKind::Other);
             next_id += 1;
             wrapper.children.push(root);
@@ -81,13 +84,19 @@ fn build(
     names: &HashMap<String, (Option<String>, String)>,
     schema: Option<&str>,
     next_id: &mut u32,
-) -> PlanNode {
+    depth: usize,
+) -> Result<(PlanNode, usize)> {
     let line = &lines[*index];
     *index += 1;
     let mut node = node_from(&line.text, names, schema, *next_id);
     *next_id += 1;
+    let mut deepest = depth;
     while *index < lines.len() && lines[*index].depth > line.depth {
-        let child = build(lines, index, names, schema, next_id);
+        if depth == culprit_core::MAX_PLAN_DEPTH {
+            return Err(culprit_core::plan::too_deep());
+        }
+        let (child, child_depth) = build(lines, index, names, schema, next_id, depth + 1)?;
+        deepest = deepest.max(child_depth);
         node.children.push(child);
     }
     // MySQL puts the WHERE condition in a Filter above the scan or seek; checks look for it on the node itself.
@@ -104,7 +113,7 @@ fn build(
             child.warnings.push(PlanWarning::ResidualPredicate);
         }
     }
-    node
+    Ok((node, deepest))
 }
 
 fn blank(id: u32, op: &str, kind: NodeKind) -> PlanNode {
@@ -284,6 +293,23 @@ fn fill_missing_costs(node: &mut PlanNode) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forest_counts_its_query_root_once() {
+        let branch = (1..culprit_core::MAX_PLAN_DEPTH)
+            .map(|level| format!("{}-> Sort", " ".repeat(4 * level)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let first = format!("-> Sort\n{branch}");
+        for tree in [format!("{first}\n-> Sort"), format!("-> Sort\n{first}")] {
+            assert_eq!(
+                parse(&tree, None, None).map(|p| p.depth()).unwrap_err().message,
+                culprit_core::plan::too_deep().message
+            );
+        }
+        let query = format!("-> Query\n{branch}\n-> Sort");
+        assert_eq!(parse(&query, None, None).unwrap().depth(), culprit_core::MAX_PLAN_DEPTH);
+    }
 
     #[test]
     fn a_synthetic_root_keeps_measured_duration_without_display_properties() {

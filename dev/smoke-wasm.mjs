@@ -127,12 +127,21 @@ try {
       for (let id = depth - 2; id >= 0; id--) operator = node(id, "Compute Scalar", `<ComputeScalar>${operator}</ComputeScalar>`);
       return showplan(operator);
     };
-    let current = parser.parsePlan(operators(maxPlanDepth), "mssql").root;
-    let observedDepth = 1;
-    while (current.children.length) { ensure(current.children.length === 1, "controlled unary tree changed"); current = current.children[0]; observedDepth++; }
-    ensure(observedDepth === maxPlanDepth, "near-limit operator tree was silently truncated");
-    const overPlan = invalid(() => parser.parsePlan(operators(maxPlanDepth + 1), "mssql"), "operator depth");
-    ensure(overPlan.message.includes("steps more than"), "operator depth did not reach the Core model refusal");
+    // These are native inputs. Saved Culprit JSON needs separate coverage for its typed reader's stack use.
+    const textOperators = (first, child, indent) => (depth) =>
+      Array.from({ length: depth }, (_, level) => level === 0 ? first : " ".repeat(level * indent) + child).join("\n");
+    for (const [engine, tree] of [
+      ["mssql", operators],
+      ["mysql", textOperators("-> Sort", "-> Sort", 4)],
+      ["postgres", textOperators("Sort  (cost=0..1 rows=1 width=4)", "->  Sort", 6)],
+    ]) {
+      let current = parser.parsePlan(tree(maxPlanDepth), engine).root;
+      let observedDepth = 1;
+      while (current.children.length) { ensure(current.children.length === 1, "controlled unary tree changed"); current = current.children[0]; observedDepth++; }
+      ensure(observedDepth === maxPlanDepth, `${engine} near-limit operator tree was silently truncated`);
+      const overPlan = invalid(() => parser.parsePlan(tree(maxPlanDepth + 1), engine), `${engine} operator depth`);
+      ensure(overPlan.message.includes("steps more than"), `${engine} operator depth did not reach the Core model refusal`);
+    }
     const privateNative = parser.parsePlan(deepDom(9), "mssql");
     ensure(privateNative.raw.includes(nativeCanary), "native privacy positive control lost original literal");
     const visibleNative = parser.exportPlan(privateNative, "portable", "native", { redact: false, notes: [] });
@@ -181,7 +190,7 @@ try {
       () => parser.exportPlan(privatePlan, "portable", "native", options),
     ]) { invalid(action, "existing typed refusal"); refused++; }
     ensure(parser.parsePlan(fixtures[1].text, "postgres").engine === "postgres", "module was corrupted after controlled refusals");
-    return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: observedDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
+    return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
   assert.equal(actual.refused, 10);

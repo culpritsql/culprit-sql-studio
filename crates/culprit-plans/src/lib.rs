@@ -184,11 +184,31 @@ fn read_plan(input: &str, source_engine: Option<Engine>) -> Result<Plan> {
     crate::view::present_plan_standalone(&mut plan);
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
-    let kept = serde_json::to_value(&plan).ok().is_some_and(|saved| serde_json::from_value::<Plan>(saved).is_ok());
-    if !kept {
+    if !can_reopen(&plan) {
         return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))));
     }
     Ok(plan)
+}
+
+/// Check the saved model with its own deserializers. Detach each operator's children so
+/// the same PlanNode deserializer can validate them one at a time on the worker stack.
+fn can_reopen(plan: &Plan) -> bool {
+    fn take_children(node: &mut Value) -> Vec<Value> {
+        node.get_mut("children").and_then(Value::as_array_mut).map(std::mem::take).unwrap_or_default()
+    }
+
+    let Ok(mut saved) = serde_json::to_value(plan) else { return false };
+    let mut pending = take_children(&mut saved["root"]);
+    if serde_json::from_value::<Plan>(saved).is_err() {
+        return false;
+    }
+    while let Some(mut node) = pending.pop() {
+        pending.extend(take_children(&mut node));
+        if serde_json::from_value::<PlanNode>(node).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn detect_clean(text: &str) -> Option<PlanFormat> {

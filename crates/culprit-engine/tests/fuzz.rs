@@ -151,16 +151,50 @@ proptest! {
     }
 }
 
-/// Plans nested far deeper than any engine produces, in each format, on a thread with the 2 MiB stack the app's
-/// workers have: refused or read, never a stack overflow (which no caller could catch).
+/// Exercise both native text readers on the stack available to a worker. Saved Culprit JSON has a
+/// separate typed deserializer with its own stack issue and is outside this regression.
 #[test]
 fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
+    use culprit_core::{MAX_PLAN_DEPTH, PlanFormat};
+
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            for (format, root, child, indent) in [
+                (PlanFormat::MysqlTree, "-> Sort", "-> Sort", 4),
+                (PlanFormat::PostgresText, "Sort  (cost=0..1 rows=1 width=4)", "->  Sort", 6),
+            ] {
+                let mut text = root.to_string();
+                for level in 1..MAX_PLAN_DEPTH {
+                    text.push_str(&format!("\n{}{child}", " ".repeat(level * indent)));
+                }
+                let over_limit = format!("{text}\n{}{child}", " ".repeat(MAX_PLAN_DEPTH * indent));
+                assert!(over_limit.len() < culprit_plans::MAX_PLAN_BYTES);
+                let too_deep = culprit_core::plan::too_deep();
+                if format == PlanFormat::MysqlTree {
+                    // The live provider calls the tree reader directly, before the importer's final depth check.
+                    let result = culprit_plans::mysql::tree::parse(&over_limit, None, None).map(|p| p.depth());
+                    assert_eq!(result.unwrap_err().message, too_deep.message);
+                }
+                let error = culprit_plans::parse_plan(&over_limit).unwrap_err();
+                assert_eq!(error.code, too_deep.code);
+                assert_eq!(
+                    error.message,
+                    culprit_core::t!("engine.plans.unreadable", format = format.label(), why = too_deep.message)
+                );
+                assert_eq!(culprit_plans::parse_plan(&text).unwrap().depth(), MAX_PLAN_DEPTH);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn deeply_nested_xml_and_json_are_refused() {
     let depth = 20_000;
     let pg_json =
         format!("[{{\"Plan\": {}{}}}]", "{\"Node Type\": \"Hash\", \"Plans\": [".repeat(depth), "]}".repeat(depth));
-    let pg_text = (0..depth)
-        .map(|i| format!("{}->  Hash  (cost=0.00..1.00 rows=1 width=4)", " ".repeat(2 + i * 6)))
-        .fold("Hash Join  (cost=0.00..1.00 rows=1 width=4)".to_string(), |s, l| s + "\n" + &l);
     let mssql = format!(
         "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence><Batch><Statements>\
          <StmtSimple StatementText=\"SELECT 1\"><QueryPlan>{}{}</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>",
@@ -168,22 +202,13 @@ fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
             .repeat(depth),
         "</NestedLoops></RelOp>".repeat(depth)
     );
-    let mysql_tree = (0..depth)
-        .map(|i| format!("{}-> Nested loop inner join  (cost=1.00 rows=1)", " ".repeat(4 * i)))
-        .collect::<Vec<_>>()
-        .join("\n");
     let mysql_json = format!(
         "{{\"query_block\": {{\"select_id\": 1, {}\"table\": {{\"table_name\": \"t\"}}{}}}}}",
         "\"nested_loop\": [{\"query_block\": {".repeat(depth),
         "}}]".repeat(depth)
     );
-    for (format, text) in [
-        ("pg json", pg_json),
-        ("pg text", pg_text),
-        ("mssql xml", mssql),
-        ("mysql tree", mysql_tree),
-        ("mysql json", mysql_json),
-    ] {
+    for (format, text) in [("pg json", pg_json), ("mssql xml", mssql), ("mysql json", mysql_json)] {
+        assert!(text.len() < culprit_plans::MAX_PLAN_BYTES);
         let outcome = std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || culprit_plans::parse_plan(&text).map(|p| p.nodes().len()))
@@ -350,23 +375,21 @@ proptest! {
 /// scan could never be read back. Such a plan is refused, in whichever format it comes.
 #[test]
 fn a_number_past_a_double_is_refused_not_saved_unreadable() {
-    let plans = [
+    let refused = [
         "-> Table scan on t  (cost=1e309 rows=1e309)",
-        "Seq Scan on t  (cost=0.00..1e309 rows=1e309 width=4)",
         "-> Table scan on t  (cost=0.25 rows=-1e309)",
+        "-> Sort\n    -> Scan  (cost=1 rows=1)\n    -> Sort\n        -> Scan  (cost=1 rows=1e309)",
     ];
-    let mut refused = 0;
-    for text in plans {
-        match culprit_plans::parse_plan(text) {
-            Ok(plan) => {
-                let json = serde_json::to_string(&plan).unwrap();
-                assert!(serde_json::from_str::<culprit_core::Plan>(&json).is_ok(), "{text}");
-            }
-            Err(e) => {
-                assert!(e.message.contains("too large to keep"), "{text}: {}", e.message);
-                refused += 1;
-            }
-        }
+    for text in refused {
+        let error = culprit_plans::parse_plan(text).unwrap_err();
+        assert!(error.message.contains("too large to keep"), "{text}: {}", error.message);
     }
-    assert!(refused > 0, "no format read the number as infinity, so nothing here exercises the refusal");
+    for text in [
+        "Seq Scan on t  (cost=0.00..1e309 rows=1e309 width=4)",
+        "-> Table scan on t  (cost=1 rows=1) (actual time=0..1 rows=1e309 loops=1)",
+    ] {
+        let plan = culprit_plans::parse_plan(text).unwrap();
+        let json = serde_json::to_string(&plan).unwrap();
+        assert!(serde_json::from_str::<culprit_core::Plan>(&json).is_ok(), "{text}");
+    }
 }

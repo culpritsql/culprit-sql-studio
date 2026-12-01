@@ -6,6 +6,8 @@ use serde_json::{Map, Value, json};
 struct Frame {
     /// Column where this node's header (or the marker text) starts; its details sit to the right of it.
     col: usize,
+    /// Operator depth at this frame. A subplan label inherits its parent's depth.
+    operator_depth: usize,
     node: Option<Map<String, Value>>,
     marker: Option<String>,
     children: Vec<Value>,
@@ -24,7 +26,13 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
         let body = line.trim();
         if n == 0 {
             let header = body.strip_prefix("->").map(str::trim_start).unwrap_or(body);
-            stack.push(Frame { col, node: Some(node_header(header)), marker: None, children: Vec::new() });
+            stack.push(Frame {
+                col,
+                operator_depth: 1,
+                node: Some(node_header(header)),
+                marker: None,
+                children: Vec::new(),
+            });
             continue;
         }
         if root.is_some() || col == 0 {
@@ -41,9 +49,13 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
             }
             continue;
         }
+        close(&mut stack, &mut root, |f| f.col < col);
+        let parent_depth = stack.last().map_or(0, |f| f.operator_depth);
         if let Some(rest) = body.strip_prefix("->") {
+            if parent_depth >= culprit_core::MAX_PLAN_DEPTH {
+                return Err(culprit_core::plan::too_deep());
+            }
             let header = rest.trim_start();
-            close(&mut stack, &mut root, |f| f.col < col);
             let mut node = node_header(header);
             if let Some(name) = stack.last().and_then(|f| f.marker.clone()) {
                 let relationship = name.split_whitespace().next().unwrap_or("SubPlan").to_string();
@@ -51,12 +63,23 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
                 node.insert("Subplan Name".into(), Value::String(name));
             }
             let header_col = col + (body.len() - header.len());
-            stack.push(Frame { col: header_col, node: Some(node), marker: None, children: Vec::new() });
+            stack.push(Frame {
+                col: header_col,
+                operator_depth: parent_depth + 1,
+                node: Some(node),
+                marker: None,
+                children: Vec::new(),
+            });
             continue;
         }
-        close(&mut stack, &mut root, |f| f.col < col);
         if is_marker(body) {
-            stack.push(Frame { col, node: None, marker: Some(body.to_string()), children: Vec::new() });
+            stack.push(Frame {
+                col,
+                operator_depth: parent_depth,
+                node: None,
+                marker: Some(body.to_string()),
+                children: Vec::new(),
+            });
             continue;
         }
         if let Some(node) = stack.iter_mut().rev().find_map(|f| f.node.as_mut()) {
@@ -362,5 +385,25 @@ fn insert_num(map: &mut Map<String, Value>, key: &str, value: &str) {
         && n.is_finite()
     {
         map.insert(key.into(), json!(n));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operator_depth_is_bounded_before_building_nested_json() {
+        let mut text = String::from("Result  (cost=0..1 rows=1 width=4)");
+        for level in 1..=culprit_core::MAX_PLAN_DEPTH {
+            let indent = " ".repeat(8 * level);
+            text.push_str(&format!("\n{indent}SubPlan {level}"));
+            if level == culprit_core::MAX_PLAN_DEPTH {
+                assert!(to_json(&text).is_ok(), "subplan labels do not add an operator");
+            }
+            text.push_str(&format!("\n{indent}  ->  Result"));
+        }
+        assert!(text.len() < crate::MAX_PLAN_BYTES);
+        assert_eq!(to_json(&text).map(drop).unwrap_err().message, culprit_core::plan::too_deep().message);
     }
 }
