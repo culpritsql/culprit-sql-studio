@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use culprit_core::{AuthKind, ConnectionSpec, Coverage, Error, EventAction, Signal};
 
-use crate::probe::{Probe, QueryStoreState};
+use crate::probe::{Probe, QueryStoreProbe, QueryStoreState};
 use crate::value::Rec;
 
 fn said(error: &Error) -> String {
@@ -240,7 +240,7 @@ fn probe() -> Probe {
         login: "reader".into(),
         user: "reader".into(),
         started_at: None,
-        query_store: Some(QueryStoreState { actual: "READ_WRITE".into(), options: Rec::default() }),
+        query_store: QueryStoreProbe::Present(QueryStoreState { actual: "READ_WRITE".into(), options: Rec::default() }),
         rds: false,
     }
 }
@@ -275,7 +275,10 @@ Sessions: This login lacks VIEW DATABASE STATE / VIEW SERVER STATE. | GRANT VIEW
 Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader];"
     );
     let off = Probe {
-        query_store: Some(QueryStoreState { actual: "READ_ONLY_REQUESTED".into(), options: Rec::default() }),
+        query_store: QueryStoreProbe::Present(QueryStoreState {
+            actual: "READ_ONLY_REQUESTED".into(),
+            options: Rec::default(),
+        }),
         can_view_database_state: true,
         can_showplan: true,
         can_view_definition: true,
@@ -286,10 +289,18 @@ Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader
         "QueryStore: Query Store reports the state “READ_ONLY_REQUESTED” on this database. | ALTER DATABASE CURRENT SET QUERY_STORE = \
          ON (OPERATION_MODE = READ_WRITE);"
     );
-    let unknown = Probe { query_store: None, can_view_database_state: true, can_showplan: true, ..probe() };
+    let unknown = Probe {
+        query_store: QueryStoreProbe::Failed(culprit_core::Error::new(
+            culprit_core::ErrorCode::QueryFailed,
+            culprit_core::message!("provider.mssql.capability.query_store_options"),
+        )),
+        can_view_database_state: true,
+        can_showplan: true,
+        ..probe()
+    };
     assert_eq!(
         reasons(&crate::probe::expected_capabilities(&unknown).1),
-        "QueryStore: Query Store options could not be read. | GRANT VIEW SERVER PERFORMANCE STATE TO [reader];"
+        "QueryStore: Query Store options could not be read. | -"
     );
 }
 
@@ -305,13 +316,13 @@ fn what_a_scan_notes() {
         format!("{}\n{}", outcomes.join("\n"), reasons(&missing))
     };
     assert_eq!(
-        account(&Probe { query_store: None, ..probe() }),
+        account(&Probe { query_store: QueryStoreProbe::UnsupportedVersion, major: 12, ..probe() }),
         "Query Store requires SQL Server 2016 or later and a user database.
 QueryStore: Query Store is not available here; it needs SQL Server 2016 or later and a user database. | -"
     );
     assert_eq!(
         account(&Probe {
-            query_store: Some(QueryStoreState { actual: "OFF".into(), options: Rec::default() }),
+            query_store: QueryStoreProbe::Present(QueryStoreState { actual: "OFF".into(), options: Rec::default() }),
             ..probe()
         }),
         "Query Store is OFF on this database.

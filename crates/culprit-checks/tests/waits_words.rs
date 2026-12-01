@@ -164,6 +164,107 @@ cpu: -"#,
 }
 
 #[test]
+fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
+    use culprit_core::{SourceOutcome, SourceState, message, source_id};
+
+    let mut s = snapshot("mssql-demo.json");
+    s.waits = vec![wait("CPU", 100.0)];
+    s.settings.retain(|setting| !setting.name.starts_with("query_store_options."));
+    for (reason, expected) in [
+        (
+            Some(message!("provider.mssql.capability.query_store_unreadable")),
+            "This login cannot read Query Store views.",
+        ),
+        (Some(message!("provider.mssql.capability.query_store_options")), "Query Store options could not be read."),
+        (None, "Query Store options could not be read."),
+    ] {
+        s.sources = [source_id::QUERY_STORE, source_id::QUERY_STORE_SETTINGS]
+            .map(|source| SourceOutcome {
+                source: source.into(),
+                state: SourceState::Unavailable,
+                reason: reason.clone().map(Into::into),
+            })
+            .into();
+        let saved = serde_json::to_string(&s).unwrap();
+        let report = explain(&serde_json::from_str(&saved).unwrap()).unwrap();
+        assert_eq!(
+            report.notes.last().unwrap(),
+            &format!("These are server totals since startup and can't be tied to queries. {expected}")
+        );
+        assert!(
+            report.notes.iter().all(|note| !note.contains("ALTER DATABASE") && !note.contains("Query Store is off"))
+        );
+    }
+}
+
+#[test]
+fn sql_server_totals_require_observed_capture_off_before_giving_configuration_advice() {
+    use culprit_core::{SourceOutcome, SourceState, message, source_id};
+
+    let mut s = snapshot("mssql-demo.json");
+    s.waits = vec![wait("CPU", 100.0)];
+    s.settings.retain(|setting| !setting.name.starts_with("query_store_options.wait_stats_capture_mode"));
+    for mode in ["READ_ONLY", "READ_WRITE", "READ_CAPTURE_SECONDARY"] {
+        set(&mut s, "query_store_options.actual_state_desc", mode);
+        for (state, reason, expected) in [
+            (
+                SourceState::Collected,
+                None,
+                "Query Store wait capture is disabled or could not be established; missing wait categories are unknown.",
+            ),
+            (
+                SourceState::Partial,
+                Some(message!("provider.mssql.capability.query_store_unreadable")),
+                "This login cannot read Query Store views.",
+            ),
+        ] {
+            s.sources = vec![SourceOutcome {
+                source: source_id::QUERY_STORE_SETTINGS.into(),
+                state,
+                reason: reason.map(Into::into),
+            }];
+            assert_eq!(
+                explain(&s).unwrap().notes.last().unwrap(),
+                &format!("These are server totals since startup and can't be tied to queries. {expected}"),
+                "{mode} with {state:?} settings"
+            );
+        }
+    }
+}
+
+#[test]
+fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
+    use culprit_core::{SourceOutcome, SourceState, message, source_id};
+
+    let mut s = snapshot("mssql-demo.json");
+    s.waits = vec![wait("CPU", 100.0)];
+    set(&mut s, "query_store_options.actual_state_desc", "READ_WRITE");
+    set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "ON");
+    s.sources = vec![SourceOutcome {
+        source: source_id::QUERY_STORE_SETTINGS.into(),
+        state: SourceState::Collected,
+        reason: None,
+    }];
+    let totals = "These are server totals since startup and can't be tied to queries.";
+    assert_eq!(explain(&s).unwrap().notes.last().unwrap(), totals);
+    for state in [SourceState::Unavailable, SourceState::Partial, SourceState::NotApplicable, SourceState::Empty] {
+        let (reason, expected) = match state {
+            SourceState::Unavailable | SourceState::Partial => (
+                Some(message!("provider.mssql.capability.query_store_unreadable").into()),
+                format!("{totals} This login cannot read Query Store views."),
+            ),
+            SourceState::Empty => {
+                (None, format!("Query Store recorded no waits for this database's queries in the window. {totals}"))
+            }
+            _ => (None, totals.to_owned()),
+        };
+        s.sources.push(SourceOutcome { source: source_id::QUERY_WAITS.into(), state, reason });
+        assert_eq!(explain(&s).unwrap().notes.last().unwrap(), &expected, "{state:?} waits");
+        s.sources.pop();
+    }
+}
+
+#[test]
 fn postgres_says_where_its_timing_comes_from() {
     let mut s = snapshot("postgres-demo.json");
     // Recorded native I/O survives a current timing setting change; no elapsed-minus-I/O residual is invented.

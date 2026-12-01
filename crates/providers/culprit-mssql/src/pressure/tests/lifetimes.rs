@@ -21,7 +21,7 @@ pub(super) fn probe(started_at: Option<&str>) -> Probe {
         login: "fixture".into(),
         user: "fixture".into(),
         started_at: started_at.map(str::to_string),
-        query_store: None,
+        query_store: crate::probe::QueryStoreProbe::Failed(crate::read::invalid_data()),
         rds: false,
     }
 }

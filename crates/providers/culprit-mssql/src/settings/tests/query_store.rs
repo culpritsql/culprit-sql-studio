@@ -62,12 +62,11 @@ async fn scan_reuses_the_probe_read_and_matches_the_single_dispatch_retained_dec
         let probe = crate::probe::run(&mut probe_reader).await.unwrap();
         assert_eq!(probe_reader.queries(), 3, "the existing probe uses the same one options dispatch");
         assert_eq!(probe_reader.calls[2].sql, crate::query_store::catalog_sql::options());
-        let options = probe.query_store.unwrap();
-        assert!(options.readable());
+        assert!(probe.query_store_readable());
         let mut scan_reader = FakeRead::new(vec![Ok(vec![database()]), Ok(vec![scoped()]), Ok(vec![server()])]);
         let mut coverage = Coverage::default();
         let scan =
-            collect_with(&mut scan_reader, target(), false, Some(&options.options), &mut coverage, "test grant").await;
+            collect_with(&mut scan_reader, target(), false, &probe.query_store, &mut coverage, "test grant").await;
         assert_eq!(scan_reader.queries(), 3, "scan must reuse Probe options without another native catalog read");
         assert_eq!(scan_reader.closed, 1);
         assert!(scan_reader.calls.iter().all(|call| !call.sql.contains("FROM sys.database_query_store_options o")));

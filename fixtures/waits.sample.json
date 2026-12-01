@@ -3188,7 +3188,7 @@
    "engine": "mssql",
    "notes": [
     "Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.",
-    "Query Store recorded no waits for this database's queries in the window. These are server totals since startup and can't be tied to queries."
+    "These are server totals since startup and can't be tied to queries."
    ],
    "scope": "since-startup",
    "source": "Server totals since SQL Server started",

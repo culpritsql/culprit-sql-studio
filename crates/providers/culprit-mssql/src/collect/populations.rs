@@ -178,14 +178,10 @@ pub(super) async fn collect(
     options: &SnapshotOptions,
     automatic: bool,
 ) -> Result<Workloads> {
-    if !automatic || options.workload_population.is_some() {
-        let (part, compilation) = collect_workload(provider, probe, options).await?;
-        let mut workloads = Workloads::single(part);
-        workloads.compilation = compilation;
-        return Ok(workloads);
-    }
-    if !probe.query_store_readable() {
-        let (part, compilation) = collect_workload(provider, probe, options).await?;
+    if !automatic || options.workload_population.is_some() || !probe.query_store_readable() {
+        let (part, compilation) =
+            collect_workload(provider, probe, options, || crate::query_store::Reader::open(provider.pool.clone()))
+                .await?;
         let mut workloads = Workloads::single(part);
         workloads.compilation = compilation;
         return Ok(workloads);

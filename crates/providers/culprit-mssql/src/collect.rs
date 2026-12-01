@@ -10,7 +10,7 @@ use culprit_core::{
 
 use crate::{
     MssqlProvider, advice, operations, pressure,
-    probe::{self, Probe},
+    probe::{self, Probe, QueryStoreProbe},
     read::{NativeRead, ReadSession},
     resources, signals, sources, workload,
 };
@@ -111,32 +111,40 @@ async fn collect_resources(provider: &MssqlProvider, probe: &Probe) -> ResourceP
     resource_part(resources::snapshot(provider.pool.clone()).await, probe.can_read_dmvs(), &probe.grant_hint())
 }
 
-/// What the probe already knows about Query Store: none here (an older server, a system database), or one that is off.
+/// A readable options row allows the workload read to establish its own coverage.
 pub(crate) fn query_store_account(outcome: &mut Outcome, probe: &Probe) {
-    if probe.query_store.is_none() {
-        outcome.not_applicable(
-            &sources::QUERY_STORE,
-            culprit_core::message!("provider.mssql.capability.query_store_requires"),
-        );
-        outcome.lacking(
-            Capability::QueryStore,
-            culprit_core::message!("provider.mssql.capability.query_store_missing"),
-            None,
-        );
-    }
-    if let Some(qs) = &probe.query_store
-        && !qs.readable()
-    {
-        outcome.recorded_message(
-            &sources::QUERY_STORE,
-            culprit_core::SourceState::Unavailable,
-            qs.unavailable_message(),
-        );
-        outcome.missing_capability(MissingCapability::sql(
-            Capability::QueryStore,
-            qs.limited_history_message(),
-            "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
-        ));
+    match &probe.query_store {
+        QueryStoreProbe::UnsupportedVersion => {
+            outcome.not_applicable(
+                &sources::QUERY_STORE,
+                culprit_core::message!("provider.mssql.capability.query_store_requires"),
+            );
+            outcome.lacking(
+                Capability::QueryStore,
+                culprit_core::message!("provider.mssql.capability.query_store_missing"),
+                None,
+            );
+        }
+        QueryStoreProbe::Failed(error) => {
+            if error.code == culprit_core::ErrorCode::PermissionDenied {
+                outcome.source_failed(&sources::QUERY_STORE, &error.clone().with_hint(probe.grant_hint()));
+            } else {
+                outcome.source_failed(&sources::QUERY_STORE, error);
+            }
+        }
+        QueryStoreProbe::Present(qs) if !qs.readable() => {
+            outcome.recorded_message(
+                &sources::QUERY_STORE,
+                culprit_core::SourceState::Unavailable,
+                qs.unavailable_message(),
+            );
+            outcome.missing_capability(MissingCapability::sql(
+                Capability::QueryStore,
+                qs.limited_history_message(),
+                "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
+            ));
+        }
+        QueryStoreProbe::Present(_) => {}
     }
 }
 
@@ -176,17 +184,18 @@ pub(crate) fn server_state_unreadable(outcome: &mut Outcome, probe: &Probe) {
     }
 }
 
-async fn collect_workload(
+async fn collect_workload<R: NativeRead>(
     provider: &MssqlProvider,
     probe: &Probe,
     options: &SnapshotOptions,
+    open_query_store: impl FnOnce() -> crate::query_store::Reader<R>,
 ) -> Result<(WorkloadPart, signals::CompilationRead)> {
     let mut part = WorkloadPart::default();
     query_store_account(&mut part.outcome, probe);
 
     if probe.query_store_readable() {
         let grant = || probe.grant_hint();
-        let mut reader = crate::query_store::Reader::open(provider.pool.clone());
+        let mut reader = open_query_store();
         if probe.is_azure_sql_database() {
             reader.request_configured_log_rates()?;
         }
@@ -472,7 +481,6 @@ async fn collect_misc(
         let shutdown = reader.close().await;
         part.tuning = tuning.finish(out, &probe.grant_hint(), shutdown, query_store);
     }
-    let query_store_options = probe.query_store.as_ref().map(|qs| &qs.options);
     let settings = crate::settings::collect(
         provider.pool.clone(),
         culprit_core::DatabaseIdentity::server(
@@ -484,7 +492,7 @@ async fn collect_misc(
         )
         .into(),
         probe.is_azure_sql_database(),
-        query_store_options,
+        &probe.query_store,
         &mut part.outcome,
         &grant(),
     )
@@ -742,6 +750,57 @@ async fn collect_posture(client: &mut ReadSession, probe: &Probe, snapshot: &mut
 #[cfg(test)]
 mod tests {
     use super::created_since_server_start;
+
+    #[tokio::test]
+    async fn readable_probe_collects_settings_and_reads_query_store_workload_to_completion() {
+        use crate::query_store::window_sql::tests::{layout_row, row as window_row};
+        use crate::resources::test_support::{FakeRead, replace};
+        use crate::settings::tests::{
+            options,
+            probe_coverage::{assert_outcome, probe_coverage},
+        };
+        use crate::{query_store::Reader, sources, value::Val};
+        use culprit_core::{SnapshotOptions, SourceState};
+
+        let options_row = replace(
+            &options(),
+            &[("actual_state", Val::Int(2)), ("actual_state_desc", Val::Text("READ_WRITE".into()))],
+        );
+        let (probe, mut coverage) = probe_coverage(Some("13"), "13.0", 3, Some(Ok(vec![options_row]))).await;
+        assert_outcome(&coverage, &sources::QUERY_STORE_SETTINGS, SourceState::Collected, None);
+        assert!(coverage.outcomes().iter().all(|row| row.source != sources::QUERY_STORE.name));
+
+        let layout = replace(&layout_row(), &[("waits", Val::Int(0))]);
+        let window = replace(
+            &window_row(),
+            &[("database_name", Val::Text(probe.database.clone())), ("wait_stats_capture_mode_desc", Val::Null)],
+        );
+        let mut native = FakeRead::new(vec![
+            Ok(vec![layout]),
+            Ok(vec![window.clone()]),
+            Ok(vec![]),       // Runtime statistics.
+            Ok(vec![]),       // Missing-index askers.
+            Ok(vec![]),       // Timeline interval layout.
+            Ok(vec![]),       // Timeline points.
+            Ok(vec![window]), // Final window verification.
+        ]);
+        let provider = crate::MssqlProvider {
+            endpoint_host: "fixture.invalid".into(),
+            endpoint_port: 1,
+            environment: culprit_core::Environment::Development,
+            pool: std::sync::Arc::new(crate::conn::Pool::new(
+                crate::test_support::config(1, &probe.database, "unused", "culprit"),
+                None,
+            )),
+        };
+        let options = SnapshotOptions { window_minutes: 60, ..Default::default() };
+        let (part, _) =
+            super::collect_workload(&provider, &probe, &options, || Reader::new(&mut native)).await.unwrap();
+        assert_eq!(native.closed, 1);
+        coverage.merge(part.outcome);
+        assert_outcome(&coverage, &sources::QUERY_STORE, SourceState::Empty, None);
+        assert_outcome(&coverage, &sources::QUERY_STORE_SETTINGS, SourceState::Collected, None);
+    }
 
     fn cache_result(coverage: culprit_core::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
         let mut snapshot: culprit_core::Snapshot =

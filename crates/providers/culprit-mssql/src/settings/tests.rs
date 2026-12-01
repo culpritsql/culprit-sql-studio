@@ -1,3 +1,4 @@
+pub(crate) mod probe_coverage;
 pub(crate) mod query_store;
 use super::*;
 use crate::resources::test_support::{FakeRead, replace};
@@ -95,7 +96,9 @@ async fn malformed_duplicate_or_oversized_native_results_never_become_complete_s
 async fn application_reuses_probe_options_and_reports_each_failed_source() {
     let mut reader = FakeRead::new(vec![Ok(vec![database()]), Err(ReadError::Stopped(CollectionStop::TimedOut))]);
     let mut coverage = Coverage::default();
-    let values = collect_with(&mut reader, target(), true, Some(&options()), &mut coverage, "test grant").await;
+    let probe =
+        QueryStoreProbe::Present(crate::probe::QueryStoreState { actual: "READ_ONLY".into(), options: options() });
+    let values = collect_with(&mut reader, target(), true, &probe, &mut coverage, "test grant").await;
     assert_eq!(reader.calls.len(), 2, "no Query Store options reread or Azure server configuration read");
     assert_eq!(reader.closed, 1);
     assert!(values.settings.iter().any(|value| value.name == "compatibility_level"));
@@ -125,7 +128,9 @@ async fn uncertain_cancellation_blocks_further_native_reads_and_cannot_mark_the_
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     reader.shutdown = SourceShutdown::Unconfirmed;
     let mut coverage = Coverage::default();
-    let values = collect_with(&mut reader, target(), false, None, &mut coverage, "test grant").await;
+    let values =
+        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
+            .await;
     assert!(values.settings.is_empty());
     assert!(values.database_properties.as_ref().unwrap().observation.is_none());
     assert_eq!(reader.calls.len(), 1);
@@ -143,7 +148,15 @@ async fn terminal_settings_failures_preserve_the_actual_stop_and_do_not_dispatch
     {
         let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(stop))]);
         let mut coverage = Coverage::default();
-        let values = collect_with(&mut reader, target(), false, None, &mut coverage, "test grant").await;
+        let values = collect_with(
+            &mut reader,
+            target(),
+            false,
+            &QueryStoreProbe::UnsupportedVersion,
+            &mut coverage,
+            "test grant",
+        )
+        .await;
         assert_eq!(reader.calls.len(), 1);
         assert_eq!(reader.closed, 1);
         assert!(values.settings.is_empty());
@@ -159,7 +172,9 @@ async fn a_foreign_selected_database_cannot_supply_property_values_for_the_confi
     let mut reader =
         FakeRead::new(vec![Ok(vec![replace(&database(), &[("database_name", Val::Text("foreign".into()))])])]);
     let mut coverage = Coverage::default();
-    let values = collect_with(&mut reader, target(), false, None, &mut coverage, "test grant").await;
+    let values =
+        collect_with(&mut reader, target(), false, &QueryStoreProbe::UnsupportedVersion, &mut coverage, "test grant")
+            .await;
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.closed, 1);
     assert!(values.database_properties.unwrap().observation.is_none());

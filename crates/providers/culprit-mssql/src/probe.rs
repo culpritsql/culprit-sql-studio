@@ -1,4 +1,5 @@
-use culprit_core::{Capability, Engine, MissingCapability, ServerInfo, t};
+use culprit_core::telemetry::CollectionStop;
+use culprit_core::{Capability, Engine, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, message, t};
 
 use crate::read::{NativeRead, one as query_one, rows as query};
 
@@ -57,6 +58,55 @@ impl QueryStoreState {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) enum QueryStoreProbe {
+    UnsupportedVersion,
+    Failed(Error),
+    Present(QueryStoreState),
+}
+
+impl QueryStoreProbe {
+    async fn read(client: &mut impl NativeRead, edition: i64, major: u32) -> Self {
+        const FIRST_QUERY_STORE_MAJOR: u32 = 13;
+        // Only boxed editions use the SQL Server release numbering. Unknown values still need a native read.
+        if matches!(edition, 1..=4) && (1..FIRST_QUERY_STORE_MAJOR).contains(&major) {
+            return Self::UnsupportedVersion;
+        }
+        match query_one(client, &crate::query_store::catalog_sql::options()).await {
+            Ok(options) => Self::Present(QueryStoreState { actual: options.string("actual_state_desc"), options }),
+            Err(error) => Self::Failed(query_store_read_error(error)),
+        }
+    }
+}
+
+/// Driver messages and hints can contain database and principal names. Retain only the classified cause.
+fn query_store_read_error(error: Error) -> Error {
+    let reason = match (error.code, error.detail) {
+        (ErrorCode::PermissionDenied, _) => message!("provider.mssql.capability.query_store_unreadable"),
+        (ErrorCode::Timeout, _) => message!("provider.mssql.capability.query_store_interrupted", cause = "timeout"),
+        (ErrorCode::ConnectionFailed, _) => {
+            message!("provider.mssql.capability.query_store_interrupted", cause = "connection")
+        }
+        (ErrorCode::AuthFailed, _) => message!("provider.mssql.capability.query_store_interrupted", cause = "login"),
+        (_, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled))) => {
+            message!("provider.mssql.capability.query_store_interrupted", cause = "cancelled")
+        }
+        (_, Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))) => {
+            message!("collection.cancellation_unconfirmed")
+        }
+        (_, Some(ErrorDetail::CollectionStopped(CollectionStop::SourceNotReady))) => {
+            message!("collection.source_not_ready")
+        }
+        (_, Some(ErrorDetail::CollectionStopped(stop))) if stop != CollectionStop::InvalidPage => {
+            message!("collection.source_stopped")
+        }
+        _ => message!("provider.mssql.capability.query_store_options"),
+    };
+    let mut safe = Error::new(error.code, reason);
+    safe.detail = error.detail;
+    safe
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Probe {
     pub(crate) version: String,
     pub(crate) major: u32,
@@ -71,7 +121,7 @@ pub(crate) struct Probe {
     pub(crate) login: String,
     pub(crate) user: String,
     pub(crate) started_at: Option<String>,
-    pub(crate) query_store: Option<QueryStoreState>,
+    pub(crate) query_store: QueryStoreProbe,
     /// Amazon RDS for SQL Server, which keeps its own `rdsadmin` database. Its server settings are a DB parameter
     /// group's, and sp_configure is refused.
     pub(crate) rds: bool,
@@ -128,7 +178,7 @@ impl Probe {
     }
 
     pub(crate) fn query_store_readable(&self) -> bool {
-        self.query_store.as_ref().is_some_and(QueryStoreState::readable)
+        matches!(&self.query_store, QueryStoreProbe::Present(qs) if qs.readable())
     }
 }
 
@@ -149,16 +199,21 @@ pub(crate) async fn run(client: &mut impl NativeRead) -> culprit_core::Result<Pr
         .ok()
         .and_then(|rows| rows.into_iter().next())
         .and_then(|r| r.str("started_at"));
-    let query_store = query(client, &crate::query_store::catalog_sql::options())
-        .await
-        .ok()
-        .and_then(|rows| rows.into_iter().next())
-        .map(|o| QueryStoreState { actual: o.string("actual_state_desc"), options: o });
+    let version = r.string("version");
+    // Early SQL Server 2014 builds expose ProductVersion but not ProductMajorVersion.
+    let major = r
+        .str("major")
+        .as_deref()
+        .or_else(|| version.split_once('.').map(|(major, _)| major))
+        .and_then(|major| major.parse().ok())
+        .unwrap_or(0);
+    let engine_edition = r.f64("engine_edition").unwrap_or(0.0) as i64;
+    let query_store = QueryStoreProbe::read(client, engine_edition, major).await;
     Ok(Probe {
-        version: r.string("version"),
-        major: r.str("major").and_then(|m| m.parse().ok()).unwrap_or(0),
+        version,
+        major,
         edition: r.string("edition"),
-        engine_edition: r.f64("engine_edition").unwrap_or(0.0) as i64,
+        engine_edition,
         database: r.string("database_name"),
         data_bytes: r.f64("data_bytes"),
         can_view_database_state: r.bool("can_view_database_state"),
@@ -181,22 +236,28 @@ pub(crate) fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingC
     let dmv = p.can_read_dmvs();
 
     match &p.query_store {
-        Some(qs) if qs.readable() && dmv => have.push(Capability::QueryStore),
-        Some(qs) if qs.readable() => missing.push(MissingCapability::sql(
+        QueryStoreProbe::Present(qs) if qs.readable() && dmv => have.push(Capability::QueryStore),
+        QueryStoreProbe::Present(qs) if qs.readable() => missing.push(MissingCapability::sql(
             Capability::QueryStore,
             culprit_core::message!("provider.mssql.capability.query_store_unreadable"),
             grant.clone(),
         )),
-        Some(qs) => missing.push(MissingCapability::sql(
+        QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
             Capability::QueryStore,
             qs.unavailable_message(),
             "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE);",
         )),
-        None => missing.push(MissingCapability::sql(
+        QueryStoreProbe::UnsupportedVersion => missing.push(MissingCapability::new(
             Capability::QueryStore,
-            culprit_core::message!("provider.mssql.capability.query_store_options"),
-            grant.clone(),
+            message!("provider.mssql.capability.query_store_missing"),
         )),
+        QueryStoreProbe::Failed(error) => {
+            missing.push(if error.code == ErrorCode::PermissionDenied {
+                MissingCapability::sql(Capability::QueryStore, error.message_source(), grant.clone())
+            } else {
+                MissingCapability::new(Capability::QueryStore, error.message_source())
+            });
+        }
     }
     if !p.query_store_readable() && dmv {
         have.push(Capability::PlanCache);
@@ -281,7 +342,7 @@ pub(crate) mod tests {
             login: "admin".into(),
             user: "dbo".into(),
             started_at: None,
-            query_store: None,
+            query_store: QueryStoreProbe::Failed(crate::read::invalid_data()),
             rds,
         }
     }
@@ -321,14 +382,18 @@ pub(crate) mod tests {
     #[test]
     fn native_secondary_capture_uses_query_store_instead_of_falling_back_to_the_local_cache() {
         let mut source = probe(ENGINE_EDITION_AZURE_SQL_DATABASE, false);
-        source.query_store = Some(QueryStoreState { actual: "READ_CAPTURE_SECONDARY".into(), options: Rec::default() });
+        source.query_store = QueryStoreProbe::Present(QueryStoreState {
+            actual: "READ_CAPTURE_SECONDARY".into(),
+            options: Rec::default(),
+        });
         assert!(source.query_store_readable());
         let (available, missing) = expected_capabilities(&source);
         assert!(available.contains(&Capability::QueryStore));
         assert!(!available.contains(&Capability::PlanCache));
         assert!(!missing.iter().any(|missing| missing.capability == Capability::QueryStore));
 
-        source.query_store.as_mut().unwrap().actual = "FUTURE_MODE".into();
+        let QueryStoreProbe::Present(qs) = &mut source.query_store else { unreachable!() };
+        qs.actual = "FUTURE_MODE".into();
         assert!(!source.query_store_readable());
         let (available, missing) = expected_capabilities(&source);
         assert!(!available.contains(&Capability::QueryStore));

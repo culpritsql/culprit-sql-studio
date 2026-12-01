@@ -713,6 +713,8 @@ impl EngineSpec for Mssql {
         scope: crate::WaitScope,
         _io_timing_change: Option<&SettingChange>,
     ) -> Vec<String> {
+        use crate::SourceState::{Collected, Empty, Unavailable};
+
         if scope != crate::WaitScope::SinceStartup {
             return Vec::new();
         }
@@ -723,24 +725,52 @@ impl EngineSpec for Mssql {
         };
         let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
         let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
-        let on = mode.is_some();
+        let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
+        let saved_reason =
+            |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
         let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
         let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let sentences = if !azure && major > 0 && major < 14 {
+        let sentences = if let Some(source) = options.filter(|source| source.state == Unavailable) {
+            let reason = saved_reason(source).unwrap_or_else(|| t!("provider.mssql.capability.query_store_options"));
+            vec![totals, reason]
+        } else if !azure && major > 0 && major < 14 {
             vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
-        } else if !on {
+        } else if state.as_deref() == Some("OFF") {
             let sql = "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
             vec![totals, t!("view.waits.query_store.off", sql = sql)]
-        } else if snapshot
-            .setting("query_store_options.wait_stats_capture_mode_desc")
-            .is_some_and(|s| s.value.eq_ignore_ascii_case("ON"))
-        {
-            vec![t!("view.waits.query_store.no_waits"), totals]
-        } else if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) {
-            vec![totals, t!("common.query_store.primary_configuration")]
+        } else if mode.is_none() {
+            let reason = match state {
+                Some(native) => t!("provider.mssql.capability.query_store_state", state = &native, native = &native),
+                None => t!("provider.mssql.capability.query_store_options"),
+            };
+            vec![totals, reason]
         } else {
-            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
-            vec![t!("view.waits.query_store.not_capturing"), totals, t!("view.waits.query_store.turn_on", sql = sql)]
+            let capture = snapshot.setting("query_store_options.wait_stats_capture_mode_desc");
+            match capture.map(|setting| setting.value.to_ascii_uppercase()).as_deref() {
+                Some("ON") => match snapshot.source_outcome(crate::source_id::QUERY_WAITS) {
+                    Some(source) if matches!(source.state, Collected | Empty) => {
+                        vec![t!("view.waits.query_store.no_waits"), totals]
+                    }
+                    Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
+                    _ => vec![totals],
+                },
+                Some("OFF") if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) => {
+                    vec![totals, t!("common.query_store.primary_configuration")]
+                }
+                Some("OFF") => {
+                    let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
+                    vec![
+                        t!("view.waits.query_store.not_capturing"),
+                        totals,
+                        t!("view.waits.query_store.turn_on", sql = sql),
+                    ]
+                }
+                _ => {
+                    let reason =
+                        options.and_then(saved_reason).unwrap_or_else(|| t!("provider.mssql.query_waits.not_captured"));
+                    vec![totals, reason]
+                }
+            }
         };
         vec![sentences.join(" ")]
     }

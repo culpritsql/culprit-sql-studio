@@ -1,5 +1,6 @@
 //! Native setting families own queries and interpretation once; app and export project the same observations.
 use crate::{
+    probe::QueryStoreProbe,
     read::{NativeRead, ReadError, invalid_data, optional_text, text},
     value::{Rec, Val},
 };
@@ -260,7 +261,7 @@ pub(crate) async fn collect(
     pool: std::sync::Arc<crate::conn::Pool>,
     target: culprit_core::telemetry::CollectionTarget,
     azure_sql_database: bool,
-    options: Option<&Rec>,
+    options: &QueryStoreProbe,
     coverage: &mut culprit_core::Coverage,
     grant: &str,
 ) -> CollectedSettings {
@@ -272,7 +273,7 @@ async fn collect_with<R: NativeRead>(
     reader: &mut R,
     target: culprit_core::telemetry::CollectionTarget,
     azure_sql_database: bool,
-    options: Option<&Rec>,
+    options: &QueryStoreProbe,
     coverage: &mut culprit_core::Coverage,
     grant: &str,
 ) -> CollectedSettings {
@@ -282,18 +283,24 @@ async fn collect_with<R: NativeRead>(
     let mut failed = false;
     let mut stopped: Option<culprit_core::Error> = None;
     for kind in Kind::ALL {
-        if (kind == Kind::Server && azure_sql_database) || (kind == Kind::QueryStore && options.is_none()) {
+        if kind == Kind::Server && azure_sql_database {
             coverage.not_applicable(kind.source(), culprit_core::message!("provider.mssql.settings.not_applicable"));
             continue;
         }
-        let result = if kind == Kind::QueryStore {
-            // Probe already read these options through the shared Query Store source.
-            query_store_options(options.expect("the applicable options were checked above"))
-                .map(|values| FamilyRead { values, properties: None })
-        } else if let Some(error) = &stopped {
-            Err(error.clone())
-        } else {
-            read_family(reader, kind, MAX_SETTINGS_PER_SOURCE, None).await
+        let result = match (kind, options) {
+            (Kind::QueryStore, QueryStoreProbe::UnsupportedVersion) => {
+                coverage
+                    .not_applicable(kind.source(), culprit_core::message!("provider.mssql.settings.not_applicable"));
+                continue;
+            }
+            (Kind::QueryStore, QueryStoreProbe::Failed(error)) => Err(error.clone()),
+            (Kind::QueryStore, QueryStoreProbe::Present(state)) => {
+                query_store_options(&state.options).map(|values| FamilyRead { values, properties: None })
+            }
+            _ => match &stopped {
+                Some(error) => Err(error.clone()),
+                None => read_family(reader, kind, MAX_SETTINGS_PER_SOURCE, None).await,
+            },
         };
         let result = result.and_then(|read| {
             if read
