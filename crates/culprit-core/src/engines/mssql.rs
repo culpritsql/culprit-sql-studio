@@ -277,8 +277,11 @@ impl EngineSpec for Mssql {
             {
                 WaitClass::Log
             }
-            wait if wait.starts_with("RESOURCE_GOVERNOR") => WaitClass::Cpu,
-            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "HT", "BMP"]
+            // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
+            "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
+            "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN" | "HTMEMO"
+            | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
+            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "BMP"]
                 .iter()
                 .any(|prefix| wait.starts_with(prefix)) =>
             {

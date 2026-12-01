@@ -876,7 +876,7 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
 }
 
 #[test]
-fn sql_server_native_wait_classes_preserve_scan_categories() {
+fn sql_server_native_wait_classes_match_wait_semantics() {
     use crate::telemetry::WaitClass::*;
     let spec = Engine::Mssql.spec();
     for (name, expected) in [
@@ -917,7 +917,7 @@ fn sql_server_native_wait_classes_preserve_scan_categories() {
         ("THREADPOOL", Some(Workers)),
         ("SOS_SCHEDULER_YIELD", Some(Cpu)),
         ("RESOURCE_GOVERNOR", Some(Cpu)),
-        // Known RESOURCE_GOVERNOR overmatch retained for scan compatibility: an internal idle wait.
+        // The idle consumer takes scheduler quanta to enforce the resource pool's CPU cap.
         ("RESOURCE_GOVERNOR_IDLE", Some(Cpu)),
         ("CXPACKET", Some(Parallelism)),
         ("CXPACKET_FUTURE", Some(Parallelism)),
@@ -927,13 +927,23 @@ fn sql_server_native_wait_classes_preserve_scan_categories() {
         ("CXSYNC_CONSUMER", Some(Parallelism)),
         ("EXCHANGE", Some(Parallelism)),
         ("EXCHANGE_FUTURE", Some(Parallelism)),
+        ("HTBUILD", Some(Parallelism)),
+        ("HTBUILD_AGG", Some(Parallelism)),
+        ("HTBUILD_JOIN", Some(Parallelism)),
+        ("HTDELETE", Some(Parallelism)),
+        ("HTDELETE_AGG", Some(Parallelism)),
+        ("HTDELETE_JOIN", Some(Parallelism)),
+        ("HTMEMO", Some(Parallelism)),
+        ("HTREINIT", Some(Parallelism)),
         ("HTREPARTITION", Some(Parallelism)),
         ("BMPBUILD", Some(Parallelism)),
-        // Known HT overmatches retained for scan compatibility: HTTP startup and internal waits.
-        ("HTTP_ENUMERATION", Some(Parallelism)),
-        ("HTTP_START", Some(Parallelism)),
-        ("HTTP_STORAGE_CONNECTION", Some(Parallelism)),
+        ("HTTP_ENDPOINT_COLLCREATE", None),
+        ("HTTP_ENUMERATION", None),
+        ("HTTP_START", None),
+        ("HTTP_STORAGE_CONNECTION", None),
         ("RESOURCE_SEMAPHORE", Some(Memory)),
+        // Known overmatch: this also covers worker reservation and compile synchronization.
+        ("RESOURCE_SEMAPHORE_MUTEX", Some(Memory)),
         ("RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(Compilation)),
         ("RESOURCE_SEMAPHORE_QUERY_COMPILE_FUTURE", Some(Memory)),
         ("WAIT_ON_SYNC_STATISTICS_REFRESH", Some(Compilation)),
