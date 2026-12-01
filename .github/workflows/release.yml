@@ -15,8 +15,8 @@ name: Release
 #   MACOS_API_ISSUER_ID   the team's issuer ID
 #   MACOS_TEAM_ID         the Apple team ID
 #
-# Each platform's update package is signed for the desktop app's updater with these, and the release gets a
-# latest.json listing them; without them the release still builds, but installed apps aren't offered it:
+# The platform jobs sign desktop updates with these secrets. The publish job requires the same key to sign the
+# CLI checksum list before it can create a tagged draft. Artifact-only builds do not need an updater key.
 #   TAURI_SIGNING_PRIVATE_KEY           the update-signing private key (`tauri signer generate`); its public key is in
 #                                       app/src-tauri/tauri.conf.json
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  that key's password
@@ -434,6 +434,7 @@ jobs:
     if: needs.source.outputs.tag != ''
     needs: [source, macos, windows, linux]
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
@@ -446,7 +447,11 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .release-tools
-          sparse-checkout: .github/scripts/updater_manifest.py
+          sparse-checkout: |
+            .github/scripts/draft_release.py
+            .github/scripts/updater_manifest.py
+            app/package.json
+            app/bun.lock
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -475,15 +480,36 @@ jobs:
         env:
           TAG: ${{ needs.source.outputs.tag }}
         run: python3 .release-tools/.github/scripts/updater_manifest.py out "$TAG" "$GITHUB_REPOSITORY" "$RUNNER_TEMP/notes.md"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Install the pinned Tauri signer and the Minisign verifier
+        run: |
+          (cd .release-tools/app && bun install --frozen-lockfile --ignore-scripts)
+          sudo apt-get update
+          sudo apt-get install -y minisign
+      - name: Sign the CLI checksum list
+        env:
+          TAG: ${{ needs.source.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?The release environment needs the updater signing key}"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          .release-tools/app/node_modules/.bin/tauri signer sign --app-version "${TAG#v}" out/SHA256SUMS.txt
+      - name: Verify the checksum signature with the embedded updater key
+        run: |
+          set -euo pipefail
+          verified="$RUNNER_TEMP/verified-checksums"
+          mkdir "$verified"
+          cp out/SHA256SUMS.txt out/SHA256SUMS.txt.sig "$verified/"
+          base64 --decode < "$verified/SHA256SUMS.txt.sig" > "$RUNNER_TEMP/checksums.minisig"
+          jq -er .plugins.updater.pubkey app/src-tauri/tauri.conf.json | base64 --decode > "$RUNNER_TEMP/updater.pub"
+          minisign -Vm "$verified/SHA256SUMS.txt" -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/checksums.minisig"
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.source.outputs.tag }}
         run: |
           set -euo pipefail
-          cd out
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          # The notes first, then GitHub's list of changes since the previous release.
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Culprit SQL Studio ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes ./*
+          python3 .release-tools/.github/scripts/draft_release.py out "$TAG" "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/verified-checksums"

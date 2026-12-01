@@ -1,5 +1,5 @@
 //! `culprit update`: replace this binary with the latest published release's, verified against that release's
-//! SHA256SUMS.txt. It runs only when asked: no other command checks for updates or goes online for them, so an agent
+//! signed SHA256SUMS.txt. It runs only when asked: no other command checks for updates or goes online for them, so an agent
 //! running `culprit scan` never makes a call it didn't ask for.
 
 use std::cmp::Ordering;
@@ -13,8 +13,15 @@ use serde_json::{Value, json};
 
 use crate::output::{Format, Out};
 
+mod signature;
+
 const REPO: &str = "culpritsql/culprit-sql-studio";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const UPDATER_KEY: &str = env!("CULPRIT_UPDATER_PUBLIC_KEY");
+const CHECKSUMS: &str = "SHA256SUMS.txt";
+const CHECKSUM_SIGNATURE: &str = "SHA256SUMS.txt.sig";
+const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
+const MAX_CHECKSUM_BYTES: u64 = 1024 * 1024;
 /// Far above any release binary, so a wrong or hostile response can't fill memory.
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
 
@@ -248,7 +255,12 @@ fn download(agent: &ureq::Agent, tag: &str, name: &str) -> Result<Vec<u8>> {
             ));
         }
     }
-    response.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec().map_err(|e| {
+    let limit = match name {
+        CHECKSUM_SIGNATURE => MAX_SIGNATURE_BYTES,
+        CHECKSUMS => MAX_CHECKSUM_BYTES,
+        _ => MAX_DOWNLOAD,
+    };
+    response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| {
         Error::new(ErrorCode::ConnectionFailed, t!("cli.update.download_failed", name = name, why = e.to_string()))
     })
 }
@@ -367,20 +379,7 @@ fn update(check_only: bool) -> Result<Outcome> {
     })?;
     let exe = this_binary()?;
 
-    let sums = String::from_utf8(download(&agent, &tag, "SHA256SUMS.txt")?)
-        .map_err(|_| Error::internal(t!("cli.update.sums_not_text")))?;
-    let expected = checksum_for(&sums, asset)
-        .ok_or_else(|| Error::internal(t!("cli.update.sums_missing", tag = &tag, asset = asset)))?;
-    let binary = download(&agent, &tag, asset)?;
-    let actual = sha256_hex(&binary);
-    if actual != expected {
-        return Err(Error::new(
-            ErrorCode::Internal,
-            t!("cli.update.mismatch", asset = asset, tag = &tag, expected = &expected, actual = &actual),
-        )
-        .with_hint(t!("cli.update.mismatch_hint")));
-    }
-
+    let binary = download_verified_binary(&tag, asset, UPDATER_KEY, |name| download(&agent, &tag, name))?;
     replace_file(&exe, &binary).map_err(|e| {
         let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
         if e.kind() == io::ErrorKind::PermissionDenied {
@@ -400,9 +399,116 @@ fn update(check_only: bool) -> Result<Outcome> {
     Ok(Outcome::Updated { from: current, to: latest, path: exe })
 }
 
+fn download_verified_binary(
+    tag: &str,
+    asset: &str,
+    public_key: &str,
+    mut download_asset: impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let signature = download_asset(CHECKSUM_SIGNATURE)?;
+    let sums = download_asset(CHECKSUMS)?;
+    signature::verify_manifest(&sums, &signature, public_key, tag)?;
+    let sums = std::str::from_utf8(&sums).map_err(|_| Error::internal(t!("cli.update.sums_not_text")))?;
+    let expected = checksum_for(sums, asset)
+        .ok_or_else(|| Error::internal(t!("cli.update.sums_missing", tag = tag, asset = asset)))?;
+    let binary = download_asset(asset)?;
+    let actual = sha256_hex(&binary);
+    if actual != expected {
+        return Err(Error::new(
+            ErrorCode::Internal,
+            t!("cli.update.mismatch", asset = asset, tag = tag, expected = &expected, actual = &actual),
+        )
+        .with_hint(t!("cli.update.mismatch_hint")));
+    }
+    Ok(binary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Signed with a throwaway key using the pinned `tauri signer sign --app-version 1.2.3`.
+    const FIXTURE_KEY: &str = include_str!("../tests/fixtures/update/updater.pub");
+    const ASSET: &str = "culprit-cli-linux-x86_64";
+    const SUMS: &[u8] = include_bytes!("../tests/fixtures/update/SHA256SUMS.txt");
+    const SIGNATURE: &[u8] = include_bytes!("../tests/fixtures/update/SHA256SUMS.txt.sig");
+
+    #[test]
+    fn rejects_tampered_checksums_before_requesting_the_binary() {
+        let extra_line = [SUMS, b"\n"].concat();
+        // Even a missing entry or invalid UTF-8 must fail signature verification before the listing is parsed.
+        for altered in [extra_line.as_slice(), b"no checksum", &[0xff]] {
+            let result = download_verified_binary("v1.2.3", ASSET, FIXTURE_KEY, |name| match name {
+                CHECKSUM_SIGNATURE => Ok(SIGNATURE.to_vec()),
+                CHECKSUMS => Ok(altered.to_vec()),
+                _ => panic!("unexpected download: {name}"),
+            });
+            assert_eq!(result.unwrap_err().message, t!("cli.update.invalid_signature"));
+        }
+    }
+
+    #[test]
+    fn a_missing_signature_stops_the_update_before_fetching_checksums() {
+        let error = download_verified_binary("v1.2.3", ASSET, FIXTURE_KEY, |name| {
+            assert_eq!(name, CHECKSUM_SIGNATURE);
+            Err(Error::not_found("fixture asset missing"))
+        })
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn refuses_malformed_records_before_requesting_the_binary() {
+        use base64::{Engine as _, prelude::BASE64_STANDARD};
+        let genuine = String::from_utf8(BASE64_STANDARD.decode(SIGNATURE).unwrap()).unwrap();
+        assert!(genuine.ends_with('\n'));
+        for malformed in [
+            genuine.replacen("untrusted comment: ", "wrong header: ", 1),
+            genuine.replace("\ntrusted comment: ", "\nwrong header: "),
+            format!("{genuine}extra content\n"),
+            format!("{genuine}\n"),
+        ] {
+            let signature = BASE64_STANDARD.encode(malformed);
+            let error = download_verified_binary("v1.2.3", ASSET, FIXTURE_KEY, |name| match name {
+                CHECKSUM_SIGNATURE => Ok(signature.as_bytes().to_vec()),
+                CHECKSUMS => Ok(SUMS.to_vec()),
+                _ => panic!("unexpected download: {name}"),
+            })
+            .unwrap_err();
+            assert_eq!(error.message, t!("cli.update.invalid_signature"));
+        }
+    }
+
+    #[test]
+    fn rejects_a_bad_signature_wrong_key_or_replayed_manifest_before_downloading() {
+        for (tag, key, signature) in [
+            ("v1.2.3", FIXTURE_KEY, &b"invalid base64"[..]),
+            ("v1.2.3", UPDATER_KEY, SIGNATURE),
+            ("v1.2.4", FIXTURE_KEY, SIGNATURE),
+        ] {
+            let error = download_verified_binary(tag, ASSET, key, |name| match name {
+                CHECKSUM_SIGNATURE => Ok(signature.to_vec()),
+                CHECKSUMS => Ok(SUMS.to_vec()),
+                _ => panic!("unexpected download: {name}"),
+            })
+            .unwrap_err();
+            assert_eq!(error.message, t!("cli.update.invalid_signature"));
+        }
+    }
+
+    #[test]
+    fn a_signed_manifest_allows_only_the_matching_binary() {
+        let download = |binary: &[u8]| {
+            download_verified_binary("v1.2.3", ASSET, FIXTURE_KEY, |name| match name {
+                CHECKSUM_SIGNATURE => Ok(SIGNATURE.to_vec()),
+                CHECKSUMS => Ok(SUMS.to_vec()),
+                ASSET => Ok(binary.to_vec()),
+                _ => panic!("unexpected download: {name}"),
+            })
+        };
+        assert_eq!(download(b"fixture CLI").unwrap(), b"fixture CLI");
+        assert!(download(b"changed CLI").is_err());
+    }
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap()

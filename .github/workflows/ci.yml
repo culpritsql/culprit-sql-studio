@@ -362,6 +362,8 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun audit
+      - name: Check tagged CLI release signing
+        run: bun test dev/release_workflow.test.mjs
       # The third-party notices the release ships: a dependency whose license can't be read fails here, not on
       # release day.
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable

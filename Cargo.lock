@@ -1078,6 +1078,7 @@ name = "culprit-cli"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "culprit-auth",
@@ -1093,6 +1094,7 @@ dependencies = [
  "culprit-read",
  "culprit-store-adx",
  "culprit-store-clickhouse",
+ "minisign-verify",
  "ring",
  "serde",
  "serde_json",
