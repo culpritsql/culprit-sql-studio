@@ -369,13 +369,15 @@ impl Provider for MssqlProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
         let mut client = self.user_session().await?;
-        statement::run_read_only(&mut client, sql, limit).await.map_err(statement::parameter_error)
+        statement::run_read_only(&mut client, statement, limit).await.map_err(statement::parameter_error)
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
         let mut client = self.user_session().await?;
-        let sql = sql.to_string();
+        let sql = statement.to_owned();
         let pool = self.pool.clone();
         let transport = self.pool.transport_owner();
         // The task retains the client so dropping its caller still sends Attention and closes the session.

@@ -29,6 +29,8 @@ mod plans;
 mod plugin;
 mod population_scans;
 mod provenance;
+#[cfg(any(feature = "mssql", feature = "postgres", feature = "mysql"))]
+mod provider_reads;
 mod services;
 mod session_actions;
 mod share;

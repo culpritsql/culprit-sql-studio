@@ -286,7 +286,10 @@ mod tests {
         spec.options.insert("trustServerCertificate".into(), "true".into());
         let provider = crate::MssqlProvider::new(&spec).unwrap();
         let mut observer = provider.user_session().await.unwrap();
-        let waiting = "WAITFOR DELAY '00:00:30'; SELECT 42 AS culprit_preview_cancel_test";
+        // A finite serial read that outlasts the preview deadline regardless of the fixture's catalog size.
+        let waiting = "WITH steps AS (
+                           SELECT 1 AS n UNION ALL SELECT n + 1 FROM steps WHERE n < 100000000
+                       ) SELECT MAX(n) AS culprit_preview_cancel_test FROM steps OPTION (MAXRECURSION 0)";
         let started = std::time::Instant::now();
         let error = provider.preview(waiting, 100).await.unwrap_err();
         assert!(started.elapsed() < culprit_core::limits::OBSERVE_TIMEOUT);
@@ -340,6 +343,11 @@ mod tests {
         assert!(batch.contains("\nUPDATE shop.orders SET note = '' WHERE id = 1\n"));
         assert!(batch.ends_with("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"));
         assert_eq!(measured_batch(&batch), batch, "wrapping is idempotent");
+        let error = culprit_core::sql::read_only_statement(&batch, culprit_core::Engine::Mssql).unwrap_err();
+        assert_eq!(
+            error.detail,
+            Some(culprit_core::ErrorDetail::Statement(culprit_core::sql::StatementProblem::Multiple))
+        );
     }
 
     #[test]

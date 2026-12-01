@@ -837,12 +837,15 @@ fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_
         let catalog = engine.spec().editor_catalog_queries().expect("a built-in editor catalog");
         for sql in [catalog.columns, catalog.databases] {
             assert!(sql.starts_with("/* culprit */ SELECT"), "{engine:?}");
+            assert!(crate::sql::reads_only(sql, engine), "{engine:?}: {sql}");
         }
         if let Some(extra) = catalog.supplemental {
             assert!(extra.list_tables.starts_with("/* culprit */ SELECT"));
+            assert!(crate::sql::reads_only(extra.list_tables, engine), "{engine:?}");
             let sql = (extra.columns_for)("table'with quote");
             assert!(sql.starts_with("/* culprit */ SELECT"));
             assert!(sql.contains("'table''with quote'"));
+            assert!(crate::sql::reads_only(&sql, engine), "{engine:?}: {sql}");
         }
     }
 }

@@ -91,7 +91,7 @@ impl MysqlProvider {
     }
 
     async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = single_statement(sql)?;
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
         let mut conn = self.connector.connect(Scope::Database).await?;
         let started = Instant::now();
         conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
@@ -467,7 +467,8 @@ impl Provider for MysqlProvider {
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        preview::read(self.connector.clone(), single_statement(sql)?.to_owned(), limit).await
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        preview::read(self.connector.clone(), statement.to_owned(), limit).await
     }
 
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -593,8 +594,8 @@ fn result_messages(count: u64, notice: Option<String>, columns: bool, committed:
     messages
 }
 
-/// Trim and reject empty or multi-statement input (the server would refuse the second statement anyway).
-/// One statement, checked by Culprit's lexer under both backslash modes (and refusing executable comments).
+/// The driver enables multi-statements. Culprit checks the boundary under both backslash modes and refuses
+/// executable comments before sending SQL.
 fn single_statement(sql: &str) -> Result<&str> {
     culprit_core::sql::single_statement(sql, Engine::Mysql)
 }

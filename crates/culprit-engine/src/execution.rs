@@ -648,11 +648,7 @@ impl Execution<'_> {
     async fn read(&self, name: &str, sql: &str, limit: usize, preview: bool) -> Result<ResultSet> {
         let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
         let info = self.connections.connection(name)?;
-        let statement = culprit_core::sql::single_statement(sql, info.engine)?;
-        if !culprit_core::sql::reads_only(statement, info.engine) {
-            return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
-                .with_hint(t!("engine.execution.reads_only_hint")));
-        }
+        let statement = culprit_core::sql::read_only_statement(sql, info.engine)?;
         let observed = self.connections.observed_provider(name).await?;
         let provider = observed.provider();
         let result = crate::operation::within(

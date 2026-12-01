@@ -33,7 +33,9 @@ pub use lexer::{
 pub use maintenance::maintenance_statement;
 pub use mssql::*;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
-pub use safety::{check, is_session_statement, reads_only, single_statement, without_parameter_list};
+pub use safety::{
+    check, is_session_statement, read_only_statement, reads_only, single_statement, without_parameter_list,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

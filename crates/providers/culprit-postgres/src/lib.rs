@@ -350,11 +350,13 @@ impl Provider for PostgresProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.executor.run(sql, limit).await
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        self.executor.run(statement, limit).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.executor.preview(sql, limit).await
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        self.executor.preview(statement, limit).await
     }
 
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {

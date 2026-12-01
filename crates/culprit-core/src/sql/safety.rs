@@ -2,7 +2,7 @@
 
 use crate::sql::lexer::{Token, readings};
 use crate::{
-    Engine, Error, ErrorDetail, Result,
+    Engine, Error, ErrorCode, ErrorDetail, Result,
     sql::{StatementCheck, StatementProblem},
     t,
 };
@@ -403,7 +403,21 @@ fn side_effect_family(engine: Engine, name: &str) -> bool {
 /// User-defined functions can still have side effects, so callers also run reads in a read-only transaction where the
 /// engine has one, and a read-only login is the only complete guarantee.
 pub fn reads_only(text: &str, engine: Engine) -> bool {
-    let Ok(statement) = single_statement(text, engine) else { return false };
+    single_statement(text, engine).is_ok_and(|statement| statement_reads_only(statement, engine))
+}
+
+/// Return the single read as it should be sent, preserving boundary errors and the read-only refusal.
+pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
+    let statement = single_statement(text, engine)?;
+    if statement_reads_only(statement, engine) {
+        Ok(statement)
+    } else {
+        Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
+            .with_hint(t!("engine.execution.reads_only_hint")))
+    }
+}
+
+fn statement_reads_only(statement: &str, engine: Engine) -> bool {
     let advisory =
         |w: &str| engine.sql_syntax() == crate::SqlSyntax::Postgres && w.to_ascii_lowercase().contains("advisory");
     let Ok(readings) = readings(statement, engine) else { return false };
@@ -471,7 +485,7 @@ pub fn check(text: &str, engine: Engine) -> StatementCheck {
             };
         }
     };
-    let reads = reads_only(statement, engine);
+    let reads = statement_reads_only(statement, engine);
     let words: Vec<String> = readings(statement, engine)
         .ok()
         .and_then(|r| r.into_iter().next())
