@@ -6,10 +6,19 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
+from boundary_rust import (
+    ATTR, BRACES, BRACKETS, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources, after_balanced, comma_separated,
+    containing_block, import_paths, manifest_site, mask_tokens, module_surface, path_parts, production_source, without_doc_attributes,
+)
+from boundary_typescript import TypeScriptSource
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
 def source_packages(root):
     manifests = sorted((root / "crates/providers").glob("*/Cargo.toml"))
     if not manifests:
@@ -339,15 +348,6 @@ FORBIDDEN_SOURCE_LITERALS = (
     '"connection-outcomes"',
 )
 
-ENGINE_DIRS = {"mssql", "postgres", "mysql", "yugabyte", "clickhouse", "sqlite"}
-ENGINE_FACT_TOKENS = {
-    "mssql": ("MssqlFact", "EngineFact::Mssql", "facts::mssql"),
-    "postgres": ("PostgresFact", "EngineFact::Postgres", "facts::postgres"),
-    "mysql": ("MysqlFact", "EngineFact::Mysql", "facts::mysql"),
-    "yugabyte": ("YugabyteFact", "EngineFact::Yugabyte", "facts::yugabyte"),
-    "clickhouse": ("ClickhouseFact", "EngineFact::Clickhouse", "facts::clickhouse"),
-    "sqlite": ("SqliteFact", "EngineFact::Sqlite", "facts::sqlite"),
-}
 PORTABLE_OBSERVATION_BODIES = {
     "CatalogCounters",
     "Counter",
@@ -401,10 +401,7 @@ STRUCTURAL_COLLECTION_SELECTIONS = {
     "SourceRead",
 }
 STRUCTURAL_RECIPE_SELECTORS = {"Collection", "Focused", "Source"}
-SOURCE_READ_ENGINES = {"Mssql", "Mysql", "Postgres", "Clickhouse", "Sqlite", "Yugabyte"}
 STRUCTURAL_SOURCE_COMPLETIONS = {"Changed", "QueryHistory", "Snapshot", "Verified"}
-FRONTEND_ENGINE_SWITCH_CEILINGS: dict[str, int] = {}
-CHECKS_VIEW_ENGINE_CEILINGS: dict[str, int] = {}
 RETIRED_MODEL_TYPES = (
     "OperationalStats",
     "OperationalFact",
@@ -432,143 +429,70 @@ RETIRED_MODEL_TYPES = (
     "MaintenanceProgressObservation",
 )
 RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
-CHAR_LITERAL_RE = re.compile(r"b?'(?:\\.|[^'\\\n])'")
 
 
-def _strip_rust_test_tail(text: str) -> str:
-    """Blank `#[cfg(...test...)]` items (both `mod tests;` and `{ ... }`) while preserving exact line numbers."""
-    out = list(text)
-    n = len(text)
-    i = 0
+def engine_variants(text):
+    """Only Rust declarations can define the enum and array. Require one exhaustive, nonempty Engine::ALL."""
+    syntax = mask_tokens(production_source(text), literals=True)
+    surface = module_surface(syntax)
+    enums = list(re.finditer(r"\benum\s+Engine\s*\{", surface))
+    definitions = []
+    for impl in re.finditer(r"\bimpl\s+(?:(?:self|crate(?:\s*::\s*model)?)\s*::\s*)?Engine\s*\{", surface):
+        body = syntax[impl.end():after_balanced(syntax, impl.end(), BRACES, "{") - 1]
+        for declaration in re.finditer(r"\bconst\s+ALL\b", module_surface(body)):
+            definitions.append(body[declaration.end():])
+    if len(enums) == len(definitions) == 1:
+        start = enums[0].end()
+        enum_body = syntax[start:after_balanced(syntax, start, BRACES, "{") - 1]
+        declared = {name.strip() for _, name in comma_separated(enum_body) if name.strip()}
+        array = re.match(r"\s*:\s*\[\s*(?:Self|Engine)\s*;\s*(\d+)\s*\]\s*=\s*\[([^]]*)\]\s*;", definitions[0])
+        if array:
+            entries = array[2].strip().removesuffix(",").split(",")
+            variants = {m[1] for entry in entries if (m := re.fullmatch(r"(?:Self|Engine)\s*::\s*(\w+)", entry.strip()))}
+            if declared == variants and len(variants) == len(entries) == int(array[1]) and variants:
+                return variants
+    raise RuntimeError("cannot read the variants of Engine::ALL: expected one exhaustive, nonempty production array "
+                       "for the Engine enum in culprit-core/src/model/mod.rs")
 
-    def skip_comment_or_literal(pos: int) -> int:
-        if text.startswith("//", pos):
-            nl = text.find("\n", pos)
-            return n if nl == -1 else nl + 1
-        if text.startswith("/*", pos):
-            depth = 1
-            pos += 2
-            while pos < n and depth > 0:
-                if text.startswith("/*", pos):
-                    depth += 1
-                    pos += 2
-                elif text.startswith("*/", pos):
-                    depth -= 1
-                    pos += 2
-                else:
-                    pos += 1
-            return pos
-        char_match = CHAR_LITERAL_RE.match(text, pos)
-        if char_match:
-            return char_match.end()
-        if text[pos] == '"':
-            pos += 1
-            while pos < n:
-                if text[pos] == "\\":
-                    pos += 2
-                elif text[pos] == '"':
-                    return pos + 1
-                else:
-                    pos += 1
-            return pos
-        if text[pos] in ("r", "b"):
-            p = pos + (2 if text.startswith("br", pos) else 1)
-            hashes = 0
-            while p < n and text[p] == "#":
-                hashes += 1
-                p += 1
-            if p < n and text[p] == '"':
-                p += 1
-                closing = '"' + ("#" * hashes)
-                end = text.find(closing, p)
-                return n if end == -1 else end + len(closing)
-        return pos
 
-    def skip_ws_and_comments(pos: int) -> int:
-        while pos < n:
-            if text[pos].isspace():
-                pos += 1
-            elif text.startswith("//", pos) or text.startswith("/*", pos):
-                pos = skip_comment_or_literal(pos)
-            else:
-                break
-        return pos
+ENGINE_VARIANTS = engine_variants((ROOT / "crates/culprit-core/src/model/mod.rs").read_text())
+ENGINE_DIRS = {name.lower() for name in ENGINE_VARIANTS}
+# Product and legacy type spellings supplement canonical enum names.
+ENGINE_NAMES = ENGINE_VARIANTS | {alias for alias in {"ClickHouse"} if alias.lower() in ENGINE_DIRS}
+PRODUCT_NAMES = {"PostgreSql", "Timescale", "Mariadb", "Galera", "Ysql", "Docdb"}
 
-    def read_attribute(pos: int) -> int:
-        p = pos + 2
-        depth = 1
-        while p < n and depth > 0:
-            nxt = skip_comment_or_literal(p)
-            if nxt > p:
-                p = nxt
-            elif text[p] == "[":
-                depth += 1
-                p += 1
-            elif text[p] == "]":
-                depth -= 1
-                p += 1
-            else:
-                p += 1
-        return p
 
-    def blank_range(start: int, end: int):
-        for k in range(start, end):
-            if out[k] != "\n":
-                out[k] = " "
+def alternatives(names):
+    return "|".join(re.escape(name) for name in sorted(names))
 
-    while i < n:
-        nxt = skip_comment_or_literal(i)
-        if nxt > i:
-            i = nxt
+
+def legacy_line_source(raw, code):
+    """Keep the original line prefix verbatim, including literals and block comments.
+    Where the old // split discarded a suffix, recover its actual source, including literal names.
+    Both inputs preserve original positions. Only real comments or documented prose may stay blank.
+    """
+    return re.sub(r"//[^\n]*", lambda m: code[m.start():m.end()], raw)
+
+
+def rust_line_source(rust, path):
+    text = rust.read(path)
+    return legacy_line_source(text.raw, without_doc_attributes(text.code))
+
+
+def legacy_rust_files(directory):
+    """The original directory scan includes standalone .rs files regardless of module declarations."""
+    for path in sorted(directory.rglob("*.rs")):
+        if any(re.search(r"(?:^|_)tests?(?:_|$)", Path(part).stem) for part in path.relative_to(directory).parts):
             continue
-        if text.startswith("#[", i):
-            attr_start = i
-            p = read_attribute(i)
-            attr_body = text[attr_start + 2 : max(attr_start + 2, p - 1)].strip()
-            if (
-                attr_body.startswith("cfg(")
-                and re.search(r"\btest\b", attr_body)
-                and not re.search(r"\bnot\s*\(\s*test\s*\)", attr_body)
-            ):
-                q = skip_ws_and_comments(p)
-                while q < n and text.startswith("#[", q):
-                    q = skip_ws_and_comments(read_attribute(q))
-                while q < n:
-                    lit = skip_comment_or_literal(q)
-                    if lit > q:
-                        q = lit
-                    elif text[q] == ";":
-                        q += 1
-                        blank_range(attr_start, q)
-                        i = q
-                        break
-                    elif text[q] == "{":
-                        brace_depth = 1
-                        q += 1
-                        while q < n and brace_depth > 0:
-                            inner = skip_comment_or_literal(q)
-                            if inner > q:
-                                q = inner
-                            elif text[q] == "{":
-                                brace_depth += 1
-                                q += 1
-                            elif text[q] == "}":
-                                brace_depth -= 1
-                                q += 1
-                            else:
-                                q += 1
-                        blank_range(attr_start, q)
-                        i = q
-                        break
-                    else:
-                        q += 1
-                else:
-                    i = p
-                continue
-            i = p
+        if path.name == "words.rs" and "checks" in path.parts and "views" not in path.parts:
             continue
-        i += 1
-    return "".join(out)
+        yield path
+
+
+def legacy_typescript_files(directory):
+    for path in sorted(directory.rglob("*")):
+        if path.suffix in {".ts", ".tsx"} and ".test." not in path.name:
+            yield path
 
 
 def _extract_pub_enum_variants(text: str, enum_name: str) -> set[str] | None:
@@ -604,35 +528,29 @@ def _extract_pub_enum_variants(text: str, enum_name: str) -> set[str] | None:
     return set(re.findall(r"\b([A-Z][A-Za-z0-9_]*)\b", "".join(out)))
 
 
-def _iter_non_test_rust(directory: Path):
-    if not directory.is_dir():
-        return
-    for path in sorted(directory.rglob("*.rs")):
-        if any(re.search(r"(?:^|_)tests?(?:_|$)", Path(part).stem) for part in path.relative_to(directory).parts):
-            continue
-        if path.name == "words.rs" and "checks" in path.parts and "views" not in path.parts:
-            continue
-        yield path, _strip_rust_test_tail(path.read_text())
-
-
 DATASET_EMISSION = re.compile(
     r'(?:\bdataset:\s*|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
     r'|(?:streamed|state)!\(\s*"[^"]+",\s*)SnapshotDataset::(\w+)'
 )
 
 
-def verify_dataset_owners(root):
+def verify_dataset_owners(root, rust=None):
+    rust = rust or RustSources(root)
     model = root / "crates/culprit-core/src/telemetry/state.rs"
     if not model.is_file():
         return
     variants = _extract_pub_enum_variants(model.read_text(), "SnapshotDataset") or set()
+    if rust.strict and not variants:
+        raise RuntimeError(f"cannot identify production SnapshotDataset in {model}")
     portable = {variant for variant in variants if variant.lower() not in ENGINE_DIRS}
     owners = {variant: set() for variant in portable}
     providers = root / "crates/providers"
     for provider in providers.glob("culprit-*"):
         engine = provider.name.removeprefix("culprit-")
-        for _, body in _iter_non_test_rust(provider / "src"):
-            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", body)):
+        for path in legacy_rust_files(provider / "src"):
+            # This is a minimum. Giving a provider credit for a suffix discarded by the original
+            # rule could turn a one-owner rejection into a pass. Keep its exact evidence text.
+            for name in DATASET_EMISSION.findall(re.sub(r"//[^\n]*", "", rust.read(path).raw)):
                 if name in owners:
                     owners[name].add(engine)
     for name, engines in sorted(owners.items()):
@@ -640,23 +558,638 @@ def verify_dataset_owners(root):
             raise RuntimeError(f"shared SnapshotDataset::{name} needs two provider owners, found {sorted(engines)}")
 
 
-def verify_semantic_boundaries(root=ROOT):
-    verify_dataset_owners(root)
+# Upper bounds for non-test code. --report prints the measured sites even when a bound is exceeded.
+REFINE_VIEW_SWITCH_CEILING = 0
+CHECK_ID_CEILINGS = {
+    # (.check comparisons, other check-ID and plan-rule operations)
+    "culprit-checks": (2, 24),
+    "culprit-synthesis": (1, 6),
+    "culprit-engine": (0, 0),
+}
+ENGINE_REFERENCE_CEILINGS = {
+    "culprit-plans/src/insights": 172,
+    "culprit-engine": 72,
+    "culprit-synthesis": 29,
+    "culprit-warehouse": 0,
+    "culprit-collector": 7,
+    "culprit-evidence": 0,
+    "authentication/culprit-auth": 0,
+    "authentication/culprit-auth-aws": 9,
+    "authentication/culprit-auth-azure": 7,
+    "culprit-cloud": 28,
+    "culprit-cli": 9,
+    "culprit-mcp": 2,
+}
+CORE_HELPER_CALL_CEILING = 119
+SPEC_VARIANT_CEILING = 146
+PORTABLE_FIELD_CEILING = 3
+CLI_DIRECT_STORE_CEILING = 2
 
-    # 1. Forbid check-ID string comparisons in refine/ and views/ (must use FindingFacts).
-    check_id_switch = re.compile(r"\.check\s*(?:==|!=|\.as_str\(\))")
-    for rel_dir in ("crates/culprit-checks/src/refine", "crates/culprit-checks/src/views"):
-        for path, body in _iter_non_test_rust(root / rel_dir):
-            for lineno, line in enumerate(body.splitlines(), 1):
-                if check_id_switch.search(line.split("//")[0]):
-                    rel = path.relative_to(root).as_posix()
-                    raise RuntimeError(f"check-ID string switch forbidden in {rel}:{lineno}; use FindingFacts")
+ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
+ENGINE_NAME = re.compile(alternatives(ENGINE_NAMES), re.IGNORECASE)
+CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
+LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
+CHECK_OPERATION = re.compile(
+    r"\.\s*(?:(?P<comparison>check)\s*[!=]=|(?P<borrow>check)\s*\.\s*as_str\s*\(\s*\)"
+    r"|(?P<id>id)\s*(?:==|\.\s*starts_with\s*\()|(?P<rule>rule)\s*==|(?P<strip>strip_prefix)\s*\()"
+    r"|\b(?P<format>format)\s*!\s*\("
+)
+CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
+CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
+MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
+CHECK_INFO_FUNCTION = re.compile(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*(?:\w+::)*CheckInfo\s*\{")
+CHECK_INFO_ID = re.compile(r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*"([a-z0-9_-]+)"')
+
+
+def location(path, body, offset, description):
+    line = body.count("\n", 0, offset) + 1
+    return f"{path.as_posix()}:{line} {description}"
+
+
+def check_registrations(path, syntax):
+    registered = {}
+    for call in CHECK_INVOCATION.finditer(syntax):
+        opening = syntax[call.end():call.end() + 1]
+        site = location(path, syntax, call.start(), "unrecognized production check registration")
+        if opening not in MACRO_DELIMITERS:
+            raise RuntimeError(site)
+        start = call.end() + 1
+        try:
+            end = after_balanced(syntax, start, MACRO_DELIMITERS[opening], opening) - 1
+        except RuntimeError as err:
+            raise RuntimeError(site) from err
+        arguments = syntax[start:end]
+        if re.match(r"\s*@requirements\b", arguments):
+            continue  # Internal arm of check!, expanding the registered check's evidence expression.
+        info = CHECK_REGISTRATION.match(arguments)
+        if not info:
+            raise RuntimeError(site)
+        registered[info[1]] = call.start()
+    return registered
+
+
+def check_owners(crates, rust):
+    owners = {}
+    for path, body in rust.under(crates / "culprit-checks/src/checks"):
+        syntax = mask_tokens(body, literals=True)
+        registered = check_registrations(path, syntax)
+        missing = set(registered)
+        for info in CHECK_INFO_FUNCTION.finditer(syntax):
+            if info[1] not in registered:
+                continue
+            end = after_balanced(syntax, info.end(), BRACES, "{")
+            identity = CHECK_INFO_ID.search(body, info.end(), end)
+            if identity:
+                owners.setdefault(identity[1], set()).add(path)
+                missing.discard(info[1])
+            else:
+                raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
+        if missing:
+            offset = min(registered[name] for name in missing)
+            raise RuntimeError(location(path, body, offset, f"missing registered CheckInfo functions {sorted(missing)}"))
+    if rust.strict and not owners:
+        raise RuntimeError("no production check IDs found in culprit-checks/src/checks")
+    return owners
+
+
+STRING_VALUE = re.compile(r'\s*(?:r(?P<hashes>#*))?"(?P<value>[^"\n]*)"(?(hashes)(?P=hashes))')
+CONSTANT = re.compile(r"\bconst\s+(\w+)\s*:\s*&\s*(?:'static\s+)?str\s*=")
+FIELD_SUBJECT = re.compile(r"[\s&*]*(?:\w+\s*\.\s*)+(check|id|rule)(?:\s*\.\s*as_str\s*\(\s*\))?\s*$")
+
+
+def string_constants(body, syntax):
+    bindings = []
+    for decl in CONSTANT.finditer(syntax):
+        if literal := STRING_VALUE.match(body, decl.end()):
+            start, end = containing_block(syntax, decl.start())
+            if re.match(r"\s*;", body[literal.end():]):
+                bindings.append((start, end, decl[1], literal["value"]))
+    return bindings
+
+
+def literal_operand(text, constants):
+    if literal := STRING_VALUE.match(text):
+        return literal["value"], literal.end()
+    if name := re.match(r"\s*([A-Z_]\w*)\b", text):
+        return constants.get(name[1]), name.end()
+    return None, 0
+
+
+def tuple_items(text):
+    text = text.strip()
+    if text.startswith("(") and text.endswith(")"):
+        inner = text[1:-1]
+        return [inner[i:i+len(part)] for i, part in comma_separated(mask_tokens(inner, literals=True))]
+    return [text]
+
+
+def pattern_uses(subject, pattern, constants, owners, path):
+    fields = tuple_items(subject)
+    values = tuple_items(pattern)
+    if len(fields) != len(values):
+        return False
+    for field, value in zip(fields, values):
+        if selector := FIELD_SUBJECT.fullmatch(field):
+            for choice in value.split("|"):
+                literal, _ = literal_operand(choice.strip().lstrip("&"), constants)
+                if literal is None:
+                    continue
+                check = literal.partition(":")[0]
+                if selector[1] == "rule" or (check in owners and path not in owners[check]):
+                    return True
+    return False
+
+
+def match_patterns(body, syntax):
+    """Yield the scrutinee and arm patterns, without scanning arm bodies for ID literals."""
+    for switch in re.finditer(r"\bmatch\s+([^;{}]+?)\s*\{", syntax):
+        subject = switch[1]
+        if not any(FIELD_SUBJECT.fullmatch(item) for item in tuple_items(subject)):
+            continue
+        end = after_balanced(syntax, switch.end(), BRACES, "{") - 1
+        start = switch.end()
+        while start < end:
+            arrow = syntax.find("=>", start, end)
+            if arrow == -1:
+                break
+            pattern = re.split(r"\s+if\b", body[start:arrow].strip().lstrip(",").strip(), maxsplit=1)[0]
+            yield switch.start(), subject, pattern
+            pos = arrow + 2
+            # A braced arm may omit the comma. Other arms end at the next top-level comma.
+            while pos < end and syntax[pos].isspace():
+                pos += 1
+            if syntax[pos:pos+1] == "{":
+                start = after_balanced(syntax, pos+1, BRACES, "{")
+            else:
+                _, expr = next(comma_separated(syntax[pos:end]))
+                start = pos + len(expr) + 1
+    for switch in re.finditer(r"\bmatches\s*!\s*\(", syntax):
+        end = after_balanced(syntax, switch.end(), PARENTHESES, "(") - 1
+        parts = list(comma_separated(syntax[switch.end():end]))
+        if len(parts) >= 2:
+            offset, pattern = parts[1]
+            yield switch.start(), parts[0][1].strip(), body[switch.end()+offset:switch.end()+offset+len(pattern)]
+
+
+def fixed_id_selectors(body, syntax, owners):
+    """Recognize a local selection among literal check IDs, e.g. pressure/health's check variable."""
+    for binding in re.finditer(r"\blet\s+(\w+)\s*=\s*match\s+[^{};]+\{", syntax):
+        end = after_balanced(syntax, binding.end(), BRACES, "{") - 1
+        choices = set()
+        for _, arm in comma_separated(body[binding.end():end]):
+            _, arrow, result = arm.partition("=>")
+            if arrow:
+                literal = STRING_VALUE.fullmatch(result.strip())
+                if literal and literal["value"] in owners:
+                    choices.add(literal["value"])
+                elif result.strip() != "continue":
+                    break
+        else:
+            if choices:
+                _, scope_end = containing_block(syntax, binding.start())
+                yield binding[1], end, scope_end, choices
+
+
+def check_id_operations(body, owners, path):
+    # Literals name IDs, so read operands from body. Only Rust syntax can perform the operation.
+    # Same-scope const operands are recognized; general data flow and macro expansion are not.
+    syntax = mask_tokens(body, literals=True)
+    bindings = string_constants(body, syntax)
+    selectors = list(fixed_id_selectors(body, syntax, owners))
+
+    def constants_at(pos):
+        return {name: value for start, end, name, value in sorted(bindings) if start <= pos < end}
+
+    for op in CHECK_OPERATION.finditer(syntax):
+        field = op.lastgroup
+        excerpt = body[op.start():op.end()]
+        if field == "borrow":
+            continue
+        constants = constants_at(op.start())
+        value, length = literal_operand(body[op.end():], constants)
+        if value is None:
+            if field == "comparison" and (operand := re.match(r"\s*(\w+)\b(?!\s*[.(])", body[op.end():])):
+                if any(name == operand[1] and start < op.start() < end and any(path not in owners[c] for c in choices)
+                       for name, start, end, choices in selectors):
+                    yield field, op.start(), excerpt + operand[0]
+            continue
+        if field == "format":
+            captured = re.match(r"^\{(\w+)\}", value)
+            if captured and captured[1] in constants:
+                value = constants[captured[1]] + value[captured.end():]
+        check, colon, _ = value.partition(":")
+        if field not in {"comparison", "rule"} and check not in owners:
+            continue
+        if field in {"strip", "format"} and not colon:
+            continue
+        if field != "rule" and path in owners.get(check, ()):
+            continue
+        yield field, op.start(), " ".join(body[op.start():op.end()+length].split())
+    counted = set()
+    for pos, subject, pattern in match_patterns(body, syntax):
+        if pos not in counted and pattern_uses(subject, pattern, constants_at(pos), owners, path):
+            counted.add(pos)
+            yield "match", pos, " ".join(f"{subject.strip()} matches {pattern.strip()}".split())
+
+
+def legacy_switch_sites(root, rust):
+    # The original switch rule scans literal-visible text; examples belong in a line comment.
+    for directory in ("refine", "views"):
+        for path in legacy_rust_files(root / "crates/culprit-checks/src" / directory):
+            body = rust_line_source(rust, path)
+            for match in LEGACY_CHECK_SWITCH.finditer(body):
+                yield location(path.relative_to(root), body, match.start(), match[0])
+
+
+def check_id_ceilings(root, rust):
+    # ID registrations and operations only in files reached through include! escape this module walk.
+    crates = root / "crates"
+    owners = check_owners(crates, rust)
+    for scope, (comparison_ceiling, operation_ceiling) in CHECK_ID_CEILINGS.items():
+        comparisons, operations = [], []
+        for path, body in rust.under(crates / scope):
+            for field, offset, excerpt in check_id_operations(body, owners, path):
+                site = location(path.relative_to(root), body, offset, excerpt)
+                if field == "comparison":
+                    comparisons.append(site)
+                else:
+                    operations.append(site)
+        yield "check-ID comparison", scope, comparison_ceiling, comparisons
+        yield "other check-ID or rule operation", scope, operation_ceiling, operations
+
+
+def engine_reference_sites(root, directory, rust):
+    # References in files reached only through include! are outside the module walk.
+    registry = root / "crates/culprit-engine/src/registry.rs"
+    for path, body in rust.under(directory):
+        if path != registry:
+            syntax = mask_tokens(body, literals=True)
+            imports = []
+            for use in USE.finditer(syntax):
+                end = syntax.index(";", use.end()) + 1
+                imports.append((use.start(), end))
+                for parts, _ in import_paths(syntax[use.end():end-1]):
+                    if len(parts) >= 2 and parts[-2] == "Engine" and parts[-1] not in {"ALL", "engines_where"}:
+                        # A glob imports every variant. Renaming Engine itself needs name resolution beyond this token rule.
+                        leaves = sorted(ENGINE_VARIANTS) if parts[-1] == "*" else [parts[-1]]
+                        for leaf in leaves:
+                            yield location(path.relative_to(root), body, use.start(), f"use Engine::{leaf}")
+            for match in ENGINE_REFERENCE.finditer(syntax):
+                if not any(start <= match.start() < end for start, end in imports):
+                    yield location(path.relative_to(root), body, match.start(), match[0])
+            # An ordinary string cannot resolve a Rust path. Attribute macros can consume
+            # quoted paths, so charge literal Engine:: references in every non-doc attribute.
+            for attr in ATTR.finditer(syntax):
+                end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+                if re.match(r"\s*doc\b", syntax[attr.end():end]):
+                    continue
+                for literal in RUST_TOKENS.finditer(body, attr.end(), end):
+                    for match in ENGINE_REFERENCE.finditer(literal[0]):
+                        yield location(path.relative_to(root), body, literal.start() + match.start(), match[0])
+
+
+def engine_owned(path):
+    return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
+
+
+def shadowed_function_names(module, candidate_names):
+    """Ordinary let bindings, local fn items and named parameters shadow imported functions."""
+    synt = module.syntax
+    for binding in re.finditer(r"\blet\s+(?:mut\s+)?(\w+)\s*[:=]", synt):
+        if binding[1] in candidate_names:
+            _, end = containing_block(synt, binding.start())
+            initialized = synt.find(";", binding.end(), end)
+            if initialized >= 0:
+                yield initialized + 1, end, {binding[1]: None}
+    for fn in re.finditer(r"\bfn\s+(\w+)\s*(?:<[^;{]*?>\s*)?\(", synt):
+        if fn[1] in candidate_names and not module.surface[fn.start():fn.end()].strip():
+            begin, end = containing_block(synt, fn.start())
+            yield begin, end, {fn[1]: None}
+        end = after_balanced(synt, fn.end(), PARENTHESES, "(")
+        params = dict.fromkeys(name for name in re.findall(r"\b(\w+)\s*:(?!:)", synt[fn.end():end])
+                               if name in candidate_names)
+        if params and (block := re.match(r"[^;{]*\{", synt[end:])):
+            begin = end + block.end()
+            yield begin, after_balanced(synt, begin, BRACES, "{"), params
+
+
+def native_helper_sites(root, rust, modules, names):
+    # A string cannot call a Rust free function or pass it as a callback operand. Count resolved
+    # source calls and callbacks. Macro-generated calls and indirect dispatch require expansion/type analysis.
+    sites = {}
+    for module in modules:
+        if engine_owned(module.path.relative_to(root / "crates/culprit-core/src")) or ENGINE_DIRS.intersection(module.name):
+            continue
+        syntax = module.syntax
+        local_uses = []
+        import_ranges = []
+        for use in USE.finditer(syntax):
+            end = syntax.index(";", use.end()) + 1
+            import_ranges.append((use.start(), end))
+            if USE.match(module.surface, use.start()):
+                continue
+            start_block, end_block = containing_block(syntax, use.start())
+            bindings = {}
+            for parts, alias in import_paths(syntax[use.end():end-1]):
+                if alias == "*":
+                    bindings.update(names.exports.get(names.resolve(module.name, parts[:-1]), {}))
+                elif (identity := names.resolve(module.name, parts)) is not None:
+                    bindings[alias] = identity
+            local_uses.append((start_block, end_block, bindings))
+        candidate_names = {alias for alias, item in names.visible[module.name].items()
+                           if names.items.get(item) == "fn" and ENGINE_DIRS.intersection(item[:-1])}
+        candidate_names.update(alias for _, _, bindings in local_uses for alias in bindings)
+        if candidate_names:
+            local_uses.extend(shadowed_function_names(module, candidate_names))
+        local_uses.sort(key=lambda binding: binding[0])
+        for ref in FUNCTION_OPERAND.finditer(syntax):
+            if any(start <= ref.start() < end for start, end in import_ranges):
+                continue
+            before = syntax[max(0, ref.start()-50):ref.start()].rstrip()
+            if before.endswith((".", "::")) or re.search(r"\bfn$", before):
+                continue
+            if ref["callback"] is not None and not before.endswith(("(", ",")):
+                continue
+            parts = path_parts(ref["path"])
+            local = {}
+            for start, end, bindings in local_uses:
+                if start <= ref.start() < end:
+                    local.update(bindings)
+            identity = names.resolve(module.name, parts, local)
+            if identity and names.items.get(identity) == "fn" and ENGINE_DIRS.intersection(identity[:-1]):
+                offset = module.offset + ref.start()
+                sites[module.path, offset] = location(module.path.relative_to(root), rust.read(module.path).code, offset,
+                                                     ref["path"] + (" (callback)" if ref["callback"] is not None else "("))
+    return list(sites.values())
+
+
+FUNCTION_OPERAND = re.compile(rf"(?P<path>{PATH.pattern})(?:{CALL_ARGUMENTS}|(?P<callback>\s*(?=[,)])))")
+MODEL_ITEM = re.compile(r"\b(enum|struct)\s+([A-Z]\w*)\s*(?:<[^;{]*?>\s*)?(?:where\b[^{;]*\s*)?([({])")
+MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)")
+# Serialized field names may use snake_case, kebab-case or camelCase.
+ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
+RETURN_TYPE = re.compile(r"\s*->\s*(.+?)(?=\bwhere\b|[;{])", re.DOTALL)
+
+
+def serde_member_names(body, syntax):
+    """Read the wire names of a declared member from literal-visible serde metadata, including cfg_attr."""
+    for serde in re.finditer(r"\bserde\s*\(", syntax):
+        end = after_balanced(syntax, serde.end(), PARENTHESES, "(") - 1
+        for offset, option in comma_separated(syntax[serde.end():end]):
+            if re.match(r"\s*(?:rename|alias)\s*[=(]", option):
+                start = serde.end() + offset
+                for token in RUST_TOKENS.finditer(body, start, start + len(option)):
+                    if name := STRING_VALUE.fullmatch(token[0]):
+                        yield name["value"]
+
+
+def model_members(module):
+    for decl in MODEL_ITEM.finditer(module.surface):
+        kind, name, opener = decl.groups()
+        delimiter = BRACES if opener == "{" else PARENTHESES
+        end = after_balanced(module.syntax, decl.end(), delimiter, opener) - 1
+        for offset, member in comma_separated(module.syntax[decl.end():end]):
+            if kind == "struct" and opener == "(":
+                yield kind, name, (), decl.end() + offset, member
+            elif item := MEMBER_START.match(member):
+                tail = member[item.end():].strip()
+                if kind == "struct":
+                    payload = tail.removeprefix(":")
+                elif tail.startswith("{"):
+                    # Named variant fields can have attributes and names that are not types.
+                    payload = " ".join(field[m.end():] for _, field in comma_separated(tail[1:-1])
+                                       if (m := MEMBER_START.match(field)))
+                elif tail.startswith("("):
+                    payload = tail[1:after_balanced(tail, 1, PARENTHESES, "(") - 1]
+                else:
+                    payload = ""  # An explicit discriminant is a value.
+                start = decl.end() + offset
+                attributes = member[:item.start(1)]
+                wire = serde_member_names(module.body[start:start + len(attributes)], attributes)
+                yield kind, name, (item[1], *wire), start + item.start(1), payload
+
+
+def generic_type_parameters(module):
+    for decl in re.finditer(r"\b(?:struct|enum|type)\s+(\w+)\s*<([^;{}]*?)>", module.surface):
+        params = set()
+        for _, param in comma_separated(decl[2]):
+            if name := re.match(r"\s*(?:const\s+)?(\w+)", param):
+                params.add(name[1])
+        yield (*module.name, decl[1]), params
+
+
+def return_types(module, trait):
+    end = after_balanced(module.syntax, trait.end(), BRACES, "{") - 1
+    body = module.syntax[trait.end():end]
+    for method in re.finditer(r"\bfn\s+\w+\s*(?:<[^;{]*?>\s*)?\(", module_surface(body)):
+        end = after_balanced(body, method.end(), PARENTHESES, "(")
+        if signature := RETURN_TYPE.match(body, end):
+            yield signature[1]
+
+
+def spec_and_field_sites(root, rust, modules, names):
+    # Follow concrete type paths, named aliases, fields and variant payloads. Associated types and macro expansion
+    # require the compiler. An unknown concrete name on a reachable edge must be diagnosed, not silently discarded.
+    edges = {identity: [fields] for identity, fields in names.record_fields.items()}
+    variants, fields = {}, {}
+    for identity, members in names.catalogs.items():
+        edges[identity] = [payload for _, _, _, payload in members]
+        for member, module, offset, _ in members:
+            if ENGINE_NAME.search(member):
+                marker = (module.path.relative_to(root), module.offset + offset)
+                variants.setdefault(identity, {})[marker] = f"{identity[-1]}::{member}"
+    parameters = {}
+    returned = []
+    traits = []
+    for module in modules:
+        parameters.update(generic_type_parameters(module))
+        model = module.name
+        path = module.path.relative_to(root)
+        portable = not engine_owned(path.relative_to("crates/culprit-core/src")) and not ENGINE_DIRS.intersection(model)
+        if model == ("engines",):
+            for trait in re.finditer(r"\btrait\s+EngineSpec\b[^{]*\{", module.surface):
+                traits.append((path, module.offset + trait.start()))
+                returned.extend((model, types, ()) for types in return_types(module, trait))
+        for alias in re.finditer(r"\btype\s+([A-Z]\w*)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.surface):
+            edges.setdefault((*model, alias[1]), []).append(alias[2])
+        # Type edges and member declarations require syntax. For each declared member, also test
+        # its literal serde names and aliases. Macro-generated fields have no declaration to inspect.
+        for kind, name, member_names, offset, payload in model_members(module):
+            identity = (*model, name)
+            edges.setdefault(identity, []).append(payload)
+            marker = (path, module.offset + offset)
+            if kind == "enum":
+                if member := next((n for n in member_names if ENGINE_NAME.search(n)), None):
+                    variants.setdefault(identity, {})[marker] = f"{name}::{member}"
+            elif portable and not ENGINE_NAME.match(name):
+                if member := next((n for n in member_names if ENGINE_FIELD.match(n)), None):
+                    fields[marker] = f"{name}.{member}"
+    if len(traits) > 1 or (rust.strict and (not traits or not returned)):
+        raise RuntimeError(f"expected one production engines::EngineSpec with explicit result types, found {traits}")
+    visited, exposed = set(), {}
+    while returned:
+        module, types, params = returned.pop()
+        for token in PATH.finditer(types):
+            parts = path_parts(token[0])
+            if not parts[-1][:1].isupper() or parts[0] in params:
+                continue
+            identity = names.resolve(module, parts)
+            if identity is None:
+                if parts[-1] in PRELUDE_TYPES or parts[0] in names.externals:
+                    continue
+                raise RuntimeError(f"unresolved EngineSpec result type {token[0]} in crate::{'::'.join(module)} ({types.strip()})")
+            if identity in visited:
+                continue
+            visited.add(identity)
+            exposed.update(variants.get(identity, {}))
+            returned.extend((identity[:-1], payload, parameters.get(identity, ())) for payload in edges.get(identity, ()))
+    def locations(sites):
+        return [location(path, rust.read(root/path).code, offset, description)
+                for (path, offset), description in sorted(sites.items())]
+    return locations(exposed), locations(fields)
+
+
+PRELUDE_TYPES = {"Box", "Vec", "Option", "String", "Result", "Self"}
+
+
+def core_model_ceilings(root, rust):
+    # Helper calls, portable fields and spec variants in include!-only files are outside the module walk.
+    core = root / "crates/culprit-core"
+    modules = [module for path, _ in rust.under(core / "src") for module in rust.modules[path]]
+    names = RustNames(modules, core / "Cargo.toml")
+    helpers = native_helper_sites(root, rust, modules, names)
+    variants, fields = spec_and_field_sites(root, rust, modules, names)
+    yield "engine helper call", "culprit-core", CORE_HELPER_CALL_CEILING, helpers
+    yield "engine-prefixed portable field", "culprit-core", PORTABLE_FIELD_CEILING, fields
+    yield "engine-named spec result variant", "EngineSpec", SPEC_VARIANT_CEILING, variants
+
+
+def dependency_entries(manifest):
+    tables = [("", manifest)]
+    tables.extend((f"target.{target}.", table) for target, table in manifest.get("target", {}).items())
+    for prefix, table in tables:
+        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+            for alias, spec in table.get(section, {}).items():
+                yield f"{prefix}{section}.{alias}", section, alias, spec
+
+
+def validate_store_path(stores_dir, adapters, declaring_manifest, alias, spec):
+    if not isinstance(spec, dict) or "path" not in spec:
+        return
+    directory = (declaring_manifest.parent / spec["path"]).resolve()
+    if directory.is_relative_to(stores_dir):
+        manifest = directory / "Cargo.toml"
+        if manifest not in adapters:
+            site = manifest_site(declaring_manifest, spec["path"], alias)
+            raise RuntimeError(f"{site}: missing store manifest {manifest} for {alias}")
+        if adapters[manifest] != spec.get("package", alias):
+            site = manifest_site(declaring_manifest, spec["path"], alias)
+            raise RuntimeError(f"{site}: store dependency {alias} disagrees with package {adapters[manifest]!r} in {manifest}")
+
+
+def cli_store_sites(root):
+    path = root / "crates/culprit-cli/Cargo.toml"
+    if not path.is_file():
+        return []
+    manifest = tomllib.loads(path.read_text())
+    workspace = root / "Cargo.toml"
+    workspace_manifest = tomllib.loads(workspace.read_text()) if workspace.is_file() else {}
+    inherited = workspace_manifest.get("workspace", {}).get("dependencies", {})
+    # Directory membership identifies concrete local adapters. Transitive and dev-only edges are outside this bound.
+    stores_dir = (root / "crates/telemetry").resolve()
+    adapters = {p.resolve(): tomllib.loads(p.read_text())["package"]["name"] for p in stores_dir.rglob("Cargo.toml")}
+    for alias, spec in inherited.items():
+        validate_store_path(stores_dir, adapters, workspace, alias, spec)
+    for _, _, alias, spec in dependency_entries(workspace_manifest):
+        validate_store_path(stores_dir, adapters, workspace, alias, spec)
+    for overrides in workspace_manifest.get("patch", {}).values():
+        for alias, spec in overrides.items():
+            validate_store_path(stores_dir, adapters, workspace, alias, spec)
+    for package_id, spec in workspace_manifest.get("replace", {}).items():
+        name = package_id.rsplit("#", 1)[-1].split(":", 1)[0]
+        validate_store_path(stores_dir, adapters, workspace, name, spec)
+    dependencies = list(dependency_entries(manifest))
+    for _, _, alias, spec in dependencies:
+        validate_store_path(stores_dir, adapters, path, alias, spec)
+        if isinstance(spec, dict) and spec.get("workspace") and alias not in inherited:
+            raise RuntimeError(f"{manifest_site(path, alias)}: missing workspace dependency {alias} in {workspace}")
+    if not adapters:
+        raise RuntimeError("no concrete store manifests found under crates/telemetry")
+    stores = {}
+    for key, section, alias, spec in dependencies:
+        if section == "dev-dependencies":
+            continue
+        if isinstance(spec, dict) and spec.get("workspace"):
+            spec = inherited[alias]
+        name = spec.get("package", alias) if isinstance(spec, dict) else alias
+        if name in adapters.values():
+            stores.setdefault(name, []).append(key)
+    return [f"{path.relative_to(root)} [{', '.join(keys)}] {name}" for name, keys in sorted(stores.items())]
+
+
+def architecture_ceilings(root, rust=None):
+    rust = rust or RustSources(root)
+    crates = root / "crates"
+    if rust.strict:
+        for directory in sorted(ENGINE_REFERENCE_CEILINGS.keys() | CHECK_ID_CEILINGS.keys() | {"culprit-core/src"}):
+            if not any(rust.under(crates / directory)):
+                raise RuntimeError(f"no production Rust sources in required ceiling scope crates/{directory}")
+        if not (root / "Cargo.toml").is_file():
+            raise RuntimeError("missing workspace Cargo.toml")
+        if not (crates / "culprit-cli/Cargo.toml").is_file():
+            raise RuntimeError("missing ceiling input crates/culprit-cli/Cargo.toml")
+    yield "check-ID string switch forbidden", "culprit-checks/src/{refine,views}", REFINE_VIEW_SWITCH_CEILING, list(legacy_switch_sites(root, rust))
+    yield from check_id_ceilings(root, rust)
+    # A new authentication crate starts with a zero allowance.
+    scopes = {path.parent.relative_to(crates).as_posix(): 0 for path in (crates / "authentication").glob("*/Cargo.toml")}
+    for scope, ceiling in sorted((scopes | ENGINE_REFERENCE_CEILINGS).items()):
+        yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
+    yield from core_model_ceilings(root, rust)
+    yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
+
+
+def verify_ceilings(root, report=False, rust=None):
+    errors = []
+    for rule, scope, ceiling, sites in architecture_ceilings(root, rust):
+        summary = f"{scope}: {len(sites)} {rule} (ratchet ceiling {ceiling})"
+        if report:
+            print(summary)
+            for site in sites:
+                print(f"  {site}")
+        if len(sites) > ceiling:
+            errors.append(summary if report else summary + "\n  " + "\n  ".join(sites))
+    if errors:
+        raise RuntimeError("\n".join(errors))
+
+
+DEMO_MODULE = re.compile(r"""\b(?:from|import(?:\s*\()?)\s*["'`](?:[^"'`\n]*/)?demo-api(?:\.[cm]?[jt]sx?)?(?:[?#][^"'`\n]*)?["'`]""")
+
+
+def verify_archive_demo_boundary(path, root):
+    # A literal can carry the export name or call. Put prose examples in comments.
+    source = TypeScriptSource(path.read_text())
+    code = source.without_comments
+    match = re.search("demoApi", code) or DEMO_MODULE.search(code)
+    if match:
+        raise RuntimeError(location(path.relative_to(root), source.text, match.start(), "must fail closed and cannot delegate to demoApi"))
+    # Preserve the original guard even if removing a block comment joins two pieces of the name.
+    original = re.sub(r"/\*.*?\*/", "", source.text, flags=re.S)
+    if any("demoApi" in line.split("//", 1)[0] for line in original.splitlines()):
+        raise RuntimeError(f"{path.relative_to(root)} must fail closed and cannot delegate to demoApi")
+
+
+UI_SOURCE_LITERAL = re.compile(r"""(["'`])(?:%s)\1""" % alternatives(name.strip('"') for name in FORBIDDEN_SOURCE_LITERALS))
+
+
+def verify_semantic_boundaries(root=ROOT, *, strict=None):
+    rust = RustSources(root, strict=strict)
+    verify_dataset_owners(root, rust)
+    verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
     for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics", "crates/culprit-checks/src/views/dashboard"):
-        for path, body in _iter_non_test_rust(root / rel_dir):
-            for lineno, line in enumerate(body.splitlines(), 1):
-                code = line.split("//")[0]
+        for path in legacy_rust_files(root / rel_dir):
+            for lineno, code in enumerate(rust_line_source(rust, path).splitlines(), 1):
                 for literal in FORBIDDEN_SOURCE_LITERALS:
                     if literal in code:
                         rel = path.relative_to(root).as_posix()
@@ -664,26 +1197,21 @@ def verify_semantic_boundaries(root=ROOT):
     for rel_dir in ("app/src/components", "app/src/views"):
         target = root / rel_dir
         if target.is_dir():
-            for path in sorted(target.rglob("*")):
-                if path.suffix not in {".ts", ".tsx"} or ".test." in path.name:
-                    continue
+            for path in legacy_typescript_files(target):
                 if path.name == "facts.ts" and path.parent.name in ENGINE_DIRS:
                     continue
-                for lineno, line in enumerate(path.read_text().splitlines(), 1):
-                    code = line.split("//")[0]
-                    for literal in FORBIDDEN_SOURCE_LITERALS:
-                        if literal in code:
-                            rel = path.relative_to(root).as_posix()
-                            raise RuntimeError(f"raw provider source literal {literal} forbidden in {rel}:{lineno}")
+                source = TypeScriptSource(path.read_text())
+                code = legacy_line_source(source.text, source.without_comments)
+                if match := UI_SOURCE_LITERAL.search(code):
+                    site = location(path.relative_to(root), source.text, match.start(), match[0])
+                    raise RuntimeError(f"raw provider source literal forbidden at {site}")
 
     # 3. Fail-closed archive-web API & strict script CSP (no demoApi fallback, no inline <script> injection).
     archive_ts = root / "app/src/lib/api/archive-web.ts"
     if archive_ts.is_file():
-        archive_code = re.sub(r"/\*.*?\*/", "", archive_ts.read_text(), flags=re.DOTALL)
-        archive_code = "\n".join(line.split("//")[0] for line in archive_code.splitlines())
-        if "demoApi" in archive_code:
-            raise RuntimeError("archive-web.ts must fail closed and cannot delegate to demoApi")
-    for path, body in _iter_non_test_rust(root / "crates/culprit-archive-web/src"):
+        verify_archive_demo_boundary(archive_ts, root)
+    for path in legacy_rust_files(root / "crates/culprit-archive-web/src"):
+        body = rust.read(path).raw
         if "<script" in body or "script-src 'self' 'unsafe-inline'" in body:
             rel = path.relative_to(root).as_posix()
             raise RuntimeError(f"inline script or unsafe-inline script CSP forbidden in {rel}")
@@ -695,27 +1223,28 @@ def verify_semantic_boundaries(root=ROOT):
     ):
         target = root / zero_engine_file
         if target.is_file():
-            body = _strip_rust_test_tail(target.read_text())
+            body = rust_line_source(rust, target)
             for lineno, line in enumerate(body.splitlines(), 1):
-                if "Engine::" in line.split("//")[0]:
+                if "Engine::" in line:
                     raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use EngineSpec")
 
-    checks_engine_re = re.compile(r"\bEngine::(?!ALL\b|engines_where\b)[A-Za-z0-9_]+")
     engine_fact_re = re.compile(
-        r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
-        r"|\bEngineFact::(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)\b"
-        r"|\bfacts::(?:mssql|postgres|mysql|yugabyte|clickhouse|sqlite)\b"
+        rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
+        rf"|\bEngineFact::(?:{alternatives(ENGINE_NAMES)})\b"
+        rf"|\bfacts::(?:{alternatives(ENGINE_DIRS)})\b"
     )
     other_engine_fact_res = {
         owner: re.compile(
             r"\b(?:"
-            + "|".join(re.escape(tok) for other, toks in ENGINE_FACT_TOKENS.items() if other != owner for tok in toks)
+            + "|".join(re.escape(tok) for name in sorted(ENGINE_NAMES) if name.lower() != owner
+                       for tok in (f"{name}Fact", f"EngineFact::{name}", f"facts::{name.lower()}"))
             + r")\b"
         )
         for owner in ENGINE_DIRS
     }
     checks_src = root / "crates/culprit-checks/src"
-    for path, body in _iter_non_test_rust(checks_src):
+    for path in legacy_rust_files(checks_src):
+        body = rust_line_source(rust, path)
         rel_checks = path.relative_to(checks_src)
         rel = path.relative_to(root).as_posix()
         owners = [part for part in rel_checks.parts if part in ENGINE_DIRS]
@@ -724,28 +1253,27 @@ def verify_semantic_boundaries(root=ROOT):
         if owners:
             foreign_re = other_engine_fact_res[owners[-1]]
             for lineno, line in enumerate(body.splitlines(), 1):
-                match = foreign_re.search(line.split("//")[0])
+                match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
                         f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
                     )
             continue
-        for lineno, line in enumerate(body.splitlines(), 1):
-            code = line.split("//")[0]
-            if checks_engine_re.search(code):
+        for lineno, code in enumerate(body.splitlines(), 1):
+            if ENGINE_REFERENCE.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use EngineSpec or move to <engine>/")
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
     # Hosts may enumerate engine catalogs. Native variants and their aliases belong to their engine.
-    engine_name = r"(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)"
+    engine_name = rf"({alternatives(ENGINE_NAMES)})"
     catalog_name = (r"(Question|Prerequisite|Answer|Dataset|DiagnosticFocus|FocusedRecipeKind|"
                     r"CaptureAnalysis|CapturedAnalysis|SnapshotReport)")
     native_variant = re.compile(
         rf"\b{engine_name}{catalog_name}\s*(?:::\s*(?!ALL\b)(?=[A-Z{{*])|as\b)"
     )
     native_alias = re.compile(rf"\btype\s+\w+\s*=\s*(?:\w+::)*{engine_name}{catalog_name}\b")
-    native_fact = re.compile(r"\b(Mssql|Mysql|Postgres|Yugabyte|Clickhouse|Sqlite)(Fact)\b")
+    native_fact = re.compile(rf"\b{engine_name}(Fact)\b")
     for crate in ("culprit-core", "culprit-checks", "culprit-evidence", "culprit-collector",
                   "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-engine"):
         source = root / "crates" / crate / "src"
@@ -753,21 +1281,26 @@ def verify_semantic_boundaries(root=ROOT):
         patterns = [native_variant, native_alias]
         if crate not in ("culprit-core", "culprit-checks"):
             patterns.append(native_fact)
-        for path, body in _iter_non_test_rust(source):
+        for path in legacy_rust_files(source):
+            body = rust_line_source(rust, path)
             relative = path.relative_to(source)
             owners = [name for name in (*relative.parts[:-1], path.stem) if name in ENGINE_DIRS]
             owner = owners[-1] if owners else None
-            production = re.sub(r"//[^\n]*", "", body)
-            for pattern in patterns:
-                for match in pattern.finditer(production):
-                    engine, kind = (part.lower() for part in match.groups())
-                    if engine != owner:
-                        line_number = production.count("\n", 0, match.start()) + 1
-                        raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
+            # Catalog patterns may span lines. Check the original joined tokens too when a
+            # recovered literal suffix would separate tokens that were adjacent in that view.
+            historical = re.sub(r"//[^\n]*", "", rust.read(path).raw)
+            for view in (historical, body) if historical != body else (body,):
+                for pattern in patterns:
+                    for match in pattern.finditer(view):
+                        engine, kind = (part.lower() for part in match.groups())
+                        if engine != owner:
+                            line_number = view.count("\n", 0, match.start()) + 1
+                            raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
 
     core_src = root / "crates/culprit-core/src"
-    fact_variant_re = re.compile(r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|Sqlite)Fact::")
-    for path, body in _iter_non_test_rust(core_src):
+    fact_variant_re = re.compile(rf"\b(?:{alternatives(ENGINE_NAMES)})Fact::")
+    for path in legacy_rust_files(core_src):
+        body = rust_line_source(rust, path)
         rel_core = path.relative_to(core_src)
         rel = path.relative_to(root).as_posix()
         owners = [part for part in rel_core.parts if part in ENGINE_DIRS]
@@ -776,7 +1309,7 @@ def verify_semantic_boundaries(root=ROOT):
         if owners:
             foreign_re = other_engine_fact_res[owners[-1]]
             for lineno, line in enumerate(body.splitlines(), 1):
-                match = foreign_re.search(line.split("//")[0])
+                match = foreign_re.search(line)
                 if match:
                     raise RuntimeError(
                         f"{rel}:{lineno} ({owners[-1]}) references foreign engine fact {match.group(0)}"
@@ -784,29 +1317,29 @@ def verify_semantic_boundaries(root=ROOT):
             continue
         if rel == "crates/culprit-core/src/engines/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
-                if engine_fact_re.search(line.split("//")[0]):
+                if engine_fact_re.search(line):
                     raise RuntimeError(f"{rel}:{lineno} references engine-specific facts in Engine::spec dispatcher")
             continue
         if rel == "crates/culprit-core/src/facts/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
-                if fact_variant_re.search(line.split("//")[0]):
+                if fact_variant_re.search(line):
                     raise RuntimeError(
                         f"{rel}:{lineno} inspects <Engine>Fact variants directly; delegate to facts/<engine>/"
                     )
             continue
-        for lineno, line in enumerate(body.splitlines(), 1):
-            code = line.split("//")[0]
-            if checks_engine_re.search(code):
+        for lineno, code in enumerate(body.splitlines(), 1):
+            if ENGINE_REFERENCE.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use EngineSpec or move to <engine>/")
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
-    for path, body in _iter_non_test_rust(root / "crates"):
+    for path in legacy_rust_files(root / "crates"):
         rel = path.relative_to(root).as_posix()
-        if rel != "crates/culprit-pgwire/src/connect.rs" and "connect_unsettled_for_test" in body:
+        body = rust_line_source(rust, path)
+        if rel != "crates/culprit-pgwire/src/connect.rs" and "connect_unsettled_for_test" in rust.read(path).raw:
             raise RuntimeError(f"connect_unsettled_for_test forbidden in production code ({rel}); use connect_settled")
         for lineno, line in enumerate(body.splitlines(), 1):
-            match = RETIRED_MODEL_RE.search(line.split("//")[0])
+            match = RETIRED_MODEL_RE.search(line)
             if match:
                 raise RuntimeError(f"{match.group(0)} is retired ({rel}:{lineno}); use Observation and <Engine>Fact")
 
@@ -816,7 +1349,7 @@ def verify_semantic_boundaries(root=ROOT):
         for engine in sorted(ENGINE_DIRS):
             fact_file = facts_dir / f"{engine}.rs"
             if fact_file.is_file():
-                enums = pub_enum_re.findall(_strip_rust_test_tail(fact_file.read_text()))
+                enums = pub_enum_re.findall(rust.read(fact_file).raw)
                 if len(enums) != 1:
                     raise RuntimeError(
                         f"crates/culprit-core/src/facts/{engine}.rs must define exactly one pub enum (<Engine>Fact), found: {enums}"
@@ -837,33 +1370,33 @@ def verify_semantic_boundaries(root=ROOT):
         ),
         ("crates/culprit-core/src/telemetry/recipes.rs", "RecipeSelector", STRUCTURAL_RECIPE_SELECTORS),
         ("crates/culprit-core/src/telemetry/source_read/question.rs", "SourceReadQuestion",
-         SOURCE_READ_ENGINES | {"ReadableSecondaryRecovery"}),
+         ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/source_read.rs", "SourceReadPrerequisite",
-         SOURCE_READ_ENGINES | {"ObservedReadableSecondaryReader"}),
+         ENGINE_VARIANTS | {"ObservedReadableSecondaryReader"}),
         ("crates/culprit-core/src/telemetry/source_read/answer.rs", "SourceReadAnswer",
-         SOURCE_READ_ENGINES | {"ReadableSecondaryRecovery"}),
+         ENGINE_VARIANTS | {"ReadableSecondaryRecovery"}),
         ("crates/culprit-core/src/telemetry/focus/question.rs", "DiagnosticFocus",
-         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking"} | SOURCE_READ_ENGINES),
+         {"RecordedExecution", "SourceRead", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/telemetry/recipes.rs", "FocusedRecipeKind",
-         {"RecordedExecution", "MaintenanceProgress", "CurrentRequestWork", "Blocking"} | SOURCE_READ_ENGINES),
+         {"RecordedExecution", "MaintenanceProgress", "CurrentRequestWork", "Blocking"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureAnalysisKind",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "ConnectionOutcomes",
           "Jobs", "Replication", "CurrentRequestWork", "StatementWork", "MaintenanceProgress", "Storage",
-          "Blocking", "SessionCensus"} | SOURCE_READ_ENGINES),
+          "Blocking", "SessionCensus"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
         ("crates/culprit-engine/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
-          "Snapshot", "Blocking", "SessionCensus"} | SOURCE_READ_ENGINES),
+          "Snapshot", "Blocking", "SessionCensus"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
          {"ConnectionOutcomes", "Jobs", "CurrentRequestWork", "StatementWork", "MaintenanceProgress",
-          "Storage"} | SOURCE_READ_ENGINES),
+          "Storage"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/telemetry/mod.rs", "SourceCompletion", STRUCTURAL_SOURCE_COMPLETIONS),
     ):
         enum_file = root / enum_rel
         if enum_file.is_file():
-            variants = _extract_pub_enum_variants(_strip_rust_test_tail(enum_file.read_text()), enum_name)
+            variants = _extract_pub_enum_variants(rust.read(enum_file).raw, enum_name)
             if variants is not None and not (variants <= allowed_variants):
                 extra = sorted(variants - allowed_variants)
                 raise RuntimeError(
@@ -877,35 +1410,38 @@ def verify_semantic_boundaries(root=ROOT):
         "crates/culprit-core/src/telemetry/record.rs",
     ):
         tagged_file = root / tagged_rel
-        if tagged_file.is_file() and "serde(untagged)" in _strip_rust_test_tail(tagged_file.read_text()):
+        if tagged_file.is_file() and "serde(untagged)" in rust.read(tagged_file).raw:
             raise RuntimeError(f"serde(untagged) forbidden in {tagged_rel}; keep observation/telemetry catalogs explicitly tagged")
     if facts_dir.is_dir():
-        for path, body in _iter_non_test_rust(facts_dir):
-            if "serde(untagged)" in body:
+        for path in legacy_rust_files(facts_dir):
+            if "serde(untagged)" in rust.read(path).raw:
                 rel = path.relative_to(root).as_posix()
                 raise RuntimeError(f"serde(untagged) forbidden in {rel}; keep EngineFact catalogs explicitly tagged")
 
+    # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*['\"]")
+    native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
     ui_engine_fact = re.compile(
-        r"\b(?:Mssql|Postgres|Mysql|Yugabyte|Clickhouse|ClickHouse|Sqlite)(?:Fact|OperationalFact|SourceObservation)\b"
-        r"|fact\??\.kind\s*(?:===|!==)\s*['\"](?:mssql-|postgres-|mysql-|timescale-|mariadb-|hyperscale-)"
+        rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
+        rf"""|fact\??\.kind\s*(?:===|!==)\s*['"](?:{native_prefixes})-"""
     )
     app_shared_engine_type = re.compile(
-        r"\b(?:Mssql|Postgres|PostgreSql|Timescale|Mysql|Mariadb|Galera|Yugabyte|Ysql|Docdb|ClickHouse|Clickhouse|Sqlite)[A-Za-z0-9_]+\b"
+        rf"\b(?:{alternatives(ENGINE_NAMES | PRODUCT_NAMES)})[A-Za-z0-9_]+\b"
     )
     for rel_dir in ("app/src", "packages/culprit-plan-viewer/src"):
         target = root / rel_dir
         if not target.is_dir():
             continue
-        for path in sorted(target.rglob("*")):
-            if path.suffix not in {".ts", ".tsx"} or ".test." in path.name or "gen" in path.parts or "test" in path.parts:
+        for path in legacy_typescript_files(target):
+            if "gen" in path.parts or "test" in path.parts:
                 continue
             rel = path.relative_to(root).as_posix()
-            text = path.read_text()
-            if "snapshot.operations" in text:
+            source = TypeScriptSource(path.read_text())
+            text = legacy_line_source(source.text, source.without_comments)
+            if "snapshot.operations" in source.text:
                 raise RuntimeError(f"{rel} references retired snapshot.operations; use observations.ts")
             for lineno, line in enumerate(text.splitlines(), 1):
-                retired_match = RETIRED_MODEL_RE.search(line.split("//")[0])
+                retired_match = RETIRED_MODEL_RE.search(line)
                 if retired_match:
                     raise RuntimeError(f"{rel}:{lineno} references retired {retired_match.group(0)}; use Observation and EngineFact")
             in_engine_view = (
@@ -916,10 +1452,10 @@ def verify_semantic_boundaries(root=ROOT):
             )
             if in_engine_view:
                 continue
-            for lineno, line in enumerate(text.splitlines(), 1):
-                code = line.split("//")[0]
-                if ui_engine_switch.search(code):
-                    raise RuntimeError(f"{rel}:{lineno} has engine === switch outside views/<engine>/; use can()/EngineFacts")
+            if switch := ui_engine_switch.search(text):
+                site = location(path.relative_to(root), text, switch.start(), "has engine === switch outside views/<engine>/")
+                raise RuntimeError(f"{site}; use can()/EngineFacts")
+            for lineno, code in enumerate(text.splitlines(), 1):
                 if ui_engine_fact.search(code):
                     raise RuntimeError(f"{rel}:{lineno} matches engine-specific facts outside views/<engine>/; use engine-registry")
                 if rel_dir == "app/src" and app_shared_engine_type.search(code):
@@ -947,7 +1483,8 @@ def verify_semantic_boundaries(root=ROOT):
 
 
 def main():
-    verify_semantic_boundaries()
+    verify_semantic_boundaries(strict=True)
+    subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)
     for features, forbidden in engine_compositions():
@@ -977,11 +1514,14 @@ def main():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--report", action="store_true", help="List measured architecture ceilings and all counted sites without resolving dependencies")
     mode.add_argument("--portable", action="store_true", help="Check only pure Plans/Wasm normal/build graphs and standalone selection")
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     options = parser.parse_args()
-    if options.wasm_artifacts:
+    if options.report:
+        verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
+    elif options.wasm_artifacts:
         verify_wasm_artifacts()
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()

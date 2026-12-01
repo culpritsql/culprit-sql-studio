@@ -3,6 +3,7 @@ import importlib.util
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -127,7 +128,9 @@ class DependencyBoundaryTests(unittest.TestCase):
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
-                patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, redirect_stdout(StringIO()):
+                patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, \
+                patch.object(BOUNDARIES, "tree_output", return_value=[]), \
+                patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
@@ -139,6 +142,21 @@ class DependencyBoundaryTests(unittest.TestCase):
         english.assert_any_call(None)
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
+        run.assert_called_once_with([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py"],
+                                    cwd=BOUNDARIES.ROOT, check=True)
+
+    def test_warehouse_reader_rejects_an_ingestion_feature_in_the_evidence_only_composition(self):
+        manifest = Path("crates/culprit-engine/Cargo.toml")
+        with tempfile.TemporaryDirectory() as temporary:
+            overlay = Path(temporary)
+            altered = overlay / manifest
+            altered.parent.mkdir(parents=True)
+            actual = (BOUNDARIES.ROOT / manifest).read_text()
+            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector", ', 1))
+            result = subprocess.run([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py",
+                                     "--overlay", overlay], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector'")
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
@@ -270,7 +288,588 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
             BOUNDARIES.verify_wasm_artifacts(self.root)
 
 
+class ArchitectureCeilingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def write(self, relative, body):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        return path
+
+    def measured(self, scope, rule):
+        return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
+                    if owner == scope and name == rule)
+
+    def test_round6_retired_name_in_included_rust_file(self):
+        source = "crates/culprit-engine/src/"
+        self.write(source + "lib.rs", 'include!("round_four_wire.rs");')
+        self.write(source + "round_four_wire.rs",
+                   'pub fn round_four_wire(name: &str) -> bool { name == "JobsSnapshot" }')
+        with self.assertRaisesRegex(RuntimeError, r"JobsSnapshot is retired .*round_four_wire\.rs:1"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_round6_refine_switch_in_included_rust_file(self):
+        source = "crates/culprit-checks/src/"
+        self.write(source + "lib.rs", "mod refine;")
+        self.write(source + "refine/mod.rs", 'include!("selection.rs");')
+        self.write(source + "refine/selection.rs", 'fn select(f: &Finding) -> bool { f.check == "pressure" }')
+        with self.assertRaisesRegex(RuntimeError, r"(?s)1 check-ID string switch forbidden.*refine/selection\.rs:1"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_round6_typescript_file_selection_by_rule(self):
+        source = self.write("app/src/components/test/Fixture.spec.ts", 'use("memory-failures");')
+        with self.assertRaisesRegex(RuntimeError, r"raw provider source literal.*Fixture\.spec\.ts:1"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+        source.write_text('use("JobsSnapshot");')  # The retirement rule skips the literal test directory.
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+        self.write("app/src/components/__tests__/Fixture.spec.ts", source.read_text())
+        with self.assertRaisesRegex(RuntimeError, r"__tests__/Fixture\.spec\.ts:1 references retired JobsSnapshot"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_round2_inferred_cargo_targets_with_discovery_disabled(self):
+        crate = "crates/culprit-warehouse/"
+        package = '[package]\nname = "culprit-warehouse"\nautobins = false\nautoexamples = false\n'
+        self.write(crate + "src/lib.rs", "")
+        for kind, base in (("bin", "src/bin"), ("example", "examples")):
+            manifest = self.write(crate + "Cargo.toml", package + f'[[{kind}]]\nname = "review"')
+            for name in ("review.rs", "review/main.rs"):
+                with self.subTest(kind=kind, path=name):
+                    target = self.write(crate + base + "/" + name, "fn main() { let _ = culprit_core::Engine::Mssql; }")
+                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 Engine:: reference.*review(?:/main)?\.rs:1"):
+                        BOUNDARIES.verify_ceilings(self.root)
+                    target.unlink()
+            with self.subTest(kind=kind, missing=True), self.assertRaisesRegex(RuntimeError, "culprit-warehouse.*review"):
+                BOUNDARIES.verify_ceilings(self.root)
+        manifest.write_text(package + '[[bin]]\nname = "culprit-warehouse"')
+        self.write(crate + "src/main.rs", "fn main() { culprit_core::Engine::Mssql; }")
+        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 Engine:: reference"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
+        owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
+        declaration = 'fn heap_table_info() -> CheckInfo { CheckInfo { id: "heap-table".into() } }\n'
+        self.write("crates/culprit-engine/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
+        for opening, closing in (("{", "}"), ("[", "];"), ("(", ");")):
+            with self.subTest(delimiter=opening):
+                self.write(owner, declaration + f"check! {opening}HeapTableCheck: heap_table_info, decide = d{closing}")
+                with self.assertRaisesRegex(RuntimeError, "culprit-engine: 1 other check-ID"):
+                    BOUNDARIES.verify_ceilings(self.root)
+        for unsupported in ("check! {unrecognized}", "check! [@unknown]", "check! invalid"):
+            with self.subTest(unsupported=unsupported):
+                self.write(owner, declaration + unsupported)
+                with self.assertRaisesRegex(RuntimeError, r"heap_table\.rs:2.*unrecognized production check registration"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
+    def test_round2_typescript_division_and_regex_keep_executable_code(self):
+        branch = "engine === 'postgres'"
+        for expression in (
+            f"obj.return / ({branch} ? 1 : 2) / count",
+            f"obj?.return / ({branch} ? 1 : 2) / count",
+            f"obj.if(flag) / ({branch} ? 1 : 2) / count",
+            r"await /https?:\/\//.test(url); return " + branch,
+            r"const ok = key in /https?:\/\//; return " + branch,
+            f"const ratio = value! / ({branch} ? 1 : 2) / count",
+            r"if (ok) {} /https?:\/\//.test(url); return " + branch,
+            f"const ratio = fn<T> / ({branch} ? 1 : 2) / count",
+        ):
+            with self.subTest(expression=expression):
+                self.write("app/src/views/Overview.tsx", expression)
+                with self.assertRaisesRegex(RuntimeError, r"Overview.tsx:1.*engine === switch"):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_round2_archive_rejects_literal_demo_imports_and_properties(self):
+        archive = "app/src/lib/api/archive-web.ts"
+        for code in (
+            'if (!navigator.onLine) return (await import("../demo-api"))["demoApi"]();',
+            'return service["demoApi"]();',
+            'return (await import(`../demo-api`))[`demoApi`]();',
+            'import * as fallback from "../demo-api";',
+            'const adapter = await import("../demo-api");',
+            'import "../demo-api";',
+        ):
+            with self.subTest(code=code):
+                self.write(archive, "// documentation about demoApi\n" + code)
+                with self.assertRaisesRegex(RuntimeError, r"archive-web.ts:2.*cannot delegate to demoApi"):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+        # A literal can carry the export or call. HEAD requires prose examples to go in comments.
+        self.write(archive, 'const docs = "example: demoApi()";')
+        with self.assertRaisesRegex(RuntimeError, r"archive-web.ts:1.*cannot delegate to demoApi"):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+        self.write(archive, '/** Never falls back to demoApi. */')
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_legacy_name_guards_read_module_property_and_wire_operands(self):
+        for path, code, message in (
+            ("app/src/components/Example.ts", 'export * from "../gen/JobsSnapshot";', "retired JobsSnapshot"),
+            ("app/src/components/Example.ts", 'const name = api["MssqlFoo"];', "engine-prefixed type"),
+            ("crates/culprit-core/src/shared.rs", '#[serde(rename = "JobsSnapshot")] struct Other {}', "JobsSnapshot is retired"),
+        ):
+            with self.subTest(source=code):
+                source = self.write(path, code)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+                source.unlink()
+
+    def test_round3_existing_rules_read_names_in_every_literal_context(self):
+        component = "app/src/components/ThirdReview.ts"
+        rust = "crates/culprit-engine/src/shared.rs"
+        for path, code, message in (
+            (rust, '#[cfg_attr(not(test), serde(rename = "JobsSnapshot"))] struct Record;', "JobsSnapshot is retired"),
+            (rust, 'fn using(v: &serde_json::Value) { v.get("JobsSnapshot"); }', "JobsSnapshot is retired"),
+            (component, 'event.kind === "JobsSnapshot"', "retired JobsSnapshot"),
+            (component, 'Object.hasOwn(record, "JobsSnapshot")', "retired JobsSnapshot"),
+            (component, 'readPath(record, "snapshot.operations")', "retired snapshot.operations"),
+            (component, 'Reflect.get(record, "MssqlFact")', "engine-specific facts"),
+            (component, 'invoke("MssqlFetchPlan")', "engine-prefixed type"),
+            (component, """class R { #return = 1; f(engine, count) {
+                return this.#return / (engine === 'postgres' ? 1 : 2) / count; } }""", "engine === switch"),
+        ):
+            with self.subTest(source=code):
+                source = self.write(path, code)
+                try:
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+                finally:
+                    source.unlink()
+
+    def test_round3_ambiguous_slash_preserves_the_whole_line(self):
+        for line in ('value! / sample / count; // keep this suffix',
+                     "class X extends /[//]/.constructor {} const bad = engine === 'postgres';"):
+            body = line + '\nconst a = 1; // ordinary comment'
+            view = BOUNDARIES.TypeScriptSource(body).without_comments
+            self.assertEqual(view.splitlines()[0], line)
+            self.assertNotIn("ordinary comment", view)
+        for member in ("obj.return", "obj?.return", "this.#return"):
+            source = f"{member} / 2 / count; // ordinary comment"
+            self.assertEqual(BOUNDARIES.TypeScriptSource(source).without_comments.rstrip(), source.split(" //")[0])
+
+    def test_round3_new_rules_read_attribute_names_and_paths(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "lib.rs", "mod engines;")
+        self.write(core + "engines/mod.rs", '''
+            enum Choice {
+                #[cfg_attr(feature="wire", serde(rename(serialize="PostgresWire", deserialize="MysqlWire")))] Shared,
+                #[serde(alias = "SqliteChoice")] Other,
+                #[cfg(feature="mssql")] Neutral,
+            }
+            struct Record {
+                #[serde(alias = "mssql_sample")] pub sample: u64,
+                #[serde(rename = "mysqlWire")] pub shared: u64,
+                #[cfg_attr(feature="wire", serde(rename = "Postgres-key"))] pub key: u64,
+            }
+            pub trait EngineSpec { fn policy(&self) -> Choice; }
+        ''')
+        self.write("crates/culprit-warehouse/src/lib.rs", '''
+            #[cfg_attr(feature="wire", serde(default="Engine::default"))] struct Record;
+            #[doc = "Engine::Mysql"] const HELP: &str = "Engine::Mssql";
+        ''')
+        self.assertEqual(len(self.measured("EngineSpec", "engine-named spec result variant")), 2)
+        self.assertEqual(len(self.measured("culprit-core", "engine-prefixed portable field")), 3)
+        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 1)
+
+    def test_round2_one_missing_store_manifest_fails_before_counting(self):
+        self.write("crates/telemetry/culprit-store-clickhouse/Cargo.toml", '[package]\nname = "culprit-store-clickhouse"')
+        for label, workspace, cli in (
+            ("inherited", '[workspace.dependencies]\nculprit-store-adx = {path="crates/telemetry/culprit-store-adx"}',
+             '[dependencies]\nculprit-store-adx.workspace = true'),
+            ("workspace only", '[workspace.dependencies]\nculprit-store-adx = {path="crates/telemetry/culprit-store-adx"}', ""),
+            ("workspace patch", '[patch.crates-io]\nculprit-store-adx = {path="crates/telemetry/culprit-store-adx"}', ""),
+            ("workspace replacement", '[replace]\n"culprit-store-adx:1.0.0" = {path="crates/telemetry/culprit-store-adx"}', ""),
+            ("direct target", "", '[target.\'cfg(unix)\'.build-dependencies]\narchive = {package="culprit-store-adx", path="../telemetry/culprit-store-adx"}'),
+            ("dev input", "", '[dev-dependencies]\nculprit-store-adx = {path="../telemetry/culprit-store-adx"}'),
+        ):
+            with self.subTest(reference=label):
+                self.write("Cargo.toml", workspace)
+                self.write("crates/culprit-cli/Cargo.toml", cli)
+                with self.assertRaisesRegex(RuntimeError, r"crates/telemetry/culprit-store-adx/Cargo.toml"):
+                    BOUNDARIES.cli_store_sites(self.root)
+
+    def test_review_helper_callbacks_globs_and_sibling_bindings(self):
+        base = "crates/culprit-core/src/"
+        self.write(base + "lib.rs", "mod mssql; mod caller;")
+        self.write(base + "mssql.rs", "pub fn supports(_: bool) -> bool { true }")
+        cases = {
+            "callback": ("fn caller() { input.is_some_and(crate::mssql::supports); }", 1),
+            "glob": ("use crate::mssql::*; fn caller() { supports(true); }", 1),
+            "siblings": ("mod a { use crate::mssql::supports as review_allow; fn a() { review_allow(true); } }"
+                         "mod b { fn review_allow() {} fn b() { review_allow(); } }", 1),
+        }
+        cases.update({
+            "local use": ("fn caller() { {use crate::mssql::supports as local; local(true);} }"
+                          "fn local(_: bool) {} fn sibling() { local(false); }", 1),
+            "local shadow": ("use crate::mssql::supports; fn caller(supports: fn(bool)) { supports(true); }"
+                             "fn other() { let supports = |_| true; supports(false); }", 0),
+        })
+        for label, (body, expected) in cases.items():
+            with self.subTest(case=label):
+                self.write(base + "caller.rs", body)
+                self.assertEqual(len(self.measured("culprit-core", "engine helper call")), expected)
+
+    def test_review_production_and_test_module_selection(self):
+        base = "crates/culprit-warehouse/src/"
+        cases = {
+            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { Engine::Mssql; }", "", 1),
+            "test attribute": ("#[test] fn fixture() { Engine::Mssql; }", "", 0),
+            "external fixture": ("mod writer;", "#[cfg(test)] mod limits;", 0),
+            "inner cfg": ("mod writer;", "#![cfg(test)] mod limits;", 0),
+        }
+        for label, (declarations, writer, expected) in cases.items():
+            with self.subTest(case=label):
+                self.write(base + "lib.rs", declarations)
+                self.write(base + "writer.rs", writer)
+                self.write(base + "writer/limits.rs", "fn sample() { Engine::Mysql; }" if writer else "")
+                self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), expected)
+        checks = "crates/culprit-checks/src/checks/"
+        self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
+        self.write(checks + "mod.rs", "mod words; mod deadlocks;")
+        self.write(checks + "deadlocks.rs", 'check!(D: info, decide = d); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+        self.write(checks + "words.rs", 'fn shared() { f.id.starts_with("deadlocks:"); }')
+        self.assertEqual(len(self.measured("culprit-checks", "other check-ID or rule operation")), 1)
+
+    def test_review_identity_joins_constants_and_patterns(self):
+        self.write("crates/culprit-checks/src/checks/deadlocks.rs",
+                   'check!(D: info, decide = d); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+        constants = 'const PREFIX: &str = "deadlocks:"; const ID: &str = "deadlocks:shop"; const RULE: &str = "spill";'
+        cases = [
+            ("f.check == assessment.check", 0), ("map.insert(f.check.as_str(), 0)", 0),
+            ('match (&row.value, f.check.as_str()) { ("deadlocks", _) => true, _ => false }', 0),
+            ("f.id.starts_with(PREFIX)", 1), ("f.id.strip_prefix(PREFIX)", 1),
+            ("f.id == ID", 1), ("item.rule == RULE", 1), ('format!("{PREFIX}{}", name)', 1),
+            ('matches!(&*f.check, "deadlocks")', 1), ('match f.check.as_str() { "deadlocks" => true, _ => false }', 1),
+        ]
+        for expression, expected in cases:
+            with self.subTest(expression=expression):
+                self.write("crates/culprit-engine/src/consumer.rs", constants + " fn run() {" + expression + ";}")
+                sites = [site for _, scope, _, sites in BOUNDARIES.architecture_ceilings(self.root)
+                         if scope == "culprit-engine" for site in sites]
+                self.assertEqual(len(sites), expected, sites)
+
+    def test_review_spec_type_identity_imports_and_payload_edges(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "lib.rs", "pub mod engines;")
+        for label, (result, extra, expected) in {
+            "alias": ("ReviewMode", "mod mode { pub enum NativePolicy { MssqlReview } }"
+                      "use mode::NativePolicy as ReviewMode;", 1),
+            "generic payload": ("Wrapper<Choice>", "struct Wrapper<T> { value: T } enum Choice { MssqlReview }", 1),
+            "record variant": ("Policy", "enum Policy { Detailed { choice: Choice } } enum Choice { MssqlReview }", 1),
+            "payload": ("Policy", "enum Policy { Detailed(Choice) } enum Choice { MssqlReview }", 1),
+            "namesake": ("SqlSyntax", "enum SqlSyntax { Common } mod unrelated { pub enum SqlSyntax { MssqlReview } }", 0),
+        }.items():
+            with self.subTest(case=label):
+                self.write(core + "engines/mod.rs", extra + "pub trait EngineSpec { fn policy(&self) -> " + result + "; }")
+                self.assertEqual(len(self.measured("EngineSpec", "engine-named spec result variant")), expected)
+
+    def test_review_engine_all_rejects_decoy_and_ambiguity(self):
+        valid = "impl Engine { const ALL: [Self; 1] = [Self::Mysql]; }"
+        invalid = valid.replace("Self; 1", "Self; Self::COUNT")
+        enum = "enum Engine { Mysql }"
+        self.assertEqual(BOUNDARIES.engine_variants(enum + valid + "mod fixture {" + valid + "}"), {"Mysql"})
+        for definition in (invalid + "#[cfg(test)] mod fixture {" + valid + "}", "mod fixture {" + valid + "}",
+                           valid + valid, "impl Engine { const ALL: [Self; 0] = []; }"):
+            with self.subTest(definition=definition), self.assertRaisesRegex(RuntimeError, "Engine::ALL"):
+                BOUNDARIES.engine_variants(enum + definition)
+        with self.assertRaisesRegex(RuntimeError, "Engine::ALL"):
+            BOUNDARIES.engine_variants("enum Engine { Mysql, Example }" + valid)
+
+    def test_review_grouped_engine_variants_each_spend_one_reference(self):
+        self.write("crates/culprit-warehouse/src/lib.rs", '''
+            use culprit_core::{Engine::{Mssql as Server, Postgres, ALL}};
+            fn use_it(e: Engine) { matches!(e, Server | Postgres | Engine::Mysql); }
+        ''')
+        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 3)
+
+    def test_review_url_regex_template_examples_and_interpolation_comments(self):
+        for body, violation in (
+            (r"const r = /https?:\/\//; const bad = engine === 'postgres';", True),
+            # HEAD reads literals and inline block comments here. Put examples in a line comment.
+            ("const example = `engine === 'postgres'`;", True),
+            ("const message = `value ${ /* engine === 'postgres' */ value }`;", True),
+            ("// Example: engine === 'postgres'", False),
+            ("const message = `value ${engine === 'postgres'}`;", True),
+        ):
+            with self.subTest(body=body):
+                self.write("app/src/views/Overview.tsx", body)
+                with redirect_stdout(StringIO()):
+                    if violation:
+                        with self.assertRaisesRegex(RuntimeError, "engine === switch"):
+                            BOUNDARIES.verify_semantic_boundaries(self.root)
+                    else:
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+        self.write("app/src/views/Overview.tsx", "")
+        self.write("crates/culprit-core/src/example.rs", '#[doc = "https://example.test/ Engine::Mssql"] fn legal() {}')
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_review_raw_field_identifiers(self):
+        for spelling in ("mssql_sample", "r#mssql_sample"):
+            with self.subTest(spelling=spelling):
+                self.write("crates/culprit-core/src/sample.rs", f"struct ReviewRecord {{ {spelling}: u64 }}")
+                self.assertEqual(len(self.measured("culprit-core", "engine-prefixed portable field")), 1)
+
+    def test_review_store_membership_and_diagnostic_site(self):
+        self.write("crates/telemetry/adapter/Cargo.toml", '[package]\nname = "culprit-review-store"')
+        self.write("crates/culprit-cli/Cargo.toml", '[dependencies]\narchive = { package = "culprit-review-store", path = "../telemetry/adapter" }')
+        sites = self.measured("culprit-cli", "direct concrete store")
+        self.assertEqual(len(sites), 1)
+        self.assertRegex(sites[0], r"crates/culprit-cli/Cargo.toml.*archive.*culprit-review-store")
+
+        with patch.object(BOUNDARIES, "CLI_DIRECT_STORE_CEILING", 0):
+            with self.assertRaisesRegex(RuntimeError, r"(?s)1 direct concrete store.*crates/culprit-cli/Cargo.toml.*archive"):
+                BOUNDARIES.verify_ceilings(self.root)
+
+    def test_spec_follows_literal_catalog_rows_and_record_arguments(self):
+        self.write("crates/culprit-core/src/lib.rs", "mod engines;")
+        self.write("crates/culprit-core/src/engines/mod.rs", """
+            macro_rules! catalog {
+                ($name:ident, $($variant:ident($body:ty) => $key:ident),+) => {
+                    pub enum $name { $( $variant(Box<$body>), )+ }
+                };
+            }
+            macro_rules! record {
+                ($name:ident, $row:ident) => { pub struct $name { pub row: $row } };
+            }
+            catalog!(Choices, Wrapper(Record) => first, MssqlReview(Record) => second);
+            record!(Record, Choice);
+            pub enum Choice { PostgresChoice }
+            pub trait EngineSpec { fn choices(&self) -> Choices; }
+        """)
+        sites = self.measured("EngineSpec", "engine-named spec result variant")
+        self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview", "Choice::PostgresChoice"})
+
+    def test_required_measurement_inputs_fail_loudly(self):
+        def strict():
+            return BOUNDARIES.RustSources(self.root, strict=True)
+
+        with self.assertRaisesRegex(RuntimeError, "no production Cargo target"):
+            list(BOUNDARIES.architecture_ceilings(self.root, strict()))
+        self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
+        self.write("crates/culprit-checks/src/checks/mod.rs", "check!(Deadlocks: missing, decide = d);")
+        with self.assertRaisesRegex(RuntimeError, "missing registered CheckInfo functions"):
+            BOUNDARIES.check_owners(self.root / "crates", strict())
+        self.write("crates/culprit-core/src/lib.rs", "mod engines;")
+        engines = self.write("crates/culprit-core/src/engines/mod.rs", "trait Unrelated {}")
+        with self.assertRaisesRegex(RuntimeError, "expected one production engines::EngineSpec"):
+            list(BOUNDARIES.core_model_ceilings(self.root, strict()))
+        engines.write_text("trait EngineSpec { fn policy(&self) -> Missing; }")
+        with self.assertRaisesRegex(RuntimeError, "unresolved EngineSpec result type Missing"):
+            list(BOUNDARIES.core_model_ceilings(self.root, strict()))
+        self.write("crates/culprit-cli/Cargo.toml", "[dependencies]")
+        with self.assertRaisesRegex(RuntimeError, "no concrete store manifests"):
+            BOUNDARIES.cli_store_sites(self.root)
+
+    def test_only_the_declaring_check_owns_its_id(self):
+        owner = "crates/culprit-checks/src/checks/example/mod.rs"
+        declaration = '''
+            check!(Detector: detector_info, decide = decide, render = render);
+            fn detector_info() -> CheckInfo { CheckInfo { id: "catalog-pressure".into() } }
+        '''
+        own_uses = '''
+            fn parse(f: &Finding) {
+                f.id.strip_prefix("catalog-pressure:");
+                f.check == "catalog-pressure";
+                f.id.starts_with("catalog-pressure:");
+                f.id == "catalog-pressure:shop";
+                format!("catalog-pressure:{}", f.subject);
+            }
+        '''
+        self.write(owner, declaration + own_uses)
+        self.write("crates/culprit-checks/src/views/catalog_pressure.rs", "crate::checks::example::parse(f);")
+        with patch.object(BOUNDARIES, "CHECK_ID_CEILINGS", {"culprit-checks": (0, 0)}):
+            BOUNDARIES.verify_ceilings(self.root)
+            self.write("crates/culprit-checks/src/checks/other.rs", declaration.replace("catalog-pressure", "other"))
+            self.write(owner, declaration + own_uses + '\nfn bad() { format!("other:{}", subject); }')
+            with self.assertRaisesRegex(RuntimeError, r'(?s)1 other check-ID or rule operation.*example/mod.rs:.*format!\("other:'):
+                BOUNDARIES.verify_ceilings(self.root)
+
+    def test_each_check_id_operation_in_each_crate_crosses_its_bound(self):
+        self.write("crates/culprit-checks/src/checks/health.rs",
+                   'check!(Health: info, decide = decide); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+        operations = ('finding.check == "health"', 'finding.check != "health"', 'match finding.check.as_str() { "health" => true, _ => false }', 'finding.id == "health:shop"',
+                      'finding.id.starts_with("health:")', 'id.strip_prefix(\n"health:")', 'format!(r#"health:{}"#, name)',
+                      'item.rule == "scan-filter"', 'item.rule == "example.Mode"')
+        for crate in ("culprit-checks", "culprit-synthesis", "culprit-engine"):
+            self.assertIn(crate, BOUNDARIES.CHECK_ID_CEILINGS)
+            with patch.object(BOUNDARIES, "CHECK_ID_CEILINGS", {crate: (0, 0)}):
+                for operation in operations:
+                    with self.subTest(crate=crate, operation=operation):
+                        self.write(f"crates/{crate}/src/pipeline/health.rs", f"fn consumer() {{ {operation}; }}")
+                        with self.assertRaisesRegex(RuntimeError, f"{crate}: 1 (check-ID comparison|other check-ID or rule operation)"):
+                            BOUNDARIES.verify_ceilings(self.root)
+                self.write(f"crates/{crate}/src/pipeline/health.rs", '''
+                    fn unrelated() { query.id == lookup; url.strip_prefix("https:"); format!("trace:{}", key); }
+                    #[cfg(test)] mod tests { fn uses_id() { format!("health:{}", key); } }
+                ''')
+                BOUNDARIES.verify_ceilings(self.root)
+
+    def test_engine_reference_ceiling_for_each_crate_and_only_the_engine_registry_is_exempt(self):
+        scopes = ("culprit-plans/src/insights", "culprit-engine", "culprit-synthesis", "culprit-warehouse",
+                  "culprit-collector", "culprit-evidence", "authentication/culprit-auth",
+                  "authentication/culprit-auth-aws", "authentication/culprit-auth-azure", "culprit-cloud",
+                  "culprit-cli", "culprit-mcp", "authentication/culprit-auth-new")
+        self.write("crates/authentication/culprit-auth-new/Cargo.toml", '[package]\nname = "culprit-auth-new"')
+        self.write("crates/culprit-engine/src/registry.rs", "Engine::Mssql\n" * 200)
+        for scope in scopes:
+            with self.subTest(scope=scope):
+                ceiling = BOUNDARIES.ENGINE_REFERENCE_CEILINGS.get(scope, 0)
+                shared = f"crates/{scope}/registry.rs" if scope.endswith("insights") else f"crates/{scope}/src/nested/registry.rs"
+                self.write(shared, "fn test_shape() { Engine::ALL; Engine::engines_where(support); }\n"
+                           'const TEXT: &str = "Engine::Mssql"; /* Engine::Mssql */\n'
+                           "#[cfg(test)] mod tests { fn sample() { Engine::Mssql; } }\n"
+                           + "fn allowed() { let _ = [" + "Engine::Mssql," * ceiling + "]; }")
+                BOUNDARIES.verify_ceilings(self.root)
+                path = self.root / shared
+                path.write_text(path.read_text() + "\nfn overflow() { let _ = Engine\n::Postgres; }")
+                with self.assertRaisesRegex(RuntimeError, rf"{scope}: {ceiling + 1} Engine:: reference \(ratchet ceiling {ceiling}\)"):
+                    BOUNDARIES.verify_ceilings(self.root)
+                path.unlink()
+
+    def test_core_helper_calls_are_counted_at_the_generic_caller(self):
+        join = "crates/culprit-core/src/telemetry/"
+        self.write("crates/culprit-core/src/lib.rs", "mod telemetry;")
+        self.write(join + "mod.rs", "mod mssql; mod postgres; mod observation;")
+        self.write(join + "mssql.rs", "pub fn supports(_: Target) {} pub mod membership { pub fn qualifies<T>(_: Target) {} }")
+        self.write(join + "postgres.rs", "pub fn records(_: Target) {}")
+        shared = self.write(join + "observation.rs", '''
+            use super::{mssql::{supports as admitted, membership}, postgres as pg};
+            fn portable() {
+                super::mssql::supports(target);
+                admitted(target);
+                membership::qualifies::<Scope>(target);
+                pg::records(target);
+                other::admitted(target);
+            }
+        ''')
+        with patch.object(BOUNDARIES, "CORE_HELPER_CALL_CEILING", 3):
+            with self.assertRaisesRegex(RuntimeError, r"(?s)4 engine helper call.*observation.rs:4 super::mssql::supports"):
+                BOUNDARIES.verify_ceilings(self.root)
+            shared.write_text(shared.read_text().replace("                admitted(target);", ""))
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_spec_variants_follow_returned_records_and_aliases_only(self):
+        self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
+        self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")
+        self.write("crates/culprit-core/src/engines/mod.rs", '''
+            pub trait EngineSpec {
+                fn policy(&self, witness: fn() -> Unrelated) -> Option<crate::Wrapper>;
+                fn direct(&self) -> crate::Mode;
+            }
+        ''')
+        model = self.write("crates/culprit-core/src/model/policy.rs", '''
+            pub struct Wrapper(pub Box<Policy>);
+            pub struct Policy { pub detail: Alias }
+            pub type Alias = Advice;
+            pub enum Mode { Portable, Mssql }
+            pub enum Advice { #[serde(rename = "neutral")] PostgresQueue { count: u64 }, Generic }
+            pub enum Unrelated { Clickhouse }
+        ''')
+        with patch.object(BOUNDARIES, "SPEC_VARIANT_CEILING", 1):
+            with self.assertRaisesRegex(RuntimeError, r"(?s)2 engine-named spec result variant.*Mode::Mssql.*Advice::PostgresQueue"):
+                BOUNDARIES.verify_ceilings(self.root)
+            model.write_text(model.read_text().replace("PostgresQueue", "Queue"))
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_only_named_fields_of_portable_structs_count(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "mysql/record.rs", "pub struct Native { mysql_owners: u64 }")
+        self.write(core + "record.rs", '''
+            pub struct MysqlSample { mysql_owners: u64 }
+            pub enum SampleKind { Native { mysql_owners: u64 } }
+            pub struct Sample { #[serde(default)] pub(crate) mysql_owners: u64 }
+            fn construct() { let s = Sample { mysql_owners: 2 }; }
+        ''')
+        with patch.object(BOUNDARIES, "PORTABLE_FIELD_CEILING", 0):
+            with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine-prefixed portable field.*record.rs:4 Sample.mysql_owners"):
+                BOUNDARIES.verify_ceilings(self.root)
+
+    def test_cli_dependency_ceiling_counts_distinct_direct_normal_and_build_stores(self):
+        for adapter in ("first", "second", "transitive", "fixture"):
+            self.write(f"crates/telemetry/{adapter}/Cargo.toml", f'[package]\nname = "culprit-store-{adapter}"')
+        self.write("Cargo.toml", '[workspace.dependencies]\nwriter = { package = "culprit-store-first", path = "stores/first" }')
+        cli = self.write("crates/culprit-cli/Cargo.toml", '''
+            [dependencies]
+            writer.workspace = true
+            culprit-warehouse = "1"
+            [target.'cfg(unix)'.dependencies]
+            writer.workspace = true
+            [dev-dependencies]
+            culprit-store-fixture = "1"
+        ''')
+        self.write("crates/culprit-warehouse/Cargo.toml", '[dependencies]\nculprit-store-transitive = "1"')
+        with patch.object(BOUNDARIES, "CLI_DIRECT_STORE_CEILING", 1):
+            BOUNDARIES.verify_ceilings(self.root)
+            cli.write_text(cli.read_text() + '\n[build-dependencies]\nsecond = { package = "culprit-store-second", version = "1" }')
+            with self.assertRaisesRegex(RuntimeError, r"(?s)2 direct concrete store.*culprit-store-first.*culprit-store-second"):
+                BOUNDARIES.verify_ceilings(self.root)
+
+    def test_new_engine_in_rust_array_drives_directory_type_and_fact_rules(self):
+        self.write("crates/providers/culprit-example/Cargo.toml", '[package]\nname = "culprit-example"')
+        self.write("crates/culprit-core/src/model/mod.rs", '''
+            pub enum Engine { Mysql, Example }
+            impl Other { const ALL: [Self; 1] = [Self::Unrelated]; }
+            impl Engine { fn elsewhere() {} }
+            impl Engine { pub const ALL: [Engine; 2] = [Self::Mysql, /* Self::Removed, */ Self::Example,]; }
+        ''')
+        script = self.write("dev/check-boundaries.py", Path(BOUNDARIES.__file__).read_text())
+        spec = importlib.util.spec_from_file_location("example_boundaries", script)
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        self.assertEqual(example.ENGINE_VARIANTS, {"Mysql", "Example"})
+        self.write("crates/culprit-checks/src/example/rule.rs", "type Native = ExampleFact;")
+        with redirect_stdout(StringIO()):
+            example.verify_semantic_boundaries(self.root)
+        self.write("crates/culprit-checks/src/shared.rs", "type Leaked = ExampleFact;")
+        with self.assertRaisesRegex(RuntimeError, "engine-specific facts outside <engine>/"):
+            example.verify_semantic_boundaries(self.root)
+        with self.assertRaisesRegex(RuntimeError, "cannot read the variants of Engine::ALL"):
+            example.engine_variants("impl Engine { const ALL: [Self; 2] = [Self::Mysql, also!()]; }")
+
+    def test_report_lists_all_measurements_including_zero_and_later_rules_after_an_overrun(self):
+        self.write("crates/culprit-engine/src/shared.rs", 'x.check == "example"')
+        output = StringIO()
+        with patch.dict(BOUNDARIES.CHECK_ID_CEILINGS, {"culprit-engine": (0, 0)}), \
+                redirect_stdout(output), self.assertRaisesRegex(RuntimeError, "check-ID comparison"):
+            BOUNDARIES.verify_ceilings(self.root, report=True)
+        self.assertIn("culprit-engine: 1 check-ID comparison", output.getvalue())
+        self.assertIn("src/shared.rs:1", output.getvalue())
+        self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
+
+
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_real_comments_are_masked_while_literal_contents_and_line_numbers_survive(self):
+        body = 'let url = "https://example.test/"; /* outer /* nested */ end */\n'
+        body += 'let payload = r##"// /* raw " text */"##; // Engine::Mysql\n'
+        body += '#[cfg(test)] mod tests { const BRACE: &str = "}"; }\n'
+        body += '#[cfg(feature = "test-support")] fn fixture() { e == Engine::Mysql; }\ne == Engine::Mssql;'
+        clean = BOUNDARIES.production_source(body)
+        self.assertIn('"https://example.test/"', clean)
+        self.assertIn('r##"// /* raw " text */"##', clean)
+        self.assertNotIn("nested", clean)
+        self.assertNotIn("Engine::Mysql", clean)
+        self.assertNotIn("BRACE", clean)
+        self.assertEqual(clean.index("e == Engine::Mssql"), body.index("e == Engine::Mssql"))
+
+    def test_url_before_forbidden_code_does_not_hide_the_violation(self):
+        examples = (
+            ("crates/culprit-engine/src/execution.rs",
+             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
+            ("app/src/views/Live.tsx",
+             "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
+        )
+        for file, line, expected in examples:
+            with self.subTest(file=file), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                path = root / file
+                path.parent.mkdir(parents=True)
+                path.write_text(line)
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    BOUNDARIES.verify_semantic_boundaries(root)
+
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
         for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse",
                       "culprit-cli", "culprit-engine", "culprit-mcp"):
