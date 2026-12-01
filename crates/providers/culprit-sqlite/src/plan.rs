@@ -7,7 +7,7 @@ use rusqlite::Connection;
 /// The plan of a statement, never run. A statement with placeholders (`?`, as logs and fingerprints write it) is planned
 /// with NULL in each: EXPLAIN QUERY PLAN still runs nothing, and the plan says it had no values.
 pub fn explain(conn: &Connection, statement: &str) -> Result<Plan> {
-    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {statement}")).map_err(|e| map_error(&e))?;
+    let mut stmt = conn.prepare(&format!("/* culprit */ EXPLAIN QUERY PLAN {statement}")).map_err(|e| map_error(&e))?;
     let parameters = stmt.parameter_count();
     let nulls = std::iter::repeat_n(rusqlite::types::Null, parameters);
     let rows: Vec<(i64, i64, String)> = stmt

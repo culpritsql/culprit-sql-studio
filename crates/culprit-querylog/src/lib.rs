@@ -17,6 +17,7 @@ mod formats;
 use std::collections::HashMap;
 
 use culprit_core::fingerprint::{fingerprint, id};
+use culprit_core::telemetry::StatementOrigin;
 use culprit_core::{Engine, QueryStat, Workload};
 
 pub use formats::formats;
@@ -415,9 +416,7 @@ impl Reader {
             return;
         }
         self.format.line(line, &mut self.out);
-        for entry in self.out.drain(..) {
-            self.aggregator.add(&entry);
-        }
+        self.aggregate_entries();
         self.aggregator.limited |= self.format.limited();
     }
 
@@ -433,10 +432,18 @@ impl Reader {
     /// The end of the log: the shapes read.
     pub fn finish(mut self) -> Aggregator {
         self.format.finish(&mut self.out);
-        for entry in self.out.drain(..) {
-            self.aggregator.add(&entry);
-        }
+        self.aggregate_entries();
         self.aggregator
+    }
+
+    fn aggregate_entries(&mut self) {
+        let engine = self.aggregator.engine;
+        for entry in self.out.drain(..) {
+            // The reader uses the shared classifier unchanged, so a marker comment at any position is Culprit's.
+            if !StatementOrigin::from_sql(Some(&entry.sql), engine).0.is_culprit() {
+                self.aggregator.add(&entry);
+            }
+        }
     }
 }
 

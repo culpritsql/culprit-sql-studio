@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use culprit_core::{ConnectionSpec, Error, MissingCapability, SshConfig};
+use culprit_core::{ConnectionSpec, Coverage, Error, MissingCapability, SshConfig};
 use rusqlite::{Connection, ffi};
 
 use crate::collect::*;
@@ -73,8 +73,9 @@ fn sqlite_errors() {
 
 #[test]
 fn what_a_file_scan_notes() {
-    let conn = Connection::open_in_memory().unwrap();
-    let (_, missing) = capabilities(&conn, Err("the file is 5.0 GB".into()));
+    let mut coverage = Coverage::default();
+    record_capabilities(&mut coverage, false, Err("the file is 5.0 GB".into()));
+    let (_, missing, _) = coverage.finish();
     assert_eq!(
         reasons(&missing),
         "Statistics: The file has no planner statistics (sqlite_stat1): the planner guesses how many rows each step reads. | ANALYZE;
@@ -84,7 +85,7 @@ IndexUsage: SQLite keeps no record of which indexes queries use. | -
 WaitStats: SQLite has no server, so nothing records waits. | -
 Sessions: SQLite has no server, so no sessions to list. | -"
     );
-    let mut conn = conn;
+    let mut conn = Connection::open_in_memory().unwrap();
     let snapshot = snapshot(
         &mut conn,
         std::path::Path::new("example.sqlite"),

@@ -141,12 +141,7 @@ impl Provider for SqliteProvider {
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
-        self.reader
-            .execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path| {
-                let (have, missing) = collect::capabilities(conn, collect::whole_file_read(conn).map(|_| ()));
-                Ok(collect::server_info(conn, path, have, missing))
-            })
-            .await
+        self.reader.execute(culprit_core::limits::OBSERVE_TIMEOUT, |conn, path| Ok(collect::probe(conn, path))).await
     }
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
@@ -182,12 +177,12 @@ impl Provider for SqliteProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement(sql, Engine::Sqlite)?.to_string();
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?.to_string();
         self.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::single_statement(sql, Engine::Sqlite)?.to_string();
+        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?.to_string();
         self.reader
             .execute(culprit_core::limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit))
             .await
@@ -207,6 +202,130 @@ mod tests {
         let path = std::env::temp_dir().join(format!("culprit-query-{name}-{}.sqlite", std::process::id()));
         drop(Connection::open(&path).unwrap());
         path
+    }
+
+    #[tokio::test]
+    async fn run_and_preview_refuse_non_reads_before_any_side_effect() {
+        let path = query_file("read-only-run");
+        let destination = path.with_extension("copy.sqlite");
+        let attachment = path.with_extension("attached.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE items (id INTEGER PRIMARY KEY); INSERT INTO items VALUES (1);").unwrap();
+        drop(conn);
+        let original = std::fs::read(&path).unwrap();
+        let provider = SqliteProvider::new(&ConnectionSpec {
+            engine: Some(Engine::Sqlite),
+            database: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let vacuum = format!("VACUUM INTO '{}'", destination.to_str().unwrap().replace('\'', "''"));
+        let attach = format!("ATTACH DATABASE '{}' AS extra", attachment.to_str().unwrap().replace('\'', "''"));
+        for statement in [
+            vacuum.as_str(),
+            attach.as_str(),
+            "CREATE VIRTUAL TABLE search USING fts5(title)",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA query_only = OFF",
+            "UPDATE items SET id = 2",
+        ] {
+            for result in [provider.run(statement, 1).await, provider.preview(statement, 1).await] {
+                let error = result.unwrap_err();
+                assert_eq!(error.code, ErrorCode::PermissionDenied, "{statement}");
+                assert_eq!(error.message, t!("engine.execution.reads_only"), "{statement}");
+            }
+        }
+        assert!(!destination.exists());
+        assert!(!attachment.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_and_preview_accept_sqlite_reads() {
+        let path = query_file("read-only-forms");
+        let provider = SqliteProvider::new(&ConnectionSpec {
+            database: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+        for statement in [
+            "SELECT 42",
+            "WITH items(id) AS (VALUES (42)) SELECT id FROM items",
+            "VALUES (42)",
+            "EXPLAIN QUERY PLAN SELECT 42",
+            "SELECT name FROM pragma_database_list",
+        ] {
+            for result in [provider.run(statement, 1).await, provider.preview(statement, 1).await] {
+                assert_eq!(result.unwrap().rows.len(), 1, "{statement}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_and_preview_allow_the_full_caller_sql_budget() {
+        let path = query_file("sql-budget");
+        let provider = SqliteProvider::new(&ConnectionSpec {
+            database: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let limit = culprit_core::limits::MAX_RESULT_BYTES;
+        let mut sql = format!("SELECT 42 /*{}*/", "x".repeat(limit - "SELECT 42 /**/".len()));
+        assert_eq!(sql.len(), limit);
+        for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
+            assert_eq!(result.unwrap().rows, vec![vec![serde_json::json!(42)]]);
+        }
+        sql.insert(sql.len() - 2, 'x');
+        assert_eq!(sql.len(), limit + 1);
+        for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, ErrorCode::QueryFailed);
+            assert!(error.message.contains("statement too long"), "{error}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_refuses_to_explain_a_pragma_without_changing_temp_directory() {
+        use rusqlite::OptionalExtension;
+
+        // Isolate SQLite's process-wide setting even if the boundary regresses.
+        const CHILD: &str = "CULPRIT_SQLITE_EXPLAIN_PRAGMA_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::run_refuses_to_explain_a_pragma_without_changing_temp_directory"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+            return;
+        }
+
+        let temp_directory = || {
+            Connection::open_in_memory()
+                .unwrap()
+                .query_row("PRAGMA temp_store_directory", [], |row| row.get::<_, String>(0))
+                .optional()
+                .unwrap()
+        };
+        let path = query_file("explain-pragma");
+        let directory = path.parent().unwrap().to_str().unwrap().replace('\'', "''");
+        let provider = SqliteProvider::new(&ConnectionSpec {
+            database: Some(path.to_str().unwrap().into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let before = temp_directory();
+        let result = provider.run(&format!("EXPLAIN PRAGMA temp_store_directory = '{directory}'"), 1).await;
+        let after = temp_directory();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(before, after);
+        let error = result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.message, t!("engine.execution.reads_only"));
     }
 
     #[tokio::test]
@@ -367,6 +486,125 @@ mod tests {
         assert!(snapshot.server.has(culprit_core::Capability::TableStats));
         assert!(snapshot.tables.iter().any(|t| t.name == "items"));
         assert!(snapshot.server.missing.iter().any(|m| m.capability == culprit_core::Capability::Statistics));
+    }
+
+    #[test]
+    fn statistics_coverage_distinguishes_absent_empty_and_populated_tables() {
+        use culprit_core::SourceState;
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (sql, state) in [
+            ("CREATE TABLE items (id INTEGER PRIMARY KEY);", SourceState::NotApplicable),
+            ("ANALYZE;", SourceState::Empty),
+            ("INSERT INTO items VALUES (1); ANALYZE;", SourceState::Collected),
+        ] {
+            conn.execute_batch(sql).unwrap();
+            let snapshot = collect::snapshot(
+                &mut conn,
+                std::path::Path::new("example.sqlite"),
+                "example",
+                culprit_core::Environment::Local,
+                Instant::now(),
+            )
+            .unwrap();
+            assert_eq!(snapshot.source_outcome(culprit_core::source_id::STATISTICS).unwrap().state, state, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_statistics_row_read_failure_keeps_the_rest_of_the_scan() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE items (name TEXT); CREATE INDEX items_name ON items(name);
+             INSERT INTO items VALUES ('example'); ANALYZE; UPDATE sqlite_stat1 SET stat = NULL;",
+        )
+        .unwrap();
+        let snapshot = collect::snapshot(
+            &mut conn,
+            std::path::Path::new("example.sqlite"),
+            "example",
+            culprit_core::Environment::Local,
+            Instant::now(),
+        )
+        .unwrap();
+        let source = culprit_core::source_id::STATISTICS;
+        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Unavailable);
+        assert!(snapshot.notes.iter().any(|note| note.collector == source));
+        assert!(!snapshot.server.has(culprit_core::Capability::Statistics));
+        assert!(snapshot.server.has(culprit_core::Capability::TableStats));
+        assert_eq!(snapshot.tables[0].rows, Some(1.0));
+        assert_eq!(snapshot.indexes[0].has_statistics, None);
+    }
+
+    #[test]
+    fn unknown_page_dimensions_skip_dbstat_and_keep_planner_estimates() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        for denied in ["page_count", "page_size"] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('example'); ANALYZE;")
+                .unwrap();
+            conn.authorizer(Some(move |context: AuthContext<'_>| {
+                if matches!(context.action, AuthAction::Pragma { pragma_name, .. } if pragma_name == denied) {
+                    Authorization::Deny
+                } else {
+                    Authorization::Allow
+                }
+            }))
+            .unwrap();
+            let snapshot = collect::snapshot(
+                &mut conn,
+                std::path::Path::new("example.sqlite"),
+                "example",
+                culprit_core::Environment::Local,
+                Instant::now(),
+            )
+            .unwrap();
+            let source = culprit_core::source_id::SIZES;
+            assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Unavailable);
+            assert!(snapshot.notes.iter().any(|note| note.collector == source
+                && note.message.text().contains(&t!("provider.sqlite.sizes.file_size_unknown"))));
+            assert_eq!(snapshot.server.database_size_bytes, None);
+            assert_eq!(snapshot.tables[0].data_bytes, None);
+            assert_eq!(snapshot.tables[0].rows, Some(1.0));
+        }
+    }
+
+    #[test]
+    fn a_failed_trigger_read_marks_catalog_coverage_partial() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE items (id INTEGER PRIMARY KEY);
+             CREATE TRIGGER items_insert AFTER INSERT ON items BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+        let mut schema_read = false;
+        conn.authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Read { table_name: "sqlite_master" | "sqlite_schema", column_name: "tbl_name" }
+            ) {
+                if schema_read {
+                    return Authorization::Deny;
+                }
+                schema_read = true;
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+        let snapshot = collect::snapshot(
+            &mut conn,
+            std::path::Path::new("example.sqlite"),
+            "example",
+            culprit_core::Environment::Local,
+            Instant::now(),
+        )
+        .unwrap();
+        let source = culprit_core::source_id::CATALOG;
+        assert_eq!(snapshot.source_outcome(source).unwrap().state, culprit_core::SourceState::Partial);
+        assert!(snapshot.notes.iter().any(|note| note.collector == source));
+        assert!(!snapshot.server.has(culprit_core::Capability::TableStats));
+        assert!(snapshot.tables.iter().any(|table| table.name == "items"));
     }
 
     #[test]

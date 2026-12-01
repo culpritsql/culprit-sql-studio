@@ -264,10 +264,10 @@ pub trait Provider: Send + Sync {
 
     async fn live(&self) -> Result<LiveState>;
 
-    /// Return up to `limit` rows. For `run` and [`preview`](Self::preview), built-in server providers require SQL
+    /// Return up to `limit` rows. For `run` and [`preview`](Self::preview), built-in providers require SQL
     /// classified as a single read before acquiring a session or sending a request. SQL Server wraps the read in a
     /// transaction it rolls back. PostgreSQL, YugabyteDB and MySQL use read-only transactions. ClickHouse sets
-    /// `readonly=1`. SQLite checks for a single statement before opening the file read-only and enabling `query_only`.
+    /// `readonly=1`. SQLite opens the file read-only and enables `query_only`.
     /// See [`crate::sql::reads_only`] for the limits of classification around user-defined functions.
     /// The caller owns environment and confirmation rules.
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet>;

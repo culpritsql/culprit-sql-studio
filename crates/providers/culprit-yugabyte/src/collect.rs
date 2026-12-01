@@ -33,7 +33,7 @@ async fn observe(
     let foreign_keys =
         coverage.read_rows(&sources::FOREIGN_KEYS, catalog::foreign_keys(session, &probe).await).unwrap_or_default();
     let settings = coverage.read_rows(&sources::SETTINGS, catalog::settings(session).await).unwrap_or_default();
-    let constraints = catalog::constraints(session, &probe).await;
+    let constraints = catalog::constraints(session, probe.compatibility).await;
     let truncated = constraints.as_ref().is_ok_and(|(_, truncated)| *truncated);
     let constraints = coverage.read_rows(&sources::CONSTRAINTS, constraints.map(|(rows, _)| rows)).unwrap_or_default();
     if truncated {

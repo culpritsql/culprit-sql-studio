@@ -17,6 +17,7 @@ use std::{
 const BUSY_WAIT: Duration = Duration::from_millis(20);
 static STATEMENTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 const CLOSE_GRACE: Duration = Duration::from_millis(500);
+pub(crate) const STATEMENT_PREFIX: &str = "/* culprit */ ";
 
 #[derive(Clone, Default)]
 struct Interruption(Arc<Mutex<Option<rusqlite::InterruptHandle>>>);
@@ -202,8 +203,14 @@ fn run<T>(
     };
     *interruption.0.lock().expect("SQLite interruption owner") = Some(conn.get_interrupt_handle());
     let result = (|| {
-        for limit in [rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, rusqlite::limits::Limit::SQLITE_LIMIT_SQL_LENGTH] {
-            conn.set_limit(limit, culprit_core::limits::MAX_RESULT_BYTES as i32).map_err(|error| map_error(&error))?;
+        use culprit_core::limits::MAX_RESULT_BYTES;
+        use rusqlite::limits::Limit::{SQLITE_LIMIT_LENGTH, SQLITE_LIMIT_SQL_LENGTH};
+        for (limit, bytes) in [
+            (SQLITE_LIMIT_LENGTH, MAX_RESULT_BYTES),
+            // Preserve the caller's SQL budget when Culprit prefixes the statement.
+            (SQLITE_LIMIT_SQL_LENGTH, MAX_RESULT_BYTES + STATEMENT_PREFIX.len()),
+        ] {
+            conn.set_limit(limit, bytes as i32).map_err(|error| map_error(&error))?;
         }
         let progress = handle.clone();
         conn.progress_handler(100, Some(move || progress.stopped())).map_err(|error| map_error(&error))?;

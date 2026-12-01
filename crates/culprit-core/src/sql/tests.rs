@@ -924,3 +924,23 @@ fn native_prefix_comments_survive_cut_tokens_without_turning_quoted_markers_into
     }
     assert!(block_comments_in_prefix("SELECT /*! executable */ 1", Engine::Mysql).is_err());
 }
+
+#[test]
+fn sqlite_explain_refuses_pragmas_but_preserves_read_plans() {
+    let engine = Engine::Sqlite;
+    for sql in [
+        "EXPLAIN PRAGMA page_count",
+        "EXPLAIN QUERY PLAN PRAGMA query_only = OFF",
+        "EXPLAIN /* plan */ QUERY PLAN -- statement\n PrAgMa main.page_count",
+        "EXPLAIN UPDATE items SET id = 2",
+    ] {
+        assert_eq!(read_only_statement(sql, engine).unwrap_err().code, crate::ErrorCode::PermissionDenied, "{sql}");
+    }
+    for sql in [
+        "EXPLAIN SELECT 'PRAGMA'",
+        "EXPLAIN QUERY PLAN SELECT 1",
+        "EXPLAIN QUERY PLAN WITH items(id) AS (VALUES (42)) SELECT id FROM items",
+    ] {
+        assert_eq!(read_only_statement(sql, engine).unwrap(), sql);
+    }
+}

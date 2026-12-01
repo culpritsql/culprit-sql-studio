@@ -187,3 +187,18 @@ fn explicit_request_aliases_keep_repetition_counts_when_a_trace_is_also_present(
         assert!(!exported.contains("private-explicit-request") && !exported.contains("private-shared-trace"));
     }
 }
+
+#[test]
+fn tagged_statements_do_not_contribute_to_the_application_workload() {
+    let lines = [
+        r#"{"sql":"/* culprit */ SELECT name FROM items WHERE note = 'internal'","ms":50,"at":"2026-01-01T10:00:00Z"}"#,
+        r#"{"sql":"SELECT name FROM items WHERE note = 'internal' /* culprit */","ms":70,"at":"2026-01-01T11:00:00Z"}"#,
+        r#"{"sql":"SELECT name FROM items WHERE note = '/* culprit */'","ms":2,"at":"2026-01-01T12:00:00Z"}"#,
+    ];
+    let (_, log) = culprit_querylog::read(lines, Engine::Sqlite).unwrap();
+    assert_eq!(log.entries(), 1);
+    let workload = log.workload("fixture", 10);
+    assert_eq!(workload.queries.len(), 1);
+    assert_eq!(workload.total_executions, 1.0);
+    assert_eq!(workload.total_time_ms, 2.0);
+}

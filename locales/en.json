@@ -6807,6 +6807,7 @@
   "provider.sqlite.plan.without_values": "Planned without parameter values: with statistics that hold value distributions, the chosen index can depend on them.",
   "provider.sqlite.result.blob": "{n, plural, one {<{count} byte>} other {<{count} bytes>}}",
   "provider.sqlite.settings.partial": "Some file pragmas were not available from this SQLite library.",
+  "provider.sqlite.sizes.file_size_unknown": "the database size could not be determined, so Culprit skipped reading every page",
   "provider.sqlite.sizes.no_dbstat": "this SQLite library has no dbstat table to measure them",
   "provider.sqlite.sizes.reading_interrupted": "reading every page stopped (the sqlite statement was cancelled or reached its execution deadline)",
   "provider.sqlite.sizes.reading_stopped": "reading every page stopped ({error})",

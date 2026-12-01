@@ -16,7 +16,7 @@ use culprit_core::{
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 
-use crate::map_error;
+use crate::{map_error, read::STATEMENT_PREFIX};
 
 /// The settings that live in the file (or describe it), recorded for the checks and the settings view.
 const FILE_PRAGMAS: &[&str] = crate::native::FILE_PRAGMAS;
@@ -32,10 +32,10 @@ const WHOLE_READ_BUDGET_ROLLBACK: Duration = Duration::from_millis(500);
 
 /// Whether the file may be read whole (`dbstat`) for sizes and row counts, and for how long at most; why not otherwise.
 pub fn whole_file_read(conn: &Connection) -> std::result::Result<Duration, Message> {
-    if conn.prepare("SELECT 1 FROM dbstat LIMIT 0").is_err() {
+    if conn.prepare("/* culprit */ SELECT 1 FROM dbstat LIMIT 0").is_err() {
         return Err(no_dbstat());
     }
-    let bytes = number(conn, "page_count").unwrap_or(0.0) * number(conn, "page_size").unwrap_or(0.0);
+    let bytes = database_size(conn).ok_or_else(|| culprit_core::message!("provider.sqlite.sizes.file_size_unknown"))?;
     let wal = pragma(conn, "journal_mode").is_some_and(|m| m.eq_ignore_ascii_case("wal"));
     let (limit, budget) = if wal {
         (WHOLE_READ_MAX_BYTES_WAL, WHOLE_READ_BUDGET_WAL)
@@ -124,14 +124,9 @@ pub(crate) fn blob(len: usize) -> String {
     t!("provider.sqlite.result.blob", n = len, count = format::digits(len.to_string()))
 }
 
-/// What a SQLite snapshot can hold, and what SQLite doesn't keep (`have`, `missing`). `rows`: why row counts are
-/// unknown, if they are.
-pub fn capabilities(
-    conn: &Connection,
-    rows: std::result::Result<(), Message>,
-) -> (Vec<Capability>, Vec<MissingCapability>) {
-    let mut coverage = Coverage::with(vec![Capability::Showplan], Vec::new());
-    let stat1 = has_stat1(conn);
+/// Record what a SQLite snapshot can hold and why any capabilities are missing.
+pub(crate) fn record_capabilities(coverage: &mut Coverage, stat1: bool, rows: std::result::Result<(), Message>) {
+    coverage.delivered(Capability::Showplan);
     if stat1 {
         coverage.delivered(Capability::Statistics);
     } else {
@@ -162,16 +157,18 @@ pub fn capabilities(
     coverage.lacking(Capability::IndexUsage, culprit_core::message!("provider.sqlite.capability.no_index_usage"), None);
     coverage.lacking(Capability::WaitStats, culprit_core::message!("provider.sqlite.capability.no_waits"), None);
     coverage.lacking(Capability::Sessions, culprit_core::message!("provider.sqlite.capability.no_sessions"), None);
-    let (have, missing, _) = coverage.finish();
-    (have, missing)
 }
 
-fn has_stat1(conn: &Connection) -> bool {
-    conn.query_row("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_stat1'", [], |_| Ok(())).is_ok()
+fn has_stat1(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "/* culprit */ SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'sqlite_stat1')",
+        [],
+        |r| r.get(0),
+    )
 }
 
 fn pragma(conn: &Connection, name: &str) -> Option<String> {
-    conn.query_row(&format!("PRAGMA {name}"), [], |r| {
+    conn.query_row(&format!("/* culprit */ PRAGMA main.{name}"), [], |r| {
         Ok(match r.get_ref(0)? {
             ValueRef::Integer(i) => i.to_string(),
             ValueRef::Real(f) => f.to_string(),
@@ -186,17 +183,21 @@ fn number(conn: &Connection, name: &str) -> Option<f64> {
     pragma(conn, name).and_then(|v| v.parse::<f64>().ok())
 }
 
-pub fn server_info(
-    conn: &Connection,
-    path: &Path,
-    have: Vec<Capability>,
-    missing: Vec<MissingCapability>,
-) -> ServerInfo {
-    let version = conn.query_row("SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).unwrap_or_default();
-    let size = match (number(conn, "page_count"), number(conn, "page_size")) {
-        (Some(pages), Some(size)) => Some(pages * size),
-        _ => None,
-    };
+fn database_size(conn: &Connection) -> Option<f64> {
+    Some(number(conn, "page_count")? * number(conn, "page_size")?)
+}
+
+pub(crate) fn probe(conn: &Connection, path: &Path) -> ServerInfo {
+    let mut coverage = Coverage::default();
+    let stat1 = coverage.read(&crate::sources::PLANNER_STATISTICS, has_stat1(conn).map_err(|error| map_error(&error)));
+    record_capabilities(&mut coverage, stat1.unwrap_or(false), whole_file_read(conn).map(|_| ()));
+    let (have, missing, _) = coverage.finish();
+    server_info(conn, path, have, missing)
+}
+
+fn server_info(conn: &Connection, path: &Path, have: Vec<Capability>, missing: Vec<MissingCapability>) -> ServerInfo {
+    let version =
+        conn.query_row("/* culprit */ SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).unwrap_or_default();
     ServerInfo {
         engine: Engine::Sqlite,
         product: "SQLite".into(),
@@ -208,7 +209,7 @@ pub fn server_info(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string()),
-        database_size_bytes: size,
+        database_size_bytes: database_size(conn),
         started_at: None,
         read_only_session: true,
         capabilities: have,
@@ -250,7 +251,7 @@ pub(crate) fn snapshot_with_handle(
     let progress = operation.clone();
     conn.progress_handler(100, Some(move || progress.stopped())).map_err(|error| map_error(&error))?;
     let taken_at = conn
-        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get::<_, String>(0))
+        .query_row("/* culprit */ SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get::<_, String>(0))
         .map_err(|e| map_error(&e))?;
     // What the file's sources could read (`crate::sources`): a source that can't be read is a note.
     let mut coverage = Coverage::default();
@@ -273,29 +274,24 @@ pub(crate) fn snapshot_with_handle(
             (HashMap::new(), HashMap::new(), Err(why))
         }
     };
-    let mut rows = table_rows(conn);
-    rows.extend(counted);
-    let (have, missing) = capabilities(conn, whole);
-    let has_statistics = has_stat1(conn);
-    let statistics = if has_statistics {
-        coverage.read(
-            &crate::sources::PLANNER_STATISTICS,
-            (|| {
-                let mut query = conn.prepare("SELECT idx FROM sqlite_stat1 WHERE idx IS NOT NULL")?;
-                query.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<String>>>()
-            })()
-            .map_err(|e| map_error(&e)),
-        )
-    } else {
-        coverage.not_applicable(
-            &crate::sources::PLANNER_STATISTICS,
-            culprit_core::message!("provider.sqlite.statistics.not_analyzed"),
-        );
-        Some(HashSet::new())
+    let statistics =
+        coverage.read(&crate::sources::PLANNER_STATISTICS, read_statistics(conn).map_err(|error| map_error(&error)));
+    record_capabilities(&mut coverage, matches!(&statistics, Some(Some(_))), whole);
+    let (indexes_with_statistics, mut rows) = match statistics {
+        Some(Some(statistics)) => {
+            coverage.completed(&crate::sources::PLANNER_STATISTICS, statistics.decoded_rows);
+            (Some(statistics.indexes), statistics.rows)
+        }
+        Some(None) => {
+            coverage.not_applicable(
+                &crate::sources::PLANNER_STATISTICS,
+                culprit_core::message!("provider.sqlite.statistics.not_analyzed"),
+            );
+            (Some(HashSet::new()), HashMap::new())
+        }
+        None => (None, HashMap::new()),
     };
-    if has_statistics && let Some(statistics) = &statistics {
-        coverage.completed(&crate::sources::PLANNER_STATISTICS, statistics.len());
-    }
+    rows.extend(counted);
 
     let mut tables = Vec::new();
     let mut indexes = Vec::new();
@@ -329,7 +325,7 @@ pub(crate) fn snapshot_with_handle(
             read_indexes(conn, &t.name, t.without_rowid, &schema.index_sql, &sizes).map_err(|e| map_error(&e))?
         };
         for index in &mut table_indexes {
-            index.has_statistics = statistics.as_ref().map(|names| names.contains(&index.name));
+            index.has_statistics = indexes_with_statistics.as_ref().map(|names| names.contains(&index.name));
         }
         let index_bytes = table_indexes.iter().filter_map(|i| i.size_bytes).fold(0.0, |a, b| a + b);
         let data_bytes = sizes.get(&t.name).copied();
@@ -351,7 +347,9 @@ pub(crate) fn snapshot_with_handle(
             foreign_keys.extend(read_foreign_keys(conn, &t.name).map_err(|e| map_error(&e))?);
         }
     }
-    attach_triggers(conn, &mut tables);
+    if let Err(error) = attach_triggers(conn, &mut tables) {
+        coverage.source_failed(&crate::sources::CATALOG, &map_error(&error));
+    }
 
     let settings: Vec<Setting> = FILE_PRAGMAS
         .iter()
@@ -370,7 +368,7 @@ pub(crate) fn snapshot_with_handle(
     } else {
         coverage.partial(&crate::sources::SETTINGS, pragmas_partial());
     }
-    let server = server_info(conn, path, have, missing);
+    let server = server_info(conn, path, Vec::new(), Vec::new());
     let mut sqlite_health = None;
     if pragma(conn, "journal_mode").is_some_and(|m| m.eq_ignore_ascii_case("wal")) {
         let size = crate::native::wal_bytes(path).map(|bytes| bytes as f64);
@@ -483,18 +481,14 @@ fn read_schema(conn: &Connection) -> rusqlite::Result<Schema> {
     Ok(Schema { tables, index_sql })
 }
 
-fn attach_triggers(conn: &Connection, tables: &mut [TableStat]) {
-    let Ok(mut stmt) = conn.prepare(
+fn attach_triggers(conn: &Connection, tables: &mut [TableStat]) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
         "/* culprit */ SELECT name, tbl_name, sql FROM main.sqlite_schema WHERE type = 'trigger' ORDER BY tbl_name, name",
-    ) else {
-        return;
-    };
-    let Ok(rows) =
-        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
-    else {
-        return;
-    };
-    for (name, tbl, sql) in rows.flatten() {
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (name, tbl, sql) in rows {
         let event_words: Vec<String> = sql
             .as_deref()
             .map(|s| {
@@ -538,23 +532,37 @@ fn attach_triggers(conn: &Connection, tables: &mut [TableStat]) {
                 .push(format!("trigger={name}:{events}"));
         }
     }
+    Ok(())
 }
 
-/// Rows per table from the planner's statistics: the first number of `sqlite_stat1.stat` is the table's row count.
-fn table_rows(conn: &Connection) -> HashMap<String, f64> {
-    let mut out = HashMap::new();
-    if !has_stat1(conn) {
-        return out;
+#[derive(Default)]
+struct PlannerStatistics {
+    indexes: HashSet<String>,
+    rows: HashMap<String, f64>,
+    decoded_rows: usize,
+}
+
+fn read_statistics(conn: &Connection) -> rusqlite::Result<Option<PlannerStatistics>> {
+    if !has_stat1(conn)? {
+        return Ok(None);
     }
-    let Ok(mut stmt) = conn.prepare("SELECT tbl, stat FROM sqlite_stat1") else { return out };
-    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return out };
-    for (table, stat) in rows.flatten() {
+    let mut statistics = PlannerStatistics::default();
+    let mut stmt = conn.prepare(crate::native::STATISTICS)?;
+    let rows =
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?;
+    for row in rows {
+        let (table, index, stat) = row?;
+        statistics.decoded_rows += 1;
+        if let Some(index) = index {
+            statistics.indexes.insert(index);
+        }
+        // The first number of sqlite_stat1.stat is the table's estimated row count.
         if let Some(n) = stat.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()) {
-            let entry = out.entry(table).or_insert(n);
+            let entry = statistics.rows.entry(table).or_insert(n);
             *entry = entry.max(n);
         }
     }
-    out
+    Ok(Some(statistics))
 }
 
 struct ObjectSizes {
@@ -576,7 +584,7 @@ fn object_sizes(
     conn.progress_handler(100, Some(move || handle.stopped() || started.elapsed() >= budget))?;
     let read = (|| {
         let mut stmt = conn.prepare(
-            "SELECT name, sum(pgsize),
+            "/* culprit */ SELECT name, sum(pgsize),
                     sum(CASE WHEN pagetype = 'leaf' THEN ncell ELSE 0 END),
                     sum(CASE WHEN pagetype <> 'overflow' THEN ncell ELSE 0 END)
                FROM dbstat GROUP BY name",
@@ -858,7 +866,7 @@ fn read_foreign_keys(conn: &Connection, table: &str) -> rusqlite::Result<Vec<For
 /// A statement's rows, up to `limit`, on the read-only connection.
 pub fn run(conn: &Connection, sql: &str, limit: usize) -> Result<ResultSet> {
     let started = Instant::now();
-    let mut stmt = conn.prepare(sql).map_err(|e| map_error(&e))?;
+    let mut stmt = conn.prepare(&format!("{STATEMENT_PREFIX}{sql}")).map_err(|e| map_error(&e))?;
     let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query([]).map_err(|e| map_error(&e))?;
     let mut out = Vec::new();

@@ -430,9 +430,18 @@ fn statement_reads_only(statement: &str, engine: Engine) -> bool {
                 _ => None,
             })
             .collect();
-        let Some((_, first)) = words.first() else { return false };
+        let Some((start, first)) = words.first() else { return false };
         if !read_starts(engine).contains(&first.as_str()) {
             return false;
+        }
+        // SQLite can apply a pragma during preparation, before EXPLAIN returns any rows.
+        if engine.sql_syntax() == crate::SqlSyntax::Sqlite && first == "EXPLAIN" {
+            let is_word = |offset: usize, expected: &str| {
+                matches!(tokens.get(start + offset), Some(Token::Word(word)) if word.eq_ignore_ascii_case(expected))
+            };
+            if is_word(1, "pragma") || (is_word(1, "query") && is_word(2, "plan") && is_word(3, "pragma")) {
+                return false;
+            }
         }
         let functions = side_effect_functions(engine);
         let unsafe_call = |name: &str| {

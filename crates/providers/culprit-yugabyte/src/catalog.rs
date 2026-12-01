@@ -1,4 +1,4 @@
-use crate::read::{QueryRead, Row, query};
+use crate::read::{QueryRead, Row, query, query_bounded};
 use crate::{probe::Probe, sources};
 use culprit_core::{
     ColumnInfo, ConstraintIssue, Coverage, ForeignKey, IndexStat, Result, Setting, Snapshot, TableStat,
@@ -8,6 +8,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 use culprit_pgwire::catalog::{self as native_catalog, USER_SCHEMA as USER_RELATIONS};
+
+const CATALOG_ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS;
 
 fn decode<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T> {
     serde_json::from_value(value)
@@ -147,9 +149,12 @@ async fn readings(
     kind: native_catalog::Kind,
     deparse: bool,
 ) -> Result<Vec<native_catalog::CatalogReading>> {
-    query(reader, &native_catalog::query(kind, probe.compatibility, deparse, 10_001))
-        .await?
-        .into_iter()
+    let sql = native_catalog::query(kind, probe.compatibility, deparse, CATALOG_ROW_LIMIT + 1);
+    decode_readings(kind, query(reader, &sql).await?)
+}
+
+fn decode_readings(kind: native_catalog::Kind, rows: Vec<Row>) -> Result<Vec<native_catalog::CatalogReading>> {
+    rows.into_iter()
         .map(|row| {
             native_catalog::decode(
                 kind,
@@ -180,9 +185,14 @@ pub(crate) async fn settings(client: &mut impl QueryRead) -> Result<Vec<Setting>
         .map(|r|Setting{name:r.string("name"),value:r.string("setting"),default_value:r.text("boot_val"),scope:"YSQL node".into()}).collect())
 }
 
-pub(crate) async fn constraints(reader: &mut impl QueryRead, probe: &Probe) -> Result<(Vec<ConstraintIssue>, bool)> {
-    let constraints = readings(reader, probe, native_catalog::Kind::UnvalidatedConstraints, false)
-        .await?
+pub(crate) async fn constraints(
+    reader: &mut impl QueryRead,
+    compatibility: u32,
+) -> Result<(Vec<ConstraintIssue>, bool)> {
+    let kind = native_catalog::Kind::UnvalidatedConstraints;
+    let sql = native_catalog::query(kind, compatibility, false, CATALOG_ROW_LIMIT + 1);
+    let (rows, truncated) = query_bounded(reader, &sql, CATALOG_ROW_LIMIT).await?;
+    let constraints = decode_readings(kind, rows)?
         .into_iter()
         .filter_map(native_catalog::constraint)
         .map(|mut constraint| {
@@ -191,5 +201,48 @@ pub(crate) async fn constraints(reader: &mut impl QueryRead, probe: &Probe) -> R
             constraint
         })
         .collect();
-    Ok((constraints, false))
+    Ok((constraints, truncated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ConstraintReader(Vec<Row>);
+
+    #[async_trait::async_trait]
+    impl QueryRead for ConstraintReader {
+        async fn query(&mut self, sql: &str, row_limit: usize) -> Result<Vec<Row>> {
+            assert!(sql.ends_with(&format!("LIMIT {}", CATALOG_ROW_LIMIT + 1)));
+            assert_eq!(row_limit, CATALOG_ROW_LIMIT + 1);
+            Ok(std::mem::take(&mut self.0))
+        }
+    }
+
+    #[tokio::test]
+    async fn constraints_distinguish_an_exact_limit_from_a_truncated_prefix() {
+        let constraint = Row::from_fields([
+            ("native_id".into(), Some("42".into())),
+            (
+                "native_values".into(),
+                Some(
+                    json!({"name":"positive_amount","schema_name":"shop","table_name":"orders",
+                           "constraint_type":"c","validated":false,"inheritance_child":true})
+                    .to_string(),
+                ),
+            ),
+            ("has_definition".into(), Some("t".into())),
+        ]);
+        for extra_row in [false, true] {
+            let mut rows = vec![constraint.clone(); CATALOG_ROW_LIMIT];
+            if extra_row {
+                // The sentinel proves truncation and never enters the decoder.
+                rows.push(Row::from_fields([]));
+            }
+            let (issues, truncated) = constraints(&mut ConstraintReader(rows), 150_002).await.unwrap();
+            assert_eq!(truncated, extra_row);
+            assert_eq!(issues.len(), CATALOG_ROW_LIMIT);
+            assert!(issues.iter().all(|issue| !issue.inheritance_child));
+        }
+    }
 }
