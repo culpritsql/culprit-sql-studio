@@ -27,22 +27,22 @@ function apply(text: string, changes: TextChange[]): string {
 }
 
 test("a quick fix rewrites its whole statement, or adds the supporting index before it", () => {
-  const rewrite = lintFix(doc, blockingIndex)!;
+  const rewrite = lintFix(doc, blockingIndex, "postgres")!;
   expect(rewrite.message).toBe("Applied safe SQL");
   expect(apply(doc, [rewrite.change]).endsWith("CREATE INDEX CONCURRENTLY idx_lines_order ON public.lines (order_id);")).toBe(true);
 
-  const index = lintFix(doc, unindexedFk)!;
+  const index = lintFix(doc, unindexedFk, "postgres")!;
   expect(index.message).toBe("Added supporting CREATE INDEX");
   expect(index.change).toEqual({ from: 0, to: 0, insert: `${unindexedFk.fix!.sql}\n` });
 
-  expect(lintFix(doc, { ...blockingIndex, fix: null })).toBeNull();
-  expect(lintFix(doc, { ...blockingIndex, fix: { ...blockingIndex.fix!, sql: "  " } })).toBeNull();
-  expect(lintFix("-- changed\n" + doc, unindexedFk)).toBeNull();
-  expect(lintFix(doc, partial<Finding>({ ...unindexedFk, facts: {} }))).toBeNull();
+  expect(lintFix(doc, { ...blockingIndex, fix: null }, "postgres")).toBeNull();
+  expect(lintFix(doc, { ...blockingIndex, fix: { ...blockingIndex.fix!, sql: "  " } }, "postgres")).toBeNull();
+  expect(lintFix("-- changed\n" + doc, unindexedFk, "postgres")).toBeNull();
+  expect(lintFix(doc, partial<Finding>({ ...unindexedFk, facts: {} }), "postgres")).toBeNull();
 });
 
 test("applying every fix edits each statement once, adds each index once, and keeps the rest", () => {
-  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, id: "other", fix: null }]);
+  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, id: "other", fix: null }], "postgres");
   expect(applied).toBe(2);
   expect(apply(doc, changes)).toBe(`${unindexedFk.fix!.sql}
 ALTER TABLE public.orders
@@ -50,8 +50,8 @@ ALTER TABLE public.orders
 ${blockingIndex.fix!.sql}`);
   for (let i = 1; i < changes.length; i++) expect(changes[i]!.from).toBeGreaterThanOrEqual(changes[i - 1]!.to);
 
-  expect(allLintFixes(doc, [{ ...blockingIndex, fix: null }])).toEqual({ changes: [], applied: 0 });
-  expect(allLintFixes("-- changed\n" + doc, [blockingIndex, unindexedFk])).toEqual({ changes: [], applied: 0 });
+  expect(allLintFixes(doc, [{ ...blockingIndex, fix: null }], "postgres")).toEqual({ changes: [], applied: 0 });
+  expect(allLintFixes("-- changed\n" + doc, [blockingIndex, unindexedFk], "postgres")).toEqual({ changes: [], applied: 0 });
 });
 
 test("an old finding cannot replace SQL extended after the lint check", () => {
@@ -63,12 +63,12 @@ test("an old finding cannot replace SQL extended after the lint check", () => {
   });
   for (const extension of [" WHERE archived = false;", " INCLUDE (status);", "\nWHERE archived = false"]) {
     const edited = original + extension;
-    expect(lintFix(edited, finding)).toBeNull();
-    expect(allLintFixes(edited, [finding])).toEqual({ changes: [], applied: 0 });
+    expect(lintFix(edited, finding, "postgres")).toBeNull();
+    expect(allLintFixes(edited, [finding], "postgres")).toEqual({ changes: [], applied: 0 });
   }
   for (const suffix of ["", ";", " \n; "]) {
     const current = original + suffix;
-    const fix = lintFix(current, finding);
+    const fix = lintFix(current, finding, "postgres");
     expect(fix).not.toBeNull();
     expect(apply(current, [fix!.change]).trim()).toBe(finding.fix!.sql!);
   }
@@ -82,9 +82,9 @@ test("quick fixes retain prior SQL and inline comments on the same line", () => 
       const statement = facts.statement!;
       return { ...finding, facts: { ...facts, statement: { ...statement, start: statement.start + prefix.length, end: statement.end + prefix.length } } };
     });
-    const insertion = lintFix(current, findings[0]!)!;
+    const insertion = lintFix(current, findings[0]!, "postgres")!;
     expect(insertion.change.from).toBe(prefix.length);
-    const result = allLintFixes(current, findings);
+    const result = allLintFixes(current, findings, "postgres");
     expect(result.applied).toBe(2);
     expect(apply(current, result.changes)).toBe(`${prefix}${unindexedFk.fix!.sql}\n${doc.slice(0, doc.indexOf(";") + 1)}\n${blockingIndex.fix!.sql}`);
   }

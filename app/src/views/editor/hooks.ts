@@ -1,5 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import type { Engine } from "../../gen/Engine";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -19,14 +20,14 @@ const HAS_DDL = /\b(create|alter|drop|truncate|rename|reindex|vacuum|cluster)\b/
  * The migration linter's findings for the visible tab, shown as marks in the editor too. It runs 200 ms after typing
  * stops, only on SQL with DDL keywords, and clears when the tab or connection changes.
  */
-export function useLiveLint(connection: string, tab: { id: string; sql: string }, view: RefObject<EditorView | null>): Finding[] {
+export function useLiveLint(connection: string, engine: Engine, tab: { id: string; sql: string }, view: RefObject<EditorView | null>): Finding[] {
   const [findings, setFindings] = useState<Finding[]>([]);
   const context = useRef("");
 
   useEffect(() => {
     const show = (next: Finding[]) => {
       setFindings((prev) => (next.length === 0 && prev.length === 0 ? prev : next));
-      view.current?.dispatch({ effects: setLintEffect.of(next) });
+      view.current?.dispatch({ effects: setLintEffect.of({ engine, findings: next }) });
     };
     const key = `${connection}:${tab.id}`;
     if (context.current !== key) {
@@ -49,7 +50,7 @@ export function useLiveLint(connection: string, tab: { id: string; sql: string }
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab.id, tab.sql, connection, view]);
+  }, [tab.id, tab.sql, connection, engine, view]);
 
   return findings;
 }

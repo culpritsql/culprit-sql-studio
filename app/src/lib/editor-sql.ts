@@ -1,12 +1,33 @@
 import type { Engine } from "../gen/Engine";
-import { can, engineFacts } from "./engines";
+import { can, engineFacts, sqlSyntax } from "./engines";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
+import type { SqlSyntax } from "../gen/SqlSyntax";
 import { t } from "./i18n";
 
 const DOLLAR_TAG_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
 const GO_LINE_RE = /^[ \t]*GO(?:[ \t]+\d+)?[ \t]*(?:--[^\r\n]*)?(?:\r?\n|$)/i;
 const TEMPLATE_PLACEHOLDER_RE = /<(?:app_role|table|column|the statement[^>]*|[a-z]+_[a-z_]+)>/i;
+const SQL_WORD_START_RE = /[A-Za-z_@\u0080-\uFFFF]/;
+const SQL_WORD_PART_RE = /[\w$@#\u0080-\uFFFF]/;
+const ESCAPING_STRING_RE = /'(?:''|\\[\s\S]|[^'\\])*'/g;
+const LITERAL_STRING_RE = /'(?:''|[^'])*'/g;
+const POSTGRES_STRING_OR_WORD_RE = new RegExp(
+  `([Ee])${ESCAPING_STRING_RE.source}|${SQL_WORD_START_RE.source}${SQL_WORD_PART_RE.source}*|${LITERAL_STRING_RE.source}`,
+  "g",
+);
+
+type SingleQuoteEscapes = "literal" | "backslash" | "e-prefix";
+
+// Match culprit-core/src/sql/scanner.rs:30–32 and sql/lexer.rs:37–61,305–309.
+// The editor uses native defaults without access to NO_BACKSLASH_ESCAPES or standard_conforming_strings.
+const SINGLE_QUOTE_ESCAPES: Record<SqlSyntax, SingleQuoteEscapes> = {
+  clickhouse: "backslash",
+  mssql: "literal",
+  postgres: "e-prefix",
+  mysql: "backslash",
+  sqlite: "literal",
+};
 
 /** Strip non-SQL `[mysqld]` INI configuration sections included in some MySQL config recommendations. */
 export function stripMyCnfBlocks(sql: string): string {
@@ -35,16 +56,25 @@ export function stripMyCnfBlocks(sql: string): string {
   return out.join("\n");
 }
 
-function stripCommentsAndStrings(sql: string): string {
-  return sql
+function stripCommentsAndStrings(sql: string, escapes?: SingleQuoteEscapes): string {
+  const withoutComments = sql
     .replace(/--.*$/gm, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/'(?:''|\\'|[^'])*'/g, "''");
+    .replace(/\/\*[\s\S]*?\*\//g, " ");
+  // Keep the existing mask for workbench helpers and when the escape rule cannot affect the text.
+  if (escapes === undefined || !withoutComments.includes("\\")) {
+    return withoutComments.replace(/'(?:''|\\'|[^'])*'/g, "''");
+  }
+  if (escapes === "backslash") return withoutComments.replace(ESCAPING_STRING_RE, "''");
+  if (escapes === "literal") return withoutComments.replace(LITERAL_STRING_RE, "''");
+  return withoutComments.replace(POSTGRES_STRING_OR_WORD_RE, (token, prefix?: string) => {
+    if (prefix) return `${prefix}''`;
+    return token.startsWith("'") ? "''" : token;
+  });
 }
 
 /** True when a statement contains unedited template placeholders (`<app_role>`, `<table>`, `…`) or is a bare `OPTION (...)` hint. */
-export function isTemplateOrFragmentStatement(stmt: string): boolean {
-  const stripped = stripCommentsAndStrings(stmt).trim();
+export function isTemplateOrFragmentStatement(stmt: string, escapes?: SingleQuoteEscapes): boolean {
+  const stripped = stripCommentsAndStrings(stmt, escapes).trim();
   if (!stripped) return true;
   if (TEMPLATE_PLACEHOLDER_RE.test(stripped) || stripped.includes("…")) return true;
   if (/^OPTION\s*\(/i.test(stripped)) return true;
@@ -83,88 +113,94 @@ export function hasExecutableSql(sql: string): boolean {
  * respecting single/double/backtick/bracket quotes, PostgreSQL dollar-quoting, and comments.
  * Segments that contain only comments, `[mysqld]` INI blocks, or unedited `<placeholder>` templates are omitted.
  */
-export function splitSqlStatements(rawText: string): string[] {
+export function splitSqlStatements(rawText: string, engine: Engine): string[] {
   const docText = stripMyCnfBlocks(rawText);
+  const escapes = SINGLE_QUOTE_ESCAPES[sqlSyntax(engine)];
   const statements: string[] = [];
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let dollarTag: string | null = null;
-  let start = 0;
-
-  const pushSlice = (rawSlice: string) => {
-    const slice = rawSlice.trim();
-    if (hasExecutableSql(slice) && !isTemplateOrFragmentStatement(slice)) {
+  for (let start = 0; start < docText.length; ) {
+    const boundary = findStatementBoundary(docText, start, escapes, { allowLeadingGo: true });
+    const slice = docText.slice(start, boundary.separatorStart).trim();
+    if (hasExecutableSql(slice) && !isTemplateOrFragmentStatement(slice, escapes)) {
       statements.push(slice);
     }
-  };
+    start = boundary.nextStart;
+  }
+  return statements;
+}
 
-  for (let i = 0; i < docText.length; i++) {
+type StatementBoundary = { separatorStart: number; nextStart: number; statementEnd: number | undefined };
+
+function findStatementBoundary(
+  docText: string,
+  from: number,
+  escapes: SingleQuoteEscapes,
+  { allowLeadingGo }: { allowLeadingGo: boolean },
+): StatementBoundary {
+  let closeQuote: string | null = null;
+  let wordStart: number | undefined;
+  let backslashEscapes = false;
+  let lastTokenEnd: number | undefined;
+  for (let i = from; i < docText.length; i++) {
     const ch = docText[i]!;
     const next = docText[i + 1];
-    if (dollarTag !== null) {
-      if (ch === "$" && docText.startsWith(dollarTag, i)) {
-        i += dollarTag.length - 1;
-        dollarTag = null;
-      }
-      continue;
-    }
-    if (inSingle && ch === "\\" && i + 1 < docText.length) {
-      i += 1;
-      continue;
-    }
-    if (!inSingle && !inDouble && !inBacktick && !inBracket) {
-      if (i === 0 || docText[i - 1] === "\n") {
-        const goMatch = GO_LINE_RE.exec(docText.slice(i));
-        if (goMatch) {
-          pushSlice(docText.slice(start, i));
-          i += goMatch[0].length - 1;
-          start = i + 1;
-          continue;
-        }
-      }
-      if (ch === "$") {
-        const m = DOLLAR_TAG_RE.exec(docText.slice(i));
-        if (m) {
-          dollarTag = m[0];
-          i += dollarTag.length - 1;
-          continue;
-        }
-      }
-      if (ch === "-" && next === "-") {
-        const nl = docText.indexOf("\n", i + 2);
-        if (nl === -1) break;
-        i = nl;
-        continue;
-      }
-      if (ch === "/" && next === "*") {
-        const end = docText.indexOf("*/", i + 2);
-        if (end === -1) break;
-        i = end + 1;
-        continue;
-      }
-      if (ch === ";") {
-        pushSlice(docText.slice(start, i));
-        start = i + 1;
-        continue;
-      }
-    }
-    if (ch === "'" && !inDouble && !inBacktick && !inBracket) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle && !inBacktick && !inBracket) inDouble = !inDouble;
-    else if (ch === "`" && !inSingle && !inDouble && !inBracket) inBacktick = !inBacktick;
-    else if (ch === "[" && !inSingle && !inDouble && !inBacktick && !inBracket) inBracket = true;
-    else if (ch === "]" && inBracket) {
-      if (next === "]") {
+    if (closeQuote !== null) {
+      if (backslashEscapes && ch === "\\" && next !== undefined) {
         i += 1;
+      } else if (ch === closeQuote) {
+        if (next === closeQuote) {
+          i += 1;
+        } else {
+          closeQuote = null;
+        }
+      }
+      if (!/\s/.test(ch)) lastTokenEnd = i + 1;
+      continue;
+    }
+    if ((allowLeadingGo || i > from) && (i === 0 || docText[i - 1] === "\n")) {
+      const goMatch = GO_LINE_RE.exec(docText.slice(i));
+      if (goMatch) return { separatorStart: i, nextStart: i + goMatch[0].length, statementEnd: lastTokenEnd };
+    }
+    if (ch === ";") return { separatorStart: i, nextStart: i + 1, statementEnd: i + 1 };
+    if (ch === "$") {
+      const tag = DOLLAR_TAG_RE.exec(docText.slice(i))?.[0];
+      if (tag) {
+        const close = docText.indexOf(tag, i + tag.length);
+        lastTokenEnd = close === -1 ? docText.length : close + tag.length;
+        wordStart = undefined;
+        i = lastTokenEnd - 1;
         continue;
       }
-      inBracket = false;
     }
+    if (ch === "-" && next === "-") {
+      const end = docText.indexOf("\n", i + 2);
+      if (end === -1) break;
+      wordStart = undefined;
+      i = end;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = docText.indexOf("*/", i + 2);
+      if (end === -1) break;
+      wordStart = undefined;
+      i = end + 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      closeQuote = ch === "[" ? "]" : ch;
+      const preceding = docText[i - 1];
+      const escapePrefix = escapes === "e-prefix" && wordStart === i - 1 && (preceding === "E" || preceding === "e");
+      backslashEscapes = ch === "'" && (escapes === "backslash" || escapePrefix);
+      wordStart = undefined;
+    } else if (escapes === "e-prefix") {
+      if (wordStart === undefined) {
+        if (SQL_WORD_START_RE.test(ch)) wordStart = i;
+      } else if (!SQL_WORD_PART_RE.test(ch)) {
+        wordStart = undefined;
+      }
+    }
+    if (!/\s/.test(ch)) lastTokenEnd = i + 1;
   }
-
-  pushSlice(docText.slice(start));
-  return statements;
+  return { separatorStart: docText.length, nextStart: docText.length, statementEnd: lastTokenEnd };
 }
 
 const MAX_EDITABLE_PLACEHOLDERS = 10;
@@ -231,11 +267,11 @@ function isWriteStatement(text: string): boolean {
  * - On SQLite (which Culprit opens strictly read-only), only read statements (`SELECT`, `WITH`, `VALUES`, `EXPLAIN`)
  *   can run in the editor.
  */
-export function canOpenFixInEditor(sql: string | null | undefined, engine?: Engine): boolean {
+export function canOpenFixInEditor(sql: string | null | undefined, engine: Engine): boolean {
   if (!sql) return false;
-  const stmts = splitSqlStatements(sql);
+  const stmts = splitSqlStatements(sql, engine);
   if (stmts.length === 0) return false;
-  if (engine && !can(engine, "writes")) {
+  if (!can(engine, "writes")) {
     return stmts.every((s) => ["SELECT", "WITH", "VALUES", "EXPLAIN"].includes(leadingVerb(s)));
   }
   return true;
@@ -349,11 +385,11 @@ function lineSpanFromOffset(docText: string, startOffset: number): [number, numb
 }
 
 /** The complete statement range still owned by a lint finding, including its terminator. */
-export function locateStatementSpan(docText: string, f: { facts?: Finding["facts"] }): [number, number] | null {
+export function locateStatementSpan(docText: string, f: { facts?: Finding["facts"] }, engine: Engine): [number, number] | null {
   const statement = f.facts?.statement;
   // A source-less finding, or one from a retired lint request, cannot authorize an edit.
   if (!statement || docText.slice(statement.start, statement.end) !== statement.sql) return null;
-  const end = statementEndOffset(docText, statement.start, statement.end);
+  const end = statementEndOffset(docText, statement.start, statement.end, engine);
   if (end < statement.end) return null;
   const remaining = docText.slice(statement.end, end).trim();
   if (remaining !== "" && remaining !== ";") return null;
@@ -361,77 +397,13 @@ export function locateStatementSpan(docText: string, f: { facts?: Finding["facts
 }
 
 /** The diagnostic highlights the first line; edits use the complete owned statement range. */
-export function locateFindingSpan(docText: string, f: { facts?: Finding["facts"] }): [number, number] | null {
-  const span = locateStatementSpan(docText, f);
+export function locateFindingSpan(docText: string, f: { facts?: Finding["facts"] }, engine: Engine): [number, number] | null {
+  const span = locateStatementSpan(docText, f, engine);
   return span ? lineSpanFromOffset(docText, span[0]) : null;
 }
 
 /** Find the end offset (including the terminating `;`) of the statement starting at `from`. */
-export function statementEndOffset(docText: string, from: number, fallbackTo: number): number {
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let dollarTag: string | null = null;
-  let lastTokenEnd = fallbackTo;
-  for (let i = from; i < docText.length; i++) {
-    const ch = docText[i]!;
-    const next = docText[i + 1];
-    if (dollarTag !== null) {
-      if (ch === "$" && docText.startsWith(dollarTag, i)) {
-        i += dollarTag.length - 1;
-        dollarTag = null;
-      }
-      lastTokenEnd = i + 1;
-      continue;
-    }
-    if (inSingle && ch === "\\" && i + 1 < docText.length) {
-      i += 1;
-      lastTokenEnd = i + 1;
-      continue;
-    }
-    if (!inSingle && !inDouble && !inBacktick && !inBracket) {
-      if (i > from && docText[i - 1] === "\n" && GO_LINE_RE.test(docText.slice(i))) {
-        return lastTokenEnd;
-      }
-      if (ch === "$") {
-        const m = DOLLAR_TAG_RE.exec(docText.slice(i));
-        if (m) {
-          dollarTag = m[0];
-          i += dollarTag.length - 1;
-          lastTokenEnd = i + 1;
-          continue;
-        }
-      }
-      if (ch === "-" && next === "-") {
-        const nl = docText.indexOf("\n", i + 2);
-        if (nl === -1) break;
-        i = nl;
-        continue;
-      }
-      if (ch === "/" && next === "*") {
-        const end = docText.indexOf("*/", i + 2);
-        if (end === -1) break;
-        i = end + 1;
-        continue;
-      }
-      if (ch === ";") return i + 1;
-    }
-    if (ch === "'" && !inDouble && !inBacktick && !inBracket) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle && !inBacktick && !inBracket) inDouble = !inDouble;
-    else if (ch === "`" && !inSingle && !inDouble && !inBracket) inBacktick = !inBacktick;
-    else if (ch === "[" && !inSingle && !inDouble && !inBacktick && !inBracket) inBracket = true;
-    else if (ch === "]" && inBracket) {
-      if (next === "]") {
-        i += 1;
-        lastTokenEnd = i + 1;
-        continue;
-      }
-      inBracket = false;
-    }
-    if (!/\s/.test(ch)) {
-      lastTokenEnd = i + 1;
-    }
-  }
-  return lastTokenEnd;
+export function statementEndOffset(docText: string, from: number, fallbackTo: number, engine: Engine): number {
+  const escapes = SINGLE_QUOTE_ESCAPES[sqlSyntax(engine)];
+  return findStatementBoundary(docText, from, escapes, { allowLeadingGo: false }).statementEnd ?? fallbackTo;
 }

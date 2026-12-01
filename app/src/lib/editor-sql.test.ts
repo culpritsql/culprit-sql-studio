@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Engine } from "../gen/Engine";
 import { partial } from "../test/fixtures";
 import {
   canOpenFixInEditor,
@@ -11,6 +12,74 @@ import {
 } from "./editor-sql";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
+
+// First statements mirror tests in crates/culprit-core/src/sql/tests.rs unless noted.
+const boundaryCases: [name: string, engines: Engine[], statement: string, beforeTerminator?: string][] = [
+  // never_marks_inside_strings_names_or_comments (line 567).
+  ["doubled quote", ["mssql"], "UPDATE t SET note = N'it''s a delete'"],
+  // a_setting_where_the_text_never_parses_does_not_refuse_a_read (line 323), extended from PostgreSQL to YugabyteDB, SQL Server and SQLite.
+  ["literal backslash", ["mssql", "postgres", "yugabyte", "sqlite"], String.raw`SELECT 'C:\' AS p`],
+  // a_setting_where_the_text_never_parses_does_not_refuse_a_read (line 321), extended from MySQL to ClickHouse.
+  ["escaping backslash", ["mysql", "clickhouse"], String.raw`SELECT 'it\'s' AS s`],
+  // postgres_quoting_is_followed (line 462), extended to YugabyteDB.
+  ["escape string prefix", ["postgres", "yugabyte"], String.raw`SELECT E'a\'; b'`],
+  // postgres_quoting_is_followed (line 462), with an adjacent operator, extended to YugabyteDB.
+  ["escape string prefix after an operator", ["postgres", "yugabyte"], String.raw`SELECT 1 #E'a\'; b'`],
+  // postgres_quoting_is_followed (line 462), with a lowercase prefix after an operator, extended to YugabyteDB.
+  ["lowercase escape string prefix after an operator", ["postgres", "yugabyte"], String.raw`SELECT 1 #e'a\'; b'`],
+  // Control for postgres_quoting_is_followed on both providers. lexer.rs:294–309 reads nameE as one word.
+  ["identifier ending in E", ["postgres", "yugabyte"], String.raw`SELECT nameE'a\'`],
+  // Control for postgres_quoting_is_followed on both providers. lexer.rs:340–346 allows # inside a word.
+  ["identifier containing a hash and ending in E", ["postgres", "yugabyte"], String.raw`SELECT name#E'a\'`],
+  // one_statement_with_trailing_noise_is_fine (line 232).
+  ["semicolon in string", ["mssql"], "SELECT 'a;b' AS x"],
+  // one_statement_with_trailing_noise_is_fine (line 233).
+  ["semicolon in block comment", ["mssql"], "SELECT 1 /* a ; b */ + 1"],
+  // mysql_backslashes_and_comments_follow_the_server (lines 443–446).
+  ["semicolon in line comment", ["mysql"], "SELECT 1 -- note; still a comment", "\n"],
+  // postgres_quoting_is_followed (line 459), extended to YugabyteDB and ClickHouse.
+  ["semicolons in dollar quotes", ["postgres", "yugabyte", "clickhouse"], "SELECT $$a;b$$, $tag$ ; $tag$"],
+];
+
+for (const [name, engines, statement, beforeTerminator = ""] of boundaryCases) {
+  for (const engine of engines) {
+    test(`${engine}: ${name} respects the statement boundary`, () => {
+      const first = `${statement}${beforeTerminator};`;
+      const doc = `${first} SELECT 2;`;
+      expect({
+        statements: splitSqlStatements(doc, engine),
+        firstEnd: statementEndOffset(doc, 0, statement.length, engine),
+      }).toEqual({ statements: [statement, "SELECT 2"], firstEnd: first.length });
+    });
+  }
+}
+
+test("the template filter uses the same literal boundaries as the splitter", () => {
+  const sqlite = String.raw`SELECT 'C:\' AS a, '<table>' AS b`;
+  const mysql = String.raw`SELECT 'a\'; b' AS a, '<table>' AS b`;
+  const evenBackslashes = String.raw`SELECT 'C:\\' AS a, '<table>' AS b`;
+  expect(splitSqlStatements(`${sqlite}; SELECT 2;`, "sqlite")).toEqual([sqlite, "SELECT 2"]);
+  expect(splitSqlStatements(`${mysql}; SELECT 2;`, "mysql")).toEqual([mysql, "SELECT 2"]);
+  expect(splitSqlStatements(`${evenBackslashes}; SELECT 2;`, "mysql")).toEqual([evenBackslashes, "SELECT 2"]);
+});
+
+test("the template filter respects PostgreSQL escape prefixes and ordinary quotes in the same statement", () => {
+  const prefixed = String.raw`SELECT 1 #e'a\'; <column>' AS a, 'C:\' AS b, '<table>' AS c`;
+  const identifier = String.raw`SELECT name#E'a\' AS a, '<table>' AS b`;
+  for (const engine of ["postgres", "yugabyte"] as const) {
+    expect(splitSqlStatements(`${prefixed}; SELECT 2;`, engine)).toEqual([prefixed, "SELECT 2"]);
+    expect(splitSqlStatements(`${identifier}; SELECT 2;`, engine)).toEqual([identifier, "SELECT 2"]);
+  }
+});
+
+test("offset scanning starts at the given token even on a GO line", () => {
+  const leadingGo = "GO\nSELECT 1;";
+  const laterGo = "SELECT 0;\nGO\nSELECT 1;";
+  expect(statementEndOffset(leadingGo, 0, 0, "mssql")).toBe(12);
+  expect(statementEndOffset(laterGo, 10, 10, "mssql")).toBe(22);
+  expect(splitSqlStatements(leadingGo, "mssql")).toEqual(["SELECT 1"]);
+  expect(splitSqlStatements(laterGo, "mssql")).toEqual(["SELECT 0", "SELECT 1"]);
+});
 
 test("SQL editor: statement splitting, placeholders, finding spans and editor handoff", () => {
   function assert(cond: unknown, msg: string): void {
@@ -41,7 +110,7 @@ SELECT e.x.value('@timestamp', 'datetime2') AS at_utc
 
 -- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_lock_escalation ON DATABASE;`;
 
-  const stmts = splitSqlStatements(escalationScript);
+  const stmts = splitSqlStatements(escalationScript, "mssql");
   assert(stmts.length === 3, `expected 3 statements, got ${stmts.length}`);
   assert(stmts[0]!.includes("CREATE EVENT SESSION culprit_lock_escalation"), "missing CREATE EVENT SESSION");
   assert(stmts[1]!.includes("ALTER EVENT SESSION culprit_lock_escalation"), "missing ALTER EVENT SESSION");
@@ -111,8 +180,8 @@ performance_schema_digests_size = 50000
 -- or start over now:
 TRUNCATE TABLE performance_schema.events_statements_summary_by_digest;`;
   assert(canOpenFixInEditor(myCnfPlusTruncate, "mysql") === true, "my.cnf + TRUNCATE should offer Open in editor");
-  assert(splitSqlStatements(myCnfPlusTruncate).length === 1, "my.cnf block should be stripped leaving TRUNCATE");
-  assert(splitSqlStatements(myCnfPlusTruncate)[0]!.includes("TRUNCATE TABLE"), "expected TRUNCATE TABLE statement");
+  assert(splitSqlStatements(myCnfPlusTruncate, "mysql").length === 1, "my.cnf block should be stripped leaving TRUNCATE");
+  assert(splitSqlStatements(myCnfPlusTruncate, "mysql")[0]!.includes("TRUNCATE TABLE"), "expected TRUNCATE TABLE statement");
 
   assert(canOpenFixInEditor("OPTION (MAX_GRANT_PERCENT = 5);", "mssql") === false, "bare OPTION hint should not offer Open in editor");
   assert(canOpenFixInEditor("SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …;", "mssql") === false, "ellipsis deadlock template should not offer Open in editor");
@@ -125,14 +194,15 @@ ALTER ROLE <app_role> SET work_mem = '64MB';
 -- Or inside the transaction around this query only
 SET LOCAL work_mem = '64MB';`;
   assert(canOpenFixInEditor(tempSpillFix, "postgres") === true, "mixed <app_role> + SET LOCAL should offer Open in editor");
-  assert(splitSqlStatements(tempSpillFix).length === 1 && splitSqlStatements(tempSpillFix)[0]!.includes("SET LOCAL work_mem"), "unedited <app_role> statement should be skipped when running");
+  assert(splitSqlStatements(tempSpillFix, "postgres").length === 1 && splitSqlStatements(tempSpillFix, "postgres")[0]!.includes("SET LOCAL work_mem"), "unedited <app_role> statement should be skipped when running");
 
   assert(canOpenFixInEditor("CREATE INDEX ix_orders_status ON orders (status);", "sqlite") === false, "SQLite DDL should not offer Open in editor on read-only connection");
+  expect(canOpenFixInEditor(String.raw`SELECT 'C:\' AS p; CREATE INDEX ix_orders_status ON orders (status);`, "sqlite")).toBe(false);
   assert(canOpenFixInEditor("CREATE INDEX ix_orders_status ON orders (status);", "postgres") === true, "Postgres DDL should offer Open in editor");
 
   // 5. T-SQL GO batch separator support
   const goBatch = `SELECT 1 AS a\nGO\nSELECT 2 AS b\nGO`;
-  assert(splitSqlStatements(goBatch).length === 2, "GO lines should split statements");
+  assert(splitSqlStatements(goBatch, "mssql").length === 2, "GO lines should split statements");
 
   // 6. Lint finding statement-span matching and semicolon end-offset scanning
   function makeFinding(doc: string, statement: string): Finding {
@@ -157,32 +227,32 @@ CREATE INDEX idx_orders_customer
 `;
 
   const indexFinding = makeFinding(migrationScript, "CREATE INDEX idx_orders_customer\n  ON public.orders (customer_id);");
-  const span = locateFindingSpan(migrationScript, indexFinding);
+  const span = locateFindingSpan(migrationScript, indexFinding, "postgres");
   assert(span !== null, "expected locateFindingSpan to find CREATE INDEX statement");
   assert(
     migrationScript.slice(span![0], span![1]) === "CREATE INDEX idx_orders_customer",
     `expected first line of CREATE INDEX, got ${JSON.stringify(migrationScript.slice(span![0], span![1]))}`,
   );
 
-  const stmtEnd = statementEndOffset(migrationScript, span![0], span![1]);
+  const stmtEnd = statementEndOffset(migrationScript, span![0], span![1], "postgres");
   assert(
     migrationScript.slice(span![0], stmtEnd) === "CREATE INDEX idx_orders_customer\n  ON public.orders (customer_id);",
     `expected full CREATE INDEX statement up to semicolon, got ${JSON.stringify(migrationScript.slice(span![0], stmtEnd))}`,
   );
 
   // Without exact source evidence, a matching subject cannot authorize an editor change.
-  expect(locateFindingSpan(migrationScript, {})).toBeNull();
-  expect(locateFindingSpan("-- inserted before the original\n" + migrationScript, indexFinding)).toBeNull();
+  expect(locateFindingSpan(migrationScript, {}, "postgres")).toBeNull();
+  expect(locateFindingSpan("-- inserted before the original\n" + migrationScript, indexFinding, "postgres")).toBeNull();
 
   // T-SQL GO batch boundaries in locateFindingSpan and statementEndOffset
   const tsqlGoScript = `CREATE TABLE dbo.audit_log (id int)\nGO\nALTER TABLE dbo.orders\n  ADD status nvarchar(32)\n-- trailing comment before GO\nGO\nSELECT 1`;
-  const tsqlSpan = locateFindingSpan(tsqlGoScript, makeFinding(tsqlGoScript, "ALTER TABLE dbo.orders\n  ADD status nvarchar(32)"));
+  const tsqlSpan = locateFindingSpan(tsqlGoScript, makeFinding(tsqlGoScript, "ALTER TABLE dbo.orders\n  ADD status nvarchar(32)"), "mssql");
   assert(tsqlSpan !== null, "expected locateFindingSpan to find statement after GO");
   assert(
     tsqlGoScript.slice(tsqlSpan![0], tsqlSpan![1]) === "ALTER TABLE dbo.orders",
     `expected ALTER TABLE dbo.orders after GO, got ${JSON.stringify(tsqlGoScript.slice(tsqlSpan![0], tsqlSpan![1]))}`,
   );
-  const tsqlEnd = statementEndOffset(tsqlGoScript, tsqlSpan![0], tsqlSpan![1]);
+  const tsqlEnd = statementEndOffset(tsqlGoScript, tsqlSpan![0], tsqlSpan![1], "mssql");
   assert(
     tsqlGoScript.slice(tsqlSpan![0], tsqlEnd) === "ALTER TABLE dbo.orders\n  ADD status nvarchar(32)",
     `expected statementEndOffset to stop at last token before GO, got ${JSON.stringify(tsqlGoScript.slice(tsqlSpan![0], tsqlEnd))}`,
@@ -190,14 +260,14 @@ CREATE INDEX idx_orders_customer
 
   // Multi-line statement without a trailing semicolon at EOF, plus T-SQL [[escaped]] brackets and Unicode İ
   const noSemicolonScript = `SELECT 'İ' AS [col]]1;still_bracket];\nCREATE INDEX idx_orders_customer\n  ON public.orders (customer_id)\n  -- trailing comment`;
-  assert(splitSqlStatements(noSemicolonScript).length === 2, "escaped T-SQL bracket ]] should not close bracket before ;");
-  const noSemiSpan = locateFindingSpan(noSemicolonScript, makeFinding(noSemicolonScript, "CREATE INDEX idx_orders_customer\n  ON public.orders (customer_id)"));
+  assert(splitSqlStatements(noSemicolonScript, "mssql").length === 2, "escaped T-SQL bracket ]] should not close bracket before ;");
+  const noSemiSpan = locateFindingSpan(noSemicolonScript, makeFinding(noSemicolonScript, "CREATE INDEX idx_orders_customer\n  ON public.orders (customer_id)"), "mssql");
   assert(noSemiSpan !== null, "expected locateFindingSpan to locate statement after Unicode İ and [[bracket]]");
   assert(
     noSemicolonScript.slice(noSemiSpan![0], noSemiSpan![1]) === "CREATE INDEX idx_orders_customer",
     "expected first line of CREATE INDEX after Unicode İ",
   );
-  const noSemiEnd = statementEndOffset(noSemicolonScript, noSemiSpan![0], noSemiSpan![1]);
+  const noSemiEnd = statementEndOffset(noSemicolonScript, noSemiSpan![0], noSemiSpan![1], "mssql");
   assert(
     noSemicolonScript.slice(noSemiSpan![0], noSemiEnd) === "CREATE INDEX idx_orders_customer\n  ON public.orders (customer_id)",
     `expected unterminated multi-line statement end to cover all tokens, got ${JSON.stringify(noSemicolonScript.slice(noSemiSpan![0], noSemiEnd))}`,

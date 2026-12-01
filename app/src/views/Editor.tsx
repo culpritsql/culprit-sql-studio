@@ -127,11 +127,11 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   });
   const { show, forget, view, textOf } = views;
 
-  const liveLint = useLiveLint(connection.name, activeTab, view);
+  const liveLint = useLiveLint(connection.name, connection.engine, activeTab, view);
 
   const applyLintFix = (f: Finding) => {
     const editor = view.current;
-    const fix = editor && lintFix(editor.state.doc.toString(), f);
+    const fix = editor && lintFix(editor.state.doc.toString(), f, connection.engine);
     if (!editor || !fix) return;
     editor.dispatch({ changes: fix.change });
     toast(fix.message);
@@ -140,7 +140,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const applyAllLintFixes = () => {
     const editor = view.current;
     if (!editor) return;
-    const { changes, applied } = allLintFixes(editor.state.doc.toString(), liveLint);
+    const { changes, applied } = allLintFixes(editor.state.doc.toString(), liveLint, connection.engine);
     if (applied === 0) return;
     editor.dispatch({ changes });
     toast(t("ui.editor.applied_fixes", { count: applied }));
@@ -157,7 +157,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
 
   const run = async (sql: string) => {
     if (!sql || sql === placeholder().trim()) return;
-    const statements = splitSqlStatements(sql);
+    const statements = splitSqlStatements(sql, connection.engine);
     if (statements.length === 0) {
       return toast(t("ui.editor.nothing_to_run"));
     }
@@ -169,7 +169,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const explain = async (mode: ExplainMode) => {
     const raw = views.target();
     if (!raw || raw === placeholder().trim() || (mode === "analyze" && !measuresRuns(connection.engine))) return;
-    const statements = splitSqlStatements(raw);
+    const statements = splitSqlStatements(raw, connection.engine);
     if (statements.length === 0) {
       return toast(t("ui.editor.nothing_to_run"));
     }
