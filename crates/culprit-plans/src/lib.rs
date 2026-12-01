@@ -27,6 +27,8 @@ pub mod mysql;
 pub mod plan_compare;
 pub mod plan_diff;
 pub mod postgres;
+#[cfg(test)]
+mod saved_plan_tests;
 pub mod sqlite;
 pub mod view;
 pub mod xml;

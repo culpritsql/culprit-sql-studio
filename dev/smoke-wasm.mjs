@@ -86,10 +86,12 @@ try {
     const instance = await binding.default();
     const initialMemoryBytes = instance.memory.buffer.byteLength;
     ensure(initialMemoryBytes >= stackBytes, "linked module lacks the packaged stack reserve");
+    let refused = 0;
     const invalid = (action, reason) => {
       try { action(); } catch (error) {
         ensure(error instanceof parser.ParserError, `${reason}: trap or transport exception instead of Core error`);
         ensure(error.error.code === "invalid_input" && typeof error.error.message === "string", `${reason}: Core error contract lost`);
+        refused++;
         return error.error;
       }
       throw new Error(`${reason}: invalid input unexpectedly succeeded`);
@@ -127,13 +129,19 @@ try {
       for (let id = depth - 2; id >= 0; id--) operator = node(id, "Compute Scalar", `<ComputeScalar>${operator}</ComputeScalar>`);
       return showplan(operator);
     };
-    // These are native inputs. Saved Culprit JSON needs separate coverage for its typed reader's stack use.
     const textOperators = (first, child, indent) => (depth) =>
       Array.from({ length: depth }, (_, level) => level === 0 ? first : " ".repeat(level * indent) + child).join("\n");
+    const savedOperators = (depth) => {
+      const plan = loggedPlan(recordedStep);
+      let root = plan.root;
+      for (let level = 1; level < depth; level++) root = { ...plan.root, id: level, children: [root] };
+      return JSON.stringify({ ...plan, root });
+    };
     for (const [engine, tree] of [
       ["mssql", operators],
       ["mysql", textOperators("-> Sort", "-> Sort", 4)],
       ["postgres", textOperators("Sort  (cost=0..1 rows=1 width=4)", "->  Sort", 6)],
+      ["clickhouse", savedOperators],
     ]) {
       let current = parser.parsePlan(tree(maxPlanDepth), engine).root;
       let observedDepth = 1;
@@ -180,7 +188,6 @@ try {
     ensure(markdown.name.endsWith(".md") && html.name.endsWith(".html"), "file contract changed");
     const native = parser.exportPlan(plans[0], "portable", "native", options);
     ensure(native.name.endsWith(".sqlplan") && native.contents.includes("ShowPlanXML"), "native plan export lost");
-    let refused = 4;
     for (const action of [
       () => parser.parsePlan(fixtures[1].text, "mysql"),
       () => parser.parsePlan(""),
@@ -188,12 +195,12 @@ try {
       () => parser.parseXel(new TextEncoder().encode(xeXml)),
       () => parser.parseExtendedEventsXml(xelBytes),
       () => parser.exportPlan(privatePlan, "portable", "native", options),
-    ]) { invalid(action, "existing typed refusal"); refused++; }
+    ]) invalid(action, "existing typed refusal");
     ensure(parser.parsePlan(fixtures[1].text, "postgres").engine === "postgres", "module was corrupted after controlled refusals");
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
-  assert.equal(actual.refused, 10);
+  assert.equal(actual.refused, 13);
   assert.deepEqual(unexpected, []);
   assert(assets.some((asset) => asset.url.endsWith(".wasm") && asset.status === 200 && asset.contentType === "application/wasm"));
   assert(assets.filter((asset) => asset.url.startsWith(`${origin}/pkg/`)).every((asset) => asset.status === 200));

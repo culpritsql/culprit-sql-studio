@@ -749,6 +749,43 @@ mod tests {
     const NETWORK: &str = "192.0.2.10:8080";
     const CONNECTIONS: &str = "/api/archive/connections";
 
+    fn maximum_depth_saved_plan() -> String {
+        let native = (0..culprit_core::MAX_PLAN_DEPTH)
+            .map(|level| format!("{}-> Sort", "    ".repeat(level)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        serde_json::to_string(&culprit_plans::parse_plan(&native).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn typed_diff_requests_decode_both_plans_on_a_worker_stack() {
+        let saved = maximum_depth_saved_plan();
+        let body = format!(r#"{{"a":{saved},"b":{saved},"nameA":"before","nameB":"after"}}"#);
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let request: DiffPlansBody = parse_json(body.as_bytes()).unwrap();
+                assert_eq!(request.a.depth(), culprit_core::MAX_PLAN_DEPTH);
+                assert_eq!(request.b.depth(), culprit_core::MAX_PLAN_DEPTH);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_import_reopens_a_maximum_depth_saved_plan() {
+        let body = serde_json::to_vec(&serde_json::json!({ "text": maximum_depth_saved_plan() })).unwrap();
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let response = test_app(test_options())
+            .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/plans/parse", &headers, &body, &Default::default())
+            .await;
+        assert_eq!(response.status, 200);
+        let reopened: Plan = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(reopened.depth(), culprit_core::MAX_PLAN_DEPTH);
+    }
+
     #[tokio::test]
     async fn wildcard_listener_accepts_direct_hosts_for_the_actual_destination() {
         let app = test_app(test_options());

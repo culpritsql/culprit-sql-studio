@@ -18,6 +18,7 @@ OUTPUT = PACKAGE / "pkg"
 BINDINGS = ROOT / "app/src/gen"
 THIRD_PARTY_NOTICES = ROOT / "target/licenses/THIRD-PARTY-LICENSES.txt"
 PACKAGED_WASM_STACK_BYTES = 32 * 1024 * 1024
+SAVED_PLAN_STACK_BYTES = int((ROOT / "crates/culprit-core/src/plan/decode_stack_mib.txt").read_text()) * 1024 * 1024
 MODEL_ROOTS = ("Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat", "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error")
 IMPORT = re.compile(r'(from\s+["\'])(\./[^"\']+)(["\'])')
 
@@ -96,6 +97,8 @@ def sizes() -> dict[str, object]:
 
 
 def build(bindgen: str) -> None:
+    if PACKAGED_WASM_STACK_BYTES < SAVED_PLAN_STACK_BYTES:
+        raise ValueError("the packaged stack is smaller than the saved-plan decoder requires")
     available = prerequisites(bindgen)
     if available["missing"]:
         raise RuntimeError(json.dumps(available, indent=2))

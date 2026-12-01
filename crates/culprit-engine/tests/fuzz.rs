@@ -151,8 +151,8 @@ proptest! {
     }
 }
 
-/// Exercise both native text readers on the stack available to a worker. Saved Culprit JSON has a
-/// separate typed deserializer with its own stack issue and is outside this regression.
+/// Exercise both native text readers on the stack available to a worker. The saved JSON reader's
+/// stack and depth regressions are in culprit-plans' saved_plan_tests.
 #[test]
 fn a_deeply_nested_plan_is_refused_not_a_stack_overflow() {
     use culprit_core::{MAX_PLAN_DEPTH, PlanFormat};

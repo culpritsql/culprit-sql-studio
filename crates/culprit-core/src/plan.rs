@@ -109,7 +109,19 @@ pub struct PlanNode {
     pub props: Properties,
     // The calculation inputs the parser recorded and preparation refined. Each one it doesn't know is unknown.
     pub facts: crate::PlanNodeFacts,
+    #[cfg_attr(not(target_family = "wasm"), serde(deserialize_with = "deserialize_plan_children"))]
     pub children: Vec<PlanNode>,
+}
+
+// A debug JSON decode used 53,264 bytes per operator (11,760 in release), plus about
+// 120 KiB for the innermost fields. Check at each descent so shallow plans use the caller's
+// stack. A 512 KiB red zone leaves room for the next node and its facts; 8 MiB fits more
+// than twice the measured cost even at serde_json's nesting limit (about 63 operators).
+#[cfg(not(target_family = "wasm"))]
+fn deserialize_plan_children<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<PlanNode>, D::Error> {
+    const RED_ZONE_BYTES: usize = 512 * 1024;
+    const SEGMENT_BYTES: usize = include!("plan/decode_stack_mib.txt") * 1024 * 1024;
+    stacker::maybe_grow(RED_ZONE_BYTES, SEGMENT_BYTES, || Vec::deserialize(input))
 }
 
 /// Plan prop a collector sets on a scan a run may never read: a partition a generic plan lists, pruned only when it
