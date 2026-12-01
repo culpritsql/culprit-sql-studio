@@ -92,6 +92,15 @@ fn database_report(case: DatabasePerformanceCounterCase) -> PerformanceCounterRe
 }
 
 #[test]
+fn markdown_scan_includes_both_counter_populations_in_one_block() {
+    let counters =
+        vec![report(PerformanceCounterCase::Exact, false), database_report(DatabasePerformanceCounterCase::Exact)];
+    crate::output::tests::assert_markdown_scan_section(populations(&counters), "```", |scan| {
+        scan.performance_counters = counters;
+    });
+}
+
+#[test]
 fn human_counter_output_keeps_exact_native_units_original_counts_clocks_and_every_qualification() {
     let report = report(PerformanceCounterCase::Exact, false);
     let text = performance_counters(&report);

@@ -1,9 +1,99 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn report() -> Report {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"))
         .expect("fixture");
     serde_json::from_str(&text).expect("report")
+}
+
+// Inspect the two human renderers' observation calls even for sections that a demo database cannot produce.
+// Compact JSON exposes those section keys directly, including when their values are null or empty.
+fn human_scan_section_keys(signature: &str, end: &str) -> BTreeSet<&'static str> {
+    let (_, renderer) = include_str!("mod.rs").split_once(signature).expect("scan renderer");
+    let (body, _) = renderer.split_once(end).expect("end of renderer");
+    body.lines()
+        .map(|line| line.split("//").next().unwrap())
+        .flat_map(|line| line.split("observations::").skip(1))
+        .map(|call| {
+            let (formatter, _) = call.split_once('(').expect("observation formatter call");
+            match formatter {
+                "instance_resources" => "numa_nodes",
+                "cdc" => "change_capture.cdc",
+                "change_feed" => "change_capture.change_feed",
+                "historical_source_overhead" => "source_acquisitions",
+                "provider_acquisition_brief" => "provider_acquisition",
+                "performance_counter_populations" => "performance_counters",
+                key => key,
+            }
+        })
+        .collect()
+}
+
+fn assert_section_keys(renderer: &str, expected: &BTreeSet<&str>, actual: BTreeSet<&str>) {
+    assert!(
+        *expected == actual,
+        "{renderer} missing {:?}, extra {:?}",
+        expected.difference(&actual).collect::<Vec<_>>(),
+        actual.difference(expected).collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn all_scan_renderers_cover_the_same_observation_sections() {
+    let expected = BTreeSet::from([
+        "change_capture.cdc",
+        "change_capture.change_feed",
+        "galera",
+        "group_replication",
+        "index_configuration",
+        "indexed_views",
+        "managed_instance_resources",
+        "numa_nodes",
+        "performance_counters",
+        "pool_settings",
+        "provider_acquisition",
+        "query_wait_fragments",
+        "runtime_fragments",
+        "source_acquisitions",
+        "suspect_pages",
+        "table_memory",
+    ]);
+    let compact = compact_report(&report(), Path::new("scan.json"));
+    let mut keys = compact.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
+    for metadata in [
+        "connection",
+        "report_id",
+        "report_path",
+        "taken_at",
+        "duration_ms",
+        "server",
+        "workload",
+        "summary",
+        "findings",
+        "locked",
+        "assessments",
+        "engine_limitations",
+        "notes",
+        "next",
+    ] {
+        keys.remove(metadata);
+    }
+    keys.remove("change_capture");
+    keys.extend(compact["change_capture"].as_object().unwrap().keys().map(|key| format!("change_capture.{key}")));
+    assert_section_keys("compact JSON", &expected, keys.iter().map(String::as_str).collect());
+    assert_section_keys("text", &expected, human_scan_section_keys("pub fn scan(", "\n    }"));
+    assert_section_keys("Markdown", &expected, human_scan_section_keys("fn markdown_report(", "\n}"));
+}
+
+pub(super) fn assert_markdown_scan_section(text: String, fence: &str, populate: impl FnOnce(&mut Report)) {
+    let mut scan = report();
+    scan.operational = Default::default();
+    let without_sections = markdown_report(&scan);
+    populate(&mut scan);
+    let markdown = markdown_report(&scan);
+    let added = markdown.strip_prefix(&without_sections).expect("existing Markdown preserved");
+    assert_eq!(added, format!("{fence}text\n{text}\n{fence}\n"));
 }
 
 #[test]

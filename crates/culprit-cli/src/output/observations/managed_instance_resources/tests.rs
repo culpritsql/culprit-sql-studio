@@ -20,6 +20,15 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
     .unwrap()
 }
 #[test]
+fn markdown_scan_fences_the_instance_intervals_and_native_labels() {
+    let mut history = report(ManagedInstanceResourceCase::Complete);
+    history.intervals[0].fields[0].label = "memory ``` limit".into();
+    crate::output::tests::assert_markdown_scan_section(managed_instance_resources(&history), "````", |scan| {
+        scan.managed_instance_resources = Some(Box::new(history));
+    });
+}
+
+#[test]
 fn native_interval_cli_keeps_qualified_wide_totals_null_unavailable_and_no_current_scope() {
     for case in ManagedInstanceResourceCase::ALL {
         let report = report(case);

@@ -33,6 +33,14 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     result
 }
 #[tokio::test]
+async fn markdown_scan_includes_the_pool_settings_and_their_qualifications() {
+    let pool = original(PoolSettingsCase::Exact).await.report().clone();
+    crate::output::tests::assert_markdown_scan_section(pool_settings(&pool), "```", |scan| {
+        scan.pool_settings = Some(Box::new(pool));
+    });
+}
+
+#[tokio::test]
 async fn canonical_original_to_cli_keeps_all_six_meanings_nullable_zero_and_source_qualifications() {
     for case in PoolSettingsCase::ALL {
         let original = original(case).await;

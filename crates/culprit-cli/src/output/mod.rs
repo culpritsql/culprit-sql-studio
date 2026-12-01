@@ -934,6 +934,12 @@ pub(super) fn markdown_report(report: &Report) -> String {
         out.push_str(&format!("\n## {}\n\n", t!("cli.findings.history", count = stopped.len().to_string())));
         table(&mut out, &stopped, active.len());
     }
+    if let Some(history) = &report.managed_instance_resources {
+        out.push_str(&markdown_text_block(&observations::managed_instance_resources(history)));
+    }
+    if let Some(pool) = &report.pool_settings {
+        out.push_str(&markdown_text_block(&observations::pool_settings(pool)));
+    }
     for nodes in report.numa_nodes.as_deref().unwrap_or_default() {
         out.push_str(&markdown_text_block(&observations::instance_resources(nodes)));
     }
@@ -969,6 +975,10 @@ pub(super) fn markdown_report(report: &Report) -> String {
     }
     for configuration in &report.index_configuration {
         out.push_str(&markdown_text_block(&observations::index_configuration(configuration)));
+    }
+    if !report.performance_counters.is_empty() {
+        let counters = observations::performance_counter_populations(&report.performance_counters);
+        out.push_str(&markdown_text_block(&counters));
     }
     if let Some(history) = &report.suspect_pages {
         out.push_str("\n\n");
