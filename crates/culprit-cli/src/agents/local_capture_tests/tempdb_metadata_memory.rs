@@ -91,7 +91,7 @@ async fn metadata_local_action_caps_five_consumers_without_changing_native_count
         rows.push(TelemetryRecord::Operational(row));
     }
     rows.push(records[2].clone());
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = rows.len() as u32;
     header.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::TEMPDB_METADATA_MEMORY.into(), 8, true);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;

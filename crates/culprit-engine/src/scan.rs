@@ -262,7 +262,11 @@ fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &Snapsho
             snapshot.pressure.as_ref().is_some_and(|pressure| pressure.request_memory.is_some()),
             source_id::CURRENT_REQUEST_MEMORY,
         ),
-        (options.collect_session_memory, snapshot.session_memory().is_some(), source_id::SESSION_MEMORY),
+        (
+            options.collect_session_memory,
+            culprit_core::facts::mysql::session_memory(snapshot).is_some(),
+            source_id::SESSION_MEMORY,
+        ),
         (
             options.collect_page_wait_targets,
             culprit_core::facts::mssql::page_waits(snapshot).is_some(),

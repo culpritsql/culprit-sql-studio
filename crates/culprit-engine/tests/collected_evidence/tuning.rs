@@ -107,7 +107,13 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
     let original_forcing = records
         .iter()
         .find_map(|record| match record {
-            TelemetryRecord::Tuning(TuningObservation { fact: TuningFact::ForcedPlan(value), .. }) => Some(value),
+            TelemetryRecord::Tuning(TuningObservation {
+                fact:
+                    TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlTuningForcedPlan(value),
+                    )),
+                ..
+            }) => Some(value),
             _ => None,
         })
         .unwrap();
@@ -173,7 +179,9 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             _ => unreachable!(),
         }
         if wrong == "unknown-epoch" {
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
+                unreachable!()
+            };
             for coverage in &mut snapshot.sources {
                 coverage.complete_scope = false;
                 coverage.state = culprit_core::SourceState::Partial;

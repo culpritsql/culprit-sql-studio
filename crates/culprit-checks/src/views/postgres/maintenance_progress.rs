@@ -1,33 +1,81 @@
 //! PostgreSQL maintenance-progress and index-wait phase interpretation.
 
-use crate::views::maintenance_progress::phase_metrics;
-use culprit_core::{Metric, key, t, telemetry::*};
+use crate::views::maintenance_progress::{build_entry, phase_metrics};
+use culprit_core::{
+    MaintenanceProgressEntry, Metric, Observation, ObservationBody, Result,
+    facts::{EngineFact, PostgresFact},
+    key, t,
+    telemetry::*,
+};
 
-pub(crate) fn snapshot_limitations(observations: &[MaintenanceProgressObservation], limitations: &mut Vec<String>) {
-    if observations.iter().any(|row| {
+fn pg_row(row: &Observation) -> Option<&PostgresMaintenanceProgressObservation> {
+    match &row.body {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(obs))) => Some(obs.as_ref()),
+        _ => None,
+    }
+}
+
+pub(crate) fn snapshot_limitations(observations: &[Observation], limitations: &mut Vec<String>) {
+    if observations.iter().filter_map(pg_row).any(|row| {
         matches!(
             &row.work,
-            MaintenanceProgressWork::PostgreSqlIndexBuild { progress }
+            PostgresMaintenanceWork::IndexBuild { progress }
                 if progress.current_locker_pid.as_deref().is_some_and(|pid| pid != "0")
         )
     }) {
         limitations.push(t!("view.maintenance_progress.limit.locker"));
     }
-    if observations.iter().any(|row| match &row.work {
-        MaintenanceProgressWork::PostgreSqlVacuum { progress } => progress.cost_delay_ms.is_some(),
-        MaintenanceProgressWork::PostgreSqlAnalyze { progress } => progress.cost_delay_ms.is_some(),
+    if observations.iter().filter_map(pg_row).any(|row| match &row.work {
+        PostgresMaintenanceWork::Vacuum { progress } => progress.cost_delay_ms.is_some(),
+        PostgresMaintenanceWork::Analyze { progress } => progress.cost_delay_ms.is_some(),
         _ => false,
     }) {
         limitations.push(t!("view.maintenance_progress.limit.cost_delay"));
     }
 }
 
-pub(crate) fn wait_for_row(
-    row: &MaintenanceProgressObservation,
-) -> (Option<PostgresIndexBuildWait>, Option<(String, String, String)>) {
+pub(crate) fn fits_source_scope(body: &ObservationBody, source: &CollectionDescription) -> Option<bool> {
+    match body {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(row))) => {
+            Some(row.fits_source_scope(source))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<MaintenanceProgressEntry>> {
+    match body {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(row))) => {
+            Some(entry_from_postgres(row))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn blocking_entry(source: &CollectionDescription) -> Result<Option<MaintenanceProgressEntry>> {
+    culprit_core::facts::postgres::blocking_maintenance_progress(&source.observation)
+        .map(entry_from_postgres)
+        .transpose()
+}
+
+fn entry_from_postgres(row: &PostgresMaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {
+    let observation_key = row.key()?;
+    let (native_explanation, metrics) = explain_work(&row.work);
     let wait = row.postgres_index_wait();
-    let texts = wait.as_ref().map(|w| explain_wait(w.phase));
-    (wait, texts)
+    let wait_texts = wait.as_ref().map(|w| explain_wait(w.phase));
+    Ok(build_entry(
+        observation_key,
+        row.actor.clone(),
+        row.database_oid.clone(),
+        row.relation_reference(),
+        row.index_reference(),
+        row.command,
+        row.phase.clone(),
+        wait,
+        wait_texts,
+        native_explanation,
+        metrics,
+    ))
 }
 
 fn explain_wait(phase: PostgresIndexWaitPhase) -> (String, String, String) {
@@ -56,9 +104,9 @@ fn explain_wait(phase: PostgresIndexWaitPhase) -> (String, String, String) {
     (explanation, investigation, t!("view.maintenance_progress.wait.verify"))
 }
 
-pub(crate) fn try_explain_work(work: &MaintenanceProgressWork) -> Option<(String, Vec<Metric>)> {
+fn explain_work(work: &PostgresMaintenanceWork) -> (String, Vec<Metric>) {
     match work {
-        MaintenanceProgressWork::PostgreSqlIndexBuild { progress: p } => Some((
+        PostgresMaintenanceWork::IndexBuild { progress: p } => (
             t!("view.maintenance_progress.entry.postgres"),
             phase_metrics([
                 (key!("view.maintenance_progress.metric.blocks_done"), &p.blocks_done),
@@ -69,8 +117,8 @@ pub(crate) fn try_explain_work(work: &MaintenanceProgressWork) -> Option<(String
                 (key!("view.maintenance_progress.metric.lockers_total"), &p.lockers_total),
                 (key!("view.maintenance_progress.metric.locker_pid"), &p.current_locker_pid),
             ]),
-        )),
-        MaintenanceProgressWork::PostgreSqlVacuum { progress: p } => Some((
+        ),
+        PostgresMaintenanceWork::Vacuum { progress: p } => (
             t!("view.maintenance_progress.entry.vacuum"),
             phase_metrics([
                 (key!("view.maintenance_progress.metric.heap_blocks_total"), &p.heap_blks_total),
@@ -86,8 +134,8 @@ pub(crate) fn try_explain_work(work: &MaintenanceProgressWork) -> Option<(String
                 (key!("view.maintenance_progress.metric.dead_item_ids"), &p.num_dead_item_ids),
                 (key!("view.maintenance_progress.metric.cost_delay_ms"), &p.cost_delay_ms),
             ]),
-        )),
-        MaintenanceProgressWork::PostgreSqlAnalyze { progress: p } => Some((
+        ),
+        PostgresMaintenanceWork::Analyze { progress: p } => (
             t!("view.maintenance_progress.entry.analyze"),
             phase_metrics([
                 (key!("view.maintenance_progress.metric.sample_blocks_total"), &p.sample_blks_total),
@@ -99,8 +147,8 @@ pub(crate) fn try_explain_work(work: &MaintenanceProgressWork) -> Option<(String
                 (key!("view.maintenance_progress.metric.child_table_oid"), &p.current_child_table_relid),
                 (key!("view.maintenance_progress.metric.cost_delay_ms"), &p.cost_delay_ms),
             ]),
-        )),
-        MaintenanceProgressWork::PostgreSqlCluster { progress: p } => Some((
+        ),
+        PostgresMaintenanceWork::Cluster { progress: p } => (
             t!("view.maintenance_progress.entry.cluster"),
             phase_metrics([
                 (key!("view.maintenance_progress.metric.heap_tuples_scanned"), &p.heap_tuples_scanned),
@@ -109,7 +157,6 @@ pub(crate) fn try_explain_work(work: &MaintenanceProgressWork) -> Option<(String
                 (key!("view.maintenance_progress.metric.heap_blocks_scanned"), &p.heap_blks_scanned),
                 (key!("view.maintenance_progress.metric.index_rebuilds"), &p.index_rebuild_count),
             ]),
-        )),
-        _ => None,
+        ),
     }
 }

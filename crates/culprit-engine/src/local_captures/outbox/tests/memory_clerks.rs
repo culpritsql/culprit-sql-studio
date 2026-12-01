@@ -66,7 +66,10 @@ async fn shared_originals_reach_the_same_view_with_exact_counts_positions_and_in
 async fn native_partial_and_denied_sources_do_not_become_healthy_empty_after_a_complete_local_read() {
     for denied in [false, true] {
         let (mut source, mut rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         if denied {
             rows.retain(
                 |row| !matches!(row, TelemetryRecord::Operational(row) if row.source == source_id::MEMORY_CLERKS),
@@ -112,7 +115,9 @@ async fn analysis_kind_and_declared_shared_source_cannot_be_inferred_from_a_coun
     assert!(clerks(&reader(&database), &database.manifest.capture.observation_id).await.is_err());
 
     let (mut source, mut rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.sources[0].source = "different-native-source".into();
     for row in &mut rows {
         if let TelemetryRecord::Operational(row) = row

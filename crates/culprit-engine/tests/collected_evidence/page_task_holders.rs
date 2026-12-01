@@ -136,12 +136,13 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
         let mut record = records[0].clone();
         match field {
             "role" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                             database_writable,
                             ..
-                        }),
+                        })),
                     ..
                 } = &mut changed_source.observation
                 else {
@@ -170,12 +171,13 @@ fn producer_boundary_rejects_foreign_original_receipts_native_scopes_pointers_an
                 .into()
             }
             "page-receipt" | "activity-receipt" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
                             focus,
                             ..
-                        }),
+                        })),
                     ..
                 } = &mut changed_source.observation
                 else {
@@ -214,9 +216,12 @@ fn native<'a>(
     source: &'a CollectionDescription,
     records: &'a [TelemetryRecord],
 ) -> (&'a PageTaskHolderFocus, &'a PageTaskHolderObservation) {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus, ..
+            })),
         ..
     } = &source.observation
     else {

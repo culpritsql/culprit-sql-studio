@@ -21,14 +21,7 @@ pub fn heavy_query_info() -> CheckInfo {
         id: "heavy-query".into(),
         title: t!("check.heavy_query.info.title"),
         category: Category::Queries,
-        engines: vec![
-            Engine::Clickhouse,
-            Engine::Mssql,
-            Engine::Postgres,
-            Engine::Yugabyte,
-            Engine::Mysql,
-            Engine::Sqlite,
-        ],
+        engines: Engine::ALL.to_vec(),
         requires: vec![],
         description: t!("check.heavy_query.info.description"),
     }

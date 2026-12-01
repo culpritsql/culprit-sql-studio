@@ -136,7 +136,7 @@ fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: Default::default(),
     }
 }

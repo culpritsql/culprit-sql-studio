@@ -158,7 +158,14 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
             TaskFollowupCase::UnavailableSource => unreachable!(),
         }
         row.key = task.key().unwrap();
-        let SourceObservation::SourceRead { snapshot, .. } = &mut result_source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
+            scope: None,
+        } = &mut result_source.observation
+        else {
+            panic!()
+        };
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(
             source_id::TASK_SPACE.into(),
@@ -339,7 +346,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             .position(|r| {
                 matches!(
                     &r.row().record,
-                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
                 )
             })
             .unwrap();
@@ -368,7 +375,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             rows.iter().any(|r| {
                 matches!(
                     r,
-                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.workload_group_tempdb.is_some()
+                    TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.workload_group_tempdb.is_some()
                 )
             })
         })
@@ -389,7 +396,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();
@@ -416,7 +423,7 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
         .position(|r| {
             matches!(
                 &r.row().record,
-                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(g), .. }) if g.state == ExecutionGrantState::Waiting
+                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(g))), .. }) if g.state == ExecutionGrantState::Waiting
             )
         })
         .unwrap();

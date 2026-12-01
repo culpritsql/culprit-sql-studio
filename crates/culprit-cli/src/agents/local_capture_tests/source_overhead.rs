@@ -35,7 +35,7 @@ async fn real_local_metadata_tool_inspects_success_failed_no_source_and_pending_
         if case == SourceAcquisitionCase::Complete {
             let request = CollectionRequest {
                 subject: CollectionSubject::Database,
-                selection: CollectionSelection::Activity,
+                selection: CollectionSelection::plain_activity(),
                 budget: Default::default(),
             };
             let lease = fixture.outbox.as_mut().unwrap().reserve("local-evidence", &request).await.unwrap();

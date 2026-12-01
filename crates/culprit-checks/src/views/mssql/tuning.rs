@@ -1,6 +1,7 @@
 //! Native tuning points explain their own configuration and counters, independently of query workloads.
 use culprit_core::{
     AutomaticTuningOption, Error, Result, SourceOutcome, SourceState, TuningExplanation, TuningReport,
+    facts::{EngineFact, MssqlFact},
     i18n::{Message, MessageValue},
     message,
     telemetry::{
@@ -19,8 +20,10 @@ pub fn explain(observations: &[&TuningObservation], sources: &[SourceOutcome]) -
     }
     limitations.extend([message!("view.tuning.limit.execution"), message!("view.tuning.limit.management")]);
     if observations.iter().any(|row| match &row.fact {
-        TuningFact::Recommendation(value) => !value.script.is_available(),
-        TuningFact::QueryHint(value) => !value.hint.is_available(),
+        TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningRecommendation(value))) => {
+            !value.script.is_available()
+        }
+        TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(value))) => !value.hint.is_available(),
         _ => false,
     }) {
         limitations.push(message!("view.tuning.limit.definition"));
@@ -86,14 +89,19 @@ fn validate<'a>(rows: &[&'a TuningObservation], sources: &[SourceOutcome]) -> Re
                 return Err(invalid());
             }
             let detail = match &row.fact {
-                TuningFact::AutomaticOption(value) => Detail::Automatic(value),
-                TuningFact::Recommendation(value) => Detail::Recommendation(value),
-                TuningFact::ForcedPlan(native) => {
+                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningAutomaticOption(value))) => {
+                    Detail::Automatic(value)
+                }
+                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningRecommendation(value))) => {
+                    Detail::Recommendation(value)
+                }
+                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(native))) => {
                     Detail::Forced { native, failures: native.failures.parse().map_err(|_| invalid())? }
                 }
-                TuningFact::QueryHint(native) => {
+                TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(native))) => {
                     Detail::Hint { native, failures: native.failures.parse().map_err(|_| invalid())? }
                 }
+                _ => return Err(invalid()),
             };
             Ok(Case { row, detail })
         })

@@ -4,7 +4,10 @@ use culprit_core::{Engine, SessionClientDatabase};
 fn source(mut read: ActivityCensusRead, engine: Engine, population: ActivityPopulation) -> ActivityCensusRead {
     let CollectionTarget::Database(target) = &mut read.source.target else { panic!() };
     target.engine = engine;
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.population = population;
     read
 }

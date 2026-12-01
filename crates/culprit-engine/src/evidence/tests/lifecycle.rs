@@ -183,7 +183,11 @@ async fn partial_rows_and_missing_projection_proofs_preserve_explicit_read_gaps(
     assert_eq!(capture.gaps()[0].reason, EvidenceGapReason::MissingRows);
     let analysis = crate::collected_resources::memory_failures(&capture).unwrap();
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));
-    let SourceObservation::Snapshot(native) = &analysis.context.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+        &analysis.context.source.observation
+    else {
+        panic!()
+    };
     assert_eq!(native.sources[0].state, SourceState::Collected);
     fixture.objects.remove_proofs();
     let service = fixture.runtime.evidence(&fixture.config).unwrap();

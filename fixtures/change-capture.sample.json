@@ -80,36 +80,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 1,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "cdc scan sessions",
-              "state": "unavailable",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "cdc processing errors",
-              "state": "unavailable",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 1,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "cdc scan sessions",
+                "state": "unavailable",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "cdc processing errors",
+                "state": "unavailable",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -225,36 +227,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 1,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 0,
-              "source": "cdc scan sessions",
-              "state": "not-applicable",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 0,
-              "source": "cdc processing errors",
-              "state": "not-applicable",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 1,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 0,
+                "source": "cdc scan sessions",
+                "state": "not-applicable",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 0,
+                "source": "cdc processing errors",
+                "state": "not-applicable",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -423,36 +427,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "cdc processing errors",
-              "state": "empty",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "cdc processing errors",
+                "state": "empty",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -658,36 +664,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 3,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 3,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -1337,36 +1345,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 15,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 13,
-              "source": "cdc processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 15,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 13,
+                "source": "cdc processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -1573,36 +1583,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "cdc",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 3,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc status",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 1,
-              "source": "cdc processing errors",
-              "state": "partial",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "cdc",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 3,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc status",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 1,
+                "source": "cdc processing errors",
+                "state": "partial",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -1720,36 +1732,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 1,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "change feed scan sessions",
-              "state": "unavailable",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "change feed processing errors",
-              "state": "unavailable",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 1,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "change feed scan sessions",
+                "state": "unavailable",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "change feed processing errors",
+                "state": "unavailable",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -1865,36 +1879,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 1,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "change feed scan sessions",
-              "state": "empty",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "change feed processing errors",
-              "state": "empty",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 1,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "change feed scan sessions",
+                "state": "empty",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "change feed processing errors",
+                "state": "empty",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -2279,36 +2295,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 5,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 5,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -3320,36 +3338,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 16,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 13,
-              "source": "change feed processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 16,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 13,
+                "source": "change feed processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -3734,36 +3754,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 5,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 5,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -4149,36 +4171,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 5,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed processing errors",
-              "state": "partial",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 5,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed processing errors",
+                "state": "partial",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -4563,36 +4587,38 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "change-feed",
-          "observed_from": "2020-01-01T00:00:00Z",
-          "observed_until": "2020-01-01T00:00:01Z",
-          "records": 5,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "change feed availability",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed scan sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "change feed processing errors",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "change-feed",
+            "observed_from": "2020-01-01T00:00:00Z",
+            "observed_until": "2020-01-01T00:00:01Z",
+            "records": 5,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "change feed availability",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed scan sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "change feed processing errors",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },

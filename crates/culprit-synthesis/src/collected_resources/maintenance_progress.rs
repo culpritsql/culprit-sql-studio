@@ -18,7 +18,7 @@ pub(super) struct CapturedMaintenance<'a> {
 
 impl<'a> CapturedMaintenance<'a> {
     pub(super) fn new(capture: &'a EvidenceCapture) -> Result<Self> {
-        let SourceObservation::MaintenanceProgress { snapshot: native, result } = &capture.source().observation else {
+        let Some((native, result)) = capture.source().observation.maintenance_progress_result() else {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         };
         if !result.is_valid_source(capture.source(), native) || !capture.source().partition_is_consistent() {
@@ -27,25 +27,13 @@ impl<'a> CapturedMaintenance<'a> {
         super::references::validate_capture(capture)?;
         let input = CapturedState::new(capture, SnapshotDataset::MaintenanceProgress)?;
         input.database()?;
-        let observations = input
-            .rows()?
-            .into_iter()
-            .map(|row| {
-                let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else {
-                    return Err(invalid());
-                };
-                if point.key()? != row.key || !point.fits_source_scope(capture.source()) {
-                    return Err(invalid());
-                }
-                Ok(point.as_ref().clone())
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let observations = input.rows()?.into_iter().cloned().collect::<Vec<_>>();
         let outcome = input.outcome(observations.len())?;
         let snapshot = MaintenanceProgressSnapshot {
             source: input.coverage.source.clone(),
             context: result.read_context(capture.source(), native),
             coverage: input.coverage.clone(),
-            result: result.as_ref().clone(),
+            result: result.clone(),
             observations,
         };
         if !snapshot.is_valid_read(capture.is_read_complete()) {

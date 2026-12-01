@@ -120,7 +120,10 @@ async fn missing_rows_and_missing_publication_stay_store_gaps_without_rewriting_
 async fn warehouse_gaps_preserve_each_native_sources_unavailability_or_inapplicability() {
     for expected in [SourceState::Unavailable, SourceState::NotApplicable] {
         let (mut source, rows) = runtime_distribution_evidence_cases().remove(1);
-        let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         native.sources[1] = match expected {
             SourceState::Unavailable => StateSourceCoverage::unavailable(
                 "native-histogram".into(),
@@ -162,7 +165,11 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
         let (mut source, mut rows) = runtime_distribution_evidence_cases().remove(0);
         match shape {
             "dataset" => {
-                let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 native.dataset = SnapshotDataset::Operational;
             }
             "subject" => {

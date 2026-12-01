@@ -50,7 +50,10 @@ fn mars_retains_both_request_connections_but_counts_one_session_without_combinin
     };
     native.request_connection_id = Some("22222222-2222-2222-2222-222222222222".into());
     read.observations = vec![first, second];
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.native_rows = 2;
     header.observations = 2;
     header.coverage.records = 2;
@@ -80,7 +83,11 @@ fn duplicate_native_requests_foreign_database_and_mismatched_login_tokens_are_re
         match change {
             "duplicate" => {
                 read.observations.push(read.observations[0].clone());
-                let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: header, header: None, scope: None } =
+                    &mut read.source.observation
+                else {
+                    panic!()
+                };
                 header.native_rows = 2;
                 header.observations = 2;
                 header.coverage.records = 2;
@@ -115,7 +122,10 @@ fn native_row_limit_and_presentation_limit_do_not_replace_the_original_populatio
             row
         })
         .collect();
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.native_rows = read.observations.len() as u32 + 1;
     header.observations = read.observations.len() as u32;
     header.coverage =
@@ -171,7 +181,10 @@ fn session_database_context_is_separate_from_mars_request_context_and_display_la
     let mut second = first.clone();
     second.key.request.as_mut().unwrap().id = "1".into();
     read.observations = vec![first, second];
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.native_rows = 2;
     header.observations = 2;
     header.coverage.records = 2;

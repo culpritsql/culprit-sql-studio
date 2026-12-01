@@ -89,7 +89,9 @@ async fn parallel_operator_context_survives_resolution_and_never_claims_live_dop
         panic!()
     };
     let mut empty_act = basis.verified_original().unwrap().source().clone();
-    let SourceObservation::Activity(header) = &mut empty_act.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut empty_act.observation else {
+        panic!()
+    };
     header.at = "2020-01-01T12:00:30Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();

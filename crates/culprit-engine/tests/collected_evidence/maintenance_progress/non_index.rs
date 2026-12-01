@@ -4,11 +4,18 @@ use std::collections::BTreeSet;
 fn non_index(source: &CollectionDescription, rows: &[TelemetryRecord]) -> bool {
     source.target.engine() == culprit_core::Engine::Postgres
         && rows.iter().any(|row| {
-            matches!(row,
-                TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::MaintenanceProgress(point), .. }) if matches!(point.work,
-                    MaintenanceProgressWork::PostgreSqlVacuum { .. }
-                        | MaintenanceProgressWork::PostgreSqlAnalyze { .. }
-                        | MaintenanceProgressWork::PostgreSqlCluster { .. }
+            matches!(
+                row,
+                TelemetryRecord::Operational(culprit_core::Observation {
+                    body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::MaintenanceProgress(point)
+                    )),
+                    ..
+                }) if matches!(
+                    point.work,
+                    PostgresMaintenanceWork::Vacuum { .. }
+                        | PostgresMaintenanceWork::Analyze { .. }
+                        | PostgresMaintenanceWork::Cluster { .. }
                 )
             )
         })
@@ -21,7 +28,7 @@ async fn native_non_index_layouts_keep_version_availability_exact_counters_and_o
     let mut count = 0;
     for (source, rows) in cases {
         count += 1;
-        let SourceObservation::MaintenanceProgress { snapshot: header, result } = &source.observation else { panic!() };
+        let (header, result) = source.observation.maintenance_progress_result().unwrap();
         let expected_context = result.read_context(&source, header);
         let fixture = Fixture::new(source.clone(), rows).await;
         let before = fixture.recovery_object_reads();
@@ -97,7 +104,10 @@ async fn non_index_row_loss_never_rewrites_native_membership_or_reports_command_
         maintenance_progress_evidence_cases().into_iter().filter(|(source, rows)| non_index(source, rows))
     {
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::MaintenanceProgress(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::MaintenanceProgress(point),
+                )),
             ..
         }) = &rows[0]
         else {

@@ -42,7 +42,13 @@ async fn captures_from_fixture(
     let original = basis.verified_original().unwrap();
     let first = original.reference(0).unwrap();
     let mut work_source = fixture.work_source;
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut work_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut work_source.observation
+    else {
+        panic!()
+    };
     result.focus.as_mut().unwrap().parent = first.clone();
     let work = retained(work_source, vec![fixture.work.record], sequence + 1).await;
     let detail = work.verified_original().unwrap();

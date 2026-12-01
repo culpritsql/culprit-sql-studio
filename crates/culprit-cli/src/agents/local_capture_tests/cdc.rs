@@ -70,7 +70,7 @@ async fn cdc_local_mcp_caps_original_errors_at_five_without_new_error_or_event_f
         record.key = point.key().unwrap();
         rows.push(row);
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = rows.len() as u32;
     header.sources.iter_mut().find(|source| source.source == MSSQL_CDC_ERRORS_SOURCE).unwrap().records = 7;
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;

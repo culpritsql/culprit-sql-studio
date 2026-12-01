@@ -43,7 +43,10 @@ pub(super) async fn scenario() -> Scenario {
     let first = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:02Z").unwrap().unwrap();
     let mut empty_source = source.clone();
     let source_name = empty_source.source.clone();
-    let SourceObservation::Activity(frame) = &mut empty_source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty_source.observation
+    else {
+        panic!()
+    };
     let later = chrono::DateTime::parse_from_rfc3339(&frame.at).unwrap() + chrono::Duration::seconds(1);
     frame.at = later.to_rfc3339();
     frame.observed_from = frame.at.clone();

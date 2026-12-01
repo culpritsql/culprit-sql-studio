@@ -358,7 +358,7 @@ async fn native_unavailable_partial_and_unknown_clock_are_independent_from_compl
         assert!(sources.iter().any(|source| !source.complete_scope));
     }
     let (mut source, rows) = test_support::replication_evidence(test_support::ReplicationCase::Unavailable);
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.observed_from = "2026-11-22T12:00:00+02:00".into();
     snapshot.observed_until = "2026-11-22T12:00:01+02:00".into();
     let archive = Archive::new(vec![(source, rows)]).await;

@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {
-    let SourceObservation::Snapshot(snapshot) = &input.source.observation else { return Err(invalid()) };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
+        return Err(invalid());
+    };
     let context = NativeReadContext::from_snapshot(input.source).map_err(|_| invalid())?;
     if !valid_digest(input.read_id)
         || snapshot.dataset != dataset

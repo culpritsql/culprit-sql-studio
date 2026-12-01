@@ -99,7 +99,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         partition: context.partition,
         source: MSSQL_FULL_TEXT_POPULATIONS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::FullTextPopulations,
                 observed_from: context.observed_from,
@@ -107,15 +107,18 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
                 records: rows.len() as u32,
                 sources: vec![coverage],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
-                metadata: Box::new(MssqlFullTextPopulationMetadata {
-                    observed_at: "2020-01-01T00:00:00.5Z".into(),
-                    schema: Some("dbo".into()),
-                    table: Some("OriginalDocuments".into()),
-                }),
-                target: Box::new(target),
-                database_writable: true,
-            }),
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                    metadata: Box::new(MssqlFullTextPopulationMetadata {
+                        observed_at: "2020-01-01T00:00:00.5Z".into(),
+                        schema: Some("dbo".into()),
+                        table: Some("OriginalDocuments".into()),
+                    }),
+                    target: Box::new(target),
+                    database_writable: true,
+                },
+            )),
         },
     };
     assert!(source.partition_is_consistent());

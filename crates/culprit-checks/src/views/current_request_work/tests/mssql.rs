@@ -1,4 +1,5 @@
 use super::*;
+
 fn input() -> CurrentRequestWorkSnapshot {
     let mut value = snapshot();
     value.profile = CurrentRequestWorkProfile::MssqlRequest;
@@ -7,14 +8,17 @@ fn input() -> CurrentRequestWorkSnapshot {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut value.context.partition else { panic!() };
     member.engine = Engine::Mssql;
     value.coverage = StateSourceCoverage::collected(value.source.clone(), 1);
-    let row = &mut value.observations[0];
-    row.actor = ActivityKey {
-        session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.0030000".into() },
-        request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-11-15T09:59:00.0030000".into() }),
-        transaction: None,
-    };
-    row.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7).unwrap();
-    row.native = CurrentRequestWorkNative::Mssql {
+    let obs = MssqlCurrentRequestWorkObservation {
+        observed_at: "2026-11-15T10:00:00.5Z".into(),
+        actor: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.0030000".into() },
+            request: Some(NativeActivityIdentity { id: "0".into(), generation: "2026-11-15T09:59:00.0030000".into() }),
+            transaction: None,
+        },
+        database: "shop".into(),
+        scope: ActivityScopeBasis::RequestDatabase,
+        statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
+        statement: DefinitionPayload::sql("SELECT id FROM orders WHERE id=9264", Engine::Mssql),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
             checked_until: "2026-11-15T10:00:00.9Z".into(),
@@ -28,8 +32,10 @@ fn input() -> CurrentRequestWorkSnapshot {
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),
     };
+    value.observations = vec![obs.into_observation(value.source.clone()).unwrap()];
     value
 }
+
 #[test]
 fn exact_request_counters_and_negative_time_do_not_become_cached_work_or_health() {
     let input = input();
@@ -44,6 +50,7 @@ fn exact_request_counters_and_negative_time_do_not_become_cached_work_or_health(
     assert!(report.limitations.contains(&t!("view.current_request_work.mssql.limit.parallel")));
     assert!(report.limitations.contains(&t!("view.current_request_work.mssql.limit.plan")));
 }
+
 #[test]
 fn not_observed_is_explicit_partial_visibility_without_ended_or_recovered_claim() {
     let mut input = input();

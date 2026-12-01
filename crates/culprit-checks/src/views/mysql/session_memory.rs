@@ -1,5 +1,5 @@
 //! Tracked session allocations and independently observed statement context never establish an allocating query.
-use super::{memory_participants, source_coverage};
+use crate::views::{memory_participants, source_coverage};
 use culprit_core::{
     Error, MemoryParticipantExplanation, MemoryParticipantsReport, Result, SourceOutcome, format, key, t,
     telemetry::{MAX_SESSION_MEMORY_OBSERVATIONS, SessionMemoryObservation},

@@ -67,7 +67,10 @@ fn exact_current_keys_and_all_recorded_mars_requests_are_required_without_a_repr
     let mut parallel = read.observations[0].clone();
     parallel.key.request.as_mut().unwrap().id = "1".into();
     read.observations.push(parallel);
-    let SourceObservation::Activity(native) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     native.native_rows = 2;
     native.observations = 2;
     native.coverage.records = 2;
@@ -123,7 +126,10 @@ fn a_negative_peer_clears_action_targets_for_the_exact_whole_identity_but_not_an
             }),
             epoch: Some("native-source-generation".into()),
         };
-        let SourceObservation::Activity(native) = &mut read.source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut read.source.observation
+        else {
+            panic!()
+        };
         native.native_rows = 2;
         native.observations = 2;
         native.coverage.records = 2;

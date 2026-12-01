@@ -53,14 +53,18 @@ fn denied_unsupported_empty_and_partial_native_sources_keep_their_independent_qu
         let report =
             explain(ManagedInstanceResourceEvidence { source: &source, observations: &rows, read_complete: true })
                 .unwrap();
-        let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-        )) = &source.observation
+        let SourceObservation::SampleHistory {
+            header: SampleHistoryHeader::BoundedSource { coverage, .. },
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope { .. },
+                )),
+        } = &source.observation
         else {
             panic!()
         };
-        assert_eq!(report.source_state, history.coverage.state, "{case:?}");
-        assert_eq!(report.recorded_rows, Some(history.coverage.records));
+        assert_eq!(report.source_state, coverage.state, "{case:?}");
+        assert_eq!(report.recorded_rows, Some(coverage.records));
         if matches!(
             case,
             ManagedInstanceResourceCase::Denied
@@ -124,9 +128,13 @@ fn foreign_source_unknown_reader_or_changed_native_values_cannot_supply_the_repo
                 owner.engine = culprit_core::Engine::Postgres;
             }
             "reader" => {
-                let SourceObservation::EngineSamples(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
-                )) = &mut source.observation
+                let SourceObservation::SampleHistory {
+                    scope:
+                        Some(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history),
+                        )),
+                    ..
+                } = &mut source.observation
                 else {
                     panic!()
                 };

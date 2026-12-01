@@ -18,9 +18,13 @@ async fn analyze(
 async fn selected_table_original_reopens_all_native_outcomes_without_new_source_work() {
     for case in TableMemoryCase::ALL {
         let (source, records) = table_memory_evidence(case);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope { target, .. }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+                    target,
+                    ..
+                })),
             ..
         } = &source.observation
         else {
@@ -28,7 +32,10 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         };
         let target = target.clone();
         let fixture = LocalCaptureFixture::snapshot(source.clone(), records).await;
-        assert_eq!(fixture.manifest.request.selection, CollectionSelection::TableMemory { target: target.clone() });
+        assert_eq!(
+            fixture.manifest.request.selection,
+            culprit_core::facts::MssqlFact::table_memory_selection(target.clone())
+        );
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),

@@ -46,7 +46,7 @@ impl SourceFactory for NativeFrame {
 async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionManifest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let mut lease = outbox.reserve("removed-or-renamed-alias", &request).await.unwrap();
@@ -146,7 +146,9 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
         .unwrap();
     archive(&store, owner.fence(), &original, &derived, &contract).await;
     let mut empty = source.clone();
-    let SourceObservation::Activity(frame) = &mut empty.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty.observation else {
+        panic!()
+    };
     frame.observed_from = "2020-01-01T12:01:00Z".into();
     frame.observed_until = frame.observed_from.clone();
     frame.at = frame.observed_from.clone();
@@ -324,7 +326,7 @@ async fn cancellation_after_a_checkpoint_page_stops_before_pending_inputs_or_epo
     assert_eq!(*store.calls.lock().unwrap(), vec![PhaseCall::Heads(None)]);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     assert!(outbox.reserve("not-activated", &request).await.is_err());

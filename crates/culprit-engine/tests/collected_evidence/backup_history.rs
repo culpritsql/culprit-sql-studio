@@ -77,13 +77,14 @@ async fn backups_refuse_coherent_foreign_vendor_or_altered_original_scope_before
                 member.native.id = "other-member".into();
             }
             _ => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot,
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                             scope,
                             ..
-                        }),
+                        })),
                 } = &mut source.observation
                 else {
                     unreachable!()

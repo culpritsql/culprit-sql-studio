@@ -307,7 +307,12 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
 
 fn verify_original(fixture: &MaintenanceFixture, baseline: &DiagnosticInput, current: &DiagnosticInput) {
     assert!(baseline.parent.capture.revision.is_some() && current.parent.capture.revision.is_some());
-    let SourceObservation::FocusedBlocking { snapshot, result } = &current.source.observation else { panic!() };
+    let SourceObservation::Activity {
+        snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
+    } = &current.source.observation
+    else {
+        panic!()
+    };
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);

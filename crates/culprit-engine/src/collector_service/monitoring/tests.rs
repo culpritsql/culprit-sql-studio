@@ -156,7 +156,7 @@ fn registration(
     if profile_intake {
         registration = registration
             .with_profile_source(
-                vec![fixture.recipe.selector],
+                vec![fixture.recipe.selector.clone()],
                 Arc::new(move |provider, request, profile| {
                     Ok(Box::new(ProfileRead {
                         source: provider.telemetry()?.telemetry_source(request)?,
@@ -551,7 +551,7 @@ fn standard_native_intake_cannot_be_declared_for_an_eager_or_unverified_factory_
     assert!(
         unverified
             .with_profile_source(
-                vec![fixture.recipe.selector],
+                vec![fixture.recipe.selector.clone()],
                 Arc::new(|provider, request, _| provider.telemetry()?.telemetry_source(request))
             )
             .is_err()
@@ -716,7 +716,7 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
             .telemetry_recipes("fixture")
             .unwrap()
             .into_iter()
-            .find(|recipe| recipe.selector == RecipeSelector::FocusedBlocking)
+            .find(|recipe| recipe.selector == RecipeSelector::Focused(FocusedRecipeKind::Blocking))
             .unwrap();
         assert_eq!(blocking.budget.max_queries, 25);
         assert_eq!(blocking.budget.intersection(&retained).max_queries, queries.min(25));

@@ -70,7 +70,10 @@ impl Captured {
         let mut database = snapshots().requested.identity.unwrap();
         database.incarnation = incarnation.map(str::to_owned);
         source.target = database.into();
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), 1, !partial);
         Self::from_source("shop", source, rows).await
     }
@@ -91,23 +94,24 @@ impl Captured {
                     };
                     CollectionSelection::ResourceHistory { from, until }
                 }
-                SourceObservation::EngineSnapshot {
+                SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::FullTextPopulationsScope { target, .. },
+                        )),
+                    ..
+                } => culprit_core::facts::MssqlFact::full_text_populations_selection(target.clone()),
+                SourceObservation::Snapshot {
+                    header: None,
+                    scope:
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                             target,
                             ..
-                        }),
+                        })),
                     ..
-                } => CollectionSelection::FullTextPopulations { target: target.clone() },
-                SourceObservation::EngineSnapshot {
-                    scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
-                            target,
-                            ..
-                        }),
-                    ..
-                } => CollectionSelection::TableMemory { target: target.clone() },
-                _ => CollectionSelection::Snapshot { dataset: source.observation.snapshot().unwrap().dataset },
+                } => culprit_core::facts::MssqlFact::table_memory_selection(target.clone()),
+                _ => CollectionSelection::plain_snapshot(source.observation.snapshot().unwrap().dataset),
             },
             budget: CollectionBudget::default(),
         };

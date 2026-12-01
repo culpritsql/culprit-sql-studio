@@ -175,7 +175,12 @@ pub fn request_memory(original: &dyn OriginalProjection, position: usize) -> Res
         .collect::<Vec<_>>();
     for (candidate_position, row) in original.records().iter().enumerate() {
         let TelemetryRecord::Operational(candidate) = &row.row().record else { continue };
-        let culprit_core::ObservationBody::ExecutionGrant(grant) = &candidate.body else { continue };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        )) = &candidate.body
+        else {
+            continue;
+        };
         if grant.state != ExecutionGrantState::Granted
             || !peers.iter().any(|peer| peer.observation_key == candidate.key)
         {
@@ -267,9 +272,12 @@ fn page(original: &dyn OriginalProjection, position: usize) -> Result<Explanatio
     Ok(explanation)
 }
 pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = &original.source().observation
     else {
@@ -332,9 +340,12 @@ pub fn writers(original: &dyn OriginalProjection, position: usize) -> Result<Exp
     Ok(explanation)
 }
 pub fn holders(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus, ..
+            })),
         ..
     } = &original.source().observation
     else {
@@ -452,7 +463,7 @@ pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
     let actors = super::causal_actors::blocking(original, &report)?;
     let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
     let mut specialized = false;
-    if let SourceObservation::FocusedBlocking { result, .. } = &original.source().observation
+    if let Some((_, result)) = original.source().observation.focused_blocking_result()
         && let Some(case) = report
             .metadata_queue
             .evidence
@@ -467,7 +478,7 @@ pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
         explanation.verify = Some(words.verify.clone());
         specialized = true;
     }
-    if let SourceObservation::FocusedBlocking { result, .. } = &original.source().observation
+    if let Some((_, result)) = original.source().observation.focused_blocking_result()
         && let Some(case) =
             report.output_retention.evidence.cases.iter().find(|case| case.waiter == result.focus.original.key)
         && let Some(words) = report.output_retention.explanations.iter().find(|words| words.key == case.key)
@@ -506,8 +517,8 @@ fn enrich_blocking_root_cause(
     if !original.is_read_complete() || !context.has_qualified_local_owner() {
         return;
     }
-    let chain = match &original.source().observation {
-        SourceObservation::FocusedBlocking { snapshot, result } => {
+    let chain = match original.source().observation.focused_blocking_result() {
+        Some((snapshot, result)) => {
             if snapshot.coverage.error_code == Some(culprit_core::ErrorCode::PermissionDenied)
                 || result.binding != FocusedRequestBinding::Matched
                 || result.membership != FocusedRequestMembership::Observed
@@ -517,7 +528,7 @@ fn enrich_blocking_root_cause(
             let victim = result.focus.original.key.session.id.as_str();
             blocking.chains.iter().find(|chain| chain_contains_session(&chain.tree, victim))
         }
-        _ => blocking.chains.first(),
+        None => blocking.chains.first(),
     };
     let Some(chain) = chain else { return };
 
@@ -589,7 +600,7 @@ fn chain_contains_session(node: &culprit_core::blocking::BlockNode, session_id: 
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
 pub fn original_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    if matches!(original.source().observation, SourceObservation::RetainedEvents(_)) {
+    if original.source().observation.events().is_some() {
         return deadlock_observation(original, position);
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };

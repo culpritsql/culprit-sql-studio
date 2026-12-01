@@ -35,7 +35,9 @@ pub(super) async fn capture(
     fixture.read_families_with_recovery(&[family], RecoveryPayloadBudget::default()).await
 }
 pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.observed_from = at.into();
     header.observed_until =
         (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
@@ -51,7 +53,7 @@ fn source(
     let mut source = primary.source().clone();
     source.source = "controlled-retained-catalog".into();
     source.partition = SourcePartition::Target;
-    source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset,
         observed_from: at.into(),
         observed_until: at.into(),

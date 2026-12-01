@@ -14,10 +14,13 @@ fn report_with(
     change: impl FnOnce(&mut PageWaitWriterObservation),
 ) -> PageWaitWriterReport {
     let (source, rows) = page_writer_evidence(case);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
     } = &source.observation
     else {
         panic!()

@@ -4,8 +4,14 @@ use culprit_core::{CleanupReport, collected_resource_analysis::CollectedCleanupA
 use culprit_evidence::original_projection::OriginalProjection;
 
 pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
-    if !matches!(capture.source().observation, SourceObservation::Snapshot(_) | SourceObservation::LocalResource { .. })
-        || !capture.families().contains(&EvidenceFamily::OperationalSamples)
+    if !matches!(
+        capture.source().observation,
+        SourceObservation::Snapshot {
+            header: None | Some(SnapshotCaptureHeader::LocalResource { .. }),
+            scope: None,
+            ..
+        }
+    ) || !capture.families().contains(&EvidenceFamily::OperationalSamples)
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -104,10 +110,13 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
             SnapshotDataset::Cleanup => {
                 for row in &rows {
                     match &row.body {
-                        culprit_core::ObservationBody::Retention(holder)
-                            if bounds.contains(&holder.observed_at)
-                                && holder.fits_database_capture(&database.database) => {}
-                        culprit_core::ObservationBody::RetentionCoverage(_) => (),
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::Retention(holder),
+                        )) if bounds.contains(&holder.observed_at)
+                            && holder.fits_database_capture(&database.database) => {}
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::RetentionCoverage(_),
+                        )) => (),
                         _ => return Err(invalid()),
                     }
                 }

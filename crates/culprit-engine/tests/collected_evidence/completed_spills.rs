@@ -186,7 +186,9 @@ async fn completed_original_capture_produces_distinct_cache_incarnations_without
     pages.maximum = "0".into();
     *key = runtime.context.identity.key().unwrap();
     rows.push(second);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.records = 2;
     header.sources[0].records = 2;
     let fixture = Fixture::with_sequence(source.clone(), rows, 800_100).await;

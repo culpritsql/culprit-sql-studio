@@ -156,13 +156,13 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     let mut selections: Vec<_> =
         [SnapshotDataset::Operational, SnapshotDataset::Settings, SnapshotDataset::Tables, SnapshotDataset::Columns]
             .into_iter()
-            .map(|dataset| CollectionSelection::Snapshot { dataset })
+            .map(CollectionSelection::plain_snapshot)
             .collect();
     if activity {
         selections.extend([
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
-            CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementDefinitions },
-            CollectionSelection::Activity,
+            CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
+            CollectionSelection::plain_snapshot(SnapshotDataset::StatementDefinitions),
+            CollectionSelection::plain_activity(),
         ]);
     }
     for (number, selection) in selections.into_iter().enumerate() {
@@ -178,7 +178,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
         outbox = Outbox::open(&path).unwrap();
-        if matches!(selection, CollectionSelection::Activity) {
+        if matches!(selection, CollectionSelection::Activity { focus: None }) {
             use culprit_collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);

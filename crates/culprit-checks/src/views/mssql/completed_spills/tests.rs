@@ -123,7 +123,9 @@ fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
     let rows = input.rows();
     assert!(explain(input.view(&rows), None).is_err());
     let mut input = Evidence::runtime(Some("64"));
-    let SourceObservation::Snapshot(snapshot) = &mut input.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut input.source.observation else {
+        panic!()
+    };
     snapshot.observed_until = "2019-01-01T00:00:00Z".into();
     let rows = input.rows();
     assert!(explain(input.view(&rows), None).is_err());
@@ -277,7 +279,10 @@ fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
     runtime.context.identity.plan_generation = "3".into();
     *key = runtime.context.identity.key().unwrap();
     input.records.push(next);
-    let SourceObservation::Snapshot(header) = &mut input.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut input.source.observation
+    else {
+        panic!()
+    };
     header.records = 2;
     header.sources[0] = StateSourceCoverage::observed("native-cache".into(), 2, true);
     input.refresh();
@@ -294,7 +299,10 @@ fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
 #[test]
 fn a_native_source_subset_and_a_missing_body_remain_independent_limits() {
     let mut input = Evidence::runtime(Some("64"));
-    let SourceObservation::Snapshot(header) = &mut input.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut input.source.observation
+    else {
+        panic!()
+    };
     header.sources[0] = StateSourceCoverage::observed("native-cache".into(), 1, false);
     input.refresh();
     let mut read = input.runtime_read();

@@ -25,12 +25,13 @@ fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
 async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_outcome_in_one_local_read() {
     for case in ColumnstoreRowgroupCase::ALL {
         let (source, rows) = columnstore_rowgroup_evidence(case);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
                     target,
                     ..
-                }),
+                })),
             ..
         } = &source.observation
         else {
@@ -40,7 +41,7 @@ async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_
         let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
         assert_eq!(
             fixture.manifest.request.selection,
-            CollectionSelection::ColumnstoreRowgroups { target: target.clone() }
+            culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone())
         );
         let analysis = snapshot(
             &reader(&fixture),

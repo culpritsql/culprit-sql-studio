@@ -83,7 +83,7 @@ impl Evidence {
                 }),
                 epoch: Some("native-process".into()),
             },
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset,
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),

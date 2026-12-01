@@ -1,8 +1,8 @@
 //! Current execution reservations identify participants, never the statement that acquired them or a causal owner.
-use super::memory_participants;
 use crate::support::request_memory::{
     AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants,
 };
+use crate::views::memory_participants;
 use culprit_core::{
     Engine, MemoryGrantAdmission, MemoryParticipantExplanation, MemoryParticipantMechanism, MemoryParticipantReference,
     MemoryParticipantsReport, Result, SourceOutcome, format, t,

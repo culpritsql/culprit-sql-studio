@@ -1,5 +1,10 @@
 //! The existing reservation interpreter owns the native mechanism; this question adds original scope and gaps.
-use culprit_core::{MemoryParticipantMechanism, Result, SourceOutcome, format, telemetry::*};
+use culprit_core::{
+    MemoryParticipantMechanism, Result, SourceOutcome,
+    facts::{EngineFact, MssqlFact},
+    format,
+    telemetry::*,
+};
 
 pub fn explain(
     answer: &OutputGrantRetentionAnswer,
@@ -25,7 +30,10 @@ pub fn explain(
         .observations
         .iter()
         .map(|row| {
-            let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) = &row.body
+            else {
+                return Err(invalid());
+            };
             Ok(grant.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
@@ -49,7 +57,11 @@ pub fn explain(
             .iter()
             .find(|row| &row.key == key)
             .and_then(|row| {
-                let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return None };
+                let culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) =
+                    &row.body
+                else {
+                    return None;
+                };
                 Some(grant.as_ref())
             })
             .ok_or_else(invalid)?;

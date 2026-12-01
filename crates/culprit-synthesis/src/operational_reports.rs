@@ -64,7 +64,9 @@ pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -
             let point = match rows_for(read, coverage).as_slice() {
                 [] => None,
                 [row] => match &row.body {
-                    culprit_core::ObservationBody::ConfiguredLogRateLimits(point) => Some(point.as_ref().clone()),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                    )) => Some(point.as_ref().clone()),
                     _ => return Err(invalid()),
                 },
                 _ => return Err(invalid()),
@@ -175,7 +177,12 @@ fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport>
     let observations = rows
         .iter()
         .map(|row| {
-            let culprit_core::ObservationBody::ExecutionGrant(point) = &row.body else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(point),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             Ok(point.as_ref())
         })
         .collect::<Result<Vec<_>>>()?;
@@ -219,29 +226,20 @@ fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
 
 fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let source = &read.description;
-    let SourceObservation::CurrentRequestWork { profile, snapshot: header, result } = &source.observation else {
+    let Some((profile, header, result)) = source.observation.current_request_work_result() else {
         return Err(invalid());
     };
     if !result.is_valid_source(source, header) {
         return Err(invalid());
     }
     let (coverage, rows) = single_source(read)?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { return Err(invalid()) };
-            if point.key()? != row.key || !point.fits_source_scope(source) {
-                return Err(invalid());
-            }
-            Ok(point.as_ref().clone())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let observations = rows.into_iter().cloned().collect::<Vec<_>>();
     let snapshot = CurrentRequestWorkSnapshot {
-        profile: *profile,
+        profile,
         source: coverage.source.clone(),
         context: result.read_context(source, header),
         coverage: coverage.clone(),
-        result: result.as_ref().clone(),
+        result: result.clone(),
         observations,
     };
     Ok(LocalSnapshotReport::CurrentRequestWork(Box::new(culprit_checks::current_request_work::explain(
@@ -252,28 +250,19 @@ fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
 
 fn maintenance_progress(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let source = &read.description;
-    let SourceObservation::MaintenanceProgress { snapshot: header, result } = &source.observation else {
+    let Some((header, result)) = source.observation.maintenance_progress_result() else {
         return Err(invalid());
     };
     if !result.is_valid_source(source, header) {
         return Err(invalid());
     }
     let (coverage, rows) = single_source(read)?;
-    let observations = rows
-        .iter()
-        .map(|row| {
-            let culprit_core::ObservationBody::MaintenanceProgress(point) = &row.body else { return Err(invalid()) };
-            if point.key()? != row.key || !point.fits_source_scope(source) {
-                return Err(invalid());
-            }
-            Ok(point.as_ref().clone())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let observations = rows.into_iter().cloned().collect::<Vec<_>>();
     let snapshot = MaintenanceProgressSnapshot {
         source: coverage.source.clone(),
         context: result.read_context(source, header),
         coverage: coverage.clone(),
-        result: result.as_ref().clone(),
+        result: result.clone(),
         observations,
     };
     Ok(LocalSnapshotReport::MaintenanceProgress(Box::new(culprit_checks::maintenance_progress::explain(

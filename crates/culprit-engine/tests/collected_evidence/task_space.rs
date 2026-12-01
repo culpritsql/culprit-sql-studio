@@ -169,7 +169,10 @@ async fn retrieving_every_stored_task_row_cannot_upgrade_partial_native_scope_ev
             .find(|(source, _)| source.observation.snapshot().unwrap().sources[0].state == state)
             .cloned()
             .expect("positive partial and empty native captures");
-        let SourceObservation::Snapshot(native) = &mut source.observation else { panic!("point capture") };
+        let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!("point capture")
+        };
         native.sources[0] = StateSourceCoverage::observed(native.sources[0].source.clone(), native.records, false);
         assert!(native.is_valid());
         let fixture = Fixture::new(source, rows.clone()).await;
@@ -200,7 +203,11 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
         };
         match shape {
             "dataset" => {
-                let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 native.dataset = SnapshotDataset::Operational;
             }
             "shared-target" => {

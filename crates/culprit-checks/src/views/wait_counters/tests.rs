@@ -117,7 +117,7 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
         partition: SourcePartition::Target,
         source: "logical-waits".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::WaitCounters,
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
@@ -158,7 +158,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
         source: "logical-waits".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::WaitCounters,
             observed_from: "2020-01-01T00:00:00.000000001Z".into(),
             observed_until: "2020-01-01T00:00:00.000000009Z".into(),

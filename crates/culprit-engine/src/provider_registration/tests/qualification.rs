@@ -80,7 +80,7 @@ fn receipt_identity_component_budget_hash_and_ordinal_mismatches_never_reach_a_v
         match changed {
             "recipe" => receipt.recipe_id = "another-source.page-wait".into(),
             "version" => receipt.recipe_version += 1,
-            "selector" => receipt.selector = RecipeSelector::FocusedRequestMemory,
+            "selector" => receipt.selector = RecipeSelector::Focused(FocusedRecipeKind::RequestMemory),
             "component" => receipt.component.component = "another-native-reader".into(),
             "revision" => receipt.component.revision = Some("different-native-reader-build".into()),
             "budget" => receipt.tested_budget.max_queries += 1,

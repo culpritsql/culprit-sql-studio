@@ -1,8 +1,8 @@
 use culprit_core::{
-    CommitPipelineFact, CommitPipelineOriginal,
+    CommitPipelineFact, CommitPipelineOriginal, FileKind,
     facts::{EngineFact, MssqlFact},
     t,
-    telemetry::MssqlCleanupTransaction,
+    telemetry::{FileIoCounters, MssqlCleanupTransaction},
 };
 
 pub(crate) fn commit_fact(
@@ -10,6 +10,14 @@ pub(crate) fn commit_fact(
     fact: &culprit_core::ObservationBody,
 ) -> Option<CommitPipelineFact> {
     match fact {
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(point)))
+            if point.kind == FileKind::Log =>
+        {
+            Some(CommitPipelineFact::FileIo { original: origin, point: point.clone() })
+        }
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ConfiguredLogRateLimits(point))) => {
+            Some(CommitPipelineFact::ConfiguredRates { original: origin, point: point.clone() })
+        }
         culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(point)))
             if point.native_type == "1" =>
         {
@@ -37,6 +45,17 @@ pub(crate) fn commit_fact(
                 original: origin,
                 fact: EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(point.clone())),
             })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn log_file_io(fact: &culprit_core::ObservationBody) -> Option<&FileIoCounters> {
+    match fact {
+        culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(file)))
+            if file.kind == FileKind::Log =>
+        {
+            Some(file.as_ref())
         }
         _ => None,
     }

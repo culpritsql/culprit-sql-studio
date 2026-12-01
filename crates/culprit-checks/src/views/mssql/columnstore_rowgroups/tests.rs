@@ -57,7 +57,7 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
         partition: context.partition,
         source: MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::ColumnstoreRowgroups,
                 observed_from: context.observed_from,
@@ -65,11 +65,14 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
                 records: 1,
                 sources: vec![StateSourceCoverage::collected(MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE.into(), 1)],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                target: Box::new(target),
-                index_type: 5,
-                database_writable: true,
-            }),
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                    target: Box::new(target),
+                    index_type: 5,
+                    database_writable: true,
+                },
+            )),
         },
     };
     (source, row)
@@ -117,9 +120,13 @@ fn native_null_is_not_zero_and_a_partial_retained_body_cannot_be_an_empty_health
 #[test]
 fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_health_verdicts() {
     let (mut source, _) = original();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                ..
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -130,9 +137,13 @@ fn genuine_empty_and_denied_catalogs_are_distinct_without_index_maintenance_or_h
     assert_eq!(empty.native_rows, 0);
     assert_eq!(empty.summary, t!("view.columnstore_rowgroups.summary", count = "0"));
     assert!(empty.limitations.contains(&t!("view.columnstore_rowgroups.limit.point")));
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                ..
+            })),
     } = &mut source.observation
     else {
         panic!()
@@ -155,14 +166,13 @@ fn same_ids_from_another_native_owner_target_kind_or_clock_never_attach() {
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut other.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
                 snapshot,
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                        target,
-                        index_type,
-                        ..
-                    }),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { target, index_type, .. },
+                    )),
             } = &mut other.observation
             else {
                 panic!()

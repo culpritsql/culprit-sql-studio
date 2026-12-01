@@ -66,16 +66,19 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    let SourceObservation::MetadataLockContext { snapshot, result, .. } = source.observation.clone() else { panic!() };
+    let (snapshot, result) = {
+        let (snapshot, _, result) = source.observation.metadata_lock_context().unwrap();
+        (snapshot.clone(), result.clone())
+    };
     for actor in &mut actors {
         if let Some(wait) = &mut actor.wait {
             wait.resources = None;
         }
     }
-    source.observation = SourceObservation::FocusedBlocking { snapshot, result: Box::new(result.request) };
+    source.observation = SourceObservation::focused_blocking(snapshot, Box::new(result.request), None);
     let rows = actors.iter().map(|actor| ActivityFrameRow { observation: actor, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&source, &rows, true).unwrap();
-    let SourceObservation::FocusedBlocking { result, .. } = &source.observation else { panic!() };
+    let (_, result) = source.observation.focused_blocking_result().unwrap();
     assert!(!result.accepts_frame(&frame), "candidate presence cannot repair missing native reachability");
     let (mut source, records) = metadata_lock_context_evidence(Case::Mysql);
     let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };

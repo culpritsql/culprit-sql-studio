@@ -1,7 +1,38 @@
-use super::*;
-use culprit_core::{CleanupHolder, CleanupMechanism, Metric, key, source_id};
+use culprit_core::{
+    CleanupBoundary, CleanupExplanation, CleanupHolder, CleanupMechanism, CleanupReference, Metric, Result,
+    SourceOutcome, SourceState,
+    facts::{EngineFact, PostgresFact},
+    format, key, source_id, t,
+    telemetry::*,
+};
 
-pub(super) fn reference(row: &RetentionObservation) -> Result<CleanupReference> {
+pub(crate) fn retention_observation(
+    source: impl Into<culprit_core::SourceId>,
+    key: impl Into<String>,
+    holder: RetentionObservation,
+) -> culprit_core::Observation {
+    culprit_core::Observation::engine_sample(source, key, PostgresFact::Retention(Box::new(holder)).into())
+}
+
+pub(crate) fn retention_holder(body: &culprit_core::ObservationBody) -> Option<&RetentionObservation> {
+    match body {
+        culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::Retention(holder))) => {
+            Some(holder.as_ref())
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn retention_coverage(body: &culprit_core::ObservationBody) -> Option<&RetentionCoverage> {
+    match body {
+        culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::RetentionCoverage(coverage))) => {
+            Some(coverage)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn reference(row: &RetentionObservation) -> Result<CleanupReference> {
     Ok(CleanupReference {
         source: row.source.clone(),
         observation_key: row.key()?,
@@ -9,7 +40,7 @@ pub(super) fn reference(row: &RetentionObservation) -> Result<CleanupReference> 
     })
 }
 
-pub(super) fn boundaries(
+pub(crate) fn boundaries(
     population: Option<&RetentionSnapshot>,
     sources: &[SourceOutcome],
     metadata_complete: bool,
@@ -52,7 +83,7 @@ pub(super) fn boundaries(
         .collect()
 }
 
-pub(super) fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
+pub(crate) fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
     let (mechanism, detail) = match row.holder {
         CleanupHolder::Session => (CleanupMechanism::SessionHorizon, t!("view.cleanup.retainer.session")),
         CleanupHolder::ReplicationSlot => (CleanupMechanism::ReplicationSlotHorizon, t!("view.cleanup.retainer.slot")),

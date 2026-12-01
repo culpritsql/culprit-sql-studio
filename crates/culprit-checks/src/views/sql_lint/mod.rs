@@ -11,16 +11,18 @@
 mod alter_table;
 mod index_ddl;
 mod lex;
+mod postgres;
 #[cfg(test)]
 mod tests;
 
-use culprit_core::{Engine, Finding, FindingCause, Metric, Snapshot, StatementEvidence, TableStat, Unit, format, t};
+use culprit_core::{Finding, FindingCause, Metric, Snapshot, StatementEvidence, TableStat, Unit, format, t};
 
 use alter_table::{check_alter_table, collect_validated_constraint_tables};
 use index_ddl::{
     check_concurrent_in_tx, check_create_index, check_drop_or_truncate, check_maintenance, collect_script_indexes,
 };
 use lex::{rewrite_preserving_comments, split_statement_spans, split_statements, tokenize};
+pub(super) use postgres::postgres_qualified_index;
 
 pub(super) const LARGE_TABLE_ROWS: f64 = 100_000.0;
 pub(super) const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
@@ -245,10 +247,4 @@ pub(super) fn push_table_metrics(f: &mut Finding, rows: f64, bytes: f64) {
     if bytes > 0.0 {
         f.metrics.push(Metric::said(culprit_core::key!("view.sql_lint.metric.size"), bytes, Unit::Bytes));
     }
-}
-
-pub(super) fn postgres_qualified_index(schema: &str, name: &str) -> String {
-    let d = Engine::Postgres.dialect();
-    let q_name = d.quote(name);
-    if schema.is_empty() || schema.eq_ignore_ascii_case("public") { q_name } else { d.qualified(&[schema, name]) }
 }

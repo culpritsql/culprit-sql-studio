@@ -39,7 +39,7 @@ impl OriginalFrame {
             },
             source: "original-activity".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::Activity(ActivitySnapshotDescription {
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
                 epoch: Some("original-epoch".into()),
                 database_writable: Some(true),
                 observed_from: "2026-11-13T10:00:00Z".into(),
@@ -96,7 +96,7 @@ impl OriginalFrame {
             partition: self.source.partition.clone(),
             source: page.source.clone(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::EngineSnapshot {
+            observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::PageWaitTargets,
                     observed_from: page.observed_from.clone(),
@@ -104,10 +104,13 @@ impl OriginalFrame {
                     records: 1,
                     sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
                 },
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
-                    database_writable: None,
-                    original_activity: None,
-                }),
+                header: None,
+                scope: Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        database_writable: None,
+                        original_activity: None,
+                    },
+                )),
             },
         }
     }
@@ -136,9 +139,13 @@ impl OriginalFrame {
         wait: PageWaitRelation,
     ) -> CollectionDescription {
         let mut source = self.page_source(page);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             mut snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    ..
+                })),
         } = source.observation
         else {
             unreachable!()
@@ -147,9 +154,10 @@ impl OriginalFrame {
         snapshot.sources[0] = StateSourceCoverage::observed(page.source.clone(), 0, false);
         let observed_from = snapshot.observed_from.clone();
         let observed_until = snapshot.observed_until.clone();
-        source.observation = SourceObservation::EngineSnapshot {
+        source.observation = SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: ActivityWaitFocus { participant: self.original.clone(), resource: page.resource.clone() },
                     observed_from,
@@ -158,7 +166,7 @@ impl OriginalFrame {
                     request,
                     wait,
                 }),
-            }),
+            })),
         };
         source
     }
@@ -170,11 +178,13 @@ impl OriginalFrame {
         complete: bool,
     ) -> Result<PageWaitReport> {
         let frame = ActivityFrameEvidence::new(&self.source, rows, complete)?;
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &page_source.observation
         else {
@@ -328,7 +338,10 @@ fn incomplete_original_bodies_and_partial_native_populations_do_not_supply_recor
         assert!(report.recorded_incident.is_none());
         assert!(report.entries.is_empty());
     }
-    let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut original.source.observation
+    else {
+        unreachable!()
+    };
     native.coverage.state = SourceState::Partial;
     native.coverage.complete_scope = false;
     original.rebind();
@@ -369,11 +382,13 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
     for field in ["capture", "manifest", "scope", "request", "statement", "sql"] {
         let mut changed = source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &mut changed.observation
         else {
@@ -427,13 +442,14 @@ fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObser
     page.resolution = PageWaitResolution::Unavailable;
     page.target = None;
     let mut source = original.page_source(&page);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 database_writable,
                 ..
-            }),
+            })),
         ..
     } = &mut source.observation
     else {
@@ -498,9 +514,10 @@ fn parallel_task_contexts_bind_their_own_request_receipts_in_one_original_frame(
     peer.task_wait.as_mut().unwrap().session_id = peer.request.key.session.id.parse().unwrap();
     peer.task_wait.as_mut().unwrap().request_id = peer.request.key.request.as_ref().unwrap().id.parse().unwrap();
     peer.task_wait.as_mut().unwrap().task_address = "00000000000000AD".into();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
     } = &mut source_description.observation
     else {
         unreachable!()
@@ -542,15 +559,19 @@ fn task_context_requires_the_actual_complete_original_body_and_never_creates_an_
         assert!(report.entries[0].recorded_request.is_none());
     }
     let (mut limited, mut limited_source, limited_page) = paired_task_context();
-    let SourceObservation::Activity(native) = &mut limited.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut limited.source.observation
+    else {
+        unreachable!()
+    };
     native.coverage = StateSourceCoverage::observed(limited.source.source.clone(), limited.rows.len() as u32, false);
     limited.rebind();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &mut limited_source.observation
     else {
@@ -559,9 +580,10 @@ fn task_context_requires_the_actual_complete_original_body_and_never_creates_an_
     *original_activity = Some(limited.references[0].capture_ref());
     let limited_report = explain_tasks(&limited, &limited_source, &[&limited_page], &limited.borrowed(), true).unwrap();
     assert!(limited_report.entries[0].recorded_request.is_none());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
     } = &mut source_description.observation
     else {
         unreachable!()
@@ -596,9 +618,13 @@ fn negative_later_task_peers_withdraw_only_their_observed_session_generation_wit
         if peer_context == "other-generation-negative" {
             peer.request.key.session.generation.push_str("-other-generation");
         }
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    ..
+                })),
         } = &mut source_description.observation
         else {
             unreachable!()

@@ -6,7 +6,9 @@ use culprit_evidence::analytical::test_support::native_failure_evidence_cases;
 
 fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot {
     let CollectionTarget::Shared(resource) = &source.target else { panic!() };
-    let SourceObservation::Snapshot(native) = &source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &source.observation else {
+        panic!()
+    };
     let json = match resource.engine {
         culprit_core::Engine::Mysql => include_str!("../../../../fixtures/mysql-demo.report.json"),
         culprit_core::Engine::Postgres => include_str!("../../../../fixtures/pg-demo.report.json"),
@@ -70,7 +72,9 @@ async fn shared_native_errors_reuse_scan_diagnoses_without_provider_credentials_
 #[tokio::test]
 async fn store_row_loss_is_partial_without_rewriting_the_native_sources_history() {
     for (source, records) in native_failure_evidence_cases() {
-        let SourceObservation::Snapshot(native) = &source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &source.observation else {
+            panic!()
+        };
         let expected_native = native.clone();
         let fixture = Fixture::new(source, records.clone()).await;
         fixture.remove_first_row(TelemetryStream::OperationalSamples);
@@ -81,7 +85,11 @@ async fn store_row_loss_is_partial_without_rewriting_the_native_sources_history(
         assert_eq!(result.report.entries.len(), records.len() - 1);
         assert_eq!(result.report.entries[0].position, 1);
         assert!(!result.context.read_gaps.is_empty());
-        let SourceObservation::Snapshot(actual_native) = &result.context.source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: actual_native, header: None, scope: None } =
+            &result.context.source.observation
+        else {
+            panic!()
+        };
         assert_eq!(actual_native, &expected_native);
     }
 }
@@ -117,7 +125,10 @@ async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() 
         );
         let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
         resource.kind = SharedResourceKind::Instance;
-        let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         native.dataset = SnapshotDataset::Operational;
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

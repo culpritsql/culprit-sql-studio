@@ -31,9 +31,10 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     let database = source.target.database().unwrap();
     scan.server.database = database.database.clone();
     scan.identity = Some(database.clone());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot: native,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. })),
     } = &source.observation
     else {
         panic!()
@@ -425,12 +426,13 @@ fn page_export_rejects_wrong_subject_dataset_database_and_observation_bounds_bef
                 })
             }
             "dataset" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot: native,
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                             ..
-                        }),
+                        })),
                 } = &mut source.observation
                 else {
                     panic!()
@@ -513,19 +515,21 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                     }
                     "bounds" => {
                         let frame = match &mut wrong.observation {
-                            SourceObservation::EngineSnapshot {
+                            SourceObservation::Snapshot {
                                 snapshot: frame,
+                                header: None,
                                 scope:
-                                    culprit_core::facts::EngineFact::Mssql(
+                                    Some(culprit_core::facts::EngineFact::Mssql(
                                         culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. },
-                                    ),
+                                    )),
                             }
-                            | SourceObservation::EngineSnapshot {
+                            | SourceObservation::Snapshot {
                                 snapshot: frame,
+                                header: None,
                                 scope:
-                                    culprit_core::facts::EngineFact::Mssql(
+                                    Some(culprit_core::facts::EngineFact::Mssql(
                                         culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. },
-                                    ),
+                                    )),
                             } => frame,
                             _ => panic!(),
                         };
@@ -536,11 +540,13 @@ async fn explicit_shared_snapshots_and_focus_retain_actual_resource_authority_an
                 assert!(!restored.fits_source_scope(&wrong), "{field}");
             }
         }
-        if let SourceObservation::EngineSnapshot {
+        if let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &source.observation
         {
@@ -619,18 +625,21 @@ async fn an_empty_shared_focused_result_still_requires_the_original_native_membe
         .find(|(source, _)| {
             matches!(
                 source.observation,
-                SourceObservation::EngineSnapshot {
-                    scope: culprit_core::facts::EngineFact::Mssql(
+                SourceObservation::Snapshot {
+                    header: None,
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }
-                    ),
+                    )),
                     ..
                 }
             )
         })
         .unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &mut source.observation
     else {
         panic!()

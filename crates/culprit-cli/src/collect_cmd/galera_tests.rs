@@ -22,7 +22,7 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     let request = args.request().unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
-    assert_eq!(request.selection, CollectionSelection::Snapshot { dataset: SnapshotDataset::Galera });
+    assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::Galera));
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     assert!(args.request().is_err());

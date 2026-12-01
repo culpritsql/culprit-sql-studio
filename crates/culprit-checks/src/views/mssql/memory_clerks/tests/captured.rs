@@ -20,7 +20,7 @@ fn captured() -> CapturedOperationalRead {
         },
         source: "original-operational-reader".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: context().observed_from,
             observed_until: context().observed_until,

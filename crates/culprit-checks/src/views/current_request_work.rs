@@ -5,6 +5,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     if !snapshot.is_valid_read(read_complete) {
         return Err(Error::invalid(t!("view.current_request_work.invalid")));
     }
+    let entries: Vec<CurrentRequestWorkEntry> = snapshot.observations.iter().map(entry).collect::<Result<_>>()?;
     let mut limitations = vec![t!("view.current_request_work.limit.point")];
     crate::views::mysql::current_request_work::profile_limitations(snapshot.profile, &mut limitations);
     limitations.push(t!("view.current_request_work.limit.disappearance"));
@@ -23,7 +24,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
         &snapshot.observations,
         &mut limitations,
     );
-    if snapshot.observations.iter().any(|row| matches!(row.statement, DefinitionPayload::Unavailable { .. })) {
+    if entries.iter().any(|row| matches!(row.statement, DefinitionPayload::Unavailable { .. })) {
         limitations.push(t!("view.current_request_work.limit.statement"));
     }
     crate::views::mysql::current_request_work::observation_limitations_after_statement(
@@ -43,7 +44,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
         title: t!("view.current_request_work.title"),
         summary: summary(snapshot),
         limitations,
-        entries: snapshot.observations.iter().map(entry).collect::<Result<_>>()?,
+        entries,
     })
 }
 
@@ -71,28 +72,15 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
     }
 }
 
-fn entry(row: &CurrentRequestWorkObservation) -> Result<CurrentRequestWorkEntry> {
-    let details = crate::views::clickhouse::current_request_work::try_details(&row.native)
-        .or_else(|| crate::views::mysql::current_request_work::try_details(&row.native))
-        .or_else(|| crate::views::postgres::current_request_work::try_details(&row.native))
-        .or_else(|| crate::views::mssql::current_request_work::try_details(&row.native))
-        .ok_or_else(|| Error::invalid(t!("view.current_request_work.invalid")))?;
-    let title = crate::views::clickhouse::current_request_work::try_entry_title(row)
-        .unwrap_or_else(|| t!("view.current_request_work.entry.title", session = &row.actor.session.id));
-    Ok(CurrentRequestWorkEntry {
-        observation_key: row.key()?,
-        observed_at: row.observed_at.clone(),
-        actor: row.actor.clone(),
-        database: row.database.clone(),
-        scope: row.scope,
-        statement_identity: row.statement_identity.clone(),
-        statement: row.statement.clone(),
-        title,
-        explanation: details.explanation,
-        metrics: details.metrics,
-        investigation: details.investigation,
-        verify: details.verify,
-    })
+fn entry(row: &culprit_core::Observation) -> Result<CurrentRequestWorkEntry> {
+    if !row.is_valid() {
+        return Err(Error::invalid(t!("view.current_request_work.invalid")));
+    }
+    crate::views::clickhouse::current_request_work::try_entry(&row.body)
+        .or_else(|| crate::views::mysql::current_request_work::try_entry(&row.body))
+        .or_else(|| crate::views::postgres::current_request_work::try_entry(&row.body))
+        .or_else(|| crate::views::mssql::current_request_work::try_entry(&row.body))
+        .ok_or_else(|| Error::invalid(t!("view.current_request_work.invalid")))?
 }
 
 pub(crate) struct Details {
@@ -100,6 +88,35 @@ pub(crate) struct Details {
     pub metrics: Vec<Metric>,
     pub investigation: String,
     pub verify: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_entry(
+    observation_key: String,
+    observed_at: String,
+    actor: ActivityKey,
+    database: String,
+    scope: ActivityScopeBasis,
+    statement_identity: NativeIdentity,
+    statement: DefinitionPayload,
+    title: Option<String>,
+    details: Details,
+) -> CurrentRequestWorkEntry {
+    let title = title.unwrap_or_else(|| t!("view.current_request_work.entry.title", session = &actor.session.id));
+    CurrentRequestWorkEntry {
+        observation_key,
+        observed_at,
+        actor,
+        database,
+        scope,
+        statement_identity,
+        statement,
+        title,
+        explanation: details.explanation,
+        metrics: details.metrics,
+        investigation: details.investigation,
+        verify: details.verify,
+    }
 }
 
 pub(crate) fn counter_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {

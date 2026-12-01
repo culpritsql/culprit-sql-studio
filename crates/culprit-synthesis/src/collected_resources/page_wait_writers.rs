@@ -4,9 +4,12 @@ use culprit_core::collected_resource_analysis::CollectedPageWaitWriterAnalysis;
 
 pub fn page_wait_writers(capture: &EvidenceCapture) -> Result<CollectedPageWaitWriterAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::PageWaitWriters)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = &capture.source().observation
     else {

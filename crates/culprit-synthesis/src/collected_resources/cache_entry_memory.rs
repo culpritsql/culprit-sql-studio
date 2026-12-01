@@ -35,11 +35,13 @@ impl<'a> CapturedEntries<'a> {
     fn new(capture: &'a EvidenceCapture) -> Result<Self> {
         let input = CapturedState::new(capture, SnapshotDataset::CacheEntryMemory)?;
         input.database()?;
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &capture.source().observation
         else {

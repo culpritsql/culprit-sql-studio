@@ -41,9 +41,11 @@ async fn galera_raw_original_rejects_foreign_group_member_scope_clock_and_async_
             let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut altered.partition else { panic!() };
             member.native.id = "foreign".into();
         } else {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
                 snapshot,
-                scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+                header: None,
+                scope:
+                    Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
             } = &mut altered.observation
             else {
                 panic!()
@@ -52,7 +54,7 @@ async fn galera_raw_original_rejects_foreign_group_member_scope_clock_and_async_
                 "disabled" => metadata.enabled = Some(false),
                 "clock" => snapshot.observed_until = snapshot.observed_from.clone(),
                 "dataset" => snapshot.dataset = SnapshotDataset::Replication,
-                "generic" => altered.observation = SourceObservation::Snapshot(snapshot.clone()),
+                "generic" => altered.observation = SourceObservation::plain_snapshot(snapshot.clone()),
                 _ => unreachable!(),
             }
         }

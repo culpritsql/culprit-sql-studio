@@ -45,19 +45,21 @@ async fn canonical_rowgroups_and_backup_history_reach_real_mcp_with_original_val
         let entries = report["entries"].as_array().unwrap();
         assert_eq!(entries.len(), rows.len().min(5));
         match &source.observation {
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                        target,
-                        ..
-                    }),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { target, .. },
+                    )),
                 ..
             } => assert_rowgroups(&fixture, target, &rows, report),
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
-                        scope, ..
-                    }),
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                        scope,
+                        ..
+                    })),
                 ..
             } => assert_backups(scope, &native, &rows, report),
             _ => unreachable!(),
@@ -117,7 +119,7 @@ fn assert_rowgroups(
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(
         fixture.manifest.request.selection,
-        CollectionSelection::ColumnstoreRowgroups { target: Box::new(target.clone()) }
+        culprit_core::facts::MssqlFact::columnstore_rowgroups_selection(target.clone())
     );
     assert_eq!(
         report["selected_target"],
@@ -311,16 +313,21 @@ async fn five_entry_presentation_limits_do_not_rewrite_native_counts_selection_o
             })
             .collect::<Vec<_>>();
         let header = match &mut source.observation {
-            SourceObservation::EngineSnapshot {
+            SourceObservation::Snapshot {
                 snapshot,
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                        ..
-                    }),
+                    Some(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope { .. },
+                    )),
             }
-            | SourceObservation::EngineSnapshot {
+            | SourceObservation::Snapshot {
                 snapshot,
-                scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { .. }),
+                header: None,
+                scope:
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                        ..
+                    })),
             } => snapshot,
             _ => unreachable!(),
         };

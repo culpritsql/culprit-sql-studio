@@ -1,6 +1,9 @@
 use super::*;
 use crate::views::focused_blocking::tests::evidence;
-use culprit_core::Engine;
+use culprit_core::{
+    Engine,
+    facts::{EngineFact, PostgresFact},
+};
 
 struct Pair {
     source: CollectionDescription,
@@ -25,13 +28,13 @@ fn capture(name: &str, sequence: &str) -> CaptureIdentity {
 impl Pair {
     fn new(qualified: bool) -> Self {
         let (later, mut rows) = evidence(qualified);
-        let SourceObservation::FocusedBlocking { snapshot: native, result } = &later.observation else { panic!() };
+        let (native, result) = later.observation.focused_blocking_result().unwrap();
         rows[1].key.session.id = "44".into();
         rows[1].key.session.generation = "independently-observed-later-backend".into();
         let generation = rows[1].key.session.generation.clone();
         rows[0].wait.as_mut().unwrap().owners =
             vec![ActivityWaitOwner::Session { id: "44".into(), generation: Some(generation) }];
-        let point = MaintenanceProgressObservation {
+        let point = PostgresMaintenanceProgressObservation {
             observed_at: "2020-01-01T12:00:01Z".into(),
             actor: result.focus.original.key.clone(),
             statement: Some(result.focus.statement_identity.clone()),
@@ -40,7 +43,7 @@ impl Pair {
             index_oid: Some("16421".into()),
             command: MaintenanceCommand::CreateIndexConcurrently,
             phase: "waiting for writers before build".into(),
-            work: MaintenanceProgressWork::PostgreSqlIndexBuild {
+            work: PostgresMaintenanceWork::IndexBuild {
                 progress: Box::new(PostgresIndexBuildProgress {
                     lockers_total: Some("9007199254740993".into()),
                     lockers_done: Some("0".into()),
@@ -54,40 +57,34 @@ impl Pair {
             partition: later.partition.clone(),
             source: "postgres-maintenance-progress".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::MaintenanceProgress {
-                snapshot: StateSnapshotDescription {
+            observation: SourceObservation::maintenance_progress(
+                StateSnapshotDescription {
                     dataset: SnapshotDataset::MaintenanceProgress,
                     observed_from: point.observed_at.clone(),
                     observed_until: point.observed_at.clone(),
                     records: 1,
                     sources: vec![StateSourceCoverage::observed("pg_stat_progress_create_index".into(), 1, false)],
                 },
-                result: Box::new(FocusedRequestResult {
+                Box::new(FocusedRequestResult {
                     focus: Some(Box::new(result.focus.clone())),
                     database_writable: native.database_writable,
                     binding: result.binding,
                     membership: FocusedRequestMembership::Observed,
                 }),
-            },
+            ),
         };
-        let SourceObservation::MaintenanceProgress { snapshot: native, result } = &source.observation else { panic!() };
+        let (native, result) = source.observation.maintenance_progress_result().unwrap();
+        let obs = point.into_observation(native.sources[0].source.clone()).unwrap();
         let snapshot = MaintenanceProgressSnapshot {
             source: native.sources[0].source.clone(),
             context: result.read_context(&source, native),
             coverage: native.sources[0].clone(),
-            result: result.as_ref().clone(),
-            observations: vec![point.clone()],
+            result: result.clone(),
+            observations: vec![obs.clone()],
         };
-        let exported = ExportedRecord::new(
-            &source,
-            &capture("earlier-maintenance-read", "2"),
-            TelemetryRecord::Operational(culprit_core::Observation::sample(
-                snapshot.source.clone(),
-                point.key().unwrap(),
-                culprit_core::ObservationBody::MaintenanceProgress(Box::new(point)),
-            )),
-        )
-        .unwrap();
+        let exported =
+            ExportedRecord::new(&source, &capture("earlier-maintenance-read", "2"), TelemetryRecord::Operational(obs))
+                .unwrap();
         let receipt =
             DiagnosticEvidenceRef::from_export(&source, &digest(b"earlier native progress"), &exported, 0).unwrap();
         let references = rows
@@ -182,7 +179,12 @@ fn an_altered_progress_payload_or_receipt_and_a_blocking_frame_without_receipts_
     pair.receipt.payload_sha256 = digest(b"other native body");
     assert!(explain(pair.progress(true), &pair.frame(&[0, 1], true)).is_err());
     let mut pair = Pair::new(true);
-    pair.snapshot.observations[0].phase = "waiting for old snapshots".into();
+    let culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(obs))) =
+        &mut pair.snapshot.observations[0].body
+    else {
+        panic!()
+    };
+    obs.phase = "waiting for old snapshots".into();
     assert!(explain(pair.progress(true), &pair.frame(&[0, 1], true)).is_err());
     let pair = Pair::new(true);
     let rows =

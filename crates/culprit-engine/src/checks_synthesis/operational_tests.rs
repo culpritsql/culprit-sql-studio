@@ -52,7 +52,7 @@ fn mssql_database_base(
 ) -> CollectionDescription {
     let (mut base, _) = test_support::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let snapshot = base.observation.snapshot().unwrap().clone();
-    base.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    base.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset,
         observed_from: snapshot.observed_from,
         observed_until: snapshot.observed_until,
@@ -254,7 +254,12 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
     mssql_records.push(holder);
     let mut parent_source = mssql_source.clone();
     {
-        let SourceObservation::FocusedBlocking { snapshot, result } = &mut mssql_source.observation else {
+        let SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            ..
+        } = &mut mssql_source.observation
+        else {
             panic!();
         };
         snapshot.native_rows = 2;
@@ -264,7 +269,7 @@ async fn idle_open_transaction_and_mssql_object_lock_escalation_enrich_verified_
         result.focus.original = (**victim_after).clone();
         let parent_capture = result.focus.parent.capture.clone();
         parent_source.source = source_id::SESSIONS.into();
-        parent_source.observation = SourceObservation::Activity(ActivitySnapshotDescription {
+        parent_source.observation = SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: snapshot.epoch.clone(),
             database_writable: snapshot.database_writable,
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -462,7 +467,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         },
         source: source_id::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedEvents(EventHistoryDescription {
+        observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
             until: "2020-01-01T12:00:00Z".into(),
             observed_at: "2020-01-01T12:00:01Z".into(),
@@ -557,7 +562,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         partition: SourcePartition::Target,
         source: source_id::DEADLOCKS.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedEvents(EventHistoryDescription {
+        observation: SourceObservation::event_history(EventHistoryDescription {
             from: "2020-01-01T11:00:00Z".into(),
             until: "2020-01-01T12:00:00Z".into(),
             observed_at: "2020-01-01T12:00:01Z".into(),
@@ -644,7 +649,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -659,10 +664,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     stopped: None,
                 }],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                 scope: Box::new(scope.clone()),
                 database_writable: true,
-            }),
+            })),
         },
     };
     let backup_obs = MssqlBackupHistoryObservation {
@@ -717,7 +723,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
         partition: SourcePartition::Target,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: "2026-03-25T12:00:00Z".into(),
@@ -732,10 +738,11 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
                     stopped: None,
                 }],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                 scope: Box::new(hs_scope),
                 database_writable: true,
-            }),
+            })),
         },
     };
     let hs_buf = DeadlockCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);

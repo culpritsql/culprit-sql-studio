@@ -47,14 +47,14 @@ async fn prove(fixture: &mut SerialInputFixture<'_>, cancellation: &CollectionCa
     eprintln!("owned serial TVP phase: native actor start");
     let identity = Box::pin(fixture.start(cancellation)).await?;
     eprintln!("owned serial TVP phase: original Activity capture");
-    let basis = capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation).await?;
+    let basis = capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation).await?;
     eprintln!("owned serial TVP phase: original participant selection");
     let participant = Box::new(request_focus(&basis, &identity)?);
     eprintln!("owned serial TVP phase: current request work");
     let work = capture(
         &mut captures,
         &endpoint,
-        CollectionSelection::CurrentRequestWork { focus: participant.clone() },
+        CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, participant.clone()),
         cancellation,
     )
     .await?;

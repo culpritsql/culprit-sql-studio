@@ -22,14 +22,15 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<FullTextPopula
 }
 pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopulationReport> {
     let context = full_text_population_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FullTextPopulationsScope {
                 target,
                 metadata,
                 ..
-            }),
+            })),
     } = &evidence.source.observation
     else {
         return Err(invalid());

@@ -663,10 +663,11 @@ async fn read_captures(
         (None, Some(range)) => {
             if !matches!(
                 capture.source().observation,
-                SourceObservation::EngineSnapshot {
-                    scope: culprit_core::facts::EngineFact::Mssql(
+                SourceObservation::Snapshot {
+                    header: None,
+                    scope: Some(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::CacheEntryMemoryScope { .. }
-                    ),
+                    )),
                     ..
                 }
             ) {
@@ -686,7 +687,7 @@ async fn read_captures(
         None
     };
     let blocking = if let Some(range) = &companions.blocking {
-        if !matches!(capture.source().observation, SourceObservation::MaintenanceProgress { .. }) {
+        if capture.source().observation.maintenance_progress_result().is_none() {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
         Some(session.read(range, &[EvidenceFamily::ActivityObservations]).await?)

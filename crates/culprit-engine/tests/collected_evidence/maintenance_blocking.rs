@@ -169,7 +169,9 @@ async fn matching_display_ids_and_sql_never_link_foreign_originals_native_genera
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{case:?}");
     }
     let mut evidence = maintenance_blocking_evidence(MaintenanceBlockingCase::Matched);
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut evidence.blocking_source.observation else {
+    let SourceObservation::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } =
+        &mut evidence.blocking_source.observation
+    else {
         panic!()
     };
     snapshot.observed_from = "2020-01-01T12:00:00.1Z".into();

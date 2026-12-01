@@ -129,7 +129,10 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         .iter()
         .find_map(|row| match &row.row.record {
             TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                    )),
                 ..
             }) => Some(point.as_ref()),
             _ => None,
@@ -217,9 +220,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
         stored.iter().find(|incident| incident.revision_reference == *history.references.last().unwrap()).unwrap();
     verify_gold(incident, victim, &readers);
     // The source's own adjacent endpoints stay honest even when this capture happens to observe zero.
-    let ReadableSecondaryRecoveryNative::Postgres { before: Some(before), after: Some(_) } = &point.native else {
-        panic!()
-    };
+    let (Some(before), Some(_)) = (point.before.as_deref(), point.after.as_deref()) else { panic!() };
     Box::pin(fixture.await_native_conflict()).await;
     let (after, endpoint_metrics, endpoint_queries) = Box::pin(fixture.recovery_endpoint(&point.focus)).await;
     let changes = after.changes_since(before).unwrap();
@@ -227,7 +228,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     let (ended, ended_metrics, ended_queries) = Box::pin(fixture.ended_source(&request)).await;
     assert_eq!(ended.membership, FocusedRequestMembership::NotObserved);
     assert!(ended.native_blocking_readers().is_empty());
-    assert!(matches!(ended.native, ReadableSecondaryRecoveryNative::Postgres { before: None, after: None }));
+    assert!(ended.before.is_none() && ended.after.is_none());
     assert_eq!(ended.binding, FocusedRequestBinding::ParticipantChanged);
     Box::pin(fixture.retire_reader()).await;
     let (missing, missing_metrics, missing_queries) = Box::pin(fixture.ended_source(&request)).await;
@@ -279,7 +280,7 @@ struct RecoveryReceipt<'a> {
     plan: &'a Enrollment,
     events: &'a [FleetCollectionEvent],
     normal_source_queries: u32,
-    point: &'a ReadableSecondaryRecoveryPoint,
+    point: &'a PostgresReadableSecondaryRecoveryPoint,
     oracle: bool,
     timeout: &'a ReadWorkMetrics,
     cancelled: &'a ReadWorkMetrics,

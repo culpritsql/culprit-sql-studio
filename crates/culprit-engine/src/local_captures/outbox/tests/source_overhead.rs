@@ -81,7 +81,7 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
     let mut outbox = Outbox::create(&path, Default::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let lease = outbox.reserve("local-evidence", &request).await.unwrap();

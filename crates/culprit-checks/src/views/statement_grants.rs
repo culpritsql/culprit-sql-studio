@@ -34,7 +34,9 @@ pub fn explain_read(
         {
             return Err(invalid());
         }
-        let SourceObservation::Snapshot(description) = &snapshot.description.observation else {
+        let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+            &snapshot.description.observation
+        else {
             return Err(invalid());
         };
         reads.push(StatementGrantRead {
@@ -90,7 +92,9 @@ pub(crate) fn limitations(snapshots: &[StatementGrantSnapshot], sources: &[Sourc
             snapshots
                 .iter()
                 .filter_map(|snapshot| match &snapshot.description.observation {
-                    SourceObservation::Snapshot(description) => Some(description),
+                    SourceObservation::Snapshot { snapshot: description, header: None, scope: None } => {
+                        Some(description)
+                    }
                     _ => None,
                 })
                 .flat_map(|description| &description.sources)

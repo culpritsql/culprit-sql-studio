@@ -13,20 +13,25 @@ pub fn append(
             {
                 return Err(invalid());
             }
-            let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
-                ..
-            }) = &original.records()[position].row().record
-            else {
+            let TelemetryRecord::Operational(observation) = &original.records()[position].row().record else {
                 return Err(invalid());
             };
-            if !point.fits_source(original.source()) {
+            let (fits, membership, focus_original) = match &observation.body {
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ReadableSecondaryRecovery(point),
+                )) => (point.fits_source(original.source()), point.membership, &point.focus.original),
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(point),
+                )) => (point.fits_source(original.source()), point.membership, &point.focus.original),
+                _ => return Err(invalid()),
+            };
+            if !fits {
                 return Err(invalid());
             }
-            Ok(point.as_ref())
+            Ok((observation, membership, focus_original))
         })
         .transpose()?;
-    let report = culprit_checks::readable_secondary_recovery::explain(answer, point)?;
+    let report = culprit_checks::readable_secondary_recovery::explain(answer, point.map(|(obs, _, _)| obs))?;
     explanation.mechanism = Some(report.summary);
     explanation.action = Some(report.investigation);
     explanation.verify = Some(report.verify);
@@ -35,7 +40,7 @@ pub fn append(
             explanation.limitations.push(limitation);
         }
     }
-    if let (Some(point), Some(reference)) = (point, &answer.observation) {
+    if let (Some((_, membership, focus_original)), Some(reference)) = (point, &answer.observation) {
         for reader in report.readers {
             let role = match reader.role {
                 RecoveryReaderRole::GrantedRelationHolder => DerivedCausalRoleKind::NativeGrantedRelationLockHolder,
@@ -53,8 +58,8 @@ pub fn append(
             });
         }
         // It is the current request context, never the SQL that acquired a blocking lock or caused cancellation.
-        if point.membership == FocusedRequestMembership::Observed {
-            explanation.candidates.push(queries::from_qualified_request(&point.focus.original, answer.basis.clone()));
+        if membership == FocusedRequestMembership::Observed {
+            explanation.candidates.push(queries::from_qualified_request(focus_original, answer.basis.clone()));
         }
     }
     Ok(())

@@ -269,10 +269,10 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
         .holders
         .iter()
         .map(|holder| {
-            culprit_core::Observation::sample(
+            culprit_core::Observation::engine_sample(
                 holder.source.clone(),
                 holder.key().unwrap(),
-                culprit_core::ObservationBody::Retention(Box::new(holder.clone())),
+                culprit_core::facts::PostgresFact::Retention(Box::new(holder.clone())).into(),
             )
         })
         .collect::<Vec<_>>();
@@ -283,10 +283,10 @@ fn missing_or_partial_retention_metadata_preserves_positive_holders_without_comp
     assert_eq!(missing.entries.len(), 2);
     assert!(missing.boundaries.is_empty());
     assert!(missing.limitations.contains(&t!("view.cleanup.limit.coverage_unknown")));
-    rows.push(culprit_core::Observation::sample(
+    rows.push(culprit_core::Observation::engine_sample(
         RetentionCoverage::SOURCE,
         population.coverage.key().unwrap(),
-        culprit_core::ObservationBody::RetentionCoverage(population.coverage.clone()),
+        culprit_core::facts::PostgresFact::RetentionCoverage(population.coverage.clone()).into(),
     ));
     for state in [SourceState::Partial, SourceState::Collected] {
         let report = native_report(

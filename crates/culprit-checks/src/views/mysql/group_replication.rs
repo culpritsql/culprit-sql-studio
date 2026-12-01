@@ -23,10 +23,11 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicati
 }
 pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicationReport> {
     let context = group_replication_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata }),
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata })),
     } = &evidence.source.observation
     else {
         return Err(invalid());

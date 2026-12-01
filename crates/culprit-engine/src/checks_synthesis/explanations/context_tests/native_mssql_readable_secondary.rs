@@ -47,7 +47,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
     eprintln!("owned mssql ag secondary phase 1: seed & start paused secondary reader");
     let reader_id = Box::pin(fixture.prepare_and_start_secondary_reader(cancellation)).await?;
 
-    let basis = Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+    let basis =
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
     assert_eq!(basis.source()?.observation.activity().unwrap().database_writable, Some(false));
     let (episode, focus, execution) = select_secondary_episode(&basis, &reader_id, &policy)?;
     let recovery_sel =
@@ -68,7 +69,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
 
     let ended_cap = Box::pin(capture(&mut captures, &endpoint, recovery_sel, cancellation)).await?;
     let recovered_act =
-        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
 
     for cap in [&basis, &no_redo_cap, &blocked_cap, &ended_cap, &recovered_act] {
         Box::pin(captures.verify_retained(cap)).await?;
@@ -80,8 +81,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
     let [r_basis, r_no_redo, r_blocked, r_ended, r_recovered] = refs.as_slice() else { panic!() };
 
     // 1. Non-conflicting secondary reader control -> zero culprits, CandidatesOnly.
-    let (no_redo_ans, no_redo_pt) = build_recovery_answer(r_basis, r_no_redo, &focus, &reader_id)?;
-    let no_redo_report = culprit_checks::readable_secondary_recovery::explain(&no_redo_ans, Some(&no_redo_pt))?;
+    let (no_redo_ans, no_redo_obs, _) = build_recovery_answer(r_basis, r_no_redo, &focus, &reader_id)?;
+    let no_redo_report = culprit_checks::readable_secondary_recovery::explain(&no_redo_ans, Some(&no_redo_obs))?;
     assert!(no_redo_report.readers.is_empty());
     let no_redo_ep = episode
         .clone()
@@ -101,8 +102,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
     assert_eq!(no_redo_inc.attribution_status, DerivedAttributionStatus::CandidatesOnly);
 
     // 2. Blocked AG redo positive -> NativeRedoBlocker culprit (`!sql.is_available()`), Established.
-    let (blocked_ans, blocked_pt) = build_recovery_answer(r_basis, r_blocked, &focus, &reader_id)?;
-    let blocked_report = culprit_checks::readable_secondary_recovery::explain(&blocked_ans, Some(&blocked_pt))?;
+    let (blocked_ans, blocked_obs, _) = build_recovery_answer(r_basis, r_blocked, &focus, &reader_id)?;
+    let blocked_report = culprit_checks::readable_secondary_recovery::explain(&blocked_ans, Some(&blocked_obs))?;
     assert_eq!(blocked_report.readers.len(), 1);
     assert_eq!(blocked_report.readers[0].role, RecoveryReaderRole::NativeRedoBlocker);
     assert_eq!(blocked_report.readers[0].session, reader_id);
@@ -137,9 +138,9 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
     );
 
     // 3. Ended ReadableSecondaryRecovery + Resolved Gold after drain & redo completion.
-    let (ended_ans, ended_pt) = build_recovery_answer(r_basis, r_ended, &focus, &reader_id)?;
+    let (ended_ans, ended_obs, ended_pt) = build_recovery_answer(r_basis, r_ended, &focus, &reader_id)?;
     assert_eq!(ended_pt.membership, FocusedRequestMembership::NotObserved);
-    let ended_report = culprit_checks::readable_secondary_recovery::explain(&ended_ans, Some(&ended_pt))?;
+    let ended_report = culprit_checks::readable_secondary_recovery::explain(&ended_ans, Some(&ended_obs))?;
     assert!(ended_report.readers.is_empty());
 
     let resolved_rev = resolve_episode(r_recovered, &answered_ep, &policy)?;
@@ -274,7 +275,7 @@ fn build_recovery_answer(
     result: &SynthesisCapture,
     focus: &SourceReadFocus,
     reader_id: &NativeActivityIdentity,
-) -> Result<(ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryPoint)> {
+) -> Result<(ReadableSecondaryRecoveryAnswer, culprit_core::Observation, MssqlReadableSecondaryRecoveryPoint)> {
     let b_orig = basis.verified_original()?;
     let b_pos = b_orig
         .records()
@@ -292,14 +293,14 @@ fn build_recovery_answer(
         r_orig.original(),
         &pairs,
     )?;
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ReadableSecondaryRecovery(point),
-        ..
-    }) = &r_orig.records()[0].row().record
+    let TelemetryRecord::Operational(obs) = &r_orig.records()[0].row().record else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ReadableSecondaryRecovery(point),
+    )) = &obs.body
     else {
         panic!()
     };
-    Ok((answer, (**point).clone()))
+    Ok((answer, obs.clone(), (**point).clone()))
 }
 
 fn resolve_episode(

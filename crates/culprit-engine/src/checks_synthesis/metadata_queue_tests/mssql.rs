@@ -97,7 +97,7 @@ fn actual_native_database_resource_namespace_and_both_endpoint_clocks_are_part_o
         let mut row = records[0].clone();
         match fault {
             "baseline" => {
-                source.observation = SourceObservation::Activity(source.observation.activity().unwrap().clone())
+                source.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone())
             }
             "engine" => {
                 source.target = DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into()
@@ -136,7 +136,12 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
             member.kind = kind;
         }
-        if let SourceObservation::FocusedBlocking { snapshot, result } = &mut source.observation {
+        if let SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            ..
+        } = &mut source.observation
+        {
             snapshot.database_writable = writable;
             result.focus.target = source.target.clone();
             result.focus.partition = source.partition.clone();
@@ -196,7 +201,12 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     two_actor_records.push(holder);
     let mut parent_source = two_actor_source.clone();
     {
-        let SourceObservation::FocusedBlocking { snapshot, result } = &mut two_actor_source.observation else {
+        let SourceObservation::Activity {
+            snapshot,
+            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+            ..
+        } = &mut two_actor_source.observation
+        else {
             panic!()
         };
         snapshot.native_rows = 2;
@@ -206,7 +216,7 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         result.focus.original = (**victim_after).clone();
         let parent_capture = result.focus.parent.capture.clone();
         parent_source.source = culprit_core::source_id::SESSIONS.into();
-        parent_source.observation = SourceObservation::Activity(ActivitySnapshotDescription {
+        parent_source.observation = SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: snapshot.epoch.clone(),
             database_writable: snapshot.database_writable,
             observed_from: "2020-01-01T12:00:00Z".into(),

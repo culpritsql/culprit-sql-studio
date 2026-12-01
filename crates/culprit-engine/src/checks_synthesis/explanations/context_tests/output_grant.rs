@@ -50,7 +50,12 @@ async fn scenario_with_peer_count(
         let template = rows[1].clone();
         for index in 1..peer_count {
             let TelemetryRecord::Operational(mut row) = template.clone() else { panic!() };
-            let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) = &mut row.body
+            else {
+                panic!()
+            };
             grant.identity = NativeIdentity::new(format!("native-concurrent-reservation-{index}"));
             let actor = grant.request.as_mut().unwrap();
             actor.key.session.id = (77 + index).to_string();
@@ -61,7 +66,14 @@ async fn scenario_with_peer_count(
             assert!(row.is_valid());
             rows.push(TelemetryRecord::Operational(row));
         }
-        let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
+            scope: None,
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.records = rows.len() as u32;
         snapshot.sources[0] =
             StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, true);
@@ -237,7 +249,9 @@ async fn native_memory_acquisition_context_remains_distinct_from_logical_snapsho
         .unwrap();
     assert!(deferred.has_owed_question());
     let mut empty = basis.source().clone();
-    let SourceObservation::Activity(frame) = &mut empty.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty.observation else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:00:10Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();
@@ -356,7 +370,10 @@ async fn drain_resolution_cancelled_followup_and_zero_client_inference_hold_in_g
     let answered_hist = history(answered_ep.clone(), 925_002).await;
     let mut empty_src = basis.source().clone();
     {
-        let SourceObservation::Activity(frame) = &mut empty_src.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty_src.observation
+        else {
+            panic!()
+        };
         frame.at = "2020-01-01T12:00:15Z".into();
         frame.observed_from = frame.at.clone();
         frame.observed_until = frame.at.clone();

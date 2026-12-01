@@ -135,7 +135,11 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
             "scope" => sample.scope = MeasurementScope::Server,
             "clock" => sample.observed_at = "2020-01-01T12:00:02Z".into(),
             "dataset" => {
-                let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 native.dataset = SnapshotDataset::Operational;
             }
             "wrong-family" => {}
@@ -233,7 +237,9 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
         }
         // Unknown source ownership can describe an incomplete source, but cannot qualify a known-node point.
         if matches!(changed, "unknown-member" | "unknown-epoch") {
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+            let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
+                panic!()
+            };
             snapshot.sources[0] =
                 StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, false);
         }

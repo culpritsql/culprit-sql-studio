@@ -45,7 +45,7 @@ pub fn explain(
 }
 
 fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {
-    let SourceObservation::MaintenanceProgress { snapshot, result } = &progress.source.observation else {
+    let Some((snapshot, result)) = progress.source.observation.maintenance_progress_result() else {
         return Err(invalid());
     };
     let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
@@ -53,24 +53,17 @@ fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {
         || progress.snapshot.source != coverage.source
         || progress.snapshot.context != result.read_context(progress.source, snapshot)
         || progress.snapshot.coverage != *coverage
-        || progress.snapshot.result != **result
+        || progress.snapshot.result != *result
     {
         return Err(invalid());
     }
     match (progress.snapshot.observations.as_slice(), progress.observation) {
         ([], None) => Ok(()),
         ([point], Some(reference)) => {
-            if !point.fits_source_scope(progress.source) || reference.row_ordinal != 0 {
+            if !super::maintenance_progress::fits_source_scope(point, progress.source) || reference.row_ordinal != 0 {
                 return Err(invalid());
             }
-            reference.validate_canonical_record(
-                progress.source,
-                &TelemetryRecord::Operational(culprit_core::Observation::sample(
-                    progress.snapshot.source.clone(),
-                    point.key()?,
-                    culprit_core::ObservationBody::MaintenanceProgress(Box::new(point.clone())),
-                )),
-            )?;
+            reference.validate_canonical_record(progress.source, &TelemetryRecord::Operational(point.clone()))?;
             Ok(())
         }
         _ => Err(invalid()),

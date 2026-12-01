@@ -1,6 +1,11 @@
 //! Native request counters keep their own lifetime; cache-generation samples do not attest an earlier executor.
-use crate::views::current_request_work::{Details, counter_metrics};
-use culprit_core::{Metric, format, key, t, telemetry::*};
+use crate::views::current_request_work::{Details, build_entry, counter_metrics};
+use culprit_core::{
+    CurrentRequestWorkEntry, Metric, ObservationBody, Result,
+    facts::{EngineFact, MssqlFact},
+    format, key, t,
+    telemetry::*,
+};
 
 pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut Vec<String>) {
     if profile == CurrentRequestWorkProfile::MssqlRequest {
@@ -12,11 +17,23 @@ pub(crate) fn not_observed_summary(profile: CurrentRequestWorkProfile) -> Option
     (profile == CurrentRequestWorkProfile::MssqlRequest).then(|| t!("view.current_request_work.mssql.not_observed"))
 }
 
-pub(crate) fn try_details(native: &CurrentRequestWorkNative) -> Option<Details> {
-    match native {
-        CurrentRequestWorkNative::Mssql { work } => Some(details(work)),
-        _ => None,
-    }
+pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<CurrentRequestWorkEntry>> {
+    let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CurrentRequestWork(row))) = body else {
+        return None;
+    };
+    Some(row.key().map(|observation_key| {
+        build_entry(
+            observation_key,
+            row.observed_at.clone(),
+            row.actor.clone(),
+            row.database.clone(),
+            row.scope,
+            row.statement_identity.clone(),
+            row.statement.clone(),
+            None,
+            details(&row.work),
+        )
+    }))
 }
 
 fn limitations() -> Vec<String> {
@@ -27,6 +44,7 @@ fn limitations() -> Vec<String> {
         t!("view.current_request_work.mssql.limit.plan"),
     ]
 }
+
 fn details(work: &MssqlCurrentRequestWork) -> Details {
     let mut metrics = counter_metrics([
         (key!("view.current_request_work.mssql.metric.reads"), &work.reads),

@@ -2,7 +2,7 @@ use super::*;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
     let point: HyperscaleLogComponent = serde_json::from_str(include_str!(
-        "../../../../../culprit-core/src/telemetry/hyperscale_log_components/tests/component.json"
+        "../../../../../culprit-core/src/telemetry/mssql/hyperscale_log_components/tests/component.json"
     ))
     .unwrap();
     let mut database =
@@ -20,7 +20,7 @@ fn read() -> HyperscaleLogComponentRead {
         partition: SourcePartition::Target,
         source: HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::HyperscaleLogComponents,
             observed_from: "2026-11-18T12:00:00.000000001Z".into(),
             observed_until: "2026-11-18T12:00:00.000000009Z".into(),
@@ -50,7 +50,10 @@ fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty
     assert_eq!(report.native_rows, 1);
     assert_eq!(report.observed_rows, 0);
     assert_eq!(report.source_state, SourceState::Partial);
-    let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
+    else {
+        panic!()
+    };
     header.records = 0;
     header.sources[0] = StateSourceCoverage::unavailable(
         HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
@@ -64,7 +67,10 @@ fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty
 #[test]
 fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limit_or_roles() {
     let mut read = read();
-    let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
+    else {
+        panic!()
+    };
     header.records = 257;
     header.sources[0].records = 257;
     let original = read.observations[0].clone();

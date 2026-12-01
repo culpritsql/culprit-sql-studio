@@ -247,7 +247,12 @@ fn verify_original(
     baseline: &DiagnosticInput,
     focused: &DiagnosticInput,
 ) -> (DiagnosticEvidenceRef, Box<ActivityObservation>, NativeActivityIdentity, CollectionRequest) {
-    let SourceObservation::FocusedBlocking { snapshot, result } = &focused.source.observation else { panic!() };
+    let SourceObservation::Activity {
+        snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
+    } = &focused.source.observation
+    else {
+        panic!()
+    };
     assert_eq!(result.binding, FocusedRequestBinding::Matched);
     assert_eq!(result.membership, FocusedRequestMembership::Observed);
     assert_eq!(result.request_end, BlockingRequestState::SameStatement);
@@ -279,7 +284,7 @@ fn verify_original(
         owner.key.session.clone(),
         CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::FocusedBlocking { focus: Box::new(result.focus.clone()) },
+            selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
             budget: culprit_mysql::telemetry_recipes()
                 .into_iter()
                 .find(|recipe| recipe.id == "mysql.blocking")

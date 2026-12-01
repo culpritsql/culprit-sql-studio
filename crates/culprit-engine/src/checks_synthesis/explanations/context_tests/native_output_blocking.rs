@@ -38,9 +38,9 @@ async fn prove(fixture: &mut OutputConsumerFixture) {
     eprintln!("owned output-consumer: prepare finite actors and native dependency oracle");
     Box::pin(fixture.prepare()).await;
     let mut captures = OwnedCaptures::new().unwrap();
-    let basis = Box::pin(capture(fixture, &mut captures, CollectionSelection::Activity, false)).await;
+    let basis = Box::pin(capture(fixture, &mut captures, CollectionSelection::plain_activity(), false)).await;
     let (episode, focus) = original_episode(&basis, fixture);
-    let selection = CollectionSelection::FocusedBlocking { focus: Box::new(focus) };
+    let selection = CollectionSelection::focused_blocking(Box::new(focus));
     eprintln!("owned output-consumer: selected native lock/output capture");
     let focused = Box::pin(capture(fixture, &mut captures, selection.clone(), false)).await;
     let evidence = output(&focused, true);
@@ -67,10 +67,14 @@ async fn prove(fixture: &mut OutputConsumerFixture) {
     let ended = Box::pin(capture(fixture, &mut captures, selection, false)).await;
     assert!(ended.records.is_empty());
     assert!(output(&ended, true).cases.is_empty());
-    let SourceObservation::FocusedBlocking { result, .. } = &ended.source().unwrap().observation else { panic!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &ended.source().unwrap().observation
+    else {
+        panic!()
+    };
     assert_eq!(result.membership, FocusedRequestMembership::NotObserved);
     assert_ne!(result.binding, FocusedRequestBinding::Matched);
-    let recovered = Box::pin(capture(fixture, &mut captures, CollectionSelection::Activity, false)).await;
+    let recovered = Box::pin(capture(fixture, &mut captures, CollectionSelection::plain_activity(), false)).await;
     assert!(
         recovered.records.iter().all(|row| match &row.record {
             TelemetryRecord::Activity(row) =>
@@ -120,7 +124,7 @@ async fn capture(
     selection: CollectionSelection,
     partial: bool,
 ) -> Box<Captured> {
-    let activity = matches!(selection, CollectionSelection::Activity);
+    let activity = matches!(selection, CollectionSelection::plain_activity());
     let budget = CollectionBudget {
         page_rows: if partial { 1 } else { 100 },
         max_snapshot_rows: if partial { 1 } else { 100 },

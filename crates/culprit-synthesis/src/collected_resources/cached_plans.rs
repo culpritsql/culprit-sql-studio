@@ -7,7 +7,8 @@ use culprit_core::{
 use std::collections::BTreeSet;
 
 pub fn cached_plans(capture: &EvidenceCapture) -> Result<CollectedCachedPlanAnalysis> {
-    let SourceObservation::Snapshot(native) = &capture.source().observation else {
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &capture.source().observation
+    else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !matches!(native.dataset, SnapshotDataset::CachedDefinitions | SnapshotDataset::RetainedPlans) {

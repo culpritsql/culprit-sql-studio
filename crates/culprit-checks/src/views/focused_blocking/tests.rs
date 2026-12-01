@@ -59,8 +59,8 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
     let rows = vec![waiter, owner];
     source.partition = partition;
     source.source = "postgres-blocking".into();
-    source.observation = SourceObservation::FocusedBlocking {
-        snapshot: ActivitySnapshotDescription {
+    source.observation = SourceObservation::focused_blocking(
+        ActivitySnapshotDescription {
             epoch: Some("native-process".into()),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:02Z".into(),
@@ -72,8 +72,7 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
             observations: 2,
             coverage: StateSourceCoverage::observed("postgres-blocking".into(), 2, false),
         },
-        result: Box::new(ActivityBlockingFocusResult {
-            maintenance_progress: None,
+        Box::new(ActivityBlockingFocusResult {
             focus,
             binding: if qualified_original {
                 FocusedRequestBinding::Matched
@@ -89,7 +88,8 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
                 max_participants: MAX_BLOCKING_PARTICIPANTS,
             },
         }),
-    };
+        None,
+    );
     (source, rows)
 }
 
@@ -149,7 +149,7 @@ fn native_prepared_zero_and_generation_unknown_owners_never_become_sessions_or_f
     rows[0].wait.as_mut().unwrap().owners[0] = ActivityWaitOwner::Session { id: "43".into(), generation: None };
     rows.truncate(1);
     let mut source = source;
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.native_rows = 1;
     snapshot.observations = 1;
     snapshot.coverage.records = 1;
@@ -176,7 +176,11 @@ fn a_current_qualified_graph_keeps_the_unqualified_original_and_missing_archive_
 #[test]
 fn final_request_changes_and_limits_preserve_the_original_point_without_claiming_recovery() {
     let (mut source, rows) = evidence(true);
-    let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut source.observation
+    else {
+        unreachable!()
+    };
     result.request_end = BlockingRequestState::Missing;
     result.closure.status = BlockingClosureStatus::DepthLimit;
     let value = report(&source, &rows, true);
@@ -195,7 +199,12 @@ fn final_request_changes_and_limits_preserve_the_original_point_without_claiming
 #[test]
 fn missing_or_reused_original_is_not_a_healthy_empty_closure_or_an_unrelated_new_statement() {
     let (mut source, _) = evidence(true);
-    let SourceObservation::FocusedBlocking { snapshot, result } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity {
+        snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
     snapshot.native_rows = 0;
     snapshot.observations = 0;
     snapshot.coverage = StateSourceCoverage::observed(source.source.clone(), 0, false);
@@ -216,7 +225,7 @@ fn a_reported_same_session_owner_stays_a_positive_relationship_with_an_explicit_
     rows[0].wait.as_mut().unwrap().owners =
         vec![ActivityWaitOwner::Session { id: waiter.id, generation: Some(waiter.generation) }];
     rows.truncate(1);
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { unreachable!() };
     snapshot.observations = 1;
     snapshot.native_rows = 1;
     snapshot.coverage.records = 1;

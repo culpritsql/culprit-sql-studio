@@ -28,7 +28,7 @@ fn source_with_statistics() -> CollectionDescription {
         partition: SourcePartition::InstanceLocal { member: Some(member), epoch: Some("original-process".into()) },
         source: MYSQL_GROUP_REPLICATION_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::GroupReplication,
                 observed_from: "2020-01-01T00:00:00Z".into(),
@@ -39,15 +39,18 @@ fn source_with_statistics() -> CollectionDescription {
                     StateSourceCoverage::collected(MYSQL_GROUP_STATISTICS_SOURCE.into(), 1),
                 ],
             },
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
-                metadata: Box::new(MysqlGroupReplicationMetadata {
-                    observed_at: "2020-01-01T00:00:00Z".into(),
-                    group_id: Some("group-native".into()),
-                    plugin_status: Some("ACTIVE".into()),
-                    members_layout: true,
-                    statistics_layout: true,
-                }),
-            }),
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::GroupReplicationScope {
+                    metadata: Box::new(MysqlGroupReplicationMetadata {
+                        observed_at: "2020-01-01T00:00:00Z".into(),
+                        group_id: Some("group-native".into()),
+                        plugin_status: Some("ACTIVE".into()),
+                        members_layout: true,
+                        statistics_layout: true,
+                    }),
+                },
+            )),
         },
     }
 }
@@ -76,9 +79,11 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         })
         .collect();
     let mut source = source_with_statistics();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. })),
     } = &mut source.observation
     else {
         panic!()
@@ -160,9 +165,13 @@ fn source_denial_and_missing_body_do_not_lend_other_members_roles_or_create_zero
     for denied in [MYSQL_GROUP_MEMBERS_SOURCE, MYSQL_GROUP_STATISTICS_SOURCE] {
         let (mut source, mut rows) = original();
         rows.retain(|row| row.source != denied);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope {
+                    ..
+                })),
         } = &mut source.observation
         else {
             panic!()
@@ -230,9 +239,11 @@ fn distinct_native_member_or_channel_never_borrows_a_counterpart_and_duplicate_o
 #[test]
 fn qualified_empty_and_unavailable_are_historical_context_and_withdrawal_loses_indivisible_native_authority() {
     let (mut source, _) = original();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. })),
     } = &mut source.observation
     else {
         panic!()
@@ -268,9 +279,11 @@ fn bounded_member_presentation_preserves_original_native_counts_and_explicit_par
         row.key = point.key().unwrap();
         many.push(row);
     }
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { .. })),
     } = &mut source.observation
     else {
         panic!()

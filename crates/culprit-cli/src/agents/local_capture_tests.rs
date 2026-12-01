@@ -207,7 +207,7 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
     let member = member.clone();
     let SourcePartition::InstanceLocal { member: original, .. } = &mut source.partition else { panic!() };
     *original = Some(member);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = rows.len() as u32;
     header.sources[0] = if state == SourceState::Unavailable {
         StateSourceCoverage::unavailable(

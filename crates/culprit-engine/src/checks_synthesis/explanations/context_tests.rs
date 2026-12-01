@@ -342,7 +342,10 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
     for (case, expected) in [(GrantOutputCase::Qualified, 1), (GrantOutputCase::NegativeMarsPeer, 0)] {
         let (source, mut records) = test_support::grant_output_evidence(case);
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
             ..
         }) = &mut records[0]
         else {
@@ -352,7 +355,7 @@ async fn request_memory_candidates_preserve_native_session_context_without_bypas
         let captured = retained(source, records, 870_001).await;
         let original = captured.verified_original().unwrap();
         let position = original.records().iter().position(|row| matches!(&row.row().record,
-            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::ExecutionGrant(grant), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
+            TelemetryRecord::Operational(culprit_core::Observation { body: culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ExecutionGrant(grant))), .. }) if grant.state==ExecutionGrantState::Waiting)).unwrap();
         let explanation = request_memory(&original, position).unwrap();
         assert_eq!(explanation.candidates.len(), expected, "{case:?}");
         for query in &explanation.candidates {
@@ -467,8 +470,13 @@ async fn current_request_work_preserves_native_coverage_limits_without_inventing
 async fn archived_long_request_uses_the_timer_of_its_own_disk_temporary_stage() {
     let (source, mut records) = test_support::current_request_work_evidence_cases().remove(0);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-    let culprit_core::ObservationBody::CurrentRequestWork(point) = &mut row.body else { panic!() };
-    let MysqlStageObservation::Observed { event } = &mut point.native.mysql_mut().unwrap().stage else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
+    let MysqlStageObservation::Observed { event } = &mut point.work.stage else { panic!() };
     event.event_name = "stage/sql/Converting HEAP to Aria".into();
     event.timer_wait_ps = Some("250000000000".into());
     row.key = point.key().unwrap();

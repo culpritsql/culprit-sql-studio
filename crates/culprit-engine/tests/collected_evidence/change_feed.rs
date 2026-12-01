@@ -53,7 +53,10 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
         let (mut source, rows) = change_feed_evidence(ChangeFeedCase::ProgressAndError);
         match change {
             "family" => {
-                let SourceObservation::Snapshot(h) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 h.dataset = SnapshotDataset::Cdc;
             }
             "vendor" => {
@@ -65,7 +68,10 @@ async fn change_feed_cannot_borrow_cdc_dataset_coherent_foreign_engine_or_change
                 member.engine = culprit_core::Engine::Postgres;
             }
             _ => {
-                let SourceObservation::Snapshot(h) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 h.observed_until = "2020-01-01T00:00:02Z".into();
             }
         }

@@ -5,7 +5,6 @@ use culprit_core::{
     telemetry::{
         ActivityFrameEvidence, ActivityKey, ActivityObservation, CollectionDescription, DefinitionPayload,
         DeliveryProblem, DiagnosticEvidenceRef, FocusSourceState, FocusedRequestBinding, NativeRecordIdentity,
-        SourceObservation,
     },
 };
 use culprit_engine::LocalSnapshotAnalysis;
@@ -70,17 +69,23 @@ pub(super) fn graph_participant(
 
 /// Match the original through the existing native result, not a session-number lookup in a later frame.
 pub(super) fn focused_original(source: &CollectionDescription) -> Option<Value> {
-    let focus = match &source.observation {
-        SourceObservation::CurrentRequestWork { result, .. }
-        | SourceObservation::MaintenanceProgress { result, .. }
-            if result.binding == FocusedRequestBinding::Matched =>
-        {
-            result.focus.as_deref()?
+    let focus = if let Some((_, _, result)) = source.observation.current_request_work_result() {
+        if result.binding != FocusedRequestBinding::Matched {
+            return None;
         }
-        SourceObservation::FocusedRequestMemory { result, .. } if result.source == FocusSourceState::Matched => {
-            &result.focus
+        result.focus.as_deref()?
+    } else if let Some((_, result)) = source.observation.maintenance_progress_result() {
+        if result.binding != FocusedRequestBinding::Matched {
+            return None;
         }
-        _ => return None,
+        result.focus.as_deref()?
+    } else if let Some((_, result)) = source.observation.focused_request_memory_result() {
+        if result.source != FocusSourceState::Matched {
+            return None;
+        }
+        &result.focus
+    } else {
+        return None;
     };
     Some(participant(&focus.original, &focus.original_observed_at, Some(&focus.original.statement)))
 }

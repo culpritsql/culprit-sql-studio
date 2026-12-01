@@ -13,7 +13,10 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&ExecutionGrantObservation> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = row
             else {
@@ -60,7 +63,9 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
 }
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
-    let SourceObservation::Snapshot(native) = &mut source.observation else { panic!("point fixture") };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        panic!("point fixture")
+    };
     native
 }
 
@@ -105,7 +110,12 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         assert!(result.report.entries.iter().all(|entry| keys.contains(&entry.observation_key)));
         assert!(!serde_json::to_string(&result.report).unwrap().contains("SELECT payload"));
         assert_eq!(fixture.recovery_object_reads(), recovery_before);
-        if let SourceObservation::FocusedRequestMemory { result: focused, .. } = &source.observation {
+        if let SourceObservation::Snapshot {
+            header:
+                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result: focused })),
+            ..
+        } = &source.observation
+        {
             let raw = observations(&rows);
             assert_eq!(focused.peers.len(), 3);
             assert!(focused.matches_observations(raw.iter().copied()));
@@ -163,7 +173,10 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
         .iter()
         .find_map(|row| match &row.row.record {
             TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) if grant.identity == original_waiter.identity => Some(grant.as_ref()),
             _ => None,
@@ -197,7 +210,12 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         assert_eq!(result.report.entries.len(), 3);
         assert_eq!(result.context.read_gaps.len(), 1);
         assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::MissingRows);
-        let SourceObservation::FocusedRequestMemory { result: focused, snapshot } = &result.context.source.observation
+        let SourceObservation::Snapshot {
+            snapshot,
+            header:
+                Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result: focused })),
+            scope: None,
+        } = &result.context.source.observation
         else {
             panic!()
         };
@@ -210,7 +228,10 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
             .iter()
             .map(|row| match &row.row.record {
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) => grant.as_ref(),
                 _ => panic!(),
@@ -241,7 +262,11 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert!(result.report.source_reason.is_some());
     assert_eq!(result.report.entries.len(), 1);
-    let SourceObservation::Snapshot(native) = &result.context.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+        &result.context.source.observation
+    else {
+        panic!()
+    };
     assert_eq!(native.sources[0].state, SourceState::Collected);
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     fixture.unpublish();
@@ -267,7 +292,10 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
             let (source, mut rows) = request_memory_evidence(statement.clone(), true);
             assert!(NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner());
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = &mut rows[0]
             else {
@@ -298,7 +326,10 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
                 };
                 assert!(entry.explanation.contains(&culprit_core::i18n::t(message, &[])));
                 let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(retained),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(retained),
+                        )),
                     ..
                 }) = &capture.records()[0].row().record
                 else {
@@ -325,7 +356,10 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
             request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true)
         };
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::ExecutionGrant(grant),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
             ..
         }) = &mut rows[0]
         else {
@@ -367,7 +401,12 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     let (source, mut rows) =
         request_memory_evidence(DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }, true);
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     grant.requested_without_offset = "2099-01-01T10:00:00.003".into();
     grant.granted_without_offset = Some("2099-01-01T10:00:00.006".into());
     grant.identity.qualifiers.insert("requested_without_offset".into(), grant.requested_without_offset.clone());

@@ -230,22 +230,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 3,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 3,
-            "observations": 3,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 3,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 3,
+              "observations": 3,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -1214,22 +1216,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -1532,22 +1536,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "sessions",
-              "state": "empty",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 0,
-            "observations": 0,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "sessions",
+                "state": "empty",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 0,
+              "observations": 0,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -1841,22 +1847,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -2511,22 +2519,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -3315,22 +3325,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -3920,22 +3932,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -4539,22 +4553,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -5158,22 +5174,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -5777,22 +5795,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -6397,22 +6417,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -7017,22 +7039,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -7716,22 +7740,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -8572,23 +8598,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.5Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "mysql-current-activity",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:01Z",
-            "population": "default-database-connections",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.5Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "mysql-current-activity",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:01Z",
+              "population": "default-database-connections",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -9245,23 +9273,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:01.5Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "mysql-current-activity",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:01Z",
-            "observed_until": "2020-01-01T12:00:02Z",
-            "population": "default-database-connections",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:01.5Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "mysql-current-activity",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:01Z",
+              "observed_until": "2020-01-01T12:00:02Z",
+              "population": "default-database-connections",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -9918,23 +9948,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.5Z",
-            "coverage": {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 2,
-              "source": "mysql-current-activity",
-              "state": "partial",
-              "stopped": "source-unavailable"
-            },
-            "database_writable": true,
-            "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:01Z",
-            "population": "active-requests-open-transactions-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.5Z",
+              "coverage": {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 2,
+                "source": "mysql-current-activity",
+                "state": "partial",
+                "stopped": "source-unavailable"
+              },
+              "database_writable": true,
+              "epoch": "6eb02833fcccb009689e409251da4507f3aebc6b844997bc3f9a3f9420aab3ea",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:01Z",
+              "population": "active-requests-open-transactions-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -10542,22 +10574,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "partial",
-              "stopped": "row-limit"
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 2,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "partial",
+                "stopped": "row-limit"
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 2,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -11286,23 +11320,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.5Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 3,
-              "source": "pg_stat_activity",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "777ca5263e3a69c5d3e6a1ad9f54a4dd504ea5bf30c917876e5bfe2d57f2a21a",
-            "native_rows": 3,
-            "observations": 3,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:01Z",
-            "population": "client-backends",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.5Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 3,
+                "source": "pg_stat_activity",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "777ca5263e3a69c5d3e6a1ad9f54a4dd504ea5bf30c917876e5bfe2d57f2a21a",
+              "native_rows": 3,
+              "observations": 3,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:01Z",
+              "population": "client-backends",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -12182,23 +12218,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.5Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 3,
-              "source": "pg_stat_activity",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "777ca5263e3a69c5d3e6a1ad9f54a4dd504ea5bf30c917876e5bfe2d57f2a21a",
-            "native_rows": 3,
-            "observations": 3,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:01Z",
-            "population": "active-requests-open-transactions-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.5Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 3,
+                "source": "pg_stat_activity",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "777ca5263e3a69c5d3e6a1ad9f54a4dd504ea5bf30c917876e5bfe2d57f2a21a",
+              "native_rows": 3,
+              "observations": 3,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:01Z",
+              "population": "active-requests-open-transactions-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -13082,23 +13120,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 3,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 3,
-            "observations": 3,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 3,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 3,
+              "observations": 3,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -14152,23 +14192,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -14783,23 +14825,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "sessions",
-              "state": "empty",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 0,
-            "observations": 0,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "sessions",
+                "state": "empty",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 0,
+              "observations": 0,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -14970,23 +15014,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 0,
-              "source": "sessions",
-              "state": "empty",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 0,
-            "observations": 0,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "active-requests-open-transactions-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 0,
+                "source": "sessions",
+                "state": "empty",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 0,
+              "observations": 0,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "active-requests-open-transactions-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -15649,23 +15695,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 7,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 7,
-            "observations": 7,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 7,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 7,
+              "observations": 7,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -17739,23 +17787,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -18465,23 +18515,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -19300,23 +19352,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "partial",
-              "stopped": "row-limit"
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 2,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "partial",
+                "stopped": "row-limit"
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 2,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -19951,23 +20005,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "active-requests-open-transactions-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "active-requests-open-transactions-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -20670,23 +20726,25 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 2,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "database_writable": true,
-            "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
-            "native_rows": 2,
-            "observations": 2,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 2,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "database_writable": true,
+              "epoch": "bae839646c13450e2a24dcdfa84b4eb19b329c39e1a12b9d8c4abfaef801571d",
+              "native_rows": 2,
+              "observations": 2,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -21646,22 +21704,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 3,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 3,
-            "observations": 3,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 3,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 3,
+              "observations": 3,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -22567,22 +22627,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "sessions",
-              "state": "unavailable",
-              "stopped": null
-            },
-            "epoch": null,
-            "native_rows": 0,
-            "observations": 0,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "sessions",
+                "state": "unavailable",
+                "stopped": null
+              },
+              "epoch": null,
+              "native_rows": 0,
+              "observations": 0,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },
@@ -22796,22 +22858,24 @@
         "continuity": "unverified",
         "observation": {
           "data": {
-            "at": "2020-01-01T12:00:00.0001Z",
-            "coverage": {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "sessions",
-              "state": "collected",
-              "stopped": null
-            },
-            "epoch": "native-source-generation",
-            "native_rows": 1,
-            "observations": 1,
-            "observed_from": "2020-01-01T12:00:00Z",
-            "observed_until": "2020-01-01T12:00:00.0002Z",
-            "population": "user-sessions-current-requests-and-blockers",
-            "scope": "database"
+            "snapshot": {
+              "at": "2020-01-01T12:00:00.0001Z",
+              "coverage": {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "sessions",
+                "state": "collected",
+                "stopped": null
+              },
+              "epoch": "native-source-generation",
+              "native_rows": 1,
+              "observations": 1,
+              "observed_from": "2020-01-01T12:00:00Z",
+              "observed_until": "2020-01-01T12:00:00.0002Z",
+              "population": "user-sessions-current-requests-and-blockers",
+              "scope": "database"
+            }
           },
           "kind": "activity"
         },

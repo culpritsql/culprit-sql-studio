@@ -11,7 +11,7 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
         partition: SourcePartition::Target,
         source: MSSQL_POOL_SETTINGS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::Settings,
                 observed_from: "2020-01-01T00:00:01Z".into(),
@@ -19,28 +19,35 @@ fn evidence() -> (CollectionDescription, Vec<SettingObservation>) {
                 records: 6,
                 sources: vec![StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), 6)],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
-                membership: Box::new(MssqlPoolSettingsMembership {
-                    database: {
-                        let mut database = member_database("recorded-server");
-                        database.incarnation = Some("d0e01675-5323-4923-9c60-13eb0f9f7abc".into());
-                        database
-                    },
-                    elastic_pool: Some(SharedResourceIdentity {
-                        engine: Engine::Mssql,
-                        kind: SharedResourceKind::Pool,
-                        namespace: NativeIdentity::new("recorded-server").qualified("kind", "azure-sql-logical-server"),
-                        native: NativeIdentity::new("recorded-pool"),
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                    membership: Box::new(MssqlPoolSettingsMembership {
+                        database: {
+                            let mut database = member_database("recorded-server");
+                            database.incarnation = Some("d0e01675-5323-4923-9c60-13eb0f9f7abc".into());
+                            database
+                        },
+                        elastic_pool: Some(SharedResourceIdentity {
+                            engine: Engine::Mssql,
+                            kind: SharedResourceKind::Pool,
+                            namespace: NativeIdentity::new("recorded-server")
+                                .qualified("kind", "azure-sql-logical-server"),
+                            native: NativeIdentity::new("recorded-pool"),
+                        }),
+                        elastic_pool_error: None,
+                        member: NativeIdentity::new("recorded-server")
+                            .qualified("logical_database_guid", "d0e01675-5323-4923-9c60-13eb0f9f7abc")
+                            .qualified("physical_database_guid", "c03eb217-6b8c-4373-ae62-08d21e4afc97"),
+                        member_observed_at: "2020-01-01T00:00:00Z".into(),
+                        database_writable: true,
+                        point: Some(MssqlPoolSettingsPoint {
+                            database_id: 7,
+                            observed_at: "2020-01-01T00:00:02Z".into(),
+                        }),
                     }),
-                    elastic_pool_error: None,
-                    member: NativeIdentity::new("recorded-server")
-                        .qualified("logical_database_guid", "d0e01675-5323-4923-9c60-13eb0f9f7abc")
-                        .qualified("physical_database_guid", "c03eb217-6b8c-4373-ae62-08d21e4afc97"),
-                    member_observed_at: "2020-01-01T00:00:00Z".into(),
-                    database_writable: true,
-                    point: Some(MssqlPoolSettingsPoint { database_id: 7, observed_at: "2020-01-01T00:00:02Z".into() }),
-                }),
-            }),
+                },
+            )),
         },
     };
     let rows = MSSQL_POOL_SETTING_NAMES
@@ -133,7 +140,7 @@ fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_
                 target.engine = Engine::Postgres;
             }
             "header" => {
-                source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone());
+                source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
             }
             "scope" => rows[0].scope = MeasurementScope::Database,
             "name" => rows[0].name = "cpu_limit".into(),
@@ -180,12 +187,13 @@ fn member_database(server: &str) -> culprit_core::DatabaseIdentity {
 fn a_single_database_retains_six_native_pool_meanings_without_elastic_entitlement_or_scope_substitution() {
     for pooled in [false, true] {
         let (mut source, rows) = evidence();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
                     membership,
                     ..
-                }),
+                })),
             ..
         } = &mut source.observation
         else {
@@ -211,12 +219,13 @@ fn a_single_database_retains_six_native_pool_meanings_without_elastic_entitlemen
 #[test]
 fn missing_elastic_metadata_preserves_settings_and_words_unknown_membership_instead_of_known_absence() {
     let (mut source, rows) = evidence();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlPoolSettingsScope {
                 membership,
                 ..
-            }),
+            })),
         ..
     } = &mut source.observation
     else {

@@ -15019,28 +15019,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 0,
-          "sources": [
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "cpu-node-state",
-              "state": "unavailable",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "memory-node-state",
-              "state": "unavailable",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 0,
+            "sources": [
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "cpu-node-state",
+                "state": "unavailable",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "memory-node-state",
+                "state": "unavailable",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -15305,28 +15307,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 1,
-          "sources": [
-            {
-              "complete_scope": false,
-              "error_code": "permission_denied",
-              "records": 0,
-              "source": "cpu-node-state",
-              "state": "unavailable",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 1,
+            "sources": [
+              {
+                "complete_scope": false,
+                "error_code": "permission_denied",
+                "records": 0,
+                "source": "cpu-node-state",
+                "state": "unavailable",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -15736,28 +15740,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -52887,28 +52893,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 258,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 257,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 258,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 257,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -53318,28 +53326,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -53749,28 +53759,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": false,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "partial",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": false,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "partial",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -54180,28 +54192,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },
@@ -54611,28 +54625,30 @@
       "continuity": "unverified",
       "observation": {
         "data": {
-          "dataset": "numa-nodes",
-          "observed_from": "2020-01-01T12:00:00.000000001Z",
-          "observed_until": "2020-01-01T12:00:00.000000009Z",
-          "records": 2,
-          "sources": [
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "cpu-node-state",
-              "state": "collected",
-              "stopped": null
-            },
-            {
-              "complete_scope": true,
-              "error_code": null,
-              "records": 1,
-              "source": "memory-node-state",
-              "state": "collected",
-              "stopped": null
-            }
-          ]
+          "snapshot": {
+            "dataset": "numa-nodes",
+            "observed_from": "2020-01-01T12:00:00.000000001Z",
+            "observed_until": "2020-01-01T12:00:00.000000009Z",
+            "records": 2,
+            "sources": [
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "cpu-node-state",
+                "state": "collected",
+                "stopped": null
+              },
+              {
+                "complete_scope": true,
+                "error_code": null,
+                "records": 1,
+                "source": "memory-node-state",
+                "state": "collected",
+                "stopped": null
+              }
+            ]
+          }
         },
         "kind": "snapshot"
       },

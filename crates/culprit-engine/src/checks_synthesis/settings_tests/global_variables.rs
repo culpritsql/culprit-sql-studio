@@ -96,7 +96,7 @@ async fn global_context_cannot_be_borrowed_from_a_different_capture_or_a_raw_tar
     for format in FORMATS {
         let (mut source, records) = global_settings_finding_evidence(format, GlobalCase::Disabled);
         let header = source.observation.snapshot().unwrap().clone();
-        source.observation = SourceObservation::Snapshot(header);
+        source.observation = SourceObservation::plain_snapshot(header);
         let raw = read(source, records, EvidenceFamily::SettingObservations).await;
         let qualified = global(format, GlobalCase::Disabled).await;
         let output = policy().synthesize_captures(&raw, &[&qualified], RECORDED_AT, &display()).unwrap();

@@ -1403,27 +1403,21 @@ mod mssql_current_request_work_tests {
         let (source, records) = culprit_evidence::analytical::test_support::mssql_current_work_evidence(
             culprit_evidence::analytical::test_support::MssqlWorkCase::CacheChanged,
         );
-        let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else { panic!() };
+        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
         let observations = records
             .into_iter()
             .map(|record| {
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::CurrentRequestWork(row),
-                    ..
-                }) = record
-                else {
-                    panic!()
-                };
-                *row
+                let TelemetryRecord::Operational(row) = record else { panic!() };
+                row
             })
             .collect();
         let report = culprit_checks::current_request_work::explain(
             &CurrentRequestWorkSnapshot {
-                profile: *profile,
+                profile,
                 source: source.source.clone(),
                 context: result.read_context(&source, snapshot),
                 coverage: snapshot.sources[0].clone(),
-                result: result.as_ref().clone(),
+                result: result.clone(),
                 observations,
             },
             true,

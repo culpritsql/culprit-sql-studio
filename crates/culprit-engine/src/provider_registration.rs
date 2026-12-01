@@ -178,9 +178,9 @@ impl ProviderRegistration {
     }
 
     #[cfg(feature = "collector")]
-    pub fn supports_profile_source(&self, selector: RecipeSelector) -> bool {
+    pub fn supports_profile_source(&self, selector: &RecipeSelector) -> bool {
         self.construction == ProviderConstructionPolicy::DeferredNativeWork
-            && self.profile_source.as_ref().is_some_and(|intake| intake.selectors.contains(&selector))
+            && self.profile_source.as_ref().is_some_and(|intake| intake.selectors.contains(selector))
     }
 
     #[cfg(feature = "collector")]
@@ -194,7 +194,7 @@ impl ProviderRegistration {
             _ => false,
         };
         if !profile.matches_request(request)
-            || !self.supports_profile_source(profile.selector())
+            || !self.supports_profile_source(&profile.selector())
             || !selected
             || !authority
         {

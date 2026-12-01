@@ -1,5 +1,5 @@
 //! One native read qualifies execution-reservation participants and their observed memory mechanisms.
-use super::source_coverage;
+use crate::support::source_coverage;
 use culprit_core::{
     Engine, Error, MemoryParticipantMechanism, Result, SourceOutcome, t,
     telemetry::{

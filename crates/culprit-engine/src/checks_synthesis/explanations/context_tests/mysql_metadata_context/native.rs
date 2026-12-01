@@ -49,7 +49,7 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
     let provider = Arc::new(MysqlProvider::new(&fixture.specification)?);
     let mut captures = OwnedCaptures::new()?;
     eprintln!("owned metadata context phase: actual baseline");
-    let basis = capture(&mut captures, provider.clone(), CollectionSelection::Activity, &cancellation).await?;
+    let basis = capture(&mut captures, provider.clone(), CollectionSelection::plain_activity(), &cancellation).await?;
     if basis.manifest.source_queries != 20 || basis.manifest.request.budget.max_queries != 20 {
         return Err(invalid());
     }
@@ -223,7 +223,7 @@ fn require_native_context(
         return Err(invalid());
     }
     capture.with_activity_frame(|frame| {
-        let SourceObservation::MetadataLockContext { result, .. } = &frame.source().observation else {
+        let Some((_, _, result)) = frame.source().observation.metadata_lock_context() else {
             return Err(invalid());
         };
         let point = result.point(frame).ok_or_else(invalid)?;

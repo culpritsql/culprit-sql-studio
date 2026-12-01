@@ -63,7 +63,7 @@ async fn retained_parent_on_member(
     let mut outbox = Outbox::create(path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
-    let SourceObservation::Activity(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut source.observation else { panic!() };
     snapshot.native_rows = 1;
     snapshot.observations = 1;
     snapshot.coverage = StateSourceCoverage::collected(source.source.clone(), 1);
@@ -87,7 +87,7 @@ async fn retained_parent_on_member(
     let factory = Baseline { source, observation, native_calls: native_calls.clone() };
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget {
             max_queries: 2,
             max_pages: 1,
@@ -137,7 +137,7 @@ async fn retained_parent_on_member(
 fn request(focus: ActivityWaitFocus) -> CollectionRequest {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::FocusedPageWait { focus: Box::new(focus) },
+        selection: CollectionSelection::focused_wait_snapshot(SnapshotDataset::PageWaitTargets, Box::new(focus)),
         budget: CollectionBudget::default(),
     };
     request.validate().unwrap();

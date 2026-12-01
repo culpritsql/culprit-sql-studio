@@ -5,10 +5,7 @@ use culprit_evidence::analytical::test_support::blocking_evidence;
 use culprit_evidence::analytical::test_support::blocking_evidence_cases;
 
 fn parent(fixture: &LocalCaptureFixture) -> DiagnosticCaptureRef {
-    let SourceObservation::FocusedBlocking { result, .. } = &fixture.manifest.description.as_ref().unwrap().observation
-    else {
-        panic!()
-    };
+    let (_, result) = fixture.manifest.description.as_ref().unwrap().observation.focused_blocking_result().unwrap();
     result.focus.parent.capture_ref()
 }
 fn original_bytes(fixture: &LocalCaptureFixture) -> u64 {
@@ -67,11 +64,8 @@ async fn genuine_two_capture_blocking_analysis_retains_exact_original_binding_an
         let original_focus = source.observation.focus().unwrap().clone();
         let current_rows = rows.clone();
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;
-        let SourceObservation::FocusedBlocking { snapshot, result } =
-            &fixture.manifest.description.as_ref().unwrap().observation
-        else {
-            panic!()
-        };
+        let (snapshot, result) =
+            fixture.manifest.description.as_ref().unwrap().observation.focused_blocking_result().unwrap();
         let binding = result.binding;
         let membership = result.membership;
         let request_end = result.request_end;
@@ -188,7 +182,11 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
         );
         rows.push(owner.into());
     }
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.observations = rows.len() as u32;
     snapshot.native_rows = snapshot.observations;
     snapshot.coverage.records = snapshot.observations;
@@ -287,7 +285,11 @@ async fn a_long_chain_keeps_native_relationship_counts_and_reports_omitted_nodes
         };
         rows.push(owner.into());
     }
-    let SourceObservation::FocusedBlocking { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.observations = rows.len() as u32;
     snapshot.native_rows = snapshot.observations;
     snapshot.coverage.records = snapshot.observations;

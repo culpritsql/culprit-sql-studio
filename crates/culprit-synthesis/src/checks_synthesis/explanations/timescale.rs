@@ -22,12 +22,13 @@ impl<'a> PolicyCatalog<'a> {
         let mut definitions = BTreeMap::new();
         let mut aggregates = BTreeMap::new();
         for &original in originals {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
                 snapshot,
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                    Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
                         metadata,
-                    }),
+                    })),
             } = &original.source().observation
             else {
                 continue;

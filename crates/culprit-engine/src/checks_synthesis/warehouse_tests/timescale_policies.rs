@@ -26,10 +26,13 @@ async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> expla
         state.position += 1;
         row.key = state.key().unwrap();
         records.push(duplicate);
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope { .. }),
+                Some(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobsScope {
+                    ..
+                })),
         } = &mut source.observation
         else {
             unreachable!()

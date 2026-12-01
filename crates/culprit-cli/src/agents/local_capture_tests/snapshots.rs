@@ -182,7 +182,7 @@ async fn compiled_native_integer_counts_remain_exact_and_independent_from_bounde
             TelemetryRecord::Operational(row)
         })
         .collect::<Vec<_>>();
-    let SourceObservation::Snapshot(header) = &mut case.current.0.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut case.current.0.observation else { panic!() };
     header.records = 7;
     header.sources[0].records = 7;
     let mut fixture = LocalCaptureFixture::snapshot(case.current.0, rows).await;

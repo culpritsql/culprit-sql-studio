@@ -19,7 +19,10 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 let record = ExportedRecord::new(&source, &capture, record)?;
                 match record.record {
                     TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                        body:
+                            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                            )),
                         ..
                     }) => Ok(*grant),
                     _ => Err(DeliveryProblem::Integrity.error()),

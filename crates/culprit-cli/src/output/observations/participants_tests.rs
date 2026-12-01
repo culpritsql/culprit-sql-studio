@@ -16,7 +16,10 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
         .iter()
         .map(|row| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = row
             else {
@@ -46,7 +49,10 @@ fn group_report() -> MemoryParticipantsReport {
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.kind = SharedResourceKind::Instance;
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ExecutionGrant(grant),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )),
         ..
     }) = &mut rows[0]
     else {
@@ -142,7 +148,10 @@ fn reservation_and_session_memory_reports_keep_each_original_source_qualificatio
             .iter()
             .map(|row| {
                 let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::SessionMemory(memory),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                            culprit_core::facts::MysqlFact::SessionMemory(memory),
+                        )),
                     ..
                 }) = row
                 else {

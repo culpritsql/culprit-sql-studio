@@ -76,7 +76,11 @@ fn writable_hint(source: &CollectionDescription) -> Option<bool> {
 fn same_local_catalog_owner(primary: &CollectionDescription, catalog: &CollectionDescription) -> bool {
     if !matches!(
         catalog.observation,
-        SourceObservation::LocalResource { .. } | SourceObservation::SnapshotAcquisition { .. }
+        SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::LocalResource { .. } | SnapshotCaptureHeader::Acquisition { .. }),
+            scope: None,
+            ..
+        }
     ) {
         return false;
     }

@@ -68,12 +68,13 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             }
             "epoch" => read.description.partition = SourcePartition::Target,
             "clock" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot,
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(
+                        Some(culprit_core::facts::EngineFact::Mssql(
                             culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { .. },
-                        ),
+                        )),
                 } = &mut read.description.observation
                 else {
                     panic!()
@@ -86,12 +87,13 @@ fn edited_original_scope_member_epoch_clock_body_and_receipt_withdraw_only_the_s
             }
             "receipt" => read.origin.positions[0].payload_sha256 = digest(b"foreign-body"),
             _ => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot,
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(
+                        Some(culprit_core::facts::EngineFact::Mssql(
                             culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { .. },
-                        ),
+                        )),
                 } = &mut read.description.observation
                 else {
                     panic!()

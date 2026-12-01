@@ -21,9 +21,10 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> 
 }
 pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
     let context = galera_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
     } = &evidence.source.observation
     else {
         return Err(invalid());

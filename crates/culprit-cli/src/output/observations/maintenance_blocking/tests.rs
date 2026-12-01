@@ -44,26 +44,18 @@ fn report(
     }
     let maintenance_refs = references(&fixture.maintenance_source, &fixture.maintenance_rows, "progress", "1");
     let blocking_refs = references(&fixture.blocking_source, &fixture.blocking_rows, "blocking", "2");
-    let SourceObservation::MaintenanceProgress { snapshot, result } = &fixture.maintenance_source.observation else {
-        panic!()
-    };
+    let (snapshot, result) = fixture.maintenance_source.observation.maintenance_progress_result().unwrap();
     let progress = MaintenanceProgressSnapshot {
         source: snapshot.sources[0].source.clone(),
         context: NativeReadContext::from_snapshot(&fixture.maintenance_source).unwrap(),
         coverage: snapshot.sources[0].clone(),
-        result: result.as_ref().clone(),
+        result: result.clone(),
         observations: fixture
             .maintenance_rows
             .iter()
             .map(|row| {
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::MaintenanceProgress(point),
-                    ..
-                }) = row
-                else {
-                    panic!()
-                };
-                point.as_ref().clone()
+                let TelemetryRecord::Operational(point) = row else { panic!() };
+                point.clone()
             })
             .collect(),
     };

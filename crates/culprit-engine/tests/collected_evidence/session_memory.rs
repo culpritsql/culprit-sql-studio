@@ -9,7 +9,10 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&SessionMemoryObservation> {
     rows.iter()
         .map(|row| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::SessionMemory(observation),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                        culprit_core::facts::MysqlFact::SessionMemory(observation),
+                    )),
                 ..
             }) = row
             else {
@@ -26,17 +29,22 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
             .unwrap()
             .snapshot;
     let CollectionTarget::Shared(resource) = &source.target else { panic!("shared native instance") };
-    let SourceObservation::Snapshot(native) = &source.observation else { panic!("native read bounds") };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &source.observation else {
+        panic!("native read bounds")
+    };
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
-    scan.set_session_memory(Some(SessionMemorySnapshot {
-        source: coverage.source.clone(),
-        observed_from: native.observed_from.clone(),
-        observed_until: native.observed_until.clone(),
-        resource: resource.clone(),
-        observations: observations(rows).into_iter().cloned().collect(),
-    }));
+    culprit_core::facts::mysql::set_session_memory(
+        &mut scan,
+        Some(SessionMemorySnapshot {
+            source: coverage.source.clone(),
+            observed_from: native.observed_from.clone(),
+            observed_until: native.observed_until.clone(),
+            resource: resource.clone(),
+            observations: observations(rows).into_iter().cloned().collect(),
+        }),
+    );
     scan
 }
 
@@ -103,7 +111,10 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
     for shape in ["database-target", "pool-target", "dataset", "allocation-clock", "context-clock", "wrong-family"] {
         let (mut source, mut rows) = session_memory_evidence_cases().remove(0);
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::SessionMemory(row),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::SessionMemory(row),
+                )),
             ..
         }) = &mut rows[0]
         else {
@@ -125,7 +136,11 @@ async fn conflicting_session_scope_family_and_independent_clock_bounds_are_rejec
                 resource.kind = SharedResourceKind::Pool;
             }
             "dataset" => {
-                let SourceObservation::Snapshot(native) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 native.dataset = SnapshotDataset::Operational;
             }
             "allocation-clock" => row.observed_at = "2020-01-01T12:00:02Z".into(),

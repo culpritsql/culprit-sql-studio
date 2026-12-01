@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 fn evidence(complete: bool, calls: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, _) = test_support::settings_finding_evidence(SettingsFindingCase::Enabled);
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, settings_context } = &mut source.observation
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context }),
+        scope: None,
+    } = &mut source.observation
     else {
         panic!("actual final acquisition fixture")
     };
@@ -301,7 +305,14 @@ fn definition_capture_from(
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut source = counter_source.clone();
     source.source = "postgres-statement-definitions".into();
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.dataset = SnapshotDataset::StatementDefinitions;
     snapshot.observed_from = from.into();
     snapshot.observed_until = until.into();
@@ -377,7 +388,12 @@ fn project_with_context(primary: &EvidenceCapture, context: &[&EvidenceCapture])
 #[tokio::test]
 async fn same_owner_pg_definitions_and_counters_emit_performance_findings_without_cross_entry_or_culprit_pollution() {
     let (mut counter_source, _) = evidence(true, "1");
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut counter_source.observation else {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut counter_source.observation
+    else {
         panic!()
     };
     snapshot.observed_from = "2020-01-01T12:00:00Z".into();
@@ -393,7 +409,11 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
         counter_row(culprit_id.clone(), "2020-01-01T12:00:00.500Z", 500, 500_000.0, 100, 0, 500),
         counter_row(nested_id.clone(), "2020-01-01T12:00:00.500Z", 50, 80_000.0, 100_000, 10_000, 50),
     ];
-    let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut counter_source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None } =
+        &mut counter_source.observation
+    else {
+        panic!()
+    };
     snapshot.records = counter_records.len() as u32;
     snapshot.sources =
         vec![StateSourceCoverage::observed("pg_stat_statements".into(), counter_records.len() as u32, true)];
@@ -483,7 +503,11 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
 
     // Foreign process epoch or standby-vs-primary role mismatch falls back to counter-only limitations.
     let mut foreign_defs_source = defs_source;
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut foreign_defs_source.observation
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut foreign_defs_source.observation
     else {
         panic!()
     };
@@ -508,7 +532,12 @@ async fn same_owner_pg_definitions_and_counters_emit_performance_findings_withou
 #[tokio::test]
 async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_deltas_bound_the_interval() {
     let (mut earlier_source, _) = evidence(true, "1");
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut earlier_source.observation else {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut earlier_source.observation
+    else {
         panic!()
     };
     snapshot.observed_from = "2020-01-01T10:00:00Z".into();
@@ -522,14 +551,23 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
         counter_row(app_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
         counter_row(restricted_id.clone(), "2020-01-01T10:00:00.500Z", 10, 1_000.0, 100, 10, 10),
     ];
-    let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut earlier_source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None } =
+        &mut earlier_source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 2;
     snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 2, true)];
 
     // Over 10:00..12:00 (2h), restricted_id takes 99,000ms while app_id takes only 1,000ms (1% share < 5%).
     // Retaining restricted_id's cost in the denominator prevents app_id from falsely claiming 100% share!
     let mut later_source = earlier_source.clone();
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut later_source.observation else {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut later_source.observation
+    else {
         panic!()
     };
     snapshot.observed_from = "2020-01-01T12:00:00Z".into();
@@ -636,7 +674,12 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let automatic = AutomaticSynthesis::new(Arc::new(policy), CompletedCaptureBudget::default()).unwrap();
 
     let (mut counter_source, _) = evidence(true, "1");
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut counter_source.observation else {
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut counter_source.observation
+    else {
         panic!()
     };
     snapshot.observed_from = "2020-01-01T12:00:00Z".into();
@@ -647,7 +690,11 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let heavy_id = identity_for("301", "41", true, "2020-01-01T09:00:00Z");
     let counter_records =
         vec![counter_row(heavy_id.clone(), "2020-01-01T12:00:00.500Z", 40, 80_000.0, 90_000, 30_000, 40)];
-    let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut counter_source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None } =
+        &mut counter_source.observation
+    else {
+        panic!()
+    };
     snapshot.records = counter_records.len() as u32;
     snapshot.sources =
         vec![StateSourceCoverage::observed("pg_stat_statements".into(), counter_records.len() as u32, true)];
@@ -672,7 +719,14 @@ async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publish
     let mut earlier_refs = Vec::new();
     for (clock, calls, elapsed) in [("11:30", 2, 50.0), ("11:45", 24, 750.0)] {
         let (mut source, _) = measured_counter_point(clock, calls, elapsed, None, None);
-        let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition { .. }),
+            scope: None,
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         let point = counter_row(
             identity_for("301", "41", true, "2020-01-01T09:00:00Z"),
             &snapshot.observed_until,
@@ -720,7 +774,14 @@ fn measured_counter_point(
     let until = format!("2020-01-01T{hour_minute}:01Z");
     let identity = identity_for("410", "41", true, "2020-01-01T08:00:00Z");
     let (mut source, _) = evidence(true, "1");
-    let SourceObservation::SnapshotAcquisition { snapshot, execution, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, .. }),
+        scope: None,
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.observed_from = from.clone();
     snapshot.observed_until = until.clone();
     execution.observed_from = from;

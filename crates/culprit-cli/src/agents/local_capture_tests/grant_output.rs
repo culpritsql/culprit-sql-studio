@@ -90,7 +90,10 @@ fn original_entry_references(
         .iter()
         .map(|record| {
             let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )),
                 ..
             }) = record
             else {

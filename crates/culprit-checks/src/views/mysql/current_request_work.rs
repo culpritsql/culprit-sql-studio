@@ -1,6 +1,11 @@
 //! Interpret the counters and parent-linked stage of a Performance Schema statement event.
-use crate::views::current_request_work::{Details, counter_metrics};
-use culprit_core::{Metric, format, key, t, telemetry::*};
+use crate::views::current_request_work::{Details, build_entry, counter_metrics};
+use culprit_core::{
+    CurrentRequestWorkEntry, Metric, Observation, ObservationBody, Result,
+    facts::{EngineFact, MysqlFact},
+    format, key, t,
+    telemetry::*,
+};
 
 const PICOSECONDS_PER_MILLISECOND: f64 = 1_000_000_000.0;
 
@@ -10,36 +15,49 @@ pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut 
     }
 }
 
-pub(crate) fn observation_limitations_before_statement(
-    observations: &[CurrentRequestWorkObservation],
-    out: &mut Vec<String>,
-) {
-    if observations.iter().any(|row| row.scope == ActivityScopeBasis::SessionDatabase && row.native.mysql().is_some()) {
+fn mysql_row(row: &Observation) -> Option<&MysqlCurrentRequestWorkObservation> {
+    match &row.body {
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) => Some(obs.as_ref()),
+        _ => None,
+    }
+}
+
+pub(crate) fn observation_limitations_before_statement(observations: &[Observation], out: &mut Vec<String>) {
+    if observations.iter().filter_map(mysql_row).any(|row| row.scope == ActivityScopeBasis::SessionDatabase) {
         out.push(t!("view.current_request_work.limit.session_database"));
     }
-    if observations.iter().any(|row| row.native.mysql().is_some_and(|work| work.rows_examined.as_deref() == Some("0")))
-    {
+    if observations.iter().filter_map(mysql_row).any(|row| row.work.rows_examined.as_deref() == Some("0")) {
         out.push(t!("view.current_request_work.limit.rows_examined"));
     }
 }
 
-pub(crate) fn observation_limitations_after_statement(
-    observations: &[CurrentRequestWorkObservation],
-    out: &mut Vec<String>,
-) {
+pub(crate) fn observation_limitations_after_statement(observations: &[Observation], out: &mut Vec<String>) {
     if observations
         .iter()
-        .any(|row| row.native.mysql().is_some_and(|work| matches!(work.stage, MysqlStageObservation::Observed { .. })))
+        .filter_map(mysql_row)
+        .any(|row| matches!(row.work.stage, MysqlStageObservation::Observed { .. }))
     {
         out.push(t!("view.current_request_work.limit.stage"));
     }
 }
 
-pub(crate) fn try_details(native: &CurrentRequestWorkNative) -> Option<Details> {
-    match native {
-        CurrentRequestWorkNative::Mysql { work } => Some(details(work)),
-        _ => None,
-    }
+pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<CurrentRequestWorkEntry>> {
+    let ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(row))) = body else {
+        return None;
+    };
+    Some(row.key().map(|observation_key| {
+        build_entry(
+            observation_key,
+            row.observed_at.clone(),
+            row.actor.clone(),
+            row.database.clone(),
+            row.scope,
+            row.statement_identity.clone(),
+            row.statement.clone(),
+            None,
+            details(&row.work),
+        )
+    }))
 }
 
 fn details(native: &MysqlCurrentRequestWork) -> Details {

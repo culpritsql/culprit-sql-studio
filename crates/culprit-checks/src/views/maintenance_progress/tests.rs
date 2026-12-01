@@ -1,11 +1,52 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, SourceState};
+use culprit_core::{
+    DatabaseIdentity, Engine, SourceState,
+    facts::{EngineFact, PostgresFact},
+};
 
 mod waits;
 
+fn pg_point() -> PostgresMaintenanceProgressObservation {
+    PostgresMaintenanceProgressObservation {
+        observed_at: "2026-11-15T10:00:00.5Z".into(),
+        actor: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "backend".into() },
+            request: Some(NativeActivityIdentity { id: "statement".into(), generation: "request".into() }),
+            transaction: None,
+        },
+        statement: Some(NativeIdentity::new("native-statement")),
+        database_oid: "16384".into(),
+        relation_oid: "16420".into(),
+        index_oid: Some("0".into()),
+        command: MaintenanceCommand::CreateIndex,
+        phase: "building index: scanning table".into(),
+        work: PostgresMaintenanceWork::IndexBuild {
+            progress: Box::new(PostgresIndexBuildProgress {
+                blocks_done: Some("9007199254740993".into()),
+                blocks_total: None,
+                current_locker_pid: Some("91".into()),
+                ..Default::default()
+            }),
+        },
+    }
+}
+
+fn mutate_pg(input: &mut MaintenanceProgressSnapshot, f: impl FnOnce(&mut PostgresMaintenanceProgressObservation)) {
+    let culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(obs))) =
+        &mut input.observations[0].body
+    else {
+        panic!()
+    };
+    f(obs);
+    if let Ok(key) = obs.key() {
+        input.observations[0].key = key;
+    }
+}
+
 fn snapshot() -> MaintenanceProgressSnapshot {
+    let source = "pg_stat_progress_create_index";
     MaintenanceProgressSnapshot {
-        source: "pg_stat_progress_create_index".into(),
+        source: source.into(),
         context: NativeReadContext {
             target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
             partition: SourcePartition::InstanceLocal {
@@ -21,35 +62,14 @@ fn snapshot() -> MaintenanceProgressSnapshot {
             observed_until: "2026-11-15T10:00:01Z".into(),
             database_writable: Some(true),
         },
-        coverage: StateSourceCoverage::observed("pg_stat_progress_create_index".into(), 1, false),
+        coverage: StateSourceCoverage::observed(source.into(), 1, false),
         result: FocusedRequestResult {
             focus: None,
             database_writable: Some(true),
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![MaintenanceProgressObservation {
-            observed_at: "2026-11-15T10:00:00.5Z".into(),
-            actor: ActivityKey {
-                session: NativeActivityIdentity { id: "42".into(), generation: "backend".into() },
-                request: Some(NativeActivityIdentity { id: "statement".into(), generation: "request".into() }),
-                transaction: None,
-            },
-            statement: Some(NativeIdentity::new("native-statement")),
-            database_oid: "16384".into(),
-            relation_oid: "16420".into(),
-            index_oid: Some("0".into()),
-            command: MaintenanceCommand::CreateIndex,
-            phase: "building index: scanning table".into(),
-            work: MaintenanceProgressWork::PostgreSqlIndexBuild {
-                progress: Box::new(PostgresIndexBuildProgress {
-                    blocks_done: Some("9007199254740993".into()),
-                    blocks_total: None,
-                    current_locker_pid: Some("91".into()),
-                    ..Default::default()
-                }),
-            },
-        }],
+        observations: vec![pg_point().into_observation(source).unwrap()],
     }
 }
 
@@ -76,12 +96,22 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
     member.kind = SharedResourceKind::Node;
     input.context.database_writable = None;
     input.result.database_writable = None;
-    input.observations[0].work = MaintenanceProgressWork::YsqlIndexBuild {
+    let base = pg_point();
+    let ysql = YsqlMaintenanceProgressObservation {
+        observed_at: base.observed_at,
+        actor: base.actor,
+        statement: base.statement,
+        database_oid: base.database_oid,
+        relation_oid: base.relation_oid,
+        index_oid: base.index_oid,
+        command: base.command,
+        phase: base.phase,
         progress: Box::new(YsqlIndexBuildProgress {
             tuples_done: Some("9007199254740993".into()),
             tuples_total_estimate: Some("42".into()),
         }),
     };
+    input.observations = vec![ysql.into_observation(input.source.clone()).unwrap()];
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].metrics.len(), 2);
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some(format::digits("9007199254740993".into()).as_str()));
@@ -121,8 +151,10 @@ fn missing_progress_and_unavailable_source_are_distinct_from_completion() {
 #[test]
 fn native_null_counters_are_omitted_and_zero_remains_a_recorded_value() {
     let mut input = snapshot();
-    let MaintenanceProgressWork::PostgreSqlIndexBuild { progress } = &mut input.observations[0].work else { panic!() };
-    **progress = PostgresIndexBuildProgress { blocks_done: Some("0".into()), ..Default::default() };
+    mutate_pg(&mut input, |obs| {
+        let PostgresMaintenanceWork::IndexBuild { progress } = &mut obs.work else { panic!() };
+        **progress = PostgresIndexBuildProgress { blocks_done: Some("0".into()), ..Default::default() };
+    });
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].metrics.len(), 1);
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some("0"));
@@ -131,7 +163,7 @@ fn native_null_counters_are_omitted_and_zero_remains_a_recorded_value() {
 #[test]
 fn future_phase_clock_and_inconsistent_native_counts_are_rejected() {
     let mut input = snapshot();
-    input.observations[0].observed_at = "2026-11-15T10:00:02Z".into();
+    mutate_pg(&mut input, |obs| obs.observed_at = "2026-11-15T10:00:02Z".into());
     assert!(explain(&input, true).is_err());
     input = snapshot();
     input.coverage.records = 0;

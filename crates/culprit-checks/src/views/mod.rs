@@ -7,7 +7,6 @@ pub(crate) mod brief;
 pub mod cleanup;
 pub(crate) mod clickhouse;
 pub mod commit_pipeline;
-pub mod configured_log_rates;
 pub mod connection_outcomes;
 pub mod counter_ratios;
 pub mod current_execution_profile;
@@ -27,22 +26,18 @@ pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub mod native_failures;
 pub(crate) mod native_statistics;
-pub mod output_grant_retention;
 pub(crate) mod plan_advice;
 pub(crate) mod postgres;
 pub mod provider_acquisition;
 pub mod readable_secondary_recovery;
 pub mod replication;
-pub mod request_memory;
 pub mod runtime_distributions;
 pub mod session_census;
-pub mod session_memory;
 pub mod source_overhead;
 pub mod sql_lint;
 pub mod statement_grants;
 pub mod statement_work;
 pub mod temporary_work;
-pub mod tuning;
 pub mod wait_counters;
 pub mod waits;
 pub(crate) mod yugabyte;
@@ -51,11 +46,12 @@ pub(super) use crate::support::source_coverage;
 
 pub use mssql::{
     backup_history, cache_entry_memory, cdc, change_feed, columnstore_rowgroups, compilation, compiler_admission,
-    completed_spills, database_properties, full_text_populations, hyperscale_log_components, index_configuration,
-    indexed_views, instance_resources, managed_instance_resources, memory_clerks, memory_failures, page_server_reads,
-    page_waits, performance_counters, pool_settings, query_runtime_fragments, query_store_definitions,
-    query_wait_fragments, storage, suspect_pages, table_catalog, table_full_text, table_memory, table_temporal,
-    task_space, tempdb_metadata_memory, worker_starvation,
+    completed_spills, configured_log_rates, database_properties, full_text_populations, hyperscale_log_components,
+    index_configuration, indexed_views, instance_resources, managed_instance_resources, memory_clerks, memory_failures,
+    output_grant_retention, page_server_reads, page_waits, performance_counters, pool_settings,
+    query_runtime_fragments, query_store_definitions, query_wait_fragments, request_memory, storage, suspect_pages,
+    table_catalog, table_full_text, table_memory, table_temporal, task_space, tempdb_metadata_memory, tuning,
+    worker_starvation,
 };
-pub use mysql::{galera, group_replication};
+pub use mysql::{galera, group_replication, session_memory};
 pub use postgres::transaction_metadata;

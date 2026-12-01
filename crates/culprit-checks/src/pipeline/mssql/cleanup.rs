@@ -108,11 +108,7 @@ fn usable_holders(
                 invalid.insert(source.to_string());
                 return None;
             };
-            Some(culprit_core::Observation::sample(
-                source,
-                key,
-                culprit_core::ObservationBody::Retention(Box::new((**holder).clone())),
-            ))
+            Some(crate::views::postgres::cleanup_retention::retention_observation(source, key, (**holder).clone()))
         })
         .collect()
 }

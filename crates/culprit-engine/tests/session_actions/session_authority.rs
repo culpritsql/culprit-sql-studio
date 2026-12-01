@@ -39,7 +39,10 @@ fn recorded_live(lifecycle: SessionLifecycle) -> LiveState {
         resources: None,
     });
     census.observations = vec![head, waiter];
-    let SourceObservation::Activity(native) = &mut census.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut census.source.observation
+    else {
+        panic!()
+    };
     native.epoch = census.source.partition.native_epoch().map(str::to_owned);
     native.native_rows = 2;
     native.observations = 2;

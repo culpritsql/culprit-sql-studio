@@ -52,7 +52,11 @@ impl Investigation {
         let (mut parent_source, _) = activity_evidence_cases().remove(0);
         parent_source.target = page_source.target.clone();
         parent_source.partition = local_partition();
-        let SourceObservation::Activity(native) = &mut parent_source.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } =
+            &mut parent_source.observation
+        else {
+            unreachable!()
+        };
         native.epoch = Some("original-native-process".into());
         native.database_writable = Some(true);
         native.native_rows = parent_rows.len() as u32;
@@ -66,18 +70,23 @@ impl Investigation {
         page.request.statement =
             DefinitionPayload::sql("SELECT later_waiter_current_sql_canary", culprit_core::Engine::Mssql);
         page_source.partition = local_partition();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             mut snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope { .. }),
+            header: None,
+            scope:
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                    ..
+                })),
         } = page_source.observation
         else {
             unreachable!()
         };
         snapshot.records = 1;
         snapshot.sources = vec![StateSourceCoverage::observed(page.source.clone(), 1, false)];
-        page_source.observation = SourceObservation::EngineSnapshot {
+        page_source.observation = SourceObservation::Snapshot {
             snapshot,
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: ActivityWaitFocus { participant: original, resource: page.resource.clone() },
                     observed_from: page.observed_from.clone(),
@@ -86,7 +95,7 @@ impl Investigation {
                     request: PageWaitRequestState::SameStatement,
                     wait: PageWaitRelation::OriginalObserved,
                 }),
-            }),
+            })),
         };
         let page_rows = vec![page_record(page)];
         Self { parent_fixture, parent, parent_rows, page_source, page_rows }
@@ -213,9 +222,11 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
         })
         .collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(investigation.parent.source(), &borrowed, true).unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &page.source().observation
     else {
         unreachable!()
@@ -283,11 +294,13 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
     for field in ["capture", "manifest", "scope", "role", "generation", "source", "clock", "original-body"] {
         let mut source = investigation.page_source.clone();
         let mut rows = investigation.page_rows.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &mut source.observation
         else {
@@ -389,9 +402,11 @@ async fn unknown_or_recycled_reported_owner_generations_do_not_attach_visible_cu
 async fn empty_focused_page_results_still_require_the_exact_original_activity_role_and_clock() {
     let investigation = Investigation::new().await;
     let mut empty = investigation.page_source.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &mut empty.observation
     else {
         unreachable!()
@@ -411,11 +426,13 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
     );
     for field in ["role", "clock", "original-body"] {
         let mut changed = empty.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } = &mut changed.observation
         else {
@@ -455,10 +472,13 @@ async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_a
         (PageWaitRequestState::SameStatement, PageWaitRelation::NoLongerObserved),
     ] {
         let mut source = investigation.page_source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                })),
         } = &mut source.observation
         else {
             unreachable!()
@@ -522,12 +542,13 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
         assert_eq!(partial.records().len(), retained);
         for field in ["copy", "ordinal"] {
             let mut source = investigation.page_source.clone();
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
-                    }),
+                    })),
                 ..
             } = &mut source.observation
             else {
@@ -591,20 +612,22 @@ async fn task_investigation() -> Investigation {
     page.index_operations = None;
     page.resolution = PageWaitResolution::Unavailable;
     record.key = page.key().unwrap();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         mut snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { .. })),
     } = investigation.page_source.observation
     else {
         unreachable!()
     };
     snapshot.observed_from = page.observed_from.clone();
-    investigation.page_source.observation = SourceObservation::EngineSnapshot {
+    investigation.page_source.observation = SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
             database_writable: Some(true),
             original_activity: Some(reference(&investigation.parent, &investigation.parent.records()[0]).capture_ref()),
-        }),
+        })),
     };
     assert!(page.fits_source_scope(&investigation.page_source));
     investigation
@@ -642,13 +665,14 @@ async fn native_task_companion_requires_the_exact_declared_archive_and_native_sc
     let investigation = task_investigation().await;
     for field in ["capture", "manifest", "scope", "role", "unknown-role", "member", "clock", "unpaired"] {
         let mut source = investigation.page_source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                     original_activity,
                     database_writable,
-                }),
+                })),
         } = &mut source.observation
         else {
             unreachable!()

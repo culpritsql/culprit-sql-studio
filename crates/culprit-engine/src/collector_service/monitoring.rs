@@ -106,7 +106,7 @@ impl Enrollment {
             {
                 continue;
             }
-            if !registration.supports_profile_source(recipe.selector) {
+            if !registration.supports_profile_source(&recipe.selector) {
                 self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::AdmissionUnsupported);
                 continue;
             }
@@ -179,12 +179,13 @@ impl Enrollment {
     }
 
     fn collection(&mut self, target: &FleetTarget, recipe: &RecipeDescriptor) -> Option<ScheduledCollection> {
-        let collection = match recipe.selector {
+        let collection = match &recipe.selector {
             RecipeSelector::Collection(TelemetryCollection::Activity) => {
                 ScheduledCollection::Activity { policy: ActivityPolicy::default() }
             }
             RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
-                let selection = CollectionSelection::Snapshot { dataset };
+                let dataset = *dataset;
+                let selection = CollectionSelection::plain_snapshot(dataset);
                 let request =
                     CollectionRequest { selection, subject: target.subject.clone(), budget: recipe.budget.clone() };
                 if request.validate().is_err() {

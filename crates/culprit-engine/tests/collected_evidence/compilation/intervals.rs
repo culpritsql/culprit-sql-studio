@@ -57,7 +57,10 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
         let expected_statement = current.statement.clone();
         let expected_memory = current.memory;
         let expected_identity = current.identity.clone();
-        let SourceObservation::Snapshot(point) = &mut after_source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } = &mut after_source.observation
+        else {
+            panic!()
+        };
         point.observed_from = "2020-01-01T13:00:01Z".into();
         point.observed_until = "2020-01-01T13:00:02Z".into();
         let before = Fixture::with_sequence(before_source.clone(), before_rows.clone(), case).await;
@@ -136,7 +139,9 @@ async fn matched_original_reads_replay_approximate_elapsed_work_without_borrowin
 async fn partial_archive_reads_preserve_counter_evidence_and_withhold_missing_rows_without_zero_filling() {
     let [(before_source, before_rows), (mut after_source, after_rows)] = compilation_interval_evidence();
     let before = Fixture::with_sequence(before_source, before_rows, 101011).await;
-    let SourceObservation::Snapshot(snapshot) = &mut after_source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut after_source.observation else {
+        panic!()
+    };
     snapshot.sources[0].state = SourceState::Partial;
     snapshot.sources[0].complete_scope = false;
     let after = Fixture::with_sequence(after_source, after_rows, 101012).await;

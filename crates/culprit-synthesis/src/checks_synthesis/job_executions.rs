@@ -9,18 +9,15 @@ impl<'a> JobExecutionPlan<'a> {
     pub fn select(primary: &'a dyn OriginalProjection) -> Result<Option<Self>> {
         if !matches!(
             primary.source().observation,
-            SourceObservation::EngineSnapshot {
-                scope: culprit_core::facts::EngineFact::Postgres(
-                    culprit_core::facts::PostgresFact::TimescaleJobsScope { .. }
+            SourceObservation::Snapshot {
+                header: None,
+                scope: Some(
+                    culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::TimescaleJobsScope { .. }
+                    ) | culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }
+                    ) | culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
                 ),
-                ..
-            } | SourceObservation::EngineSnapshot {
-                scope: culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }
-                ),
-                ..
-            } | SourceObservation::EngineSnapshot {
-                scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::MysqlEventsScope { .. }),
                 ..
             }
         ) {

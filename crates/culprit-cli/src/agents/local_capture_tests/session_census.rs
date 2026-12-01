@@ -155,7 +155,7 @@ async fn compact_census_keeps_original_counts_when_entry_display_is_bounded() {
             TelemetryRecord::from(row)
         })
         .collect::<Vec<_>>();
-    let SourceObservation::Activity(native) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { panic!() };
     native.native_rows = 7;
     native.observations = 7;
     native.coverage.records = 7;
@@ -236,7 +236,7 @@ async fn recent_client_group_omission_counts_use_the_existing_response_cap_witho
             TelemetryRecord::from(row)
         })
         .collect::<Vec<_>>();
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, .. } = &mut source.observation else { unreachable!() };
     native.native_rows = 8;
     native.observations = 8;
     native.coverage.records = 8;

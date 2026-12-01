@@ -1,7 +1,8 @@
 mod handles;
+pub(crate) mod mssql;
 mod predicates;
-pub(crate) mod request_memory;
 pub(crate) mod source_coverage;
+pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 

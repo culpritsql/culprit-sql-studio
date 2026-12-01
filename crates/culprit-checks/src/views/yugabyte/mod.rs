@@ -8,6 +8,7 @@ use culprit_core::{
     TileStatus, t,
 };
 
+pub(crate) mod commit_pipeline;
 pub(crate) mod maintenance_progress;
 
 const MAX_ACTIVITY_QUERIES: usize = 12;

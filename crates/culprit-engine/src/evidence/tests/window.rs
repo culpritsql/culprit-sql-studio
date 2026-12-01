@@ -510,7 +510,7 @@ async fn window_telemetry_projects_authenticated_resource_samples_within_compati
         target: base_source.target,
         source: "native-resources".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedSamples(SampleHistoryDescription {
+        observation: SourceObservation::retained_samples(SampleHistoryDescription {
             from: "2020-01-01T06:00:00Z".into(),
             until: "2020-01-01T06:15:00Z".into(),
             observed_at: "2020-01-01T06:16:00Z".into(),

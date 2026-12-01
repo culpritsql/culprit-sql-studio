@@ -7,13 +7,17 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::test_support::{self, memory_failure_evidence};
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!("snapshot fixture") };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
+        panic!("snapshot fixture")
+    };
     snapshot
 }
 
 fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot {
     let CollectionTarget::Shared(resource) = &source.target else { panic!("shared fixture") };
-    let SourceObservation::Snapshot(native) = &source.observation else { panic!("snapshot fixture") };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &source.observation else {
+        panic!("snapshot fixture")
+    };
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     culprit_core::facts::mssql::set_memory_failures(
         &mut scan,
@@ -115,7 +119,11 @@ async fn partial_store_read_keeps_positive_rows_and_native_source_loss_separate(
             .iter()
             .any(|gap| gap.reason == culprit_core::collected_analysis::EvidenceGapReason::MissingRows)
     );
-    let SourceObservation::Snapshot(native) = &analysis.context.source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
+        &analysis.context.source.observation
+    else {
+        panic!()
+    };
     assert_eq!(native.sources[0].state, SourceState::Collected, "store loss cannot rewrite source collection history");
     assert_eq!(native.sources[0].records, 2);
 }

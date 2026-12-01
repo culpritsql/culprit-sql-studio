@@ -5,9 +5,10 @@ use culprit_evidence::analytical::test_support::CleanupCase;
 fn local_resource(
     (mut source, records): (CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    source.observation = SourceObservation::LocalResource {
+    source.observation = SourceObservation::Snapshot {
         snapshot: source.observation.snapshot().unwrap().clone(),
-        database_writable: true,
+        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+        scope: None,
     };
     assert!(source.partition_is_consistent());
     (source, records)
@@ -107,7 +108,14 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
         })
         .unwrap();
     records.push(pvs_row);
-    let SourceObservation::LocalResource { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+        scope: None,
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = records.len() as u32;
     *snapshot.sources.iter_mut().find(|coverage| coverage.source == source_id::PERSISTENT_VERSION_STORE).unwrap() =
         StateSourceCoverage::collected(source_id::PERSISTENT_VERSION_STORE.into(), 1);
@@ -140,7 +148,14 @@ async fn cleanup_original_retains_sibling_pvs_skip_mechanisms_and_resolved_histo
 
     let (mut recovered_source, recovered_records) =
         local_resource(test_support::cleanup_evidence(CleanupCase::LocalRecoveredHorizon));
-    let SourceObservation::LocalResource { snapshot, .. } = &mut recovered_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+        scope: None,
+    } = &mut recovered_source.observation
+    else {
+        panic!()
+    };
     snapshot.observed_from = "2020-01-01T12:00:05Z".into();
     snapshot.observed_until = "2020-01-01T12:00:06Z".into();
     let recovered = retained(recovered_source, recovered_records, 921_002).await;

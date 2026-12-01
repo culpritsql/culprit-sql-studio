@@ -71,14 +71,14 @@ pub(super) fn render(report: &mut CommitPipelineReport, qualified: bool) {
             CommitPipelineFact::Allocation { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.allocation"))
             }
-            CommitPipelineFact::Maintenance { .. } => {
-                append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.maintenance"))
-            }
             CommitPipelineFact::ConfiguredRates { .. } => {
                 append(&mut summaries, &mut limited, t!("view.commit_pipeline.context.configuration"))
             }
             CommitPipelineFact::Engine { fact, .. } => {
-                if let Some(summary) = crate::views::mssql::commit_pipeline::fact_summary(fact) {
+                if let Some(summary) = crate::views::mssql::commit_pipeline::fact_summary(fact)
+                    .or_else(|| crate::views::postgres::commit_pipeline::fact_summary(fact))
+                    .or_else(|| crate::views::yugabyte::commit_pipeline::fact_summary(fact))
+                {
                     append(&mut summaries, &mut limited, summary);
                 }
             }

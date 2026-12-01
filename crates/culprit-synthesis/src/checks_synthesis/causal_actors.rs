@@ -10,7 +10,7 @@ pub(super) struct Actors {
 }
 
 pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
-    let SourceObservation::FocusedBlocking { result, .. } = &original.source().observation else {
+    let Some((_, result)) = original.source().observation.focused_blocking_result() else {
         return Err(invalid());
     };
     let mut actors = metadata_queue::blocking(original, report)?;

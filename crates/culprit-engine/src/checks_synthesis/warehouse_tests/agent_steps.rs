@@ -27,9 +27,10 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
         }
     }
     records.push(summary.unwrap());
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { .. })),
     } = &mut source.observation
     else {
         unreachable!()

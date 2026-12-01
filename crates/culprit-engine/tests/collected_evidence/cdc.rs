@@ -66,11 +66,19 @@ async fn cdc_sdk_refuses_coherent_foreign_vendor_wrong_dataset_and_altered_origi
                 member.engine = culprit_core::Engine::Postgres;
             }
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    unreachable!()
+                };
                 header.dataset = SnapshotDataset::Operational;
             }
             _ => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    unreachable!()
+                };
                 header.observed_until = "2020-01-01T00:00:02Z".into();
             }
         }

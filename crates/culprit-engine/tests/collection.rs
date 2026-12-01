@@ -108,7 +108,7 @@ impl TelemetrySource for PagedStateSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         use culprit_core::telemetry::*;
         let mut source = operational_description(Scenario::OperationalState);
-        source.observation = SourceObservation::PagedSnapshot(PagedSnapshotDescription {
+        source.observation = SourceObservation::paged(PagedSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T06:00:00Z".into(),
             sources: vec!["log".into()],
@@ -141,7 +141,7 @@ impl TelemetrySource for PagedStateSource {
             return std::future::pending().await;
         }
         let records = if matches!(self.state.scenario, Scenario::PagedWrongCounts) { 1 } else { 2 };
-        Ok(SourceCompletion::Snapshot(StateSnapshotDescription {
+        Ok(SourceCompletion::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T06:00:00Z".into(),
             observed_until: "2020-01-01T06:00:01Z".into(),
@@ -1257,7 +1257,7 @@ fn resource_description(scenario: Scenario) -> CollectionDescription {
         target: description().target,
         source: "fixture-resource-statistics".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::RetainedSamples(SampleHistoryDescription {
+        observation: SourceObservation::retained_samples(SampleHistoryDescription {
             from: request().bounds().unwrap().0.to_rfc3339(),
             until: request().bounds().unwrap().1.to_rfc3339(),
             observed_at: "2020-01-01T08:00:00Z".into(),
@@ -1431,7 +1431,7 @@ fn activity_description(scenario: Scenario, step: usize) -> CollectionDescriptio
         target: description().target,
         source: "activity-fixture".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             database_writable: None,
             epoch: Some("native-epoch-1".into()),
             observed_from: format!("2020-01-01T06:{step:02}:00Z"),
@@ -1458,7 +1458,9 @@ fn activity_description(scenario: Scenario, step: usize) -> CollectionDescriptio
             }),
             epoch: Some("native-epoch-1".into()),
         };
-        let SourceObservation::Activity(frame) = &mut source.observation else { panic!("activity source") };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+            panic!("activity source")
+        };
         frame.database_writable = Some(true);
         frame.population = ActivityPopulation::ClientBackends;
     }
@@ -1468,7 +1470,7 @@ fn activity_request() -> CollectionRequest {
     use culprit_core::telemetry::*;
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget::default(),
     }
 }
@@ -1854,7 +1856,7 @@ fn operational_description(scenario: Scenario) -> CollectionDescription {
         sources.push(StateSourceCoverage::collected("files".into(), 1));
     }
     description.source = "operational-fixture".into();
-    description.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    description.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: if matches!(scenario, Scenario::CumulativeStatements) {
             SnapshotDataset::StatementCounters
         } else {
@@ -1929,9 +1931,9 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
 fn operational_request() -> CollectionRequest {
     CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
-        selection: culprit_core::telemetry::CollectionSelection::Snapshot {
-            dataset: culprit_core::telemetry::SnapshotDataset::Operational,
-        },
+        selection: culprit_core::telemetry::CollectionSelection::plain_snapshot(
+            culprit_core::telemetry::SnapshotDataset::Operational,
+        ),
         budget: CollectionBudget::default(),
     }
 }
@@ -1993,7 +1995,7 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
         if expected == CollectionStatus::Complete {
             assert!(matches!(
                 manifest.description.as_ref().unwrap().observation,
-                culprit_core::telemetry::SourceObservation::Snapshot(_)
+                culprit_core::telemetry::SourceObservation::Snapshot { header: None, scope: None, .. }
             ));
             let replay = dir.0.path().join("replay");
             Outbox::replay(&box_dir, &manifest.capture.observation_id, &replay).await.unwrap();
@@ -2072,7 +2074,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     let path = dir.0.path().join("outbox");
     let mut outbox = Outbox::create(&path, Default::default()).unwrap();
     let request = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::StatementCounters },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         ..operational_request()
     };
     let manifest =

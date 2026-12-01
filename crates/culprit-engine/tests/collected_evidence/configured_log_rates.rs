@@ -17,7 +17,10 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         let analysis = culprit_engine::collected_resources::configured_log_rates(&capture).unwrap();
         let point = rows.iter().find_map(|row| match row {
             TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                    )),
                 ..
             }) => Some(point.as_ref().clone()),
             _ => None,
@@ -61,7 +64,10 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
 fn report_display_omits_absent_configuration_and_preserves_the_present_exact_report() {
     let (source, mut rows) = configured_log_rate_evidence_cases().remove(0);
     let TelemetryRecord::Operational(culprit_core::Observation {
-        body: culprit_core::ObservationBody::ConfiguredLogRateLimits(point),
+        body:
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+            )),
         ..
     }) = rows.remove(0)
     else {

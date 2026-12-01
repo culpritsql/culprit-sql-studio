@@ -73,7 +73,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         partition: owner.partition,
         source: "mssql-cdc".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Cdc,
             observed_from: owner.observed_from,
             observed_until: owner.observed_until,
@@ -131,7 +131,9 @@ fn duplicates_and_partial_body_are_original_lower_bounds_without_counter_deltas(
     point.position = 2;
     duplicate.key = point.key().unwrap();
     rows.push(duplicate);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.records += 1;
     header.sources[2] = StateSourceCoverage::observed(MSSQL_CDC_ERRORS_SOURCE.into(), 2, false);
     let full = report(&source, &rows, true).unwrap();
@@ -147,7 +149,9 @@ fn duplicates_and_partial_body_are_original_lower_bounds_without_counter_deltas(
 fn empty_retained_errors_disabled_and_unavailable_never_become_a_healthy_result() {
     let (mut source, mut rows) = original();
     rows.pop();
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.records -= 1;
     header.sources[2] = StateSourceCoverage::collected(MSSQL_CDC_ERRORS_SOURCE.into(), 0);
     let empty = report(&source, &rows, true).unwrap();
@@ -163,7 +167,9 @@ fn empty_retained_errors_disabled_and_unavailable_never_become_a_healthy_result(
     };
     let MssqlCdcData::Status(status) = &mut point.data else { unreachable!() };
     status.enabled = Some(false);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     header.records = 1;
     header.sources[1] = StateSourceCoverage::not_applicable(MSSQL_CDC_SCANS_SOURCE.into());
     header.sources[2] = StateSourceCoverage::not_applicable(MSSQL_CDC_ERRORS_SOURCE.into());
@@ -185,7 +191,10 @@ fn denied_layout_null_and_read_only_preserve_distinct_original_qualifications() 
         };
         let MssqlCdcData::Status(status) = &mut point.data else { unreachable!() };
         status.has_permission = Some(false);
-        let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            unreachable!()
+        };
         header.records = 1;
         for coverage in header.sources.iter_mut().skip(1) {
             *coverage = StateSourceCoverage::unavailable(coverage.source.clone(), code, None);
@@ -255,11 +264,19 @@ fn wrong_engine_owner_scope_clock_database_and_invented_reset_are_refused() {
                 point.reset = ResetMarker::Generation("not-cdc-reset".into());
             }
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    unreachable!()
+                };
                 header.dataset = SnapshotDataset::Operational;
             }
             _ => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    unreachable!()
+                };
                 header.sources.remove(0);
                 header.records -= 1;
                 rows.remove(0);

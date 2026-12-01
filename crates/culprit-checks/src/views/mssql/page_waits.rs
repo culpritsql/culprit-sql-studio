@@ -60,9 +60,13 @@ pub fn explain(
 
 fn recorded_incident(activity: PageWaitActivityEvidence<'_>) -> Result<Option<PageWaitRecordedIncident>> {
     let PageWaitActivityEvidence::Focused { source, .. } = activity else { return Ok(None) };
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &source.observation
     else {

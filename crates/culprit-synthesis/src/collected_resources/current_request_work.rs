@@ -3,8 +3,7 @@ use super::*;
 use culprit_core::collected_resource_analysis::CollectedCurrentRequestWorkAnalysis;
 
 pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurrentRequestWorkAnalysis> {
-    let SourceObservation::CurrentRequestWork { profile, snapshot: native, result } = &capture.source().observation
-    else {
+    let Some((profile, native, result)) = capture.source().observation.current_request_work_result() else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !result.is_valid_source(capture.source(), native) || !capture.source().partition_is_consistent() {
@@ -12,24 +11,14 @@ pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurren
     }
     let input = CapturedState::new(capture, SnapshotDataset::CurrentRequestWork)?;
     input.database()?;
-    let observations = input
-        .rows()?
-        .into_iter()
-        .map(|row| {
-            let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { return Err(invalid()) };
-            if point.key()? != row.key || !point.fits_source_scope(capture.source()) {
-                return Err(invalid());
-            }
-            Ok(point.as_ref().clone())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let observations = input.rows()?.into_iter().cloned().collect::<Vec<_>>();
     let outcome = input.outcome(observations.len())?;
     let snapshot = CurrentRequestWorkSnapshot {
-        profile: *profile,
+        profile,
         source: input.coverage.source.clone(),
         context: result.read_context(capture.source(), native),
         coverage: input.coverage.clone(),
-        result: result.as_ref().clone(),
+        result: result.clone(),
         observations,
     };
     let mut report =

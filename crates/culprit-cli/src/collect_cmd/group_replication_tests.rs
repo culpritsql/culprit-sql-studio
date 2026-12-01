@@ -22,7 +22,7 @@ fn group_replication_collection_requires_explicit_native_instance_and_keeps_boun
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     let request = args.request().unwrap();
     assert_eq!(request.subject, CollectionSubject::Shared { resource });
-    assert_eq!(request.selection, CollectionSelection::Snapshot { dataset: SnapshotDataset::GroupReplication });
+    assert_eq!(request.selection, CollectionSelection::plain_snapshot(SnapshotDataset::GroupReplication));
     let cli = crate::Cli::try_parse_from(base).unwrap();
     let crate::Command::Collect(CollectCommand::Once(args)) = cli.command else { panic!() };
     assert!(args.request().is_err());

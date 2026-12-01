@@ -826,12 +826,13 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
         manifest_sha256: digest(b"original manifest"),
         source_scope_id: digest(b"original source scope"),
     };
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTargetsScope {
                 original_activity,
                 ..
-            }),
+            })),
         ..
     } = &mut source.observation
     else {
@@ -839,7 +840,7 @@ fn paired_page_tasks_use_the_explicit_activity_range_and_the_existing_shared_arc
     };
     *original_activity = Some(original.clone());
     assert_eq!(culprit_core::PageWaitActivityEvidence::declared_parent(&source), Some(original));
-    source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone());
+    source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
     assert!(culprit_core::PageWaitActivityEvidence::declared_parent(&source).is_none());
 }
 

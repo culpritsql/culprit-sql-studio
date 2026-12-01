@@ -427,7 +427,9 @@ async fn competing_blocking_parallel_and_preemptive_mechanisms_and_resolved_reco
         panic!()
     };
     let mut empty_act = p_orig.verified_original().unwrap().source().clone();
-    let SourceObservation::Activity(header) = &mut empty_act.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut empty_act.observation else {
+        panic!()
+    };
     header.at = "2020-01-01T12:00:30Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();

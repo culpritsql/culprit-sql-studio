@@ -160,7 +160,7 @@ fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_s
     let capture = CaptureIdentity { observation_id: "native-lock-source-fit".into(), revision: None };
     assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_ok());
     let mut baseline = source.clone();
-    baseline.observation = SourceObservation::Activity(source.observation.activity().unwrap().clone());
+    baseline.observation = SourceObservation::plain_activity(source.observation.activity().unwrap().clone());
     assert!(ExportedRecord::new(&baseline, &capture, records[0].clone()).is_err());
     let mut later = records[0].clone();
     let TelemetryRecord::Activity(point) = &mut later else { unreachable!() };
@@ -178,7 +178,12 @@ fn native_lock_points_cannot_be_published_as_baseline_or_beyond_their_original_s
 async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalation_or_healthy_absence() {
     // 1. Hot-standby / managed cloud read-replica scope preserves exact relation-lock queue actors when observed.
     let (mut standby_source, standby_records) = test_support::metadata_queue_evidence(MetadataQueueCase::Observed);
-    if let SourceObservation::FocusedBlocking { snapshot, result } = &mut standby_source.observation {
+    if let SourceObservation::Activity {
+        snapshot,
+        header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
+        ..
+    } = &mut standby_source.observation
+    {
         snapshot.database_writable = Some(false);
         result.focus.database_writable = Some(false);
     }

@@ -24,7 +24,7 @@ logged-errors     SQL errors recorded by the application
 repeated-request  Repeated statements within logged requests
                   SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite · Repeated SQL shapes correlated by explicit request_id in structured logs. Repetition identifies a caller to inspect; it does not prove an N+1 bug or removable work.
 heavy-query       Queries that dominate database time
-                  ClickHouse, SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite · Single queries that take a large share of database time, with what their plan spends it on.
+                  SQL Server, PostgreSQL, YugabyteDB, MySQL/MariaDB, SQLite, ClickHouse · Single queries that take a large share of database time, with what their plan spends it on.
 internal-retries  Internal statement retries
                   YugabyteDB · Finds statement populations with frequent database-internal retry attempts across recorded calls.
 chatty-query      Chatty queries

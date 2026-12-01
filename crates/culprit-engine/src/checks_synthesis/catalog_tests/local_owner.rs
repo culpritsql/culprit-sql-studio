@@ -5,7 +5,9 @@ async fn primary(known_role: bool) -> EvidenceCapture {
     let (mut source, records) = test_support::replica_activity_evidence_cases().remove(0);
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { panic!() };
     member.kind = SharedResourceKind::Instance;
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     if !known_role {
         frame.database_writable = None;
     }
@@ -17,8 +19,12 @@ async fn primary(known_role: bool) -> EvidenceCapture {
 fn local_table(primary: &dyn OriginalProjection) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = table_rows(primary, "2020-01-01T10:00:00Z", false);
     source.partition = primary.source().partition.clone();
-    let SourceObservation::Snapshot(snapshot) = source.observation else { panic!() };
-    source.observation = SourceObservation::LocalResource { snapshot, database_writable: true };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = source.observation else { panic!() };
+    source.observation = SourceObservation::Snapshot {
+        snapshot,
+        header: Some(SnapshotCaptureHeader::LocalResource { database_writable: true }),
+        scope: None,
+    };
     assert!(source.partition_is_consistent());
     (source, rows)
 }
@@ -60,25 +66,50 @@ async fn canonical_local_catalogs_with_changed_identity_role_missing_role_partia
                 *epoch = Some(digest(b"same-member-different-local-database-file-recovery-epoch"));
             }
             "role" => {
-                let SourceObservation::LocalResource { database_writable, .. } = &mut source.observation else {
+                let SourceObservation::Snapshot {
+                    header: Some(SnapshotCaptureHeader::LocalResource { database_writable }),
+                    ..
+                } = &mut source.observation
+                else {
                     panic!()
                 };
                 *database_writable = false;
             }
             "missing-catalog-role" => {
-                let SourceObservation::LocalResource { snapshot, .. } = source.observation else { panic!() };
-                source.observation = SourceObservation::Snapshot(snapshot);
+                let SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+                    scope: None,
+                } = source.observation
+                else {
+                    panic!()
+                };
+                source.observation = SourceObservation::plain_snapshot(snapshot);
             }
             "foreign-db" => {
                 let CollectionTarget::Database(database) = &mut source.target else { panic!() };
                 database.database = "another-database".into();
             }
             "partial" => {
-                let SourceObservation::LocalResource { snapshot, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+                    scope: None,
+                } = &mut source.observation
+                else {
+                    panic!()
+                };
                 snapshot.sources[0] = StateSourceCoverage::observed(source_id::TABLES.into(), 1, false);
             }
             "future" => {
-                let SourceObservation::LocalResource { snapshot, .. } = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot {
+                    snapshot,
+                    header: Some(SnapshotCaptureHeader::LocalResource { .. }),
+                    scope: None,
+                } = &mut source.observation
+                else {
+                    panic!()
+                };
                 snapshot.observed_from = "2020-01-01T13:00:00Z".into();
                 snapshot.observed_until = "2020-01-01T13:00:01Z".into();
             }

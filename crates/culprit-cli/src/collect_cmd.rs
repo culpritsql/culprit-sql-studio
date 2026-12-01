@@ -328,9 +328,9 @@ impl OnceArgs {
                     return Err(culprit_core::Error::invalid(culprit_core::t!("collection.snapshot_no_window")));
                 }
                 if matches!(collection, CollectionChoice::ResourcePoolSettings) {
-                    CollectionSelection::ResourcePoolSettings
+                    culprit_core::facts::MssqlFact::resource_pool_settings_selection()
                 } else {
-                    CollectionSelection::Snapshot { dataset }
+                    CollectionSelection::plain_snapshot(dataset)
                 }
             } else {
                 match collection {
@@ -338,7 +338,7 @@ impl OnceArgs {
                         if self.from.is_some() || self.until.is_some() {
                             return Err(culprit_core::Error::invalid(culprit_core::t!("activity.cli.no_window")));
                         }
-                        CollectionSelection::Activity
+                        CollectionSelection::plain_activity()
                     }
                     CollectionChoice::QueryHistory
                     | CollectionChoice::ResourceHistory
@@ -490,12 +490,12 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("culprit-native-selection-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("selection.json");
-        std::fs::write(&path, serde_json::to_vec(&CollectionSelection::Activity).unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&CollectionSelection::plain_activity()).unwrap()).unwrap();
         let base =
             ["culprit", "collect", "once", "fixture", "--output", "capture", "--selection", path.to_str().unwrap()];
         let cli = crate::Cli::try_parse_from(base).unwrap();
         let crate::Command::Collect(super::CollectCommand::Once(args)) = cli.command else { panic!() };
-        assert!(matches!(args.request().unwrap().selection, CollectionSelection::Activity));
+        assert!(matches!(args.request().unwrap().selection, CollectionSelection::Activity { focus: None }));
         assert!(crate::Cli::try_parse_from(base.into_iter().chain(["--collection", "activity"])).is_err());
         assert!(
             crate::Cli::try_parse_from(base.into_iter().chain([
@@ -610,7 +610,7 @@ mod tests {
             if name == "resource-pool-settings" {
                 assert_eq!(
                     args.request().unwrap().selection,
-                    culprit_core::telemetry::CollectionSelection::ResourcePoolSettings
+                    culprit_core::facts::MssqlFact::resource_pool_settings_selection()
                 );
             }
             let cli = crate::Cli::try_parse_from(base.into_iter().chain([

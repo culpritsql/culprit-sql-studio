@@ -282,7 +282,13 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     )
     .await;
     let basis = reference(&activity, 0);
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut fixture.work_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut fixture.work_source.observation
+    else {
+        panic!()
+    };
     result.focus.as_mut().unwrap().parent = basis.clone();
     let (_, work) = seal(
         fixture.work_source,
@@ -314,10 +320,23 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
 
     let mut source = fixture.source;
     let rows = {
-        let SourceObservation::SourceRead { focus_key, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, .. })),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         *focus_key = focus.key().unwrap();
         let built = build_scalar_retained(&source, &template, case);
-        let SourceObservation::SourceRead { snapshot, .. } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
+            scope: None,
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         snapshot.records = built.len() as u32;
         let state_complete = case != ScalarCase::Evidence(ParameterEvidenceCase::PartialSource);
         snapshot.sources = vec![if case == ScalarCase::Evidence(ParameterEvidenceCase::SourceUnavailable) {

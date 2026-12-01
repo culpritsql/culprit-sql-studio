@@ -380,7 +380,7 @@ fn database_evidence() -> (CollectionDescription, culprit_core::Observation) {
         },
         source: "database-performance-counter-state".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::DatabasePerformanceCounters,
                 observed_from: "2020-01-01T12:00:00Z".into(),
@@ -392,12 +392,13 @@ fn database_evidence() -> (CollectionDescription, culprit_core::Observation) {
                     false,
                 )],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope {
                     native_database: Box::new(native),
                     database_writable: true,
                 },
-            ),
+            )),
         },
     };
     let row = culprit_core::Observation::from_counters(culprit_core::source_id::PERFORMANCE_COUNTERS, set).unwrap();
@@ -449,7 +450,7 @@ fn selected_report_refuses_foreign_source_counter_clock_or_native_database_befor
                 set.properties
                     .insert(PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(), "2020-01-01T12:00:01.000000001Z".into());
             }
-            _ => source.observation = SourceObservation::Snapshot(source.observation.snapshot().unwrap().clone()),
+            _ => source.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone()),
         }
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         assert!(

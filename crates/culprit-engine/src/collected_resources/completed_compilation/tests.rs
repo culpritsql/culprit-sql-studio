@@ -64,7 +64,7 @@ impl Fixture {
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-source-read-query-store-database".into());
         let original = Frame { source, rows: vec![fixture.baseline_record.record], source_calls: source_calls.clone() };
-        let (manifest, _) = capture_frame(&mut outbox, original, CollectionSelection::Activity).await;
+        let (manifest, _) = capture_frame(&mut outbox, original, CollectionSelection::plain_activity()).await;
         let input =
             outbox.diagnostic_input(&manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
         let [original] = input.rows.as_slice() else { panic!() };
@@ -85,12 +85,13 @@ impl Fixture {
         let (mut gateway, mut rows) = compiler_admission_evidence();
         gateway.target = input.source.target.clone();
         gateway.partition = input.source.partition.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
-                    result,
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result },
+                )),
         } = &mut gateway.observation
         else {
             panic!()
@@ -110,7 +111,7 @@ impl Fixture {
         let (manifest, _) = capture_frame(
             &mut outbox,
             Frame { source: gateway, rows, source_calls: source_calls.clone() },
-            CollectionSelection::FocusedCompilationAdmission { focus: Box::new(participant) },
+            CollectionSelection::focused_request_snapshot(SnapshotDataset::CompilerAdmission, Box::new(participant)),
         )
         .await;
         let gateway =
@@ -150,17 +151,18 @@ impl Fixture {
         let mut snapshot = source.observation.snapshot().unwrap().clone();
         snapshot.observed_from = "2020-01-01T12:00:02Z".into();
         snapshot.observed_until = "2020-01-01T12:00:03Z".into();
-        source.observation = SourceObservation::SourceRead {
-            focus_key: focus.key().unwrap(),
-            execution: Box::new(NativeReadContext {
+        source.observation = SourceObservation::source_read(
+            snapshot.clone(),
+            focus.question,
+            focus.key().unwrap(),
+            NativeReadContext {
                 target: source.target.clone(),
                 partition: execution.partition.clone(),
                 database_writable: Some(execution.database_writable),
                 observed_from: snapshot.observed_from.clone(),
                 observed_until: snapshot.observed_until.clone(),
-            }),
-            snapshot,
-        };
+            },
+        );
         let (_, attempt) = capture_frame(
             &mut outbox,
             Frame { source, rows, source_calls: source_calls.clone() },
@@ -178,7 +180,10 @@ impl Fixture {
         } else {
             culprit_evidence::analytical::test_support::cached_runtime_evidence_cases().pop().unwrap()
         };
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         if state == SourceState::Unavailable {
             rows.clear();
         }
@@ -198,7 +203,7 @@ impl Fixture {
         let (_, attempt) = capture_frame(
             &mut outbox,
             Frame { source, rows, source_calls: source_calls.clone() },
-            CollectionSelection::Snapshot { dataset },
+            CollectionSelection::plain_snapshot(dataset),
         )
         .await;
         Self { _root: root, outbox, attempt, source_calls }

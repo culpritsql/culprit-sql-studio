@@ -1,6 +1,11 @@
 //! Native COPY counts remain command-local evidence, without a phase, elapsed-work estimate or completion claim.
-use crate::views::current_request_work::{Details, counter_metrics};
-use culprit_core::{Metric, format, key, t, telemetry::*};
+use crate::views::current_request_work::{Details, build_entry, counter_metrics};
+use culprit_core::{
+    CurrentRequestWorkEntry, Metric, ObservationBody, Result,
+    facts::{EngineFact, PostgresFact},
+    format, key, t,
+    telemetry::*,
+};
 
 pub(crate) fn profile_limitations(profile: CurrentRequestWorkProfile, out: &mut Vec<String>) {
     if profile == CurrentRequestWorkProfile::PostgresCopy {
@@ -13,11 +18,23 @@ pub(crate) fn not_observed_summary(profile: CurrentRequestWorkProfile) -> Option
         .then(|| t!("view.current_request_work.copy.summary.not_observed"))
 }
 
-pub(crate) fn try_details(native: &CurrentRequestWorkNative) -> Option<Details> {
-    match native {
-        CurrentRequestWorkNative::PostgresCopy { progress } => Some(details(progress)),
-        _ => None,
-    }
+pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<CurrentRequestWorkEntry>> {
+    let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::CurrentRequestWork(row))) = body else {
+        return None;
+    };
+    Some(row.key().map(|observation_key| {
+        build_entry(
+            observation_key,
+            row.observed_at.clone(),
+            row.actor.clone(),
+            row.database.clone(),
+            row.scope,
+            row.statement_identity.clone(),
+            row.statement.clone(),
+            None,
+            details(&row.progress),
+        )
+    }))
 }
 
 fn limitations() -> [String; 3] {

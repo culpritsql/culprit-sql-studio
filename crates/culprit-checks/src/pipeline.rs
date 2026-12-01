@@ -396,19 +396,6 @@ fn explained_request_memory(snapshot: &mut Snapshot) -> Option<culprit_core::Mem
     admit_explanation(snapshot, source_id, culprit_core::message!("view.request_memory.invalid_capture"), result)
 }
 
-fn explained_session_memory(snapshot: &mut Snapshot) -> Option<culprit_core::MemoryParticipantsReport> {
-    let captured = snapshot.session_memory()?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
-    let result = if captured.is_valid() {
-        let rows: Vec<_> = captured.observations.iter().collect();
-        crate::session_memory::explain(&rows, source)
-    } else {
-        Err(culprit_core::Error::invalid(culprit_core::t!("view.session_memory.invalid_capture")))
-    };
-    let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_core::message!("view.session_memory.invalid_capture"), result)
-}
-
 pub(crate) fn admit_explanation<R>(
     snapshot: &mut Snapshot,
     source_id: String,

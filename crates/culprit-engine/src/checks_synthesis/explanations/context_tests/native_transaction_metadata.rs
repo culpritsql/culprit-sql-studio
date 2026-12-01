@@ -70,7 +70,7 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     // Real baseline Activity capture through PostgresProvider + OwnedCaptures.
     let activity_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget {
             max_queries: 10,
             statement_timeout_ms: 2_000,
@@ -280,12 +280,19 @@ async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
     let (ended_desc, ended_records, ended_queries) =
         Box::pin(read_transaction_metadata_source(&spec, &mx_focus, &mx_exec)).await;
     assert!(ended_records.is_empty(), "retired focus backend must produce an empty TransactionMetadata point");
-    let SourceObservation::SourceRead { snapshot: ended_snap, .. } = &ended_desc.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        snapshot: ended_snap,
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { .. })),
+        scope: None,
+    } = &ended_desc.observation
+    else {
+        panic!()
+    };
     assert_eq!(ended_snap.records, 0);
 
     let recovered_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget {
             max_queries: 10,
             statement_timeout_ms: 2_000,
@@ -417,7 +424,7 @@ async fn build_basis_episode(
     seq: u64,
 ) -> (EvidenceCapture, DiagnosticEpisode, SourceReadFocus, SourceReadExecutionScope) {
     let mut basis_src = activity_source.clone();
-    if let SourceObservation::Activity(frame) = &mut basis_src.observation {
+    if let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut basis_src.observation {
         frame.native_rows = 1;
         frame.observations = 1;
         frame.coverage = StateSourceCoverage::collected(basis_src.source.clone(), 1);

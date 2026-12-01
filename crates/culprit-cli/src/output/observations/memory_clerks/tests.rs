@@ -82,7 +82,7 @@ fn printed_detail_cap_never_changes_original_observed_or_backend_presentation_co
             row
         })
         .collect::<Vec<_>>();
-    let SourceObservation::Snapshot(snapshot) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.records = 300;
     snapshot.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 300)];
     let context = NativeReadContext::from_snapshot(&source).unwrap();

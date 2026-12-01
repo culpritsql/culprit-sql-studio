@@ -695,7 +695,10 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
 
             // Verify recovery preserves the session-only candidate and conditional lifetime action in Gold.
             let mut empty_src = basis.source().clone();
-            let SourceObservation::Activity(frame) = &mut empty_src.observation else { panic!() };
+            let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty_src.observation
+            else {
+                panic!()
+            };
             frame.at = "2020-01-01T12:03:00Z".into();
             frame.observed_from = frame.at.clone();
             frame.observed_until = frame.at.clone();

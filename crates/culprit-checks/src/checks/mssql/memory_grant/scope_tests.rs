@@ -78,7 +78,11 @@ fn the_same_hash_in_different_native_cache_entries_remains_separate() {
     other.context.identity.plan_handle = "0xAABB".into();
     other.context.identity.plan_generation = "2".into();
     read.observations.push(other);
-    let SourceObservation::Snapshot(description) = &mut read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut read.description.observation
+    else {
+        panic!()
+    };
     description.records = 2;
     description.sources[0].records = 2;
     let expected: BTreeSet<_> =
@@ -95,7 +99,11 @@ fn overlapping_reads_do_not_sum_the_same_qualified_entries_counters() {
     let mut snapshot = snapshot();
     let mut again = snapshot.pressure.as_ref().unwrap().grants[0].clone();
     again.capture.observation_id = "grant-read-b".into();
-    let SourceObservation::Snapshot(description) = &mut again.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut again.description.observation
+    else {
+        panic!()
+    };
     description.observed_until = "2026-11-03T12:00:00.030Z".into();
     snapshot.pressure.as_mut().unwrap().grants.push(again);
     let findings = memory_grant(&snapshot);
@@ -117,7 +125,11 @@ fn an_unknown_member_preserves_positive_facts_without_associating_two_reads() {
     first.description.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     let mut again = first.clone();
     again.capture.observation_id = "grant-read-b".into();
-    let SourceObservation::Snapshot(description) = &mut again.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut again.description.observation
+    else {
+        panic!()
+    };
     description.observed_until = "2026-11-03T12:00:00.030Z".into();
     snapshot.pressure.as_mut().unwrap().grants.push(again);
     let findings = memory_grant(&snapshot);

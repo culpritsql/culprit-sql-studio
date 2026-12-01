@@ -10,7 +10,12 @@ pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
         .rows()?
         .into_iter()
         .map(|row| {
-            let culprit_core::ObservationBody::SessionMemory(observation) = &row.body else { return Err(invalid()) };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::SessionMemory(observation),
+            )) = &row.body
+            else {
+                return Err(invalid());
+            };
             if !bounds.contains(&observation.observed_at)
                 || observation.current_context.as_ref().is_some_and(|context| !bounds.contains(&context.observed_at))
             {

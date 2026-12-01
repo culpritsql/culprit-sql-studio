@@ -139,11 +139,13 @@ async fn synthesize_writers(
         panic!()
     };
     {
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &mut source.observation
         else {
@@ -171,9 +173,12 @@ async fn synthesize_writers(
         }
     }
     mutate_writers(&mut source, &mut row);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = &source.observation
     else {
@@ -220,7 +225,10 @@ async fn synthesize_writers(
     let mut rec_cap_opt = None;
     if resolved {
         let mut rec_source = fixture.activity_source;
-        let SourceObservation::Activity(frame) = &mut rec_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut rec_source.observation
+        else {
+            panic!()
+        };
         frame.at = "2020-01-01T12:00:04Z".into();
         frame.observed_from = frame.at.clone();
         frame.observed_until = frame.at.clone();
@@ -272,7 +280,9 @@ async fn synthesize_focused_page(
     let mut page = base_page.as_ref().clone();
     mutate_page(&mut page);
     let mut act_source = fixture.activity_source;
-    let SourceObservation::Activity(frame) = &mut act_source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation else {
+        panic!()
+    };
     frame.native_rows = 1;
     frame.observations = 1;
     frame.coverage = StateSourceCoverage::collected(act_source.source.clone(), 1);
@@ -322,9 +332,10 @@ async fn synthesize_focused_page(
         partition: act_source.partition.clone(),
         source: page.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: snapshot.clone(),
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                 result: Box::new(ActivityWaitFocusResult {
                     focus: focus.clone(),
                     observed_from: snapshot.observed_from,
@@ -336,7 +347,7 @@ async fn synthesize_focused_page(
                         .map_or(PageWaitRequestState::SameStatement, |check| check.request),
                     wait: page.after_check.as_ref().map_or(PageWaitRelation::OriginalObserved, |check| check.wait),
                 }),
-            }),
+            })),
         },
     };
     let page_key = page.key().unwrap();
@@ -374,7 +385,10 @@ async fn synthesize_focused_page(
         episode.analysis = DiagnosticAnalysisStatus::Deferred;
         episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
         let mut rec_source = act_source;
-        let SourceObservation::Activity(frame) = &mut rec_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut rec_source.observation
+        else {
+            panic!()
+        };
         frame.at = "2020-01-01T12:00:02Z".into();
         frame.observed_from = frame.at.clone();
         frame.observed_until = frame.at.clone();
@@ -441,11 +455,13 @@ async fn synthesize_holders(case: PageTaskHolderCase, seq: u64) -> DerivedDiagno
         panic!()
     };
     let focus_clone = {
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &mut source.observation
         else {
@@ -571,7 +587,11 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
         );
         fixture.activity_rows.push(TelemetryRecord::from(second_writer.clone()));
         {
-            let SourceObservation::Activity(frame) = &mut fixture.activity_source.observation else { panic!() };
+            let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+                &mut fixture.activity_source.observation
+            else {
+                panic!()
+            };
             frame.native_rows = fixture.activity_rows.len() as u32;
             frame.observations = fixture.activity_rows.len() as u32;
             frame.coverage = StateSourceCoverage::collected(
@@ -618,12 +638,13 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             <RelOp NodeId="2" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimateCPU="0.001" EstimatedTotalSubtreeCost="0.001"><OutputList /><ConstantScan><Values><Row><ScalarOperator ScalarString="(9264)"><Const ConstValue="(9264)" /></ScalarOperator></Row></Values></ConstantScan></RelOp></Update></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
         );
         {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } = &mut source.observation
             else {
@@ -678,11 +699,13 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
             }
             row.focus_key = focus.key().unwrap();
         }
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
-                    focus, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                    focus,
+                    ..
+                })),
             ..
         } = &source.observation
         else {
@@ -957,7 +980,10 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         let (mut act_source, _) = test_support::activity_evidence_cases().remove(0);
         act_source.target = DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into();
         act_source.partition = SourcePartition::Target;
-        let SourceObservation::Activity(frame) = &mut act_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut act_source.observation
+        else {
+            panic!()
+        };
         frame.epoch = None;
         frame.database_writable = None;
         frame.native_rows = 1;

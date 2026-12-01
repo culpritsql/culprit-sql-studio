@@ -140,7 +140,13 @@ fn exact_reset_counter_windows_keep_zero_large_values_and_every_comparability_ga
             _=>assert!(report.conflict_changes.iter().all(|change|matches!(change,RecoveryConflictChange::Unavailable{..}))),
         }
         let mut foreign = point.clone();
-        let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.context.partition else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::ReadableSecondaryRecovery(inner),
+        )) = &mut foreign.body
+        else {
+            panic!()
+        };
+        let SourcePartition::InstanceLocal { epoch, .. } = &mut inner.context.partition else { panic!() };
         *epoch = Some("other-native-member-process".into());
         assert!(culprit_checks::readable_secondary_recovery::explain(&answer, Some(&foreign)).is_err());
     }
@@ -184,8 +190,10 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
 
         // Writable promotion / member-epoch failover on result must be refused by ReadableSecondaryRecoveryAnswer.
         let mut promoted_src = result.source().clone();
-        if let SourceObservation::SourceRead { execution, .. } = &mut promoted_src.observation {
-            execution.database_writable = Some(true);
+        if let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+            &mut promoted_src.observation
+        {
+            header.execution.database_writable = Some(true);
         }
         let cur = result.verified_original().unwrap();
         let cur_ref = cur.reference(0).unwrap();
@@ -203,8 +211,9 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
         );
 
         let mut failover_src = result.source().clone();
-        if let SourceObservation::SourceRead { execution, .. } = &mut failover_src.observation
-            && let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut execution.partition
+        if let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
+            &mut failover_src.observation
+            && let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut header.execution.partition
         {
             member.native = NativeIdentity::new("promoted-other-replica");
         }
@@ -223,7 +232,10 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
 
         // CompleteScope recovery on the same secondary member resolves the incident while retaining the native culprit.
         let mut empty_src = basis.source().clone();
-        let SourceObservation::Activity(frame) = &mut empty_src.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty_src.observation
+        else {
+            panic!()
+        };
         frame.at = "2020-01-01T12:05:00Z".into();
         frame.observed_from = frame.at.clone();
         frame.observed_until = frame.at.clone();

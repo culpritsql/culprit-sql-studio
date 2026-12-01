@@ -53,7 +53,7 @@ fn source(rows: u32) -> CollectionDescription {
         source: "shared-operational-state".into(),
         partition: SourcePartition::InstanceLocal { member: Some(owner), epoch: Some("private-process-epoch".into()) },
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,
             observed_from: "2020-01-01T00:00:00Z".into(),
             observed_until: "2020-01-01T00:00:01Z".into(),
@@ -131,7 +131,9 @@ fn missing_retained_rows_stay_partial_and_do_not_replace_original_native_populat
 #[test]
 fn denied_source_remains_unavailable_independently_of_other_successful_native_families() {
     let mut source = source(1);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.records = 0;
     header.sources[0] = StateSourceCoverage::unavailable(
         culprit_core::source_id::SCHEDULERS.into(),
@@ -168,11 +170,19 @@ fn foreign_engine_scope_source_and_unordered_bounds_refuse_measured_scheduler_co
                 member.kind = SharedResourceKind::Pool;
             }
             "source" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.sources[0].source = "other-source".into();
             }
             "clock" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.observed_until = "2019-01-01T00:00:00Z".into();
             }
             _ => unreachable!(),

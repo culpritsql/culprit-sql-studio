@@ -52,7 +52,7 @@ pub(in crate::views) fn frame(rows: usize) -> CollectionDescription {
         partition: SourcePartition::Target,
         source: "captured-activity".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some("native-process".into()),
             database_writable: Some(true),
             observed_from: "2020-01-01T12:00:00Z".into(),
@@ -279,7 +279,9 @@ fn unknown_scope_withholds_cross_participant_links_but_preserves_the_maintenance
     let waiter = waiting(current("58", "SELECT id FROM dbo.orders"), &maintenance);
     let mut source = frame(2);
     source.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.epoch = None;
     native.coverage = StateSourceCoverage::observed(source.source.clone(), 2, false);
     let result = report(&source, &[maintenance, waiter], true).unwrap();
@@ -310,7 +312,9 @@ fn unavailable_statement_native_partial_and_read_gaps_never_become_complete_main
     assert!(report(&source, &[maintenance], true).is_err(), "a missing frame row cannot be called complete");
 
     let mut source = frame(0);
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.epoch = None;
     native.coverage =
         StateSourceCoverage::unavailable(source.source.clone(), culprit_core::ErrorCode::PermissionDenied, None);
@@ -349,7 +353,9 @@ fn duplicate_or_conflicting_generations_and_wrong_frame_bounds_are_rejected() {
     wrong_database.database = Some("other-db".into());
     assert!(report(&frame(1), &[wrong_database], true).is_err());
     let mut source = frame(1);
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.observed_until = "2019-12-31T12:00:00Z".into();
     assert!(report(&source, &[row], true).is_err());
 }
@@ -512,7 +518,9 @@ fn an_unqualified_scope_does_not_turn_a_waiting_rebuild_into_a_two_direction_cau
     let affected = waiting(current("58", "SELECT id FROM dbo.orders"), &maintenance);
     let mut source = frame(2);
     source.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.epoch = None;
     native.coverage = StateSourceCoverage::observed(source.source.clone(), 2, false);
     let result = report(&source, &[maintenance, affected], true).unwrap();

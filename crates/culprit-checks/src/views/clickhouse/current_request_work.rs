@@ -1,24 +1,37 @@
-use crate::views::current_request_work::{Details, counter_metrics};
-use culprit_core::{Metric, format, key, t, telemetry::*};
+use crate::views::current_request_work::{Details, build_entry, counter_metrics};
+use culprit_core::{
+    CurrentRequestWorkEntry, Metric, ObservationBody, Result,
+    facts::{ClickhouseFact, EngineFact},
+    format, key, t,
+    telemetry::*,
+};
 
 pub(crate) fn not_observed_summary(profile: CurrentRequestWorkProfile) -> Option<String> {
     (profile == CurrentRequestWorkProfile::ClickHouseProcess).then(|| t!("view.current_request_work.clickhouse.absent"))
 }
 
-pub(crate) fn try_entry_title(row: &CurrentRequestWorkObservation) -> Option<String> {
-    match (&row.native, &row.actor.request) {
-        (CurrentRequestWorkNative::ClickHouse { .. }, Some(request)) => {
-            Some(t!("view.current_request_work.clickhouse.query", request = &request.id))
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn try_details(native: &CurrentRequestWorkNative) -> Option<Details> {
-    match native {
-        CurrentRequestWorkNative::ClickHouse { work, .. } => Some(details(work)),
-        _ => None,
-    }
+pub(crate) fn try_entry(body: &ObservationBody) -> Option<Result<CurrentRequestWorkEntry>> {
+    let ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::CurrentRequestWork(row))) = body else {
+        return None;
+    };
+    let title = row
+        .actor
+        .request
+        .as_ref()
+        .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id));
+    Some(row.key().map(|observation_key| {
+        build_entry(
+            observation_key,
+            row.observed_at.clone(),
+            row.actor.clone(),
+            row.database.clone(),
+            row.scope,
+            row.statement_identity.clone(),
+            row.statement.clone(),
+            title,
+            details(&row.work),
+        )
+    }))
 }
 
 fn details(work: &RequestResourceCounters) -> Details {

@@ -171,12 +171,12 @@
     "category": "queries",
     "description": "Single queries that take a large share of database time, with what their plan spends it on.",
     "engines": [
-      "clickhouse",
       "mssql",
       "postgres",
       "yugabyte",
       "mysql",
-      "sqlite"
+      "sqlite",
+      "clickhouse"
     ],
     "id": "heavy-query",
     "requires": [],

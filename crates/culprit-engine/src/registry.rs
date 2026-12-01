@@ -228,7 +228,7 @@ mod tests {
             };
             for recipe in registration.telemetry_recipes() {
                 assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
-                assert_eq!(registration.supports_profile_source(recipe.selector), profiles.contains(&recipe.selector));
+                assert_eq!(registration.supports_profile_source(&recipe.selector), profiles.contains(&recipe.selector));
             }
         }
     }
@@ -298,10 +298,12 @@ mod builtin_safety_tests {
             if recipe.purpose == RecipePurpose::Baseline {
                 let request = CollectionRequest {
                     subject: CollectionSubject::Database,
-                    selection: match recipe.selector {
-                        RecipeSelector::Collection(TelemetryCollection::Activity) => CollectionSelection::Activity,
+                    selection: match &recipe.selector {
+                        RecipeSelector::Collection(TelemetryCollection::Activity) => {
+                            CollectionSelection::plain_activity()
+                        }
                         RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
-                            CollectionSelection::Snapshot { dataset }
+                            CollectionSelection::plain_snapshot(*dataset)
                         }
                         _ => panic!("baseline safety must retain its declared collection selector"),
                     },
@@ -394,7 +396,7 @@ mod mysql_safety_tests {
         let RecipeAdmission::BuiltinSafety(policy) = &activity.admission else { panic!() };
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Activity,
+            selection: CollectionSelection::plain_activity(),
             budget: activity.budget.clone(),
         };
         let profile = SourceProfileAdmission::for_builtin(

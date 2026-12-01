@@ -88,7 +88,7 @@ async fn failed_describe_and_unsettled_attempts_are_visible_without_credentials_
         let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
-            selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: CollectionBudget::default(),
         };
         let mut lease = outbox.reserve("private-saved-connection-canary", &request).await.unwrap();
@@ -171,7 +171,7 @@ async fn an_allocation_without_original_clock_is_not_a_report_and_unknown_query_
     let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let lease = outbox.reserve("fixture", &request).await.unwrap();
@@ -199,7 +199,7 @@ async fn unfinished_client_acquisition_has_an_unknown_total_and_final_cancelled_
     let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
     let mut lease = outbox.reserve("no-source-identity", &request).await.unwrap();

@@ -8,9 +8,12 @@ use culprit_evidence::analytical::test_support::page_writer_evidence;
 
 fn report(sql: DefinitionPayload) -> PageWaitReport {
     let (source, _) = page_writer_evidence(PageWriterCase::TargetWriter);
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = source.observation
     else {

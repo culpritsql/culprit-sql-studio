@@ -41,7 +41,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     let (output_id, waiter_id) = Box::pin(fixture.start(cancellation)).await?;
 
     eprintln!("owned mssql output retention phase: capture basis Activity");
-    let basis = Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+    let basis =
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
     let policy = ActivityPolicy { blocked_after_ms: 1000, running_after_ms: 1000 };
     eprintln!("owned mssql output retention phase: select episodes");
     let (output_ep, output_focus, output_exec, lock_ep, lock_focus) =
@@ -53,7 +54,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     let grant_cap = Box::pin(capture(&mut captures, &endpoint, grant_sel.clone(), cancellation)).await?;
 
     eprintln!("owned mssql output retention phase: capture FocusedBlocking");
-    let block_sel = CollectionSelection::FocusedBlocking { focus: Box::new(lock_focus) };
+    let block_sel = CollectionSelection::focused_blocking(Box::new(lock_focus));
     let block_cap = Box::pin(capture(&mut captures, &endpoint, block_sel.clone(), cancellation)).await?;
 
     // Intervention: drain the paused ASYNC_NETWORK_IO stream and verify the collateral DDL waiter completes.
@@ -64,7 +65,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     eprintln!("owned mssql output retention phase: capture post-drain ended controls");
     let grant_ended = Box::pin(capture(&mut captures, &endpoint, grant_sel, cancellation)).await?;
     let block_ended = Box::pin(capture(&mut captures, &endpoint, block_sel, cancellation)).await?;
-    let recovered = Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+    let recovered =
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
 
     eprintln!("owned mssql output retention phase: verify retained & reopen");
     for cap in [&basis, &grant_cap, &block_cap, &grant_ended, &block_ended, &recovered] {
@@ -158,7 +160,10 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     drop(block_orig);
 
     let ended_block_orig = r_block_ended.verified_original()?;
-    let SourceObservation::FocusedBlocking { result: ended_block_res, .. } = &ended_block_orig.source().observation
+    let SourceObservation::Activity {
+        header: Some(ActivityCaptureHeader::FocusedBlocking { result: ended_block_res }),
+        ..
+    } = &ended_block_orig.source().observation
     else {
         panic!()
     };

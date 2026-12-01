@@ -19,7 +19,7 @@ fn component_originals(count: usize) -> (CollectionDescription, Vec<TelemetryRec
             TelemetryRecord::Operational(row)
         })
         .collect();
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = count as u32;
     header.sources[0] = StateSourceCoverage::collected(HYPERSCALE_LOG_COMPONENTS_SOURCE.into(), count as u32);
     (source, rows)

@@ -22,12 +22,14 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRow
 }
 pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreRowgroupReport> {
     let context = columnstore_rowgroup_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
-                target, ..
-            }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ColumnstoreRowgroupsScope {
+                target,
+                ..
+            })),
     } = &evidence.source.observation
     else {
         return Err(invalid());

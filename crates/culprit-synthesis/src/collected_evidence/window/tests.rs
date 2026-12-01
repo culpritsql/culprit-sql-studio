@@ -326,7 +326,7 @@ async fn an_unselected_wait_family_withholds_zero_and_retains_independently_obse
 fn setting_source(primary: &CollectionDescription, complete: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let mut source = primary.clone();
     source.source = "controlled-retained-settings".into();
-    source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Settings,
         observed_from: "2020-01-01T03:00:00Z".into(),
         observed_until: "2020-01-01T03:00:01Z".into(),

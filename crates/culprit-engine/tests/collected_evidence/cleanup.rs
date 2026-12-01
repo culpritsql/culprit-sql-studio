@@ -127,7 +127,9 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
         let mut source = original.clone();
         source.partition = partition;
         if !source.partition.is_qualified() {
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
+                unreachable!()
+            };
             for coverage in &mut snapshot.sources {
                 if matches!(coverage.state, SourceState::Collected | SourceState::Empty) {
                     *coverage = StateSourceCoverage::observed(coverage.source.clone(), coverage.records, false);
@@ -171,7 +173,9 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
     row.key = "second-horizon-row".into();
     duplicate_rows.push(duplicate);
     let mut duplicate_source = original.clone();
-    let SourceObservation::Snapshot(snapshot) = &mut duplicate_source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut duplicate_source.observation else {
+        unreachable!()
+    };
     snapshot.records = duplicate_rows.len() as u32;
     snapshot.sources.iter_mut().find(|coverage| coverage.source == source_id::OPEN_TRANSACTIONS).unwrap().records = 2;
     let fixture = Fixture::new(duplicate_source, duplicate_rows).await;
@@ -195,7 +199,10 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
         match mutation {
             "source" => {
                 row.source = "foreign-cleanup-source".into();
-                let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
                     row.source.to_string();
             }
@@ -232,7 +239,12 @@ async fn every_cleanup_population_uses_original_rows_sources_and_the_existing_pu
                 })
                 .unwrap_or_else(|| panic!("{case:?}: explanation must reference its exact original row"));
             if let Some(identity) = &entry.reference.identity {
-                let culprit_core::ObservationBody::Retention(holder) = &row.body else { panic!("retainer reference") };
+                let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                    culprit_core::facts::PostgresFact::Retention(holder),
+                )) = &row.body
+                else {
+                    panic!("retainer reference")
+                };
                 assert_eq!(identity, &holder.identity);
             }
         }
@@ -357,7 +369,9 @@ async fn pg_horizons_preserve_independent_oldest_ties_and_only_the_captured_cove
     assert!(!boundary(&tied.report, CleanupHorizon::SharedCatalog).complete);
     for row in &tied.context.records {
         if let TelemetryRecord::Operational(row) = &row.row.record
-            && let culprit_core::ObservationBody::Retention(holder) = &row.body
+            && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::Retention(holder),
+            )) = &row.body
         {
             assert!(holder.session.is_none() && holder.query.is_none());
             assert_eq!(holder.unresolved_session_id.as_deref(), Some("99"));
@@ -408,7 +422,7 @@ async fn losing_the_pg_metadata_row_in_the_warehouse_keeps_holder_prose_without_
     );
     assert_eq!(analysis.context.records.len(), 2);
     assert!(analysis.context.records.iter().all(|row| matches!(&row.row.record,
-        TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::Retention(_)))));
+        TelemetryRecord::Operational(row) if matches!(row.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::Retention(_)))))));
 }
 
 #[tokio::test]
@@ -422,7 +436,9 @@ async fn cleanup_rejects_unrelated_datasets_and_operational_populations_without_
     );
     let (mut source, mut records) = cleanup_evidence(CleanupCase::UnrelatedOperationalCounter);
     records.retain(|row| matches!(row, TelemetryRecord::Operational(row) if row.source == "unrelated-operational"));
-    let SourceObservation::Snapshot(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.sources.retain(|source| source.source == "unrelated-operational");
     native.records = records.len() as u32;
     let fixture = Fixture::new(source, records).await;
@@ -444,7 +460,10 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
             .iter_mut()
             .find_map(|record| match record {
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::Retention(holder),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                            culprit_core::facts::PostgresFact::Retention(holder),
+                        )),
                     ..
                 }) => Some(holder),
                 _ => None,
@@ -483,7 +502,10 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
         let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
         for record in &mut records {
             if let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::Retention(holder),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::Retention(holder),
+                    )),
                 ..
             }) = record
             {
@@ -503,7 +525,10 @@ async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_con
         assert_eq!(boundary(&analysis.report, CleanupHorizon::Data).oldest_observed.len(), 2);
         for record in analysis.context.records {
             if let TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::Retention(holder),
+                body:
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::Retention(holder),
+                    )),
                 ..
             }) = record.row.record
             {

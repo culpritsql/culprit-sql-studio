@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::facts::PostgresFact;
 
 fn copy() -> CurrentRequestWorkSnapshot {
     let mut input = snapshot();
@@ -8,8 +9,7 @@ fn copy() -> CurrentRequestWorkSnapshot {
     input.context.target = DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into();
     let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut input.context.partition else { panic!() };
     member.engine = Engine::Postgres;
-    let point = &mut input.observations[0];
-    point.actor = ActivityKey {
+    let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2026-11-15T08:00:00.000001Z".into() },
         request: Some(NativeActivityIdentity {
             id: "statement".into(),
@@ -17,13 +17,18 @@ fn copy() -> CurrentRequestWorkSnapshot {
         }),
         transaction: None,
     };
-    point.scope = ActivityScopeBasis::SessionDatabase;
-    point.statement_identity = culprit_core::engines::postgres_activity_statement_identity(
-        &point.actor.session.id,
-        &point.actor.session.generation,
-        &point.actor.request.as_ref().unwrap().generation,
+    let statement_identity = culprit_core::engines::postgres_activity_statement_identity(
+        &actor.session.id,
+        &actor.session.generation,
+        &actor.request.as_ref().unwrap().generation,
     );
-    point.native = CurrentRequestWorkNative::PostgresCopy {
+    let obs = PostgresCopyWorkObservation {
+        observed_at: "2026-11-15T10:00:00.5Z".into(),
+        actor,
+        database: "shop".into(),
+        scope: ActivityScopeBasis::SessionDatabase,
+        statement_identity,
+        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         progress: Box::new(PostgresCopyProgress {
             database_oid: "16384".into(),
             relation_oid: "0".into(),
@@ -36,8 +41,20 @@ fn copy() -> CurrentRequestWorkSnapshot {
             tuples_skipped: None,
         }),
     };
-    point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    input.observations = vec![obs.into_observation(input.source.clone()).unwrap()];
     input
+}
+
+fn mutate_copy(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut PostgresCopyWorkObservation)) {
+    let culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::CurrentRequestWork(obs))) =
+        &mut input.observations[0].body
+    else {
+        panic!()
+    };
+    f(obs);
+    if let Ok(key) = obs.key() {
+        input.observations[0].key = key;
+    }
 }
 
 #[test]
@@ -68,11 +85,12 @@ fn copy_exact_counts_and_unknown_total_are_not_a_phase_completion_or_temporary_w
 #[test]
 fn a_filtered_or_skipped_tuple_count_remains_separate_and_zero_does_not_mean_success() {
     let mut input = copy();
-    let CurrentRequestWorkNative::PostgresCopy { progress } = &mut input.observations[0].native else { panic!() };
-    progress.relation_oid = "16420".into();
-    progress.tuples_excluded = Some("3".into());
-    progress.tuples_skipped = Some("0".into());
-    progress.bytes_processed = None;
+    mutate_copy(&mut input, |obs| {
+        obs.progress.relation_oid = "16420".into();
+        obs.progress.tuples_excluded = Some("3".into());
+        obs.progress.tuples_skipped = Some("0".into());
+        obs.progress.bytes_processed = None;
+    });
     let report = explain(&input, true).unwrap();
     let point = &report.entries[0];
     assert_eq!(point.explanation, t!("view.current_request_work.copy.entry.table"));
@@ -99,7 +117,7 @@ fn copy_partial_read_keeps_native_membership_and_foreign_engine_or_request_is_re
     assert_eq!(report.summary, t!("view.current_request_work.summary.read_gap"));
     assert!(explain(&input, true).is_err());
     let mut input = copy();
-    input.observations[0].actor.request.as_mut().unwrap().generation = "2026-11-15T09:00:01Z".into();
+    mutate_copy(&mut input, |obs| obs.actor.request.as_mut().unwrap().generation = "2026-11-15T09:00:01Z".into());
     assert!(explain(&input, true).is_err());
 }
 

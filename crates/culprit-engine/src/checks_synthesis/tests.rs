@@ -221,7 +221,10 @@ async fn unqualified_task_point_has_no_caller_or_allocating_query_but_checked_ch
             task.plan_identity = None;
         }
         let mut source = source;
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         header.records = 1;
         header.sources[0] = StateSourceCoverage::observed(header.sources[0].source.clone(), 1, true);
         let fixture = LocalCaptureFixture::snapshot(source, records).await;

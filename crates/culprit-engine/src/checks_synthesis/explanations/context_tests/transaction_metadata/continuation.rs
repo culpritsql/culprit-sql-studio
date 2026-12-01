@@ -168,7 +168,9 @@ async fn independently_proved_recovery_keeps_the_first_point_and_unavailable_sec
     let sequence = 917_000;
     let fixture = captures(Continued::Empty, sequence).await;
     let mut source = fixture.fresh.source().clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:03:00Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();

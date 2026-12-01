@@ -54,7 +54,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
 
     // Capture genuine `SCHEDULERS` `work_queue_count > 0` (`MssqlWorkerQueue`) as the staggered waves turn over workers!
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
-    let op_sel = CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational };
+    let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let basis =
         Box::pin(capture_subject(&mut captures, &endpoint, shared_subject.clone(), op_sel.clone(), cancellation))
             .await?;

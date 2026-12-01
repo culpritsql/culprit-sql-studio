@@ -80,20 +80,19 @@ fn validate_session_point(progress: &QueryProgress) -> Result<()> {
 
 fn explain_current_work(progress: &mut QueryProgress) -> Result<()> {
     let Some(captured) = &progress.current_work else { return Ok(()) };
-    if progress.engine != captured.context.target.engine()
-        || captured
-            .observations
-            .iter()
-            .any(|point| progress.engine.spec().live_session_id(&point.actor.session) != progress.session)
-    {
+    if progress.engine != captured.context.target.engine() {
         return Err(invalid());
     }
     let report = culprit_checks::current_request_work::explain(captured, true)?;
+    if report
+        .entries
+        .iter()
+        .any(|point| progress.engine.spec().live_session_id(&point.actor.session) != progress.session)
+    {
+        return Err(invalid());
+    }
     progress.request_key = if progress.running == Some(true) {
-        captured
-            .observations
-            .first()
-            .and_then(|point| captured.context.request_key(&point.actor, &point.statement_identity))
+        report.entries.first().and_then(|point| captured.context.request_key(&point.actor, &point.statement_identity))
     } else {
         None
     };
@@ -220,13 +219,11 @@ mod tests {
     fn native_current_work_cannot_supply_another_displayed_sessions_report_or_cache() {
         let (source, records) =
             culprit_evidence::analytical::test_support::current_request_work_evidence_cases().remove(0);
-        let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else { panic!() };
-        let [
-            TelemetryRecord::Operational(culprit_core::Observation {
-                body: culprit_core::ObservationBody::CurrentRequestWork(point),
-                ..
-            }),
-        ] = records.as_slice()
+        let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+        let [TelemetryRecord::Operational(obs)] = records.as_slice() else { panic!() };
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+            culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+        )) = &obs.body
         else {
             panic!()
         };
@@ -234,12 +231,12 @@ mod tests {
         let mut input = QueryProgress::unobserved(&session, Engine::Mysql, snapshot.observed_until.clone());
         input.running = Some(true);
         input.current_work = Some(Box::new(CurrentRequestWorkSnapshot {
-            profile: *profile,
+            profile,
             source: source.source.clone(),
             context: result.read_context(&source, snapshot),
             coverage: snapshot.sources[0].clone(),
-            result: result.as_ref().clone(),
-            observations: vec![point.as_ref().clone()],
+            result: result.clone(),
+            observations: vec![obs.clone()],
         }));
         let output = present(input.clone()).unwrap();
         assert!(output.current_work_report.is_some() && output.request_key.is_some());

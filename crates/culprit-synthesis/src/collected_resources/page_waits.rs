@@ -5,9 +5,13 @@ use culprit_core::collected_resource_analysis::CollectedPageWaitAnalysis;
 
 pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>) -> Result<CollectedPageWaitAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::PageWaitTargets)?;
-    if let SourceObservation::EngineSnapshot {
+    if let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope { result, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                result,
+                ..
+            })),
         ..
     } = &capture.source().observation
         && !result.focus.matches_capture_scope(capture.source())
@@ -40,12 +44,13 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
             if !observation.fits_source_scope(capture.source()) {
                 return Err(invalid());
             }
-            if let SourceObservation::EngineSnapshot {
+            if let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
                         result,
                         ..
-                    }),
+                    })),
                 ..
             } = &capture.source().observation
                 && !result.accepts_observation(observation)
@@ -57,11 +62,13 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
     let participation = frame.as_ref().map(|frame| match &capture.source().observation {
-        SourceObservation::EngineSnapshot {
+        SourceObservation::Snapshot {
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
-                    result, ..
-                }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedPageWaitScope {
+                    result,
+                    ..
+                })),
             ..
         } => {
             PageWaitActivityEvidence::Focused { source: capture.source(), original: result.focus.participant(), frame }

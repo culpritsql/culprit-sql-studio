@@ -195,7 +195,9 @@ async fn missing_scheduler_bodies_preserve_the_original_count_without_borrowing_
 async fn successful_scheduler_originals_survive_an_independently_unavailable_instance_resource_family() {
     let (mut source, mut rows) = test_support::instance_resource_scheduler_evidence(test_support::SchedulerCase::Exact);
     rows.remove(0);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.records -= 1;
     header.sources[0] = StateSourceCoverage::unavailable(
         INSTANCE_RESOURCES_SOURCE.into(),
@@ -329,7 +331,11 @@ fn foreign_or_unknown_native_node_owner_dataset_or_counter_semantics_cannot_expo
             }
             "unknown" => source.partition = SourcePartition::InstanceLocal { member: None, epoch: None },
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.dataset = SnapshotDataset::Operational;
             }
             _ => {
@@ -478,7 +484,9 @@ async fn boxed_cpu_nonadvancing_ticks_overlapping_acquisition_or_inconsistent_po
         let [(a, rows), (mut b, mut other)] =
             test_support::process_cpu_interval_evidence(test_support::ProcessCpuIntervalCase::Exact);
         if alternative == "overlapping-acquisition" {
-            let SourceObservation::Snapshot(header) = &mut b.observation else { panic!() };
+            let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut b.observation else {
+                panic!()
+            };
             header.observed_from = "2020-01-01T12:00:00Z".into();
         }
         for row in &mut other {

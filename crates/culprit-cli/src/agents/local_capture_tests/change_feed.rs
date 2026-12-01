@@ -69,7 +69,7 @@ async fn local_mcp_change_feed_retains_original_counts_when_the_compact_entry_an
         record.key = point.key().unwrap();
         rows.push(row);
     }
-    let SourceObservation::Snapshot(header) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     header.records = rows.len() as u32;
     header.sources[2].records = 7;
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;

@@ -86,7 +86,13 @@ async fn captures(case: TvpLoopCase) -> Captures {
     .await;
     let basis = reference(&activity, 0);
     let mut work_source = fixture.work_source;
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut work_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut work_source.observation
+    else {
+        panic!()
+    };
     result.focus.as_mut().unwrap().parent = basis.clone();
     let (ww, work) = original(
         work_source,
@@ -116,7 +122,13 @@ async fn captures(case: TvpLoopCase) -> Captures {
     .unwrap()
     .unwrap();
     let mut source = fixture.source;
-    let SourceObservation::SourceRead { focus_key, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     *focus_key = focus.key().unwrap();
     let mut rows = fixture.records;
     let TelemetryRecord::ObjectDefinition(definition) = &mut rows[0] else { panic!() };
@@ -280,7 +292,13 @@ async fn custom_retained_gold(
     )
     .await;
     let basis = reference(&activity, 0);
-    let SourceObservation::CurrentRequestWork { result, .. } = &mut fixture.work_source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestWork { result, .. })),
+        ..
+    } = &mut fixture.work_source.observation
+    else {
+        panic!()
+    };
     result.focus.as_mut().unwrap().parent = basis.clone();
     let (ww, work) = original(
         fixture.work_source,
@@ -311,7 +329,13 @@ async fn custom_retained_gold(
     .unwrap();
 
     let mut source = fixture.source;
-    let SourceObservation::SourceRead { focus_key, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, .. })),
+        ..
+    } = &mut source.observation
+    else {
+        panic!()
+    };
     *focus_key = focus.key().unwrap();
 
     let mut rows = fixture.records;
@@ -386,7 +410,11 @@ async fn custom_retained_gold(
     let mut recovery_cap_opt = None;
     if resolved {
         let mut rec_act_source = fixture.activity_source;
-        let SourceObservation::Activity(frame) = &mut rec_act_source.observation else { panic!() };
+        let SourceObservation::Activity { snapshot: frame, header: None, scope: None } =
+            &mut rec_act_source.observation
+        else {
+            panic!()
+        };
         frame.at = "2020-01-01T12:00:04.5Z".into();
         frame.observed_from = frame.at.clone();
         frame.observed_until = frame.at.clone();

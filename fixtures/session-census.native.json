@@ -22,21 +22,23 @@
     "observation": {
       "kind": "activity",
       "data": {
-        "epoch": "native-source-generation",
-        "observed_from": "2020-01-01T12:00:00Z",
-        "observed_until": "2020-01-01T12:00:00.0002Z",
-        "at": "2020-01-01T12:00:00.0001Z",
-        "scope": "database",
-        "population": "user-sessions-current-requests-and-blockers",
-        "native_rows": 1,
-        "observations": 1,
-        "coverage": {
-          "source": "sessions",
-          "state": "collected",
-          "records": 1,
-          "complete_scope": true,
-          "error_code": null,
-          "stopped": null
+        "snapshot": {
+          "epoch": "native-source-generation",
+          "observed_from": "2020-01-01T12:00:00Z",
+          "observed_until": "2020-01-01T12:00:00.0002Z",
+          "at": "2020-01-01T12:00:00.0001Z",
+          "scope": "database",
+          "population": "user-sessions-current-requests-and-blockers",
+          "native_rows": 1,
+          "observations": 1,
+          "coverage": {
+            "source": "sessions",
+            "state": "collected",
+            "records": 1,
+            "complete_scope": true,
+            "error_code": null,
+            "stopped": null
+          }
         }
       }
     }

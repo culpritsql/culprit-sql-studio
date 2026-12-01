@@ -9,14 +9,16 @@ pub fn explain(
     read_complete: bool,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
-    let (snapshot, result) = match &source.observation {
-        SourceObservation::FocusedBlocking { snapshot, result } if result.accepts_frame(&frame) => {
-            (snapshot, result.as_ref())
-        }
-        SourceObservation::MetadataLockContext { snapshot, result, .. } if result.accepts_frame(&frame) => {
-            (snapshot, &result.request)
-        }
-        _ => return Err(invalid()),
+    let (snapshot, result) = if let Some((snapshot, result)) = source.observation.focused_blocking_result()
+        && result.accepts_frame(&frame)
+    {
+        (snapshot, result)
+    } else if let Some((snapshot, _, result)) = source.observation.metadata_lock_context()
+        && result.accepts_frame(&frame)
+    {
+        (snapshot, &result.request)
+    } else {
+        return Err(invalid());
     };
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
     let relationships = ActivityEvidence::blocking_observations(&observations)?;
@@ -58,13 +60,11 @@ pub fn explain(
     if matches!(result.request_end, BlockingRequestState::Changed | BlockingRequestState::Missing) {
         limitations.push(t!("view.blocking.limit.request_end"));
     }
-    let maintenance_progress = result
-        .maintenance_progress
-        .as_deref()
-        .filter(|_| frame.row(&result.focus.original.key).is_some())
-        .map(super::maintenance_progress::entry)
-        .transpose()?
-        .map(Box::new);
+    let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
+        crate::views::postgres::maintenance_progress::blocking_entry(source)?.map(Box::new)
+    } else {
+        None
+    };
     if maintenance_progress.is_some() {
         limitations.push(t!("view.maintenance_progress.limit.point"));
         limitations.push(t!("view.maintenance_progress.limit.cause"));
@@ -120,6 +120,7 @@ fn summary(result: &ActivityBlockingFocusResult, observed: usize, native: u32, e
         },
     }
 }
+
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

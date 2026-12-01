@@ -7,10 +7,13 @@ impl<'a> FailedSteps<'a> {
     pub fn new(originals: &[&'a dyn OriginalProjection]) -> Self {
         let mut steps = BTreeMap::new();
         for &original in originals {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
                 snapshot,
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope { metadata }),
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::MssqlAgentJobsScope {
+                        metadata,
+                    })),
             } = &original.source().observation
             else {
                 continue;

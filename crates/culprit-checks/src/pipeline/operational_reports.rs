@@ -1,7 +1,7 @@
 //! Assemble the existing operational explanations in preparation order, before checks read the snapshot.
 use super::{
     configured_log_rates, connection_outcomes, counter_ratios, explained_native_failures, explained_request_memory,
-    explained_session_memory, jobs, maintenance_progress,
+    jobs, maintenance_progress,
     mssql::{
         change_capture, cleanup, compilation, compiler_admission, completed_spills, database_properties,
         explained_memory_failures, explained_page_waits, explained_task_space, full_text_populations,
@@ -10,7 +10,7 @@ use super::{
         query_wait_fragments, storage, suspect_pages, table_full_text, table_memory, table_temporal,
         tempdb_metadata_memory,
     },
-    mysql::{galera, group_replication},
+    mysql::{explained_session_memory, galera, group_replication},
     replication, statement_work, wait_counters,
 };
 use culprit_core::{OperationalReports, Snapshot};

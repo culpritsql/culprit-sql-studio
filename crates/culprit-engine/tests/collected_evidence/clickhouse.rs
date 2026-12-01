@@ -20,7 +20,9 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     failure.ended_us += 1000;
     observation.key = point.identity().key().unwrap();
     records.push(repeated);
-    let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     header.records += 1;
     header.sources[0].records += 1;
     let fixture = Fixture::new(source, records).await;

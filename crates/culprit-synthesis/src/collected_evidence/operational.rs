@@ -41,7 +41,7 @@ pub fn analyze_operational_original(
             return Err(invalid());
         }
         header.observed_until.clone()
-    } else if let SourceObservation::RetainedEvents(events) = &source.observation {
+    } else if let Some(events) = source.observation.events() {
         events.observed_at.clone()
     } else {
         return Err(invalid());
@@ -75,7 +75,7 @@ pub fn analyze_operational_original(
             SnapshotDataset::BackupHistory => populate_backup_history(original, &mut snapshot)?,
             _ => return Err(invalid()),
         }
-    } else if let SourceObservation::RetainedEvents(events) = &source.observation {
+    } else if let Some(events) = source.observation.events() {
         populate_deadlocks(original, events, &mut snapshot)?;
     } else {
         return Err(invalid());
@@ -155,7 +155,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
         if let Some(days) = read.observations.iter().find_map(|row| match &row.body {
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::DatabaseProperties(props),
-            )) => culprit_core::posture::mssql_integrity_check_age_days(props, is_azure_sql_db),
+            )) => culprit_core::engines::mssql_integrity_check_age_days(props, is_azure_sql_db),
             _ => None,
         }) {
             snapshot.posture_or_insert_default().last_integrity_check_days = Some(days);

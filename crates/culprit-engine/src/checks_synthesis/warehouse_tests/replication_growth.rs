@@ -8,9 +8,10 @@ fn galera_sample(
     let (mut source, mut rows) = test_support::galera_evidence(case);
     let from = format!("2020-01-01T00:{minute:02}:00Z");
     let until = format!("2020-01-01T00:{minute:02}:01Z");
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
     } = &mut source.observation
     else {
         unreachable!()
@@ -133,9 +134,10 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert_eq!(tied.boundary, Some(ReplicationHistoryBoundary::AmbiguousClock));
 
     let mut overlapping = baseline.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { .. }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { .. })),
     } = &mut overlapping.observation
     else {
         unreachable!()
@@ -144,9 +146,10 @@ fn replication_history_requires_consecutive_unambiguous_captures() {
     assert!(history(&[&overlapping, &increase]).preceding.is_empty());
 
     let mut crossing = anchor.clone();
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata }),
+        header: None,
+        scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
     } = &mut crossing.observation
     else {
         unreachable!()

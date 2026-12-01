@@ -10,7 +10,10 @@ use culprit_evidence::analytical::test_support::memory_clerk_evidence;
 async fn capture(partial: bool) -> Captured {
     let (mut source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     if partial {
-        let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
+        else {
+            panic!()
+        };
         header.sources[0] = StateSourceCoverage::observed(culprit_core::source_id::MEMORY_CLERKS.into(), 2, false);
     }
     Captured::from_source("shop", source, rows).await

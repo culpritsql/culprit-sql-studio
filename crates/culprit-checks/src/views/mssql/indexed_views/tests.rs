@@ -55,7 +55,7 @@ fn original() -> (CollectionDescription, culprit_core::Observation) {
         source: "index-state".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Indexes,
             observed_from: "2026-11-11T12:00:00Z".into(),
             observed_until: "2026-11-11T12:00:01Z".into(),
@@ -183,7 +183,11 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
         let mut changed = row.clone();
         match cause {
             "duplicate" => {
-                let SourceObservation::Snapshot(header) = &mut changed_source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed_source.observation
+                else {
+                    panic!()
+                };
                 header.records = 2;
                 header.sources[0].records = 2;
             }
@@ -210,7 +214,11 @@ fn original_mixed_population_refuses_duplicate_foreign_generation_key_and_wrong_
                 db.engine = Engine::Postgres;
             }
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut changed_source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed_source.observation
+                else {
+                    panic!()
+                };
                 header.dataset = SnapshotDataset::Tables;
             }
             _ => changed.source = source_id::TABLES.into(),

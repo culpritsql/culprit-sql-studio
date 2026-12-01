@@ -553,7 +553,9 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     let node = "native-node-1";
     let native_source = "yb_pg_stat_plans";
     source.source = format!("ysql-{native_source}-{node}");
-    let SourceObservation::Snapshot(state) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: state, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     state.records = 1;
     state.sources = vec![StateSourceCoverage::collected(native_source.into(), 1)];
     let ObjectDefinitionFact::RetainedPlan(mut native) = definition(&records[1]).fact.clone() else { panic!() };
@@ -734,7 +736,9 @@ async fn wrong_dataset_subject_and_foreign_generic_definition_scope_are_rejected
     assert!(collected_resources::cached_plans(&capture).is_err(), "object definitions were not selected");
 
     let (mut source, rows) = case(0);
-    let SourceObservation::Snapshot(state) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: state, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     state.dataset = SnapshotDataset::Objects;
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;

@@ -11,23 +11,17 @@ async fn native_maintenance_points_reuse_the_pure_report_and_keep_original_conte
     let cases = maintenance_progress_evidence_cases();
     assert_eq!(cases.len(), 16);
     for (source, records) in cases {
-        let SourceObservation::MaintenanceProgress { snapshot, result } = &source.observation else { panic!() };
+        let (snapshot, result) = source.observation.maintenance_progress_result().unwrap();
         let raw = MaintenanceProgressSnapshot {
             source: snapshot.sources[0].source.clone(),
             context: result.read_context(&source, snapshot),
             coverage: snapshot.sources[0].clone(),
-            result: result.as_ref().clone(),
+            result: result.clone(),
             observations: records
                 .iter()
                 .map(|row| {
-                    let TelemetryRecord::Operational(culprit_core::Observation {
-                        body: culprit_core::ObservationBody::MaintenanceProgress(point),
-                        ..
-                    }) = row
-                    else {
-                        panic!()
-                    };
-                    point.as_ref().clone()
+                    let TelemetryRecord::Operational(obs) = row else { panic!() };
+                    obs.clone()
                 })
                 .collect(),
         };

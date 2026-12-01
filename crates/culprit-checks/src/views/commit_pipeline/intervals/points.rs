@@ -29,22 +29,23 @@ pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipe
                         set,
                         values: facts::counter_values(original.source.target.engine(), &observation.source, set),
                     }),
-                    culprit_core::ObservationBody::FileIo(file) if file.kind == FileKind::Log => {
-                        // The current file DTO has no independently qualified file-incarnation/reset companion.
-                        // Original cumulative points survive without substituting catalog/name/process guesses.
-                        gap(
-                            report,
-                            None,
-                            Some(&row.reference),
-                            None,
-                            if file.reset == ResetMarker::Unknown {
-                                CommitPipelineIntervalIssue::UnknownReset
-                            } else {
-                                CommitPipelineIntervalIssue::FileCounterIdentityUnavailable
-                            },
-                        );
+                    other => {
+                        if let Some(file) = crate::views::mssql::commit_pipeline::log_file_io(other) {
+                            // The current file DTO has no independently qualified file-incarnation/reset companion.
+                            // Original cumulative points survive without substituting catalog/name/process guesses.
+                            gap(
+                                report,
+                                None,
+                                Some(&row.reference),
+                                None,
+                                if file.reset == ResetMarker::Unknown {
+                                    CommitPipelineIntervalIssue::UnknownReset
+                                } else {
+                                    CommitPipelineIntervalIssue::FileCounterIdentityUnavailable
+                                },
+                            );
+                        }
                     }
-                    _ => (),
                 }
             }
             let key = digest(

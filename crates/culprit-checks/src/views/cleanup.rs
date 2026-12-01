@@ -1,15 +1,12 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 use super::source_coverage;
 use culprit_core::{
-    CleanupBoundary, CleanupExplanation, CleanupReference, CleanupReport, Error, Result, SourceOutcome, SourceState,
-    format, t, telemetry::*,
+    CleanupReference, CleanupReport, Error, Result, SourceOutcome, SourceState, format, t, telemetry::*,
 };
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
 };
-
-mod retention;
 
 /// Sources passed to explain are the caller's exact selected cleanup inventory, including zero-row failures.
 pub struct CleanupEvidence<'a> {
@@ -20,7 +17,11 @@ pub struct CleanupEvidence<'a> {
 pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Result<CleanupReport> {
     let sources = source_outcomes(&evidence, sources);
     let validated = validate(evidence, &sources)?;
-    let mut entries = validated.holders.iter().map(|row| retention::explain(row)).collect::<Result<Vec<_>>>()?;
+    let mut entries = validated
+        .holders
+        .iter()
+        .map(|row| crate::views::postgres::cleanup_retention::explain(row))
+        .collect::<Result<Vec<_>>>()?;
     for row in &validated.points {
         let Some(entry) = crate::views::mssql::cleanup_points::explain_point(row) else {
             return Err(invalid());
@@ -36,7 +37,11 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         limitations.push(t!("view.cleanup.limit.native_clocks"));
         limitations.push(t!("view.cleanup.limit.independent_reads"));
     }
-    let boundaries = retention::boundaries(validated.population.as_deref(), &sources, validated.metadata_complete)?;
+    let boundaries = crate::views::postgres::cleanup_retention::boundaries(
+        validated.population.as_deref(),
+        &sources,
+        validated.metadata_complete,
+    )?;
     if validated.has_retention {
         limitations.push(t!("view.cleanup.limit.horizon_units"));
         if validated.population.is_none() || !validated.metadata_complete {
@@ -159,23 +164,22 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
             return Err(invalid());
         }
         *counts.entry(row.source.to_string()).or_default() += 1;
-        match &row.body {
-            culprit_core::ObservationBody::Retention(holder) => {
-                if evidence.retention.is_some() || holder.source != row.source {
-                    return Err(invalid());
-                }
-                holders.push(holder.as_ref());
+        if let Some(holder) = crate::views::postgres::cleanup_retention::retention_holder(&row.body) {
+            if evidence.retention.is_some() || holder.source != row.source {
+                return Err(invalid());
             }
-            culprit_core::ObservationBody::RetentionCoverage(coverage) => {
-                if evidence.retention.is_some()
-                    || row.source != RetentionCoverage::SOURCE
-                    || metadata.replace(coverage).is_some()
-                {
-                    return Err(invalid());
-                }
+            holders.push(holder);
+        } else if let Some(coverage) = crate::views::postgres::cleanup_retention::retention_coverage(&row.body) {
+            if evidence.retention.is_some()
+                || row.source != RetentionCoverage::SOURCE
+                || metadata.replace(coverage).is_some()
+            {
+                return Err(invalid());
             }
-            other if crate::views::mssql::cleanup_points::accepts_native_point(other) => points.push(*row),
-            _ => return Err(invalid()),
+        } else if crate::views::mssql::cleanup_points::accepts_native_point(&row.body) {
+            points.push(*row);
+        } else {
+            return Err(invalid());
         }
     }
     if holders.len() > MAX_RETENTION_HOLDERS {

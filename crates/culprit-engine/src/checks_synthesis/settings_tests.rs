@@ -129,7 +129,7 @@ async fn installed_prepare_checks_and_rules_remain_the_single_settings_analysis_
 async fn raw_target_snapshot_without_captured_acquisition_cannot_borrow_member_or_role_from_context() {
     let (mut source, records) = test_support::settings_finding_evidence(Case::Disabled);
     let header = source.observation.snapshot().unwrap().clone();
-    source.observation = SourceObservation::Snapshot(header);
+    source.observation = SourceObservation::plain_snapshot(header);
     let unqualified = read(source, records, EvidenceFamily::SettingObservations).await;
     let qualified = captured(Case::Disabled).await;
     let output = policy().synthesize_captures(&unqualified, &[&qualified], RECORDED_AT, &display()).unwrap();
@@ -146,7 +146,11 @@ async fn settings_output_stays_english_restores_reader_locale_and_does_not_publi
     session.scope = MeasurementScope::Session;
     session.value_in_use = Some("raw-session-private-canary".into());
     records.push(TelemetryRecord::Setting(session));
-    let SourceObservation::SnapshotAcquisition { snapshot, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::Acquisition { .. }), scope: None } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     snapshot.records = 2;
     snapshot.sources[0] = StateSourceCoverage::collected("pg_settings".into(), 2);
     let capture = read(source, records, EvidenceFamily::SettingObservations).await;
@@ -363,7 +367,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
             partition,
             source: "settings-state".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SnapshotAcquisition {
+            observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Settings,
                     observed_from: "2020-01-01T12:00:00Z".into(),
@@ -374,8 +378,11 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
                         StateSourceCoverage::collected("server settings".into(), 1),
                     ],
                 },
-                execution: Box::new(execution),
-                settings_context: Some(NativeSettingsContext { format, version: version.into() }),
+                header: Some(SnapshotCaptureHeader::Acquisition {
+                    execution: Box::new(execution),
+                    settings_context: Some(NativeSettingsContext { format, version: version.into() }),
+                }),
+                scope: None,
             },
         };
         assert!(source.partition_is_consistent());

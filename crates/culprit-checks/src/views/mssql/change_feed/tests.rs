@@ -31,7 +31,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         partition: context.partition,
         source: "mssql-change-feed".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::ChangeFeed,
             observed_from: context.observed_from,
             observed_until: context.observed_until,
@@ -79,7 +79,9 @@ fn retained_errors_are_not_deduplicated_into_unique_events_and_incomplete_body_p
     p.position = 2;
     duplicate.key = p.key().unwrap();
     rows.push(duplicate);
-    let SourceObservation::Snapshot(h) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     h.records = 4;
     h.sources[2].records = 2;
     let full = report(&source, &rows, true).unwrap();
@@ -95,7 +97,9 @@ fn empty_or_denied_native_history_never_becomes_a_healthy_delivery_or_enabled_fe
     for denied in [false, true] {
         let (mut source, mut rows) = original();
         rows.truncate(1);
-        let SourceObservation::Snapshot(h) = &mut source.observation else { unreachable!() };
+        let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation else {
+            unreachable!()
+        };
         h.records = 1;
         for coverage in h.sources.iter_mut().skip(1) {
             *coverage = if denied {
@@ -117,7 +121,10 @@ fn changed_family_vendor_owner_point_or_duplicate_position_refuses_the_whole_ori
         let (mut source, mut rows) = original();
         match change {
             "family" => {
-                let SourceObservation::Snapshot(h) = &mut source.observation else { unreachable!() };
+                let SourceObservation::Snapshot { snapshot: h, header: None, scope: None } = &mut source.observation
+                else {
+                    unreachable!()
+                };
                 h.dataset = SnapshotDataset::Cdc;
             }
             "vendor" => {

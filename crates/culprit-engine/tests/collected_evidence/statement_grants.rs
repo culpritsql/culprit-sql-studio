@@ -137,7 +137,11 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
         let (mut source, mut records) = test_support::statement_grant_evidence(StatementGrantCase::Complete);
         match change {
             0 => {
-                let SourceObservation::Snapshot(description) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 description.dataset = SnapshotDataset::StatementCounters;
             }
             1 => {

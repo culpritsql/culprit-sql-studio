@@ -62,7 +62,7 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
                 epoch: Some("native-process-generation-1".into()),
             },
             source: source.clone(),
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::StatementGrants,
                 observed_from: "2026-11-03T12:00:00Z".into(),
                 observed_until: "2026-11-03T12:00:00.020Z".into(),

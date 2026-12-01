@@ -1,6 +1,28 @@
 use super::*;
 mod mssql;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode, SourceState, Unit};
+use culprit_core::{
+    DatabaseIdentity, Engine, ErrorCode, SourceState, Unit,
+    facts::{EngineFact, MysqlFact},
+};
+
+fn mysql_obs(row: &culprit_core::Observation) -> &MysqlCurrentRequestWorkObservation {
+    let culprit_core::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) = &row.body else {
+        panic!()
+    };
+    obs
+}
+
+fn mutate_mysql(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
+    let culprit_core::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) =
+        &mut input.observations[0].body
+    else {
+        panic!()
+    };
+    f(obs);
+    if let Ok(key) = obs.key() {
+        input.observations[0].key = key;
+    }
+}
 
 fn snapshot() -> CurrentRequestWorkSnapshot {
     let actor = ActivityKey {
@@ -11,6 +33,38 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
     let statement_identity =
         culprit_core::engines::mysql_activity_statement_identity(&actor.session, actor.request.as_ref().unwrap())
             .unwrap();
+    let obs = MysqlCurrentRequestWorkObservation {
+        observed_at: "2026-11-15T10:00:00.5Z".into(),
+        actor,
+        database: "shop".into(),
+        scope: ActivityScopeBasis::RequestDatabase,
+        statement_identity,
+        statement: DefinitionPayload::sql("SELECT id FROM orders WHERE id=9264", Engine::Mysql),
+        work: Box::new(MysqlCurrentRequestWork {
+            thread_id: "107".into(),
+            statement_event_id: "3".into(),
+            timer_start_ps: "0".into(),
+            timer_wait_ps: Some("18446744073709551615".into()),
+            rows_examined: Some("9007199254740993".into()),
+            rows_sent: Some("0".into()),
+            created_tmp_tables: Some("1".into()),
+            created_tmp_disk_tables: Some("0".into()),
+            sort_merge_passes: None,
+            stage: MysqlStageObservation::Observed {
+                event: Box::new(MysqlStageEvent {
+                    thread_id: "107".into(),
+                    event_id: "4".into(),
+                    nesting_event_id: "3".into(),
+                    nesting_event_type: "STATEMENT".into(),
+                    event_name: "stage/sql/copy to tmp table".into(),
+                    timer_start_ps: None,
+                    timer_wait_ps: None,
+                    work_completed: Some("9007199254740993".into()),
+                    work_estimated: Some("42".into()),
+                }),
+            },
+        }),
+    };
     CurrentRequestWorkSnapshot {
         profile: CurrentRequestWorkProfile::MysqlStatementEvent,
         source: "mysql-current-request-work".into(),
@@ -36,40 +90,7 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             binding: FocusedRequestBinding::Independent,
             membership: FocusedRequestMembership::Observed,
         },
-        observations: vec![CurrentRequestWorkObservation {
-            observed_at: "2026-11-15T10:00:00.5Z".into(),
-            actor,
-            database: "shop".into(),
-            scope: ActivityScopeBasis::RequestDatabase,
-            statement_identity,
-            statement: DefinitionPayload::sql("SELECT id FROM orders WHERE id=9264", Engine::Mysql),
-            native: CurrentRequestWorkNative::Mysql {
-                work: Box::new(MysqlCurrentRequestWork {
-                    thread_id: "107".into(),
-                    statement_event_id: "3".into(),
-                    timer_start_ps: "0".into(),
-                    timer_wait_ps: Some("18446744073709551615".into()),
-                    rows_examined: Some("9007199254740993".into()),
-                    rows_sent: Some("0".into()),
-                    created_tmp_tables: Some("1".into()),
-                    created_tmp_disk_tables: Some("0".into()),
-                    sort_merge_passes: None,
-                    stage: MysqlStageObservation::Observed {
-                        event: Box::new(MysqlStageEvent {
-                            thread_id: "107".into(),
-                            event_id: "4".into(),
-                            nesting_event_id: "3".into(),
-                            nesting_event_type: "STATEMENT".into(),
-                            event_name: "stage/sql/copy to tmp table".into(),
-                            timer_start_ps: None,
-                            timer_wait_ps: None,
-                            work_completed: Some("9007199254740993".into()),
-                            work_estimated: Some("42".into()),
-                        }),
-                    },
-                }),
-            },
-        }],
+        observations: vec![obs.into_observation("mysql-current-request-work").unwrap()],
     }
 }
 
@@ -93,9 +114,10 @@ fn native_event_counters_and_stage_estimates_remain_exact_without_a_percent_or_m
         assert_eq!(metric.text.as_deref(), Some(format::digits(value.into()).as_str()));
         assert_eq!(metric.unit, Unit::Text);
     }
-    assert_eq!(entry.actor, input.observations[0].actor);
-    assert_eq!(entry.statement_identity, input.observations[0].statement_identity);
-    assert_eq!(entry.statement, input.observations[0].statement);
+    let expected = mysql_obs(&input.observations[0]);
+    assert_eq!(entry.actor, expected.actor);
+    assert_eq!(entry.statement_identity, expected.statement_identity);
+    assert_eq!(entry.statement, expected.statement);
     assert!(report.limitations.contains(&t!("view.current_request_work.limit.stage")));
     assert!(entry.explanation.contains(&t!("view.current_request_work.stage.untimed")));
     let json = serde_json::to_value(&report).unwrap();
@@ -114,10 +136,11 @@ fn temporary_and_sort_mechanisms_are_distinct_and_all_zero_or_missing_is_not_a_h
         (None, None, t!("view.current_request_work.entry.observed")),
     ] {
         let mut input = snapshot();
-        let native = input.observations[0].native.mysql_mut().unwrap();
-        native.created_tmp_tables = temporary.map(str::to_owned);
-        native.created_tmp_disk_tables = None;
-        native.sort_merge_passes = sort.map(str::to_owned);
+        mutate_mysql(&mut input, |obs| {
+            obs.work.created_tmp_tables = temporary.map(str::to_owned);
+            obs.work.created_tmp_disk_tables = None;
+            obs.work.sort_merge_passes = sort.map(str::to_owned);
+        });
         let report = explain(&input, true).unwrap();
         assert!(report.entries[0].explanation.starts_with(&message));
         assert_eq!(
@@ -155,7 +178,7 @@ fn stage_parent_unknown_disabled_denied_and_not_observed_are_separate_without_bo
         ),
     ] {
         let mut input = snapshot();
-        input.observations[0].native.mysql_mut().unwrap().stage = stage;
+        mutate_mysql(&mut input, |obs| obs.work.stage = stage);
         let report = explain(&input, true).unwrap();
         let entry = &report.entries[0];
         assert!(entry.explanation.ends_with(&expected));
@@ -163,10 +186,10 @@ fn stage_parent_unknown_disabled_denied_and_not_observed_are_separate_without_bo
         assert!(metric(entry, "view.current_request_work.metric.created_tmp_tables").is_some());
     }
     let mut input = snapshot();
-    let MysqlStageObservation::Observed { event } = &mut input.observations[0].native.mysql_mut().unwrap().stage else {
-        panic!()
-    };
-    event.nesting_event_id = "2".into();
+    mutate_mysql(&mut input, |obs| {
+        let MysqlStageObservation::Observed { event } = &mut obs.work.stage else { panic!() };
+        event.nesting_event_id = "2".into();
+    });
     assert!(explain(&input, true).is_err(), "a mismatched native parent cannot supply stage work");
 }
 
@@ -197,10 +220,11 @@ fn missing_rows_preserve_original_native_membership_and_counts_without_a_fake_ze
 #[test]
 fn schema_context_zero_examined_and_unavailable_sql_keep_their_limits() {
     let mut input = snapshot();
-    let row = &mut input.observations[0];
-    row.scope = ActivityScopeBasis::SessionDatabase;
-    row.native.mysql_mut().unwrap().rows_examined = Some("0".into());
-    row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    mutate_mysql(&mut input, |row| {
+        row.scope = ActivityScopeBasis::SessionDatabase;
+        row.work.rows_examined = Some("0".into());
+        row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    });
     let report = explain(&input, true).unwrap();
     for message in [
         t!("view.current_request_work.limit.session_database"),
@@ -224,9 +248,9 @@ fn contradictory_native_schema_event_or_header_is_rejected_before_explanation() 
     for changed in ["database", "event", "clock", "source", "count"] {
         let mut input = snapshot();
         match changed {
-            "database" => input.observations[0].database = "another_database".into(),
-            "event" => input.observations[0].native.mysql_mut().unwrap().statement_event_id = "5".into(),
-            "clock" => input.observations[0].observed_at = "2026-11-15T10:00:02Z".into(),
+            "database" => mutate_mysql(&mut input, |obs| obs.database = "another_database".into()),
+            "event" => mutate_mysql(&mut input, |obs| obs.work.statement_event_id = "5".into()),
+            "clock" => mutate_mysql(&mut input, |obs| obs.observed_at = "2026-11-15T10:00:02Z".into()),
             "source" => input.coverage.source = "another-source".into(),
             _ => input.coverage.records = 0,
         }
@@ -248,13 +272,13 @@ fn unknown_native_member_keeps_positive_partial_work_without_cross_read_authorit
 #[test]
 fn zero_stage_timer_and_unavailable_work_units_do_not_become_an_untimed_or_complete_stage() {
     let mut input = snapshot();
-    input.observations[0].native.mysql_mut().unwrap().timer_wait_ps = None;
-    let MysqlStageObservation::Observed { event } = &mut input.observations[0].native.mysql_mut().unwrap().stage else {
-        panic!()
-    };
-    event.timer_wait_ps = Some("0".into());
-    event.work_completed = None;
-    event.work_estimated = None;
+    mutate_mysql(&mut input, |obs| {
+        obs.work.timer_wait_ps = None;
+        let MysqlStageObservation::Observed { event } = &mut obs.work.stage else { panic!() };
+        event.timer_wait_ps = Some("0".into());
+        event.work_completed = None;
+        event.work_estimated = None;
+    });
     let report = explain(&input, true).unwrap();
     let entry = &report.entries[0];
     assert!(metric(entry, "view.current_request_work.metric.timer_wait_ps").is_none());
@@ -282,10 +306,11 @@ fn elapsed_disk_temporary_work_requires_a_matching_instrument_on_the_original_st
         ("stage/sql/Creating sort index", Some("250000000000"), false),
     ] {
         let mut input = snapshot();
-        let native = input.observations[0].native.mysql_mut().unwrap();
-        let MysqlStageObservation::Observed { event } = &mut native.stage else { panic!() };
-        event.event_name = name.into();
-        event.timer_wait_ps = timer.map(str::to_owned);
+        mutate_mysql(&mut input, |obs| {
+            let MysqlStageObservation::Observed { event } = &mut obs.work.stage else { panic!() };
+            event.event_name = name.into();
+            event.timer_wait_ps = timer.map(str::to_owned);
+        });
         let report = explain(&input, true).unwrap();
         let measured = t!("view.current_request_work.stage.disk_temp_timed", elapsed = format::duration(250.0));
         let explanation = &report.entries[0].explanation;

@@ -44,12 +44,13 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
         if gap == "process" {
             let SourcePartition::InstanceLocal { epoch, .. } = &mut source.partition else { panic!() };
             *epoch = Some(digest(b"another-native-process"));
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } = &mut source.observation
             else {
@@ -57,12 +58,13 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
             };
             focus.context.partition = source.partition.clone();
         } else if gap == "role" {
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
+                    Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CacheEntryMemoryScope {
                         focus,
                         ..
-                    }),
+                    })),
                 ..
             } = &mut source.observation
             else {

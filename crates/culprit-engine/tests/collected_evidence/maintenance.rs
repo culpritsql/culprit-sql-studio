@@ -28,7 +28,9 @@ fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
         identified_resources: vec![],
         resources: None,
     });
-    let SourceObservation::Activity(native) = &mut source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut source.observation else {
+        unreachable!()
+    };
     native.native_rows = 2;
     native.observations = 2;
     native.coverage = StateSourceCoverage::collected(source.source.clone(), 2);

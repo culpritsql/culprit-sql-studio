@@ -55,21 +55,14 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
                     let values = counter_values(original.source.target.engine(), &row.source, set);
                     (!values.is_empty()).then_some(CommitPipelineFact::Counters { original: origin, values })
                 }
-                culprit_core::ObservationBody::FileIo(point) if point.kind == FileKind::Log => {
-                    Some(CommitPipelineFact::FileIo { original: origin, point: point.clone() })
-                }
                 culprit_core::ObservationBody::OperationalSpace(point)
                     if point.population == StoragePopulation::DatabaseTransactionLog =>
                 {
                     Some(CommitPipelineFact::Allocation { original: origin, point: Box::new(point.clone()) })
                 }
-                culprit_core::ObservationBody::MaintenanceProgress(point) => {
-                    Some(CommitPipelineFact::Maintenance { original: origin, point: point.clone() })
-                }
-                culprit_core::ObservationBody::ConfiguredLogRateLimits(point) => {
-                    Some(CommitPipelineFact::ConfiguredRates { original: origin, point: point.clone() })
-                }
-                other => crate::views::mssql::commit_pipeline::commit_fact(origin, other),
+                other => crate::views::mssql::commit_pipeline::commit_fact(origin.clone(), other)
+                    .or_else(|| crate::views::postgres::commit_pipeline::commit_fact(origin.clone(), other))
+                    .or_else(|| crate::views::yugabyte::commit_pipeline::commit_fact(origin, other)),
             };
             if let Some(fact) = fact {
                 admit(report, fact);

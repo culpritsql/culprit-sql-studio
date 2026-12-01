@@ -67,7 +67,10 @@ fn strict_native_completion_age_selects_the_hour_without_reinterpreting_offset_f
     assert_eq!((first.recent_clients.groups.grouped_sessions, first.recent_clients.outside_window_sessions), (1, 2));
     assert_eq!(first.recent_clients.groups.entries[0].observed_sessions, 1);
     assert_eq!(value(&first.recent_clients.groups.entries[0], "latest_end"), Some("2020-01-01T11:00:00.0010000"));
-    let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut original.source.observation
+    else {
+        unreachable!()
+    };
     native.observed_from = "2020-01-01T18:00:00Z".into();
     native.at = "2020-01-01T18:00:00.0001Z".into();
     native.observed_until = "2020-01-01T18:00:00.0002Z".into();
@@ -193,7 +196,10 @@ fn recent_group_cap_preserves_available_counts_and_unknown_primary_connection_st
             row
         })
         .collect();
-    let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut original.source.observation
+    else {
+        unreachable!()
+    };
     native.native_rows = original.observations.len() as u32;
     native.observations = native.native_rows;
     native.coverage.records = native.native_rows;
@@ -226,18 +232,30 @@ fn unknown_member_process_or_database_role_cannot_make_a_complete_recent_populat
                     unreachable!()
                 };
                 *epoch = None;
-                let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+                let SourceObservation::Activity { snapshot: native, header: None, scope: None } =
+                    &mut original.source.observation
+                else {
+                    unreachable!()
+                };
                 native.epoch = None;
                 native.coverage.complete_scope = false;
                 native.coverage.state = culprit_core::SourceState::Partial;
             }
             "role" => {
-                let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+                let SourceObservation::Activity { snapshot: native, header: None, scope: None } =
+                    &mut original.source.observation
+                else {
+                    unreachable!()
+                };
                 native.database_writable = None;
             }
             _ => unreachable!(),
         }
-        let SourceObservation::Activity(native) = &mut original.source.observation else { unreachable!() };
+        let SourceObservation::Activity { snapshot: native, header: None, scope: None } =
+            &mut original.source.observation
+        else {
+            unreachable!()
+        };
         native.coverage.complete_scope = false;
         native.coverage.state = culprit_core::SourceState::Partial;
         let report = report(&original);
@@ -255,7 +273,10 @@ fn unknown_member_process_or_database_role_cannot_make_a_complete_recent_populat
 #[test]
 fn known_readonly_database_preserves_local_role_without_a_global_incarnation() {
     let mut readonly = read(RecentClientCase::IdlePool);
-    let SourceObservation::Activity(native) = &mut readonly.source.observation else { unreachable!() };
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut readonly.source.observation
+    else {
+        unreachable!()
+    };
     native.database_writable = Some(false);
     let report = report(&readonly);
     assert_eq!(report.context.database_writable, Some(false));

@@ -2,7 +2,7 @@
 use crate::statement_context::statement as statement_context;
 use culprit_core::{
     Result,
-    telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, SourceObservation, digest},
+    telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, digest},
 };
 use culprit_engine::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
@@ -230,7 +230,9 @@ fn jobs(analysis: &LocalSnapshotAnalysis, report: &culprit_core::JobsReport) -> 
 
 fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::MemoryParticipantsReport) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::ExecutionGrant(grant) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
+        let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+        )) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
             return Err(DeliveryProblem::Integrity.error());
         };
         let request = qualified_grant_request(entry, grant)?;
@@ -269,7 +271,7 @@ fn request_memory(analysis: &LocalSnapshotAnalysis, report: &culprit_core::Memor
         entries,
     );
     let source = &analysis.original().read().description;
-    if let SourceObservation::FocusedRequestMemory { result, .. } = &source.observation {
+    if let Some((_, result)) = source.observation.focused_request_memory_result() {
         value["focus_source"] = json!(result.source);
         value["focus_membership"] = json!(result.membership);
     }
@@ -337,13 +339,25 @@ fn current_request_work(
     report: &culprit_core::CurrentRequestWorkReport,
 ) -> Result<Value> {
     let entries = report.entries.iter().take(ENTRY_LIMIT).map(|entry| {
-        let culprit_core::ObservationBody::CurrentRequestWork(point) = super::context::single_source_fact(analysis, &entry.observation_key)? else {
-            return Err(DeliveryProblem::Integrity.error());
+        let statement = match super::context::single_source_fact(analysis, &entry.observation_key)? {
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+            )) => &point.statement,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+            )) => &point.statement,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+            )) => &point.statement,
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                culprit_core::facts::ClickhouseFact::CurrentRequestWork(point),
+            )) => &point.statement,
+            _ => return Err(DeliveryProblem::Integrity.error()),
         };
         Ok(json!({
             "reference":reference(analysis,&entry.observation_key),"actor":entry.actor,"observed_at":entry.observed_at,"scope":entry.scope,
             "title":entry.title,"explanation":entry.explanation,"metrics":entry.metrics,
-            "statement":statement_context(&point.statement),
+            "statement":statement_context(statement),
             "investigation":entry.investigation,"verify":entry.verify,
         }))
     }).collect::<Result<Vec<_>>>()?;

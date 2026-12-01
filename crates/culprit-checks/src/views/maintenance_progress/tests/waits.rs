@@ -2,8 +2,10 @@ use super::*;
 
 fn waiting(command: MaintenanceCommand, phase: &str) -> MaintenanceProgressSnapshot {
     let mut input = snapshot();
-    input.observations[0].command = command;
-    input.observations[0].phase = phase.into();
+    mutate_pg(&mut input, |obs| {
+        obs.command = command;
+        obs.phase = phase.into();
+    });
     input
 }
 
@@ -52,7 +54,12 @@ fn native_waiting_phases_explain_maintenance_as_the_affected_request_with_exact_
         assert_eq!(entry.investigation, investigation);
         assert_eq!(entry.verify, t!("view.maintenance_progress.wait.verify"));
         assert_eq!(entry.metrics[0].text.as_deref(), Some("9007199254740993"));
-        assert_eq!(entry.actor, original.observations[0].actor);
+        let culprit_core::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgress(orig))) =
+            &original.observations[0].body
+        else {
+            panic!()
+        };
+        assert_eq!(entry.actor, orig.actor);
         assert_eq!(report.binding, FocusedRequestBinding::Independent);
         assert_eq!(input, original, "explanation must not repair or relabel native evidence");
         assert!(report.limitations.contains(&t!("view.maintenance_progress.limit.locker")));

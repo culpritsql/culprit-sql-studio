@@ -199,7 +199,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
 fn baseline_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     }
 }
@@ -226,14 +226,10 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
     let workspace = configured(&directory.path().join("workspace"), &state);
     let parent = focus.participant.parent.capture_ref();
     for selection in [
-        CollectionSelection::PageWaitTasks {
-            activity: parent.clone(),
-            original_requests: vec![ActivityRequestSelector {
-                key: focus.participant.original.key.clone(),
-                statement_identity: focus.participant.statement_identity.clone(),
-            }],
+        culprit_core::facts::MssqlFact::page_wait_tasks_selection(
+            parent.clone(),
             // Standalone collection must refuse even a structurally qualified context before authenticating it.
-            original_context: Box::new(
+            Box::new(
                 NativeReadContext::from_activity(
                     &culprit_evidence::analytical::test_support::page_task_holder_fixture(
                         culprit_evidence::analytical::test_support::PageTaskHolderCase::QualifiedBoth,
@@ -242,7 +238,11 @@ async fn standalone_parent_dependent_selections_stop_before_route_authentication
                 )
                 .unwrap(),
             ),
-        },
+            vec![ActivityRequestSelector {
+                key: focus.participant.original.key.clone(),
+                statement_identity: focus.participant.statement_identity.clone(),
+            }],
+        ),
         CollectionSelection::Diagnostics {
             parent,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
@@ -274,7 +274,7 @@ async fn standalone_raw_page_targets_reach_normal_route_validation_without_a_par
     let state = Arc::new(Boundaries::default());
     let workspace = configured(&directory.path().join("workspace"), &state);
     let request = CollectionRequest {
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::PageWaitTargets },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::PageWaitTargets),
         ..baseline_request()
     };
     request.validate().unwrap();

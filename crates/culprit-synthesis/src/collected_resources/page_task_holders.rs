@@ -4,9 +4,12 @@ use culprit_core::collected_resource_analysis::CollectedPageTaskHolderAnalysis;
 
 pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedPageTaskHolderAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::PageTaskHolders)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageTaskHoldersScope {
+                focus, ..
+            })),
         ..
     } = &capture.source().observation
     else {

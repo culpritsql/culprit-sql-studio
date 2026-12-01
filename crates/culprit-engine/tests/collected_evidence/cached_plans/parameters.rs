@@ -31,7 +31,9 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
     let (activity_source, activity_rows) = scalar_blocking_activity_evidence();
     assert_eq!(activity_source.target, source.target);
     assert_eq!(activity_source.partition, source.partition);
-    let SourceObservation::Snapshot(plan_window) = &source.observation else { unreachable!() };
+    let SourceObservation::Snapshot { snapshot: plan_window, header: None, scope: None } = &source.observation else {
+        unreachable!()
+    };
     let native = activity_source.observation.activity().unwrap();
     assert!(ObservationBounds::new(&native.observed_until, &plan_window.observed_from).is_some());
     assert_ne!(native.at, plan_window.observed_from);
@@ -395,14 +397,21 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
         let (mut source, mut rows) = scalar_grant_pressure_evidence();
         if unknown_owner {
             source.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
-            let SourceObservation::Snapshot(snapshot) = &mut source.observation else { unreachable!() };
+            let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
+                unreachable!()
+            };
             for coverage in &mut snapshot.sources {
                 *coverage = StateSourceCoverage::observed(coverage.source.clone(), coverage.records, false);
             }
         }
         for row in &mut rows {
             let TelemetryRecord::Operational(observed) = row else { unreachable!() };
-            let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut observed.body else { unreachable!() };
+            let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+            )) = &mut observed.body
+            else {
+                unreachable!()
+            };
             if grant.state == ExecutionGrantState::Waiting {
                 grant.request.as_mut().unwrap().statement =
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
@@ -425,7 +434,10 @@ async fn original_grant_unknown_owner_and_unavailable_statement_do_not_borrow_la
             .iter()
             .find_map(|row| match &row.row().record {
                 TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) if grant.state == ExecutionGrantState::Waiting => Some(grant.as_ref()),
                 _ => None,

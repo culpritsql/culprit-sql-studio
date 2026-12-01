@@ -20,7 +20,11 @@ fn exact_entry_and_read_references_preserve_native_rows_without_copying_statemen
     assert_eq!(entry.identity, read.observations[0].context.identity);
     assert!(entry.title.render().contains("SELECT value FROM dbo.grant_input"));
     assert!(entry.explanation.render().contains("2.0 GB") && entry.explanation.render().contains("40.0 MB"));
-    let SourceObservation::Snapshot(description) = &read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &read.description.observation
+    else {
+        panic!()
+    };
     assert_eq!(report.reads[0].coverage, description.sources);
     assert_eq!(read, original, "derived output must not rewrite raw SQL, native clocks, values or coverage");
     assert!(serde_json::to_value(entry).unwrap().get("statement").is_none());
@@ -33,7 +37,11 @@ fn independent_failed_reads_and_partial_positive_rows_keep_their_own_coverage() 
     failed.capture.observation_id = "failed-grant-read".into();
     failed.observations.clear();
     let source = failed.description.source.clone();
-    let SourceObservation::Snapshot(description) = &mut failed.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut failed.description.observation
+    else {
+        panic!()
+    };
     description.records = 0;
     description.sources = vec![StateSourceCoverage::unavailable(source, ErrorCode::PermissionDenied, None)];
     let outcome = SourceOutcome {
@@ -141,7 +149,11 @@ fn inconsistent_or_conflicting_original_reads_are_rejected_before_derived_claims
     *sha256 = "0".repeat(64);
     assert!(explain(&[invalid], &[]).is_err());
     let mut invalid = read;
-    let SourceObservation::Snapshot(description) = &mut invalid.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut invalid.description.observation
+    else {
+        panic!()
+    };
     description.sources[0].state = SourceState::Unavailable;
     assert!(explain(&[invalid], &[]).is_err());
 }
@@ -165,7 +177,11 @@ fn statement_titles_are_bounded_without_changing_the_original_complete_payload()
 #[test]
 fn partial_archive_decoding_preserves_the_original_header_and_readable_positive_entries() {
     let mut read = read();
-    let SourceObservation::Snapshot(description) = &mut read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
+        &mut read.description.observation
+    else {
+        panic!()
+    };
     description.records = 2;
     description.sources[0] = StateSourceCoverage::collected(description.sources[0].source.clone(), 2);
     let original = read.description.clone();
@@ -180,6 +196,8 @@ fn partial_archive_decoding_preserves_the_original_header_and_readable_positive_
     assert_eq!(report.reads[0].coverage[0].state, SourceState::Collected);
     assert_eq!(report.reads[0].coverage[0].records, 2);
     assert!(!report.reads[0].read_complete);
-    let SourceObservation::Snapshot(description) = &original.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } = &original.observation else {
+        panic!()
+    };
     assert_eq!(report.reads[0].coverage, description.sources);
 }

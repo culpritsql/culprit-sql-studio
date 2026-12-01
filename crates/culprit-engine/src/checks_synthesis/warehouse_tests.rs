@@ -317,7 +317,7 @@ fn settings_source(
     let mut source = primary.clone();
     source.source = "controlled-retained-settings".into();
     source.partition = SourcePartition::Target;
-    source.observation = SourceObservation::Snapshot(StateSnapshotDescription {
+    source.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Settings,
         observed_from: at.into(),
         observed_until: at.into(),

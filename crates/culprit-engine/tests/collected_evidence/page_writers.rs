@@ -238,12 +238,13 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 *epoch = Some("recycled-current-native-process".into());
             }
             "role" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                             database_writable,
                             ..
-                        }),
+                        })),
                     ..
                 } = &mut changed.observation
                 else {
@@ -252,12 +253,13 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 *database_writable = Some(false);
             }
             "parent" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                             focus,
                             ..
-                        }),
+                        })),
                     ..
                 } = &mut changed.observation
                 else {
@@ -266,12 +268,13 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 focus.page.manifest_sha256 = digest(b"another original page receipt");
             }
             "file" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                             focus,
                             ..
-                        }),
+                        })),
                     ..
                 } = &mut changed.observation
                 else {
@@ -280,12 +283,13 @@ fn a_writer_row_cannot_publish_under_changed_native_member_epoch_role_or_origina
                 focus.target.file.qualifiers.insert("create_lsn".into(), "recycled-file".into());
             }
             "bounds" => {
-                let SourceObservation::EngineSnapshot {
+                let SourceObservation::Snapshot {
                     snapshot,
+                    header: None,
                     scope:
-                        culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                        Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
                             ..
-                        }),
+                        })),
                 } = &mut changed.observation
                 else {
                     unreachable!()
@@ -302,9 +306,12 @@ fn native<'a>(
     source: &'a CollectionDescription,
     records: &'a [TelemetryRecord],
 ) -> (&'a PageWaitWriterFocus, &'a PageWaitWriterObservation) {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope { focus, .. }),
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersScope {
+                focus, ..
+            })),
         ..
     } = &source.observation
     else {

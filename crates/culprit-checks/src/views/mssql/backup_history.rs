@@ -53,9 +53,13 @@ struct QualifiedEvidence<'a> {
 }
 fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidence<'a>> {
     let context = backup_history_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
-        scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+        header: None,
+        scope:
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                scope, ..
+            })),
     } = &evidence.source.observation
     else {
         return Err(invalid());

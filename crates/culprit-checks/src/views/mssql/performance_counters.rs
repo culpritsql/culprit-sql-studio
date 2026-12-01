@@ -118,11 +118,12 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
                 PerformanceCounterPopulation::SelectedDatabase,
                 None,
             )?;
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(
+                    Some(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::DatabasePerformanceCountersScope { native_database, .. },
-                    ),
+                    )),
                 ..
             } = &source.observation
             else {

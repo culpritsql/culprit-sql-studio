@@ -117,7 +117,11 @@ async fn foreign_scope_future_partial_and_changed_generation_catalogs_remain_raw
             }
             "future" => set_native_clock(&mut source, "2020-01-01T13:00:00Z"),
             "partial" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.sources[0] = StateSourceCoverage::observed(source_id::TABLES.into(), 1, false);
             }
             "changed-generation" => {
@@ -230,19 +234,31 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
         match case {
             "not-applicable" => {
                 rows.clear();
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.records = 0;
                 header.sources[0] = StateSourceCoverage::not_applicable(source_id::SETTINGS.into());
             }
             "denied" => {
                 rows.clear();
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.records = 0;
                 header.sources[0] =
                     StateSourceCoverage::unavailable(source_id::SETTINGS.into(), ErrorCode::PermissionDenied, None);
             }
             "partial" => {
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.sources[0] = StateSourceCoverage::observed(source_id::SETTINGS.into(), 1, false);
             }
             "ambiguous" => {
@@ -250,7 +266,11 @@ async fn null_denied_partial_ambiguous_or_changed_scope_settings_do_not_mean_no_
                 let mut peer = setting.clone();
                 peer.namespace = "sys.databases".into();
                 rows.push(TelemetryRecord::Setting(peer));
-                let SourceObservation::Snapshot(header) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 header.records = 2;
                 header.sources[0] = StateSourceCoverage::collected(source_id::SETTINGS.into(), 2);
             }
@@ -509,7 +529,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
         partition: SourcePartition::Target,
         source: "pg_stat_user_tables".into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Tables,
             observed_from: "2020-01-01T10:00:00Z".into(),
             observed_until: "2020-01-01T10:00:01Z".into(),
@@ -543,7 +563,7 @@ async fn standalone_mssql_postgres_and_mysql_catalog_captures_synthesize_schema_
         partition: SourcePartition::Target,
         source: src_name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: "2020-01-01T10:00:00Z".into(),
             observed_until: "2020-01-01T10:00:01Z".into(),
@@ -711,7 +731,7 @@ async fn postgres_archive_index_synthesis_preserves_opclasses_and_isolates_sibli
         partition: SourcePartition::Target,
         source: src_name.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: "2020-01-01T10:00:00Z".into(),
             observed_until: "2020-01-01T10:00:01Z".into(),
@@ -919,7 +939,7 @@ async fn mysql_archive_preserves_mixed_collations_delete_rules_functional_indexe
         partition: SourcePartition::Target,
         source: src.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: "2020-01-01T10:00:00Z".into(),
             observed_until: "2020-01-01T10:00:01Z".into(),
@@ -1145,7 +1165,7 @@ async fn yugabyte_archive_projects_docdb_tables_indexes_and_deduplicates_unvalid
         partition: SourcePartition::Target,
         source: src.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset,
             observed_from: "2020-01-01T10:00:00Z".into(),
             observed_until: "2020-01-01T10:00:01Z".into(),
@@ -1402,7 +1422,7 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
             partition: SourcePartition::Target,
             source: "postgres-settings".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SnapshotAcquisition {
+            observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Settings,
                     observed_from: from.into(),
@@ -1410,11 +1430,14 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
                     records: 1,
                     sources: vec![StateSourceCoverage::collected("pg_settings".into(), 1)],
                 },
-                execution: Box::new(exec),
-                settings_context: Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::PostgresSettings,
-                    version: "160004".into(),
+                header: Some(SnapshotCaptureHeader::Acquisition {
+                    execution: Box::new(exec),
+                    settings_context: Some(NativeSettingsContext {
+                        format: NativeSettingsFormat::PostgresSettings,
+                        version: "160004".into(),
+                    }),
                 }),
+                scope: None,
             },
         };
         let row = TelemetryRecord::Setting(SettingObservation {
@@ -1476,7 +1499,7 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
             partition: SourcePartition::Target,
             source: "mysql-settings".into(),
             continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::SnapshotAcquisition {
+            observation: SourceObservation::Snapshot {
                 snapshot: StateSnapshotDescription {
                     dataset: SnapshotDataset::Settings,
                     observed_from: from.into(),
@@ -1484,11 +1507,14 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
                     records: 1,
                     sources: vec![StateSourceCoverage::collected("global-variables".into(), 1)],
                 },
-                execution: Box::new(exec),
-                settings_context: Some(NativeSettingsContext {
-                    format: NativeSettingsFormat::MysqlGlobalVariables,
-                    version: "8.0.36".into(),
+                header: Some(SnapshotCaptureHeader::Acquisition {
+                    execution: Box::new(exec),
+                    settings_context: Some(NativeSettingsContext {
+                        format: NativeSettingsFormat::MysqlGlobalVariables,
+                        version: "8.0.36".into(),
+                    }),
                 }),
+                scope: None,
             },
         };
         let row = TelemetryRecord::Setting(

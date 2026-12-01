@@ -58,30 +58,58 @@ fn summary(snapshot: &MaintenanceProgressSnapshot) -> String {
     }
 }
 
-pub(crate) fn entry(row: &MaintenanceProgressObservation) -> Result<MaintenanceProgressEntry> {
-    let (native_explanation, metrics) = explain_work(&row.work)?;
-    let (wait, wait_texts) = crate::views::postgres::maintenance_progress::wait_for_row(row);
+pub(crate) fn entry(row: &culprit_core::Observation) -> Result<MaintenanceProgressEntry> {
+    if !row.is_valid() {
+        return Err(Error::invalid(t!("view.maintenance_progress.invalid")));
+    }
+    crate::views::postgres::maintenance_progress::try_entry(&row.body)
+        .or_else(|| crate::views::yugabyte::maintenance_progress::try_entry(&row.body))
+        .ok_or_else(|| Error::invalid(t!("view.maintenance_progress.invalid")))?
+}
+
+pub(crate) fn fits_source_scope(row: &culprit_core::Observation, source: &CollectionDescription) -> bool {
+    row.is_valid()
+        && crate::views::postgres::maintenance_progress::fits_source_scope(&row.body, source)
+            .or_else(|| crate::views::yugabyte::maintenance_progress::fits_source_scope(&row.body, source))
+            .unwrap_or(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_entry(
+    observation_key: String,
+    actor: ActivityKey,
+    database_oid: String,
+    relation: Option<NativeIdentity>,
+    index: Option<NativeIdentity>,
+    command: MaintenanceCommand,
+    phase: String,
+    wait: Option<PostgresIndexBuildWait>,
+    wait_texts: Option<(String, String, String)>,
+    native_explanation: String,
+    metrics: Vec<Metric>,
+) -> MaintenanceProgressEntry {
     let (explanation, investigation, verify) = match wait_texts {
         Some(texts) => texts,
         None => {
             (native_explanation, t!("view.maintenance_progress.investigate"), t!("view.maintenance_progress.verify"))
         }
     };
-    Ok(MaintenanceProgressEntry {
-        observation_key: row.key()?,
-        actor: row.actor.clone(),
-        database_oid: row.database_oid.clone(),
-        relation: row.relation_reference(),
-        index: row.index_reference(),
-        command: row.command,
-        phase: row.phase.clone(),
+    let title = t!("view.maintenance_progress.entry.title", session = &actor.session.id);
+    MaintenanceProgressEntry {
+        observation_key,
+        actor,
+        database_oid,
+        relation,
+        index,
+        command,
+        phase,
         wait,
-        title: t!("view.maintenance_progress.entry.title", session = &row.actor.session.id),
+        title,
         explanation,
         metrics,
         investigation,
         verify,
-    })
+    }
 }
 
 pub(crate) fn phase_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a Option<String>)>) -> Vec<Metric> {
@@ -91,12 +119,6 @@ pub(crate) fn phase_metrics<'a>(fields: impl IntoIterator<Item = (&'a str, &'a O
             value.as_ref().map(|value| Metric::said_text(label, format::digits(value.clone())))
         })
         .collect()
-}
-
-fn explain_work(work: &MaintenanceProgressWork) -> Result<(String, Vec<Metric>)> {
-    crate::views::postgres::maintenance_progress::try_explain_work(work)
-        .or_else(|| crate::views::yugabyte::maintenance_progress::try_explain_work(work))
-        .ok_or_else(|| Error::invalid(t!("view.maintenance_progress.invalid")))
 }
 
 #[cfg(test)]

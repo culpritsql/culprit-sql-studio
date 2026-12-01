@@ -162,7 +162,9 @@ async fn reused_native_query_numbers_keep_distinct_compilation_incarnations_with
     native(&mut changed).compilations = "5".into();
     rekey(&mut changed);
     records.push(changed);
-    let SourceObservation::Snapshot(point) = &mut source.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     point.records = 2;
     point.sources[0] = StateSourceCoverage::collected(point.sources[0].source.clone(), 2);
     let fixture = Fixture::new(source, records).await;
@@ -194,7 +196,9 @@ async fn reused_native_query_numbers_keep_distinct_compilation_incarnations_with
 async fn native_coverage_and_missing_warehouse_rows_remain_independent_compilation_qualifications() {
     for state in [SourceState::Partial, SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let (mut source, mut rows) = recorded().await;
-        let SourceObservation::Snapshot(point) = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } = &mut source.observation else {
+            panic!()
+        };
         let name = point.sources[0].source.clone();
         if state != SourceState::Partial {
             rows.clear();
@@ -245,7 +249,11 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
                 database.engine = Engine::Postgres;
             }
             "dataset" => {
-                let SourceObservation::Snapshot(point) = &mut source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: point, header: None, scope: None } =
+                    &mut source.observation
+                else {
+                    panic!()
+                };
                 point.dataset = SnapshotDataset::Operational;
             }
             "fact" => {

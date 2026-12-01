@@ -46,7 +46,7 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
     let mut captures = OwnedCaptures::new().unwrap();
     let probe_req = CollectionRequest {
         subject: CollectionSubject::Database,
-        selection: CollectionSelection::Activity,
+        selection: CollectionSelection::plain_activity(),
         budget: CollectionBudget {
             max_queries: 10,
             statement_timeout_ms: 2_000,
@@ -58,7 +58,7 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
     let probe_source = activity_probe.source().unwrap().clone();
     let shared_req = || CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance.clone() },
-        selection: CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational },
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget {
             max_queries: 10,
             statement_timeout_ms: 2_000,
@@ -252,7 +252,7 @@ async fn evaluate_arm(
         partition: probe_source.partition.clone(),
         source: probe_source.source.clone(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Activity(ActivitySnapshotDescription {
+        observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
             epoch: Some(epoch),
             database_writable: probe_source.observation.activity().unwrap().database_writable,
             observed_from: at.into(),

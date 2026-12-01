@@ -10,7 +10,9 @@ pub fn configured_log_rates(capture: &EvidenceCapture) -> Result<CollectedConfig
     let row = input.single_row()?;
     let point = row
         .map(|row| match &row.body {
-            culprit_core::ObservationBody::ConfiguredLogRateLimits(point) => Ok(point.as_ref().clone()),
+            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+            )) => Ok(point.as_ref().clone()),
             _ => Err(invalid()),
         })
         .transpose()?;

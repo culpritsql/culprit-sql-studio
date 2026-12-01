@@ -27,7 +27,11 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     };
     let DiagnosticFocus::Blocking { focus } = *focus else { panic!() };
     let mut source = fixture.source;
-    let SourceObservation::FocusedBlocking { result, .. } = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
+        &mut source.observation
+    else {
+        panic!()
+    };
     result.focus = *focus;
     drop(original);
     let captured = retained(source, fixture.records, sequence + 1).await;
@@ -167,7 +171,9 @@ async fn resolution_retires_work_but_preserves_the_exact_historical_output_depen
     let episode = revision.episode.clone();
     let answered = history_revision(revision, 951_002).await;
     let mut source = basis.source().clone();
-    let SourceObservation::Activity(frame) = &mut source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut source.observation else {
+        panic!()
+    };
     frame.at = "2020-01-01T12:00:12Z".into();
     frame.observed_from = frame.at.clone();
     frame.observed_until = frame.at.clone();

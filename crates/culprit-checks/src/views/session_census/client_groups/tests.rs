@@ -18,7 +18,10 @@ fn native(row: &mut ActivityObservation) -> &mut MssqlSessionContext {
     native
 }
 fn with_rows(mut read: ActivityCensusRead, rows: Vec<ActivityObservation>) -> ActivityCensusRead {
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.native_rows = rows.len() as u32;
     header.observations = header.native_rows;
     header.coverage.records = header.native_rows;
@@ -144,7 +147,10 @@ fn unknown_member_values_withhold_only_their_totals_and_known_zero_stays_zero() 
 #[test]
 fn native_partial_population_keeps_observed_groups_but_a_missing_body_withholds_grouping() {
     let mut read = read();
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.native_rows = 2;
     header.coverage.complete_scope = false;
     header.coverage.state = SourceState::Partial;
@@ -153,7 +159,10 @@ fn native_partial_population_keeps_observed_groups_but_a_missing_body_withholds_
     assert_eq!(partial.native_rows, 2);
     assert_eq!(partial.sources[0].state, SourceState::Partial);
     assert!(partial.client_groups.limitations.contains(&t!("view.session_census.groups.limit.population")));
-    let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut read.source.observation
+    else {
+        panic!()
+    };
     header.observations = 2;
     header.coverage.records = 2;
     read.read_complete = false;
@@ -180,7 +189,11 @@ fn missing_native_database_or_unknown_local_member_never_borrows_request_or_targ
                 native(row).session_database_name = None;
             }
             _ => {
-                let SourceObservation::Activity(header) = &mut read.source.observation else { panic!() };
+                let SourceObservation::Activity { snapshot: header, header: None, scope: None } =
+                    &mut read.source.observation
+                else {
+                    panic!()
+                };
                 header.epoch = None;
                 header.coverage.complete_scope = false;
                 header.coverage.state = SourceState::Partial;

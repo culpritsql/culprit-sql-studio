@@ -51,7 +51,7 @@ fn source(count: u32) -> CollectionDescription {
         source: "index-state".into(),
         partition: SourcePartition::Target,
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::Snapshot(StateSnapshotDescription {
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
             dataset: SnapshotDataset::Indexes,
             observed_from: "2026-11-11T12:00:00.000000000Z".into(),
             observed_until: "2026-11-11T12:00:01.000000000Z".into(),
@@ -163,7 +163,11 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
         let mut another = original.clone();
         match cause {
             "dataset" => {
-                let SourceObservation::Snapshot(header) = &mut changed_source.observation else { panic!() };
+                let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                    &mut changed_source.observation
+                else {
+                    panic!()
+                };
                 header.dataset = SnapshotDataset::Tables;
             }
             "engine" => {
@@ -194,7 +198,11 @@ fn original_scope_count_and_native_generation_admission_precede_any_configuratio
             _ => {}
         }
         if matches!(cause, "duplicate" | "database") {
-            let SourceObservation::Snapshot(header) = &mut changed_source.observation else { panic!() };
+            let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } =
+                &mut changed_source.observation
+            else {
+                panic!()
+            };
             header.records = 2;
             header.sources[0].records = 2;
         }

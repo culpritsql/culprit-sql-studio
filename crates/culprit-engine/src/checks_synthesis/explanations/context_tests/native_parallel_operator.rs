@@ -44,14 +44,18 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     let mut captures = OwnedCaptures::new()?;
     let identity = Box::pin(fixture.start(cancellation)).await?;
 
-    let basis = Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+    let basis =
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
     let policy = ActivityPolicy { blocked_after_ms: 30_000, running_after_ms: 1000 };
     let (episode, participant) = select_parallel_request(&basis, &identity, &policy)?;
 
     let work = Box::pin(capture(
         &mut captures,
         &endpoint,
-        CollectionSelection::CurrentRequestWork { focus: Box::new(participant.clone()) },
+        CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::CurrentRequestWork,
+            Box::new(participant.clone()),
+        ),
         cancellation,
     ))
     .await?;
@@ -70,7 +74,8 @@ async fn prove(fixture: &mut ParallelOperatorFixture<'_>, cancellation: &Collect
     Box::pin(fixture.finish(cancellation)).await?;
 
     let ended = Box::pin(capture(&mut captures, &endpoint, profile_sel, cancellation)).await?;
-    let recovered = Box::pin(capture(&mut captures, &endpoint, CollectionSelection::Activity, cancellation)).await?;
+    let recovered =
+        Box::pin(capture(&mut captures, &endpoint, CollectionSelection::plain_activity(), cancellation)).await?;
 
     for cap in [&basis, &work, &profiled, &ended, &recovered] {
         Box::pin(captures.verify_retained(cap)).await?;

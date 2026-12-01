@@ -1,13 +1,14 @@
 use super::*;
 use culprit_core::{
     QueryStoreScope,
+    facts::{EngineFact, MssqlFact},
     telemetry::{NativeForcedPlan, TuningFact, TuningObservation},
 };
 
 fn forced(scope: QueryStoreScope) -> TuningObservation {
     TuningObservation {
         source: "forced plans".into(),
-        fact: TuningFact::ForcedPlan(NativeForcedPlan {
+        fact: TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(Box::new(NativeForcedPlan {
             plan_scope: scope,
             query_id: "3".into(),
             plan_id: "9".into(),
@@ -16,7 +17,7 @@ fn forced(scope: QueryStoreScope) -> TuningObservation {
             last_execution_at: None,
             forcing: None,
             reset: culprit_core::ResetMarker::Unknown,
-        }),
+        })))),
     }
 }
 fn outcome(state: SourceState) -> SourceOutcome {
@@ -54,7 +55,9 @@ fn contradictory_source_states_duplicate_native_keys_and_invalid_counts_are_reje
     assert!(explain(&[&row], &[outcome(SourceState::Unavailable)]).is_err());
     assert!(explain(&[&row, &row], &[outcome(SourceState::Partial)]).is_err());
     let mut invalid = row;
-    let TuningFact::ForcedPlan(value) = &mut invalid.fact else { unreachable!() };
+    let TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(value))) = &mut invalid.fact else {
+        unreachable!()
+    };
     value.failures = "-1".into();
     assert!(explain(&[&invalid], &[outcome(SourceState::Partial)]).is_err());
 }

@@ -48,7 +48,7 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
         partition: context.partition,
         source: MSSQL_BACKUP_HISTORY_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::EngineSnapshot {
+        observation: SourceObservation::Snapshot {
             snapshot: StateSnapshotDescription {
                 dataset: SnapshotDataset::BackupHistory,
                 observed_from: context.observed_from,
@@ -56,10 +56,11 @@ fn original() -> (CollectionDescription, Vec<culprit_core::Observation>) {
                 records: 1,
                 sources: vec![StateSourceCoverage::observed(MSSQL_BACKUP_HISTORY_SOURCE.into(), 1, false)],
             },
-            scope: culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+            header: None,
+            scope: Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                 scope: Box::new(scope),
                 database_writable: true,
-            }),
+            })),
         },
     };
     (source, vec![row])
@@ -103,10 +104,14 @@ fn retained_native_record_preserves_exact_fields_and_informational_advice_withou
 fn empty_partial_denied_and_hyperscale_keep_distinct_native_qualifications() {
     for state in ["empty", "warehouse-gap", "denied", "hyperscale", "unknown-tier"] {
         let (mut source, _) = original();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope { scope, .. }),
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                    scope,
+                    ..
+                })),
         } = &mut source.observation
         else {
             unreachable!()
@@ -166,13 +171,14 @@ fn foreign_header_duplicate_native_keys_or_missing_complete_body_cannot_lend_adv
     assert!(report(&source, &repeated, false).is_err());
     for change in ["scope", "bounds", "source", "dataset", "role"] {
         let mut foreign = source.clone();
-        let SourceObservation::EngineSnapshot {
+        let SourceObservation::Snapshot {
             snapshot,
+            header: None,
             scope:
-                culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
+                Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::BackupHistoryScope {
                     scope,
                     database_writable,
-                }),
+                })),
         } = &mut foreign.observation
         else {
             unreachable!()

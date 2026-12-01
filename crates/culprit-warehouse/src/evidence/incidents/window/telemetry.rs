@@ -8,7 +8,7 @@ use culprit_core::{
     WindowWaitInterval,
     telemetry::{
         ActivityWaitOwner, CatalogExpression, DefinitionPayload, MssqlIndexParentKind, MssqlIndexPresentation,
-        ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryCollection, WaitCounterObservation,
+        ObjectDefinitionFact, SnapshotDataset, TelemetryCollection, WaitCounterObservation,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,10 +120,7 @@ pub(super) fn project(
                 }
             }
 
-            let blocking = if matches!(
-                source.observation,
-                SourceObservation::FocusedBlocking { .. } | SourceObservation::MetadataLockContext { .. }
-            ) {
+            let blocking = if source.observation.activity_blocking_result().is_some() {
                 culprit_synthesis::collected_resources::blocking(capture).ok().map(|analysis| *analysis.report)
             } else {
                 None

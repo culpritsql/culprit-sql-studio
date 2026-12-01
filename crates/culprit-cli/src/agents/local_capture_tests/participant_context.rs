@@ -11,7 +11,12 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
     let mut cases = request_memory_evidence_cases();
     let (source, mut rows) = cases[0].clone();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!() };
-    let culprit_core::ObservationBody::ExecutionGrant(grant) = &mut row.body else { panic!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
     grant.statement_relationship = GrantStatementRelationship::Unresolved;
     grant.requested_kibibytes = Some("9007199254740993".into());
     cases.push((source, rows));
@@ -22,7 +27,10 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
             .iter()
             .map(|row| {
                 let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) = row
                 else {
@@ -48,7 +56,12 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 .iter()
                 .find_map(|row| {
                     let TelemetryRecord::Operational(row) = row else { return None };
-                    let culprit_core::ObservationBody::ExecutionGrant(grant) = &row.body else { return None };
+                    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                    )) = &row.body
+                    else {
+                        return None;
+                    };
                     (json!(grant.observed_at) == entry["native_observation"]["observed_at"]
                         && json!(grant.state) == entry["native_observation"]["state"]
                         && json!(grant.request_association) == entry["native_observation"]["request_association"])
@@ -90,7 +103,14 @@ async fn focused_memory_keeps_the_exact_original_and_later_participant_clocks_in
 {
     for state in [FocusSourceState::Matched, FocusSourceState::Changed, FocusSourceState::Unverified] {
         let (mut source, mut rows) = focused_request_memory_evidence();
-        let SourceObservation::FocusedRequestMemory { snapshot, result } = &mut source.observation else { panic!() };
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader::RequestMemory { result })),
+            ..
+        } = &mut source.observation
+        else {
+            panic!()
+        };
         let original = result.focus.original.clone();
         let original_at = result.focus.original_observed_at.clone();
         let followup_at = snapshot.observed_from.clone();
@@ -195,7 +215,7 @@ async fn task_participant_context_requires_both_original_checks_and_preserves_ex
 #[tokio::test]
 async fn focused_work_keeps_original_client_context_separate_from_the_native_point_and_withholds_unverified_links() {
     for (source, rows) in current_request_work_evidence_cases() {
-        let SourceObservation::CurrentRequestWork { result, .. } = &source.observation else { panic!() };
+        let (_, _, result) = source.observation.current_request_work_result().unwrap();
         let focus = result.focus.as_ref().unwrap();
         let original_at = focus.original_observed_at.clone();
         let original_actor = focus.original.key.clone();
@@ -204,8 +224,21 @@ async fn focused_work_keeps_original_client_context_separate_from_the_native_poi
             .iter()
             .filter_map(|row| {
                 let TelemetryRecord::Operational(row) = row else { return None };
-                let culprit_core::ObservationBody::CurrentRequestWork(point) = &row.body else { return None };
-                Some(point.statement.clone())
+                match &row.body {
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                        culprit_core::facts::MssqlFact::CurrentRequestWork(point),
+                    )) => Some(point.statement.clone()),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+                        culprit_core::facts::PostgresFact::CurrentRequestWork(point),
+                    )) => Some(point.statement.clone()),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                        culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+                    )) => Some(point.statement.clone()),
+                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
+                        culprit_core::facts::ClickhouseFact::CurrentRequestWork(point),
+                    )) => Some(point.statement.clone()),
+                    _ => None,
+                }
             })
             .collect::<Vec<_>>();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -250,7 +283,10 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
             .iter()
             .map(|row| {
                 let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::ExecutionGrant(grant),
+                    body:
+                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                            culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                        )),
                     ..
                 }) = row
                 else {

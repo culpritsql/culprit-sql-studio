@@ -83,7 +83,7 @@ fn data(count: usize) -> Box<Report> {
                 }),
                 epoch: Some("private-spill-process".into()),
             },
-            observation: SourceObservation::Snapshot(StateSnapshotDescription {
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
                 dataset: SnapshotDataset::CachedRuntime,
                 observed_from: FROM.into(),
                 observed_until: UNTIL.into(),
@@ -106,7 +106,10 @@ fn compact(data: &Report) -> Value {
 
 fn header(data: &mut Report) -> &mut StateSnapshotDescription {
     let read = culprit_core::facts::mssql::cached_runtime_mut(&mut data.snapshot).unwrap();
-    let SourceObservation::Snapshot(header) = &mut read.description.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
+    else {
+        panic!()
+    };
     header
 }
 

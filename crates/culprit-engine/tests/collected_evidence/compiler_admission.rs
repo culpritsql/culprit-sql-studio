@@ -7,12 +7,13 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::compiler_admission_evidence;
 
 fn native(source: &mut CollectionDescription) -> &mut StateSnapshotDescription {
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope {
                 ..
-            }),
+            })),
     } = &mut source.observation
     else {
         panic!("focused compiler fixture")
@@ -103,11 +104,12 @@ async fn native_partial_empty_and_unavailable_outcomes_stay_distinct_from_a_comp
         let (mut source, mut records) = compiler_admission_evidence();
         if state != SourceState::Partial {
             records.clear();
-            let SourceObservation::EngineSnapshot {
+            let SourceObservation::Snapshot {
+                header: None,
                 scope:
-                    culprit_core::facts::EngineFact::Mssql(
+                    Some(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::FocusedCompilationAdmissionScope { result, .. },
-                    ),
+                    )),
                 ..
             } = &mut source.observation
             else {

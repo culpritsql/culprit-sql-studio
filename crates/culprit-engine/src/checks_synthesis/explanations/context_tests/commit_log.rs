@@ -310,7 +310,10 @@ async fn resolved_log_incident_retains_the_original_wait_and_candidates_without_
     let initial = observe(&captures[0], None);
     let episode = log_episode(&initial);
     let mut negative = commit_pipeline_fixture(Case::Exact).originals.remove(0);
-    let SourceObservation::Activity(header) = &mut negative.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut negative.source.observation
+    else {
+        panic!()
+    };
     header.at = "2020-01-01T12:00:04Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();
@@ -319,7 +322,10 @@ async fn resolved_log_incident_retains_the_original_wait_and_candidates_without_
     let ended = episode.signal.activity_key().unwrap();
     negative.records.retain(|row| !matches!(row, TelemetryRecord::Activity(actor) if &actor.key == ended));
     let remaining = u32::try_from(negative.records.len()).unwrap();
-    let SourceObservation::Activity(header) = &mut negative.source.observation else { panic!() };
+    let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut negative.source.observation
+    else {
+        panic!()
+    };
     header.observations = remaining;
     header.native_rows = remaining;
     header.coverage = StateSourceCoverage::collected(negative.source.source.clone(), remaining);
@@ -399,8 +405,8 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let (mut io_src, mut io_rows) = test_support::file_io_evidence_cases().remove(0);
         io_src.target = primary_target.clone();
         io_src.partition = primary_partition.clone();
-        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::FileIo(f) if f.kind == culprit_core::FileKind::Log)));
-        if let SourceObservation::Snapshot(hdr) = &mut io_src.observation {
+        io_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::FileIo(f))) if f.kind == culprit_core::FileKind::Log)));
+        if let SourceObservation::Snapshot { snapshot: hdr, header: None, scope: None } = &mut io_src.observation {
             hdr.records = io_rows.len() as u32;
             hdr.sources[0] = StateSourceCoverage::collected(hdr.sources[0].source.clone(), io_rows.len() as u32);
         }
@@ -408,16 +414,18 @@ async fn all_commit_pipeline_hops_downstream_context_and_instant_init_growth_bou
         let (mut rate_src, mut rate_rows) = test_support::configured_log_rate_evidence_cases().remove(0);
         rate_src.target = primary_target.clone();
         rate_src.partition = primary_partition.clone();
-        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::ConfiguredLogRateLimits(_))));
+        rate_rows.retain(|r| matches!(r, TelemetryRecord::Operational(op) if matches!(&op.body, culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(_))))));
         for rec in &mut rate_rows {
             if let TelemetryRecord::Operational(op) = rec
-                && let culprit_core::ObservationBody::ConfiguredLogRateLimits(point) = &mut op.body
+                && let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
+                )) = &mut op.body
             {
                 point.database_incarnation = primary_incarnation.clone();
                 op.key = point.key().unwrap();
             }
         }
-        if let SourceObservation::Snapshot(hdr) = &mut rate_src.observation {
+        if let SourceObservation::Snapshot { snapshot: hdr, header: None, scope: None } = &mut rate_src.observation {
             hdr.records = rate_rows.len() as u32;
             hdr.sources =
                 vec![StateSourceCoverage::observed(CONFIGURED_LOG_RATES_SOURCE.into(), rate_rows.len() as u32, false)];

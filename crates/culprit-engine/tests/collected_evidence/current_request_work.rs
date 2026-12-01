@@ -9,24 +9,18 @@ use culprit_evidence::analytical::test_support::current_request_work_evidence_ca
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 
 fn raw(source: &CollectionDescription, records: &[TelemetryRecord]) -> CurrentRequestWorkSnapshot {
-    let SourceObservation::CurrentRequestWork { profile, snapshot, result } = &source.observation else { panic!() };
+    let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
     CurrentRequestWorkSnapshot {
-        profile: *profile,
+        profile,
         source: source.source.clone(),
         context: result.read_context(source, snapshot),
         coverage: snapshot.sources[0].clone(),
-        result: result.as_ref().clone(),
+        result: result.clone(),
         observations: records
             .iter()
             .map(|record| {
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body: culprit_core::ObservationBody::CurrentRequestWork(point),
-                    ..
-                }) = record
-                else {
-                    panic!()
-                };
-                point.as_ref().clone()
+                let TelemetryRecord::Operational(obs) = record else { panic!() };
+                obs.clone()
             })
             .collect(),
     }
@@ -90,7 +84,7 @@ async fn absent_warehouse_rows_keep_original_positive_membership_without_promoti
 async fn missing_and_changed_requests_or_denied_source_remain_native_unknowns_after_complete_archive_read() {
     for (source, records) in current_request_work_evidence_cases().into_iter().filter(|(_, records)| records.is_empty())
     {
-        let SourceObservation::CurrentRequestWork { snapshot, result, .. } = &source.observation else { panic!() };
+        let (_, snapshot, result) = source.observation.current_request_work_result().unwrap();
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families(FAMILY).await;
         let analysis = collected_resources::current_request_work(&capture).unwrap();
@@ -161,7 +155,10 @@ fn future_or_recycled_native_points_cannot_be_sealed_under_the_original_header()
     for (field, value) in [("clock", "2021-01-01T00:00:00Z"), ("thread", "108"), ("event", "99")] {
         let mut record = records[0].clone();
         let TelemetryRecord::Operational(culprit_core::Observation {
-            body: culprit_core::ObservationBody::CurrentRequestWork(point),
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mysql(
+                    culprit_core::facts::MysqlFact::CurrentRequestWork(point),
+                )),
             ..
         }) = &mut record
         else {
@@ -169,8 +166,8 @@ fn future_or_recycled_native_points_cannot_be_sealed_under_the_original_header()
         };
         match field {
             "clock" => point.observed_at = value.into(),
-            "thread" => point.native.mysql_mut().unwrap().thread_id = value.into(),
-            _ => point.native.mysql_mut().unwrap().statement_event_id = value.into(),
+            "thread" => point.work.thread_id = value.into(),
+            _ => point.work.statement_event_id = value.into(),
         };
         assert!(ExportedRecord::new(&source, &capture, record).is_err(), "{field}");
     }

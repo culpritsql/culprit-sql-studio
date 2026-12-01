@@ -7,7 +7,7 @@ use culprit_evidence::analytical::test_support::compilation_definition_evidence_
 fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     let case = compilation_definition_evidence_cases().into_iter().find(|case| case.name == name).unwrap();
     let context = NativeReadContext::from_snapshot(&case.current.0).unwrap();
-    let SourceObservation::Snapshot(snapshot) = &case.current.0.observation else { panic!() };
+    let SourceObservation::Snapshot { snapshot, .. } = &case.current.0.observation else { panic!() };
     let coverage = &snapshot.sources[0];
     let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
     let observations = case

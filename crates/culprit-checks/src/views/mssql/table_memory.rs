@@ -20,14 +20,15 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TableMemoryRep
 }
 pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
     let context = table_memory_context(evidence.source)?;
-    let SourceObservation::EngineSnapshot {
+    let SourceObservation::Snapshot {
         snapshot,
+        header: None,
         scope:
-            culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
+            Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::TableMemoryScope {
                 target,
                 metadata,
                 ..
-            }),
+            })),
     } = &evidence.source.observation
     else {
         return Err(invalid());
