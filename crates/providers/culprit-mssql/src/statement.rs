@@ -272,6 +272,7 @@ mod tests {
     #[ignore = "requires a disposable SQL Server and CULPRIT_PREVIEW_MSSQL_PORT / PASSWORD"]
     async fn live_table_preview_cancels_timed_out_and_dropped_requests() {
         use culprit_core::Provider;
+        use culprit_core::telemetry::CollectionStop;
         let mut spec = culprit_core::ConnectionSpec {
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PORT").unwrap().parse().unwrap()),
@@ -283,18 +284,29 @@ mod tests {
         spec.options.insert("encrypt".into(), "false".into());
         // The isolated loopback fixture uses SQL Server's generated development certificate.
         spec.options.insert("trustServerCertificate".into(), "true".into());
-        let provider = std::sync::Arc::new(crate::MssqlProvider::new(&spec).unwrap());
+        let provider = crate::MssqlProvider::new(&spec).unwrap();
         let mut observer = provider.user_session().await.unwrap();
         let waiting = "WAITFOR DELAY '00:00:30'; SELECT 42 AS culprit_preview_cancel_test";
         let started = std::time::Instant::now();
         let error = provider.preview(waiting, 100).await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::Timeout);
         assert!(started.elapsed() < culprit_core::limits::OBSERVE_TIMEOUT);
         async fn active(client: &mut crate::conn::MsClient) -> f64 {
-            crate::conn::query_one(client, "SELECT COUNT(*) AS active FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id <> @@SPID AND t.text LIKE '%culprit_preview_cancel_test%'").await.unwrap().f64("active").unwrap_or(0.0)
+            crate::conn::query_one(client, "SELECT COUNT(*) AS active FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE r.session_id <> @@SPID AND t.text LIKE '%culprit_preview_cancel_test%'").await.unwrap().f64("active").unwrap()
         }
         assert_eq!(active(&mut observer).await, 0.0, "The timed-out server request kept running");
-        let worker = provider.clone();
+        match CollectionStop::from_error(&error) {
+            CollectionStop::TimedOut => {
+                let result = provider.preview("SELECT 42 AS answer", 100).await.unwrap();
+                assert_eq!(result.rows[0][0], serde_json::json!(42));
+            }
+            CollectionStop::CancellationUnconfirmed => {
+                let denied = provider.preview("SELECT 42 AS answer", 100).await.unwrap_err();
+                assert_eq!(CollectionStop::from_error(&denied), CollectionStop::CancellationUnconfirmed);
+            }
+            _ => panic!("unexpected preview outcome: {error:?}"),
+        }
+        // Exercise caller drop independently of the first owner's cancellation acknowledgement.
+        let worker = crate::MssqlProvider::new(&spec).unwrap();
         let caller = tokio::spawn(async move { worker.preview(waiting, 100).await });
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             while active(&mut observer).await == 0.0 {
@@ -312,8 +324,6 @@ mod tests {
         })
         .await
         .expect("A dropped caller left its server request running");
-        let result = provider.preview("SELECT 42 AS answer", 100).await.unwrap();
-        assert_eq!(result.rows[0][0], serde_json::json!(42));
     }
 
     #[test]

@@ -396,6 +396,7 @@ impl Provider for MssqlProvider {
                         Ok(Ok(()))
                     ) {
                         pool.mark_uncertain();
+                        return Err(culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error());
                     }
                     Err(culprit_core::limits::timeout_error())
                 }

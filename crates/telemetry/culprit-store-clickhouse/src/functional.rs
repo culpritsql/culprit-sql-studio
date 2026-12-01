@@ -193,7 +193,7 @@ async fn functional_contract_and_canonical_sets() {
 
 async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
     let (source, record) = test_support::pool_history();
-    let observation = source.observation.clone();
+    let history = source.observation.sample_history().unwrap().clone();
     let scenario = Scenario::new(
         server,
         Recovery::capture(server.client.destination(), catalog.digest(), source, vec![record], 1_500),
@@ -223,8 +223,8 @@ async fn pool_history(server: &Server, catalog: &SchemaCatalog) {
         )
         .await;
     let description: Value = serde_json::from_str(coverage[0][0].as_str().unwrap()).unwrap();
-    assert_eq!(description["observation"], serde_json::to_value(observation).unwrap());
-    assert!(description["observation"]["data"]["nominal_period_ms"].is_null());
+    assert_eq!(description["observation"], json!({ "kind": "retained-samples", "data": history }));
+    assert_eq!(description["observation"]["data"].get("nominal_period_ms"), Some(&Value::Null));
 }
 
 async fn native_compilation_memory(server: &Server, catalog: &SchemaCatalog) {

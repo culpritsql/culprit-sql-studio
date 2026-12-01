@@ -3,6 +3,7 @@
 use super::cached_definitions::binding::{PayloadBinding, definition_dataset, definition_scope};
 use super::*;
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+#[cfg(feature = "telemetry")]
 use crate::telemetry::MssqlDataset;
 use serde::Deserializer;
 use serde::de::{SeqAccess, Visitor};

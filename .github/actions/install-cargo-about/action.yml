@@ -12,8 +12,9 @@ runs:
       run: |
         set -euo pipefail
         name="cargo-about-$VERSION-x86_64-unknown-linux-musl"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/$name.tar.gz" \
-          "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+        # Release assets redirect to expiring signed URLs. Request a fresh redirect for each job.
+        curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$name.tar.gz" \
+          "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
         echo "$SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum --check --strict -
         tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
