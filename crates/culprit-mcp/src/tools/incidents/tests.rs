@@ -1,6 +1,7 @@
 //! MCP authorization/lifecycle over the injected interface. Canonical namespace/proof controls live with EvidenceService.
 use super::*;
 use crate::{ToolMode, WarehouseDelegation};
+use culprit_core::Secret;
 use culprit_core::{
     AuthKind, DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery, Engine,
     IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadReport, PublishedDatabaseResource,
@@ -23,11 +24,11 @@ use tokio::sync::{Notify, oneshot};
 
 struct Secrets(AtomicUsize);
 impl culprit_engine::secrets::SecretStore for Secrets {
-    fn get(&self, _: &str) -> Result<Option<String>> {
+    fn get(&self, _: &str) -> Result<Option<Secret>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(Some("private-source-password".into()))
     }
-    fn set(&self, _: &str, _: &str) -> Result<()> {
+    fn set(&self, _: &str, _: &Secret) -> Result<()> {
         Ok(())
     }
     fn delete(&self, _: &str) -> Result<()> {

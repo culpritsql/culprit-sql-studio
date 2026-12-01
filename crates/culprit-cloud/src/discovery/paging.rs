@@ -1,4 +1,5 @@
 //! Inventory is consumed in bounded pages. Only matched rows survive the current provider page.
+use culprit_core::Secret;
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
 use culprit_core::t;
@@ -28,8 +29,8 @@ trait AwsTransport: Send + Sync {
 }
 trait AzureTransport: Send + Sync {
     fn graph(&self, query: &str, token: Option<&str>) -> impl Future<Output = Result<Value>> + Send;
-    fn token(&self) -> impl Future<Output = Result<String>> + Send;
-    fn arm(&self, url: &str, token: &str) -> impl Future<Output = Result<Value>> + Send;
+    fn token(&self) -> impl Future<Output = Result<Secret>> + Send;
+    fn arm(&self, url: &str, token: &Secret) -> impl Future<Output = Result<Value>> + Send;
 }
 impl AwsTransport for AwsCloud {
     async fn aws(&self, args: &[String]) -> Result<Value> {
@@ -58,10 +59,10 @@ impl AzureTransport for AzureCloud {
         serde_json::from_slice(&output.stdout)
             .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("engine.discover.graph_bad_json")))
     }
-    async fn token(&self) -> Result<String> {
-        self.tokens.bearer_token("https://management.azure.com/").await.map(|token| token.to_string())
+    async fn token(&self) -> Result<Secret> {
+        self.tokens.bearer_token("https://management.azure.com/").await
     }
-    async fn arm(&self, url: &str, token: &str) -> Result<Value> {
+    async fn arm(&self, url: &str, token: &Secret) -> Result<Value> {
         let reply = self.http.get_bearer(url, token, MAX_OUTPUT).await?;
         if reply.status != 200 {
             return Err(Error::new(ErrorCode::QueryFailed, t!("engine.discover.arm_failed"))
@@ -310,7 +311,7 @@ async fn mysql_entra(
     transport: &impl AzureTransport,
     search: &mut Search<'_>,
     url: &str,
-    bearer: &str,
+    bearer: &Secret,
 ) -> Result<bool> {
     let mut next = url.to_string();
     let mut page = Cursor::default();
@@ -332,7 +333,7 @@ async fn flexible_children(
     search: &mut Search<'_>,
     server: &FlexibleServer,
     engine: Engine,
-    bearer: &str,
+    bearer: &Secret,
 ) -> Result<()> {
     let url = flexible_server_url(&server.id, "databases", engine)
         .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.bad_flexible_id")))?;
@@ -402,7 +403,7 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
                 }
                 let before = search.result.items.len();
                 if let Err(error) =
-                    flexible_children(transport, search, &server, engine, bearer.as_deref().expect("token acquired"))
+                    flexible_children(transport, search, &server, engine, bearer.as_ref().expect("token acquired"))
                         .await
                 {
                     search.warning(error)?;

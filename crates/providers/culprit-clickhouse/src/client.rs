@@ -1,4 +1,5 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
+use culprit_core::Secret;
 use culprit_core::{
     AuthKind, ConnectionSpec, Engine, Error, ErrorCode, ProviderReadContext, Result, limits, message,
     telemetry::{CollectionStop, SourceShutdown},
@@ -44,7 +45,7 @@ struct Endpoint {
     url: String,
     endpoint_labels: String,
     user: String,
-    password: String,
+    password: Secret,
     database: String,
     agent: ureq::Agent,
     outstanding: AtomicBool,
@@ -78,7 +79,7 @@ impl Client {
             _ => return Err(invalid()),
         };
         let user = spec.user.as_deref().unwrap_or("default");
-        let password = spec.password.as_deref().unwrap_or("");
+        let password = spec.password.as_ref().map(Secret::expose_secret).unwrap_or("");
         if [user, password].iter().any(|v| ureq::http::HeaderValue::from_str(v).is_err()) {
             return Err(invalid());
         }
@@ -289,7 +290,7 @@ impl Client {
             .agent
             .post(&self.endpoint.url)
             .header("X-ClickHouse-User", &self.endpoint.user)
-            .header("X-ClickHouse-Key", &self.endpoint.password)
+            .header("X-ClickHouse-Key", self.endpoint.password.expose_secret())
             .query("database", &self.endpoint.database)
             .query("query_id", id)
             .query("wait_end_of_query", "1")

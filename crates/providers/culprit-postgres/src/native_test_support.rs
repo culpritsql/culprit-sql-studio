@@ -31,7 +31,7 @@ pub fn connection_spec() -> ConnectionSpec {
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
         user: Some("postgres".into()),
-        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap()),
+        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap().into()),
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     }

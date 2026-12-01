@@ -60,7 +60,7 @@ pub struct PostgresProvider {
     freshness: jobs::FreshnessObjectives,
     connector: Connector,
     executor: SqlExecutor,
-    spec: ConnectionSpec,
+    environment: culprit_core::Environment,
 }
 
 impl PostgresProvider {
@@ -75,14 +75,14 @@ impl PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),
             connector,
-            spec: spec.clone(),
+            environment: spec.environment,
         })
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
         context.complete_reader_coverage();
         self.connector = self.connector.with_read_context(context);
-        self.executor = SqlExecutor::with_connector(&self.spec, self.connector.clone());
+        self.executor = SqlExecutor::from_connector(self.connector.clone(), self.environment);
         Ok(self)
     }
 
@@ -156,7 +156,7 @@ impl Provider for PostgresProvider {
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         options.require_default_workload_population()?;
-        collect::snapshot(&self.connector, &self.spec, connection, options, &self.freshness).await
+        collect::snapshot(&self.connector, self.environment, connection, options, &self.freshness).await
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -174,7 +174,7 @@ impl Provider for PostgresProvider {
         target: &SessionActionTarget,
         action: SessionAction,
     ) -> Result<SessionActionOutcome> {
-        if self.spec.environment.is_production() {
+        if self.environment.is_production() {
             return Err(SessionActionTarget::production());
         }
         sessions::interrupt(&self.connector, target, action).await
@@ -274,7 +274,7 @@ impl Provider for PostgresProvider {
         let mut reader = crate::read::ReadSession::new(self.connector.clone(), budget.clone());
         let result = async {
             let meta = crate::native::metadata::read(&mut reader, &self.connector.host, self.connector.port).await?;
-            let action_context = if self.spec.environment.is_production() {
+            let action_context = if self.environment.is_production() {
                 None
             } else {
                 sessions::Context::observe(&mut reader, &meta).await?
@@ -331,7 +331,7 @@ impl Provider for PostgresProvider {
                 &frame.locks,
                 &crate::native::activity::unqualified_owner_ids(&frame),
             );
-            let session_actions = sessions::offered_actions(&sessions, self.spec.environment);
+            let session_actions = sessions::offered_actions(&sessions, self.environment);
             Ok(LiveState {
                 activity_census: None,
                 session_census: None,

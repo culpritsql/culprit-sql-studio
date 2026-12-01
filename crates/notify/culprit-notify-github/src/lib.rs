@@ -185,7 +185,7 @@ impl NotificationSink for GitHubIssueSink {
 
         let issues = GitHubIssues::new(
             format!("{origin}/repos/{}/{}", cfg.owner, cfg.repo),
-            &token.password,
+            token.password,
             transport,
             cancellation,
         );
@@ -234,10 +234,11 @@ mod tests {
         RedactedAlertEvent,
     };
     use std::sync::Arc;
-    use zeroize::Zeroizing;
 
-    struct Creds(&'static str);
-    const USER_CREDENTIALS: Creds = Creds("ghp_testtoken");
+    struct Creds(culprit_core::Secret);
+    fn user_credentials() -> Creds {
+        Creds("ghp_testtoken".into())
+    }
 
     impl CredentialResolver for Creds {
         fn bearer(&self, _: &str) -> Result<Arc<dyn BearerTokenProvider>> {
@@ -251,7 +252,7 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new(self.0.into()) })
+            Ok(PasswordCredential { username: "bot".into(), password: self.0.copy_secret() })
         }
     }
 
@@ -300,7 +301,7 @@ mod tests {
     async fn github_sink_creates_issue_with_marker_and_closes_matching_issue_on_resolution() {
         let sink = GitHubIssueSink::new();
         let cfg = config();
-        sink.validate_config(&cfg, &USER_CREDENTIALS).unwrap();
+        sink.validate_config(&cfg, &user_credentials()).unwrap();
         assert!(
             sink.validate_config(
                 &json!({
@@ -308,7 +309,7 @@ mod tests {
                     "repo": "orders-service",
                     "token_credential": "gh_bot"
                 }),
-                &USER_CREDENTIALS
+                &user_credentials()
             )
             .is_err()
         );
@@ -334,11 +335,11 @@ mod tests {
         ]);
 
         let created = sink
-            .deliver(&triggered, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+            .deliver(&triggered, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
             .await
             .unwrap();
         let calls = transport.calls();
-        let issue: Value = serde_json::from_slice(calls[3].body.as_deref().unwrap()).unwrap();
+        let issue: Value = serde_json::from_slice(calls[3].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(issue["labels"], json!(["database", "culprit"]));
         assert_eq!(issue["title"], "[Culprit] orders-prod: `` Missing index on `orders` ``");
         let body = issue["body"].as_str().unwrap();
@@ -351,7 +352,7 @@ mod tests {
 
         let resolved = event(unsafe_key, AlertTransition::Resolved, AlertSeverity::Info);
         let closed = sink
-            .deliver(&resolved, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+            .deliver(&resolved, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
             .await
             .unwrap();
         assert_eq!(closed.external_id.as_deref(), Some("77"));
@@ -382,13 +383,13 @@ mod tests {
             ]);
             let resolution = event(key, AlertTransition::Resolved, AlertSeverity::Info);
             let receipt = sink
-                .deliver(&resolution, &cfg, &USER_CREDENTIALS, &transport, &CollectionCancellation::default())
+                .deliver(&resolution, &cfg, &user_credentials(), &transport, &CollectionCancellation::default())
                 .await
                 .unwrap();
             let number = index + 10;
             assert_eq!(receipt.external_id, Some(number.to_string()));
             assert_eq!(
-                transport.calls()[1].url,
+                transport.calls()[1].url.expose_secret(),
                 format!("https://api.github.com/repos/acme/orders-service/issues/{number}")
             );
         }

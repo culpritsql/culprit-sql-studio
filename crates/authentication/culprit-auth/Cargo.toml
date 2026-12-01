@@ -12,6 +12,5 @@ doctest = false
 [dependencies]
 culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
 async-trait.workspace = true
-zeroize.workspace = true
 serde.workspace = true
 ts-rs.workspace = true

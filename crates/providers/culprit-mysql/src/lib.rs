@@ -69,7 +69,7 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
 
 pub struct MysqlProvider {
     connector: Arc<Connector>,
-    spec: ConnectionSpec,
+    environment: culprit_core::Environment,
 }
 
 impl MysqlProvider {
@@ -79,7 +79,7 @@ impl MysqlProvider {
         {
             return Err(not_mysql(engine));
         }
-        Ok(MysqlProvider { connector: Arc::new(Connector::new(spec)?), spec: spec.clone() })
+        Ok(MysqlProvider { connector: Arc::new(Connector::new(spec)?), environment: spec.environment })
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
@@ -242,7 +242,7 @@ impl Provider for MysqlProvider {
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         options.require_default_workload_population()?;
-        collect::snapshot(&self.connector, &self.spec, connection, options).await
+        collect::snapshot(&self.connector, self.environment, connection, options).await
     }
 
     /// A statement the scan recorded is digest text (`COUNT ( * )`, `LIMIT ?`): planned as far as it runs, and when its
@@ -273,7 +273,7 @@ impl Provider for MysqlProvider {
         target: &SessionActionTarget,
         action: SessionAction,
     ) -> Result<SessionActionOutcome> {
-        if self.spec.environment.is_production() {
+        if self.environment.is_production() {
             return Err(SessionActionTarget::production());
         }
         sessions::interrupt(self.connector.clone(), target, action).await
@@ -363,8 +363,7 @@ impl Provider for MysqlProvider {
                 }
                 Flavor::Mysql => "NULL AS ms, NULL AS progress, NULL AS stage, NULL AS max_stage",
             };
-            let rows =
-                sessions::live_rows(&mut conn, &self.connector, self.spec.environment.is_production(), extra).await?;
+            let rows = sessions::live_rows(&mut conn, &self.connector, self.environment.is_production(), extra).await?;
             let blocking = deadlocks::blocking_evidence(&mut conn, flavor).await;
             let last_statements = deadlocks::last_statements(&mut conn).await;
             Ok((now, rows, blocking, last_statements))

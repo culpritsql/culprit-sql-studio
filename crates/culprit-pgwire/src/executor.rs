@@ -27,7 +27,11 @@ impl SqlExecutor {
     }
 
     pub fn with_connector(spec: &ConnectionSpec, connector: Connector) -> Self {
-        Self { connector, environment: spec.environment }
+        Self::from_connector(connector, spec.environment)
+    }
+
+    pub fn from_connector(connector: Connector, environment: Environment) -> Self {
+        Self { connector, environment }
     }
 
     pub fn connector(&self) -> &Connector {
@@ -396,7 +400,8 @@ mod tests {
             r#"SELECT * FROM "system_user".hypopg_create_index($1)"#
         );
 
-        let ysql = ConnectionSpec { engine: Some(Engine::Yugabyte), ..spec.clone() };
+        let ysql =
+            ConnectionSpec { engine: Some(Engine::Yugabyte), host: "offline.invalid".into(), ..Default::default() };
         let executor = SqlExecutor::with_connector(&spec, Connector::new(&ysql).unwrap());
         assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
         assert_eq!(

@@ -21,7 +21,7 @@ pub fn parse_ado(ado: &str) -> Result<ConnectionSpec> {
             }
             "database" | "initialcatalog" => spec.database = Some(value.to_string()),
             "userid" | "uid" | "user" | "username" => spec.user = Some(value.to_string()),
-            "password" | "pwd" => spec.password = Some(value.to_string()),
+            "password" | "pwd" => spec.password = Some(value.to_string().into()),
             "authentication" => {
                 if value.to_ascii_lowercase().contains("active directory") {
                     spec.auth = AuthKind::Entra;
@@ -49,7 +49,7 @@ mod tests {
         assert_eq!(spec.port, Some(1444));
         assert_eq!(spec.database.as_deref(), Some("shop"));
         assert_eq!(spec.user.as_deref(), Some("reader"));
-        assert_eq!(spec.password.as_deref(), Some("p"));
+        assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p"));
         assert_eq!(spec.flag("encrypt"), Some(true));
         assert_eq!(spec.flag("trustservercertificate"), Some(false));
     }

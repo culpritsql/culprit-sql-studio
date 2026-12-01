@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Secret;
 use std::{collections::VecDeque, sync::Mutex};
 
 #[derive(Default)]
@@ -21,11 +22,11 @@ impl AzureTransport for Fake {
         self.graph_calls.lock().unwrap().push(token.map(str::to_string));
         self.graph.lock().unwrap().pop_front().unwrap_or_else(|| Ok(json!({"data":[]})))
     }
-    async fn token(&self) -> Result<String> {
+    async fn token(&self) -> Result<Secret> {
         Ok("test-bearer".into())
     }
-    async fn arm(&self, url: &str, token: &str) -> Result<Value> {
-        assert_eq!(token, "test-bearer");
+    async fn arm(&self, url: &str, token: &Secret) -> Result<Value> {
+        assert_eq!(token.expose_secret(), "test-bearer");
         self.arm_calls.lock().unwrap().push(url.into());
         self.arm.lock().unwrap().pop_front().expect("Unexpected ARM request")
     }

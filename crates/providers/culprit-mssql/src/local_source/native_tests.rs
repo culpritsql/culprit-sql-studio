@@ -39,7 +39,7 @@ async fn measured(fixture: &OwnedSourceFixture, budget: CollectionBudget) -> Res
     crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password(),
+        fixture.password().expose_secret(),
         &fixture.database,
         budget,
     )

@@ -2,6 +2,7 @@
 use super::resources::Resources;
 use crate::{http, ingestion::IngestionBatch};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use culprit_core::Secret;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, digest},
@@ -25,10 +26,10 @@ pub(super) fn deliver(resources: &Resources, index: usize, database: &str, batch
     upload(&container.origin, &blob, batch)?;
     enqueue(&queue.origin, &queue.url("messages"), message)
 }
-fn upload(origin: &str, location: &str, batch: &IngestionBatch) -> Result<()> {
+fn upload(origin: &str, location: &Secret, batch: &IngestionBatch) -> Result<()> {
     let reader = batch.reader()?;
     let mut response = http::agent(origin)
-        .put(location)
+        .put(location.expose_secret())
         .header("x-ms-version", STORAGE_VERSION)
         .header("x-ms-date", storage_date())
         .header("x-ms-blob-type", "BlockBlob")
@@ -39,14 +40,14 @@ fn upload(origin: &str, location: &str, batch: &IngestionBatch) -> Result<()> {
         .map_err(|_| DeliveryProblem::Transport.error())?;
     acknowledgement(&mut response)
 }
-fn enqueue(origin: &str, location: &str, message: Zeroizing<String>) -> Result<()> {
+fn enqueue(origin: &str, location: &Secret, message: Secret) -> Result<()> {
     let mut response = http::agent(origin)
-        .post(location)
+        .post(location.expose_secret())
         .header("x-ms-version", STORAGE_VERSION)
         .header("x-ms-date", storage_date())
         .header("Content-Type", "application/xml; charset=utf-8")
         .header("x-ms-client-request-id", http::request_id()?)
-        .send(message.as_bytes())
+        .send(message.expose_secret().as_bytes())
         .map_err(|_| DeliveryProblem::Transport.error())?;
     acknowledgement(&mut response)
 }
@@ -65,15 +66,15 @@ fn acknowledgement(response: &mut ureq::http::Response<ureq::Body>) -> Result<()
 fn storage_date() -> String {
     chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
-fn message(database: &str, batch: &IngestionBatch, blob: &str, identity: &str) -> Result<Zeroizing<String>> {
+fn message(database: &str, batch: &IngestionBatch, blob: &Secret, identity: &Secret) -> Result<Secret> {
     let id = digest(batch.key().as_bytes());
     let id = format!("{}-{}-{}-{}-{}", &id[..8], &id[8..12], &id[12..16], &id[16..20], &id[20..32]);
     let message = Zeroizing::new(
         json!({
-            "Id":id, "BlobPath":blob, "RawDataSize":batch.bytes(),
+            "Id":id, "BlobPath":blob.expose_secret(), "RawDataSize":batch.bytes(),
             "DatabaseName":database, "TableName":batch.table(),
             "RetainBlobOnSuccess":false, "FlushImmediately":false, "ReportLevel":1, "ReportMethod":0,
-            "AdditionalProperties":{"authorizationContext":identity,"format":"json",
+            "AdditionalProperties":{"authorizationContext":identity.expose_secret(),"format":"json",
                 "mappingReference":format!("{}Mapping",batch.table())}
         })
         .to_string(),
@@ -82,5 +83,5 @@ fn message(database: &str, batch: &IngestionBatch, blob: &str, identity: &str) -
     if encoded.len() > MAX_QUEUE_MESSAGE_BYTES {
         return Err(DeliveryProblem::Capacity.error());
     }
-    Ok(Zeroizing::new(format!("<QueueMessage><MessageText>{}</MessageText></QueueMessage>", encoded.as_str())))
+    Ok(Secret::new(format!("<QueueMessage><MessageText>{}</MessageText></QueueMessage>", encoded.as_str())))
 }

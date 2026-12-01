@@ -182,10 +182,7 @@ mod tests {
             }
             fn password(&self, profile: &str) -> Result<culprit_auth::PasswordCredential> {
                 self.validate_password(profile)?;
-                Ok(culprit_auth::PasswordCredential {
-                    username: "culprit".into(),
-                    password: zeroize::Zeroizing::new("hmac-key-test".into()),
-                })
+                Ok(culprit_auth::PasswordCredential { username: "culprit".into(), password: "hmac-key-test".into() })
             }
         }
 
@@ -381,7 +378,7 @@ mod tests {
             }
             assert_eq!(transport.calls().len(), 6);
             assert_eq!(transport.calls()[4].method, HttpMethod::Post);
-            assert!(transport.calls()[4].url.ends_with("/issues/42/labels"));
+            assert!(transport.calls()[4].url.expose_secret().ends_with("/issues/42/labels"));
             let next = evaluate(&transport).await.unwrap();
             assert!(next.warning.is_none());
             assert!(next.deliveries.iter().all(|delivery| delivery.sink == "webhook"));

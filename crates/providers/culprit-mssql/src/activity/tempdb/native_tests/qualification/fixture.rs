@@ -6,7 +6,7 @@ const ACTOR_WORK: &str = "SET NOCOUNT ON; CREATE TABLE #culprit_cost_task(payloa
 pub(super) struct CostFixture {
     pub(super) pool: Arc<Pool>,
     pub(super) port: u16,
-    pub(super) password: String,
+    pub(super) password: culprit_core::Secret,
     pub(super) database: String,
     pub(super) actor_ids: BTreeSet<String>,
     pub(super) setup_elapsed_ms: f64,
@@ -29,7 +29,7 @@ impl CostFixture {
         Ok(Self {
             pool: Arc::new(Pool::new(config(port, &database, &password, "culprit-cost-source"), None)),
             port,
-            password,
+            password: password.into(),
             database,
             actor_ids: Default::default(),
             admin,
@@ -60,8 +60,11 @@ impl CostFixture {
         Ok(())
     }
     pub(super) async fn client(&self, application: &str) -> culprit_core::Result<MsClient> {
-        crate::test_support::connect(&config(self.port, &self.database, &self.password, application), SessionKind::User)
-            .await
+        crate::test_support::connect(
+            &config(self.port, &self.database, self.password.expose_secret(), application),
+            SessionKind::User,
+        )
+        .await
     }
     pub(super) async fn start_actors(&mut self, count: usize) -> culprit_core::Result<()> {
         for _ in 0..count {

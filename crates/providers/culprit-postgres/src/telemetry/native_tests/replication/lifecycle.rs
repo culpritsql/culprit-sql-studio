@@ -7,7 +7,7 @@ use futures_util::FutureExt;
 async fn strict_query_and_row_allowances_withhold_completion_and_retire_the_real_replication_reader() {
     run_case(|fixture| {
         async move {
-            let specification = fixture.primary_spec.clone();
+            let specification = fixture.primary_spec.copy_with_credentials();
             let mut queries = request();
             queries.budget.max_queries = 3;
             fixture.stopped_capture(&specification, queries, CollectionStop::QueryLimit, false).await;
@@ -25,7 +25,7 @@ async fn strict_query_and_row_allowances_withhold_completion_and_retire_the_real
 async fn cancellation_after_a_real_native_page_closes_once_without_admitting_a_final_recheck() {
     run_case(|fixture| {
         async move {
-            let specification = fixture.primary_spec.clone();
+            let specification = fixture.primary_spec.copy_with_credentials();
             fixture.stopped_capture(&specification, request(), CollectionStop::Cancelled, true).await;
         }
         .boxed_local()

@@ -12,16 +12,19 @@ mod replication_movement;
 mod scheduled_events;
 
 pub(in crate::telemetry) fn fixture() -> crate::MysqlProvider {
-    crate::MysqlProvider::new(&ConnectionSpec {
+    crate::MysqlProvider::new(&fixture_spec()).unwrap()
+}
+
+fn fixture_spec() -> ConnectionSpec {
+    ConnectionSpec {
         engine: Some(Engine::Mysql),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
         user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
-        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture")),
+        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
         database: Some("culprit_smoke".into()),
         ..Default::default()
-    })
-    .unwrap()
+    }
 }
 
 async fn native_runtime_bins(admin: &mut mysql_async::Conn, digest: &str) -> Vec<(u64, u64, u64)> {
@@ -636,7 +639,7 @@ async fn native_settings_use_shared_pages_and_preserve_global_scope_after_sessio
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
         user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
-        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture")),
+        password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
         database: Some("culprit_smoke".into()),
         ..Default::default()
     })
@@ -893,9 +896,10 @@ async fn retained_error_log_metadata_is_shared_bounded_and_message_free() {
     assert_eq!(native.sources[0].state, culprit_core::SourceState::Partial);
     assert_eq!(records.len(), 1);
 
-    let mut limited = provider.spec.clone();
+    let mut limited = fixture_spec();
     limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited monitoring fixture"));
-    limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited monitoring fixture"));
+    limited.password =
+        Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited monitoring fixture").into());
     let limited = crate::MysqlProvider::new(&limited).unwrap();
     let mut source = limited.telemetry_source(&request).unwrap();
     let error = source.describe().await.expect_err("unreadable source cannot become an empty native buffer");

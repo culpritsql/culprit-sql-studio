@@ -182,9 +182,15 @@ async fn observe(
     let budget = CollectionBudget { max_queries: family.queries(), ..Default::default() };
     let owned = catalog.control.owned;
     let mut reader = Box::new(
-        Box::pin(measured_read(owned.pool.clone(), owned.port, owned.password(), &owned.database, budget.clone()))
-            .await
-            .unwrap(),
+        Box::pin(measured_read(
+            owned.pool.clone(),
+            owned.port,
+            owned.password().expose_secret(),
+            &owned.database,
+            budget.clone(),
+        ))
+        .await
+        .unwrap(),
     );
     let scope = reader.scope().clone();
     let started = Instant::now();

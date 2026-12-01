@@ -34,7 +34,7 @@ impl SourceFactory for Factory {
 #[ignore = "requires explicit nonce-owned PostgreSQL 18 fixture and private native safety receipt directory"]
 async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work_through_canonical_gold() {
     let mut fixture = Box::pin(CommitPipelineFixture::open()).await;
-    let spec = fixture.specification.clone();
+    let spec = fixture.specification.copy_with_credentials();
     let cancellation = CollectionCancellation::default();
     let provider = PostgresProvider::new(&spec).unwrap();
     let discovery =
@@ -180,10 +180,9 @@ async fn capture_shared(
     request: CollectionRequest,
     cancellation: &CollectionCancellation,
 ) -> Box<Captured> {
-    let spec = spec.clone();
     let captured = Box::new(
         Box::pin(captures.capture("owned-commit-pipeline", request, cancellation, move |_| {
-            Factory(PostgresProvider::new(&spec).unwrap())
+            Factory(PostgresProvider::new(spec).unwrap())
         }))
         .await
         .unwrap(),

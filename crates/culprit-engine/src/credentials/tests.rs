@@ -2,7 +2,6 @@ use crate::{NewConnection, Workspace};
 use culprit_auth::{DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest};
 use culprit_core::{AuthKind, Engine, Error, Result};
 use std::sync::{Arc, Mutex};
-use zeroize::Zeroizing;
 
 #[derive(Debug, PartialEq, Eq)]
 struct ObservedRequest {
@@ -29,10 +28,7 @@ impl DatabaseTokenProvider for Tokens {
             username: request.username.map(str::to_string),
             region: request.region.map(str::to_string),
         });
-        Ok(DatabaseCredential {
-            token: Zeroizing::new("owned-token-canary".into()),
-            username: Some("token-principal".into()),
-        })
+        Ok(DatabaseCredential { token: "owned-token-canary".into(), username: Some("token-principal".into()) })
     }
 }
 #[tokio::test]
@@ -49,8 +45,10 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
             Engine::Postgres,
             crate::ProviderRegistration::new(
                 Arc::new(move |spec, _context| {
-                    assert!(!serde_json::to_string(spec).unwrap().contains("owned-token-canary"));
-                    *observed.lock().unwrap() = Some((spec.token.clone(), spec.user.clone()));
+                    *observed.lock().unwrap() = Some((
+                        spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
+                        spec.user.clone(),
+                    ));
                     Err(Error::internal("owned provider boundary"))
                 }),
                 crate::ProviderConstructionPolicy::DeferredNativeWork,
@@ -61,7 +59,7 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
-                input: format!("host={host} port=6432 dbname=fixture"),
+                input: format!("host={host} port=6432 dbname=fixture").into(),
                 engine: Some(Engine::Postgres),
                 user: user.map(str::to_string),
                 auth: Some(kind),
@@ -72,7 +70,9 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         stored.options.insert("region".into(), "eu-central-1".into());
         workspace.store.put("fixture", stored).unwrap();
         workspace.connection_service().provider("fixture").await.err().unwrap();
-        assert_eq!(*captured.lock().unwrap(), Some((Some("owned-token-canary".into()), Some(principal.into()))));
+        let saved = std::fs::read_to_string(directory.path().join("connections.toml")).unwrap();
+        assert!(!saved.contains("owned-token-canary"));
+        assert_eq!(*captured.lock().unwrap(), Some((true, Some(principal.into()))));
         assert_eq!(
             *tokens.requests.lock().unwrap(),
             vec![ObservedRequest {
@@ -117,7 +117,7 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<DatabaseCredential> {
         self.0.lock().unwrap().push("credential");
-        Ok(DatabaseCredential { token: Zeroizing::new("plugin-token".into()), username: Some("plugin-user".into()) })
+        Ok(DatabaseCredential { token: "plugin-token".into(), username: Some("plugin-user".into()) })
     }
     fn set_sign_in_handler(&self, handler: Option<culprit_auth::SignInHandler>) {
         assert!(handler.is_some());
@@ -147,7 +147,7 @@ async fn authentication_plugins_own_credential_acquisition_and_the_entire_intera
             Engine::Postgres,
             crate::ProviderRegistration::new(
                 Arc::new(|spec, _context| {
-                    assert_eq!(spec.token.as_deref(), Some("plugin-token"));
+                    assert_eq!(spec.token.as_ref().map(culprit_core::Secret::expose_secret), Some("plugin-token"));
                     assert_eq!(spec.user.as_deref(), Some("plugin-user"));
                     Err(Error::internal("owned provider boundary"))
                 }),

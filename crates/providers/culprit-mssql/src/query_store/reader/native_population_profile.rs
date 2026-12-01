@@ -85,7 +85,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
     let mut owner = match crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password(),
+        fixture.password().expose_secret(),
         &fixture.database,
         budget,
     )

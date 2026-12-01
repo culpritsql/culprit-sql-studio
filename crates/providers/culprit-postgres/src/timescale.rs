@@ -258,7 +258,9 @@ mod tests {
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_TIMESCALE_TEST_PORT").unwrap().parse().unwrap()),
             user: Some("postgres".into()),
-            password: Some(std::env::var("CULPRIT_TIMESCALE_TEST_PASSWORD").unwrap_or_else(|_| "culprit".into())),
+            password: Some(
+                std::env::var("CULPRIT_TIMESCALE_TEST_PASSWORD").unwrap_or_else(|_| "culprit".into()).into(),
+            ),
             database: Some("culprit_timescale".into()),
             ..Default::default()
         };

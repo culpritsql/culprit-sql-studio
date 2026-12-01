@@ -1,11 +1,11 @@
 //! Credentials are resolved by the embedding runtime; adapters never discover credentials or log token contents.
 use async_trait::async_trait;
 use culprit_core::Result;
-use zeroize::Zeroizing;
+use culprit_core::Secret;
 
 #[async_trait]
 pub trait BearerTokenProvider: Send + Sync {
-    async fn bearer_token(&self, resource: &str) -> Result<Zeroizing<String>>;
+    async fn bearer_token(&self, resource: &str) -> Result<Secret>;
 }
 
 pub struct DatabaseTokenRequest<'a> {
@@ -16,7 +16,7 @@ pub struct DatabaseTokenRequest<'a> {
     pub region: Option<&'a str>,
 }
 pub struct DatabaseCredential {
-    pub token: Zeroizing<String>,
+    pub token: Secret,
     pub username: Option<String>,
 }
 /// Native authentication owns its input requirements, principal metadata and host validation.
@@ -28,18 +28,28 @@ pub trait DatabaseTokenProvider: Send + Sync {
 
 pub struct PasswordCredential {
     pub username: String,
-    pub password: Zeroizing<String>,
+    pub password: Secret,
 }
 
 /// Access-key credentials for request-signing protocols. Native adapters own the signing scheme and endpoint policy.
 /// Neither credentials nor their providers are serializable or printable.
-#[derive(Clone)]
 pub struct AccessKeyCredential {
-    pub key_id: Zeroizing<String>,
-    pub secret_key: Zeroizing<String>,
-    pub session_token: Option<Zeroizing<String>>,
+    pub key_id: Secret,
+    pub secret_key: Secret,
+    pub session_token: Option<Secret>,
     pub expires_at: Option<std::time::SystemTime>,
 }
+impl AccessKeyCredential {
+    pub fn copy_with_credentials(&self) -> Self {
+        Self {
+            key_id: self.key_id.copy_secret(),
+            secret_key: self.secret_key.copy_secret(),
+            session_token: self.session_token.as_ref().map(Secret::copy_secret),
+            expires_at: self.expires_at,
+        }
+    }
+}
+
 #[async_trait]
 pub trait AccessKeyProvider: Send + Sync {
     async fn access_keys(&self) -> Result<AccessKeyCredential>;
@@ -78,8 +88,8 @@ pub fn https_origin(endpoint: &str) -> Option<String> {
 use culprit_core::Error;
 use std::{collections::HashMap, sync::Mutex};
 pub trait SecretStore: Send + Sync {
-    fn get(&self, account: &str) -> Result<Option<String>>;
-    fn set(&self, account: &str, secret: &str) -> Result<()>;
+    fn get(&self, account: &str) -> Result<Option<Secret>>;
+    fn set(&self, account: &str, secret: &Secret) -> Result<()>;
     /// Deleting something that isn't there is not an error.
     fn delete(&self, account: &str) -> Result<()>;
     /// Drop any copy kept in this process (the server rejected it), so the next `get` reads the backing store again.
@@ -88,15 +98,18 @@ pub trait SecretStore: Send + Sync {
 
 /// Secrets that live as long as the process. Nothing touches the OS keychain.
 #[derive(Default)]
-pub struct Memory(Mutex<HashMap<String, String>>);
+pub struct Memory(Mutex<HashMap<String, Secret>>);
 
 impl SecretStore for Memory {
-    fn get(&self, account: &str) -> Result<Option<String>> {
-        Ok(self.0.lock().map_err(|_| Error::internal("secret store poisoned"))?.get(account).cloned())
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        Ok(self.0.lock().map_err(|_| Error::internal("secret store poisoned"))?.get(account).map(Secret::copy_secret))
     }
 
-    fn set(&self, account: &str, secret: &str) -> Result<()> {
-        self.0.lock().map_err(|_| Error::internal("secret store poisoned"))?.insert(account.into(), secret.into());
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| Error::internal("secret store poisoned"))?
+            .insert(account.into(), secret.copy_secret());
         Ok(())
     }
 

@@ -20,7 +20,7 @@ async fn owned_cpu_factory_retains_complete_native_pool_totals_and_truthful_reta
 
 async fn capture_original_profile() {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit")).await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password());
+    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
     let mut preparation = Box::new(crate::read::ReadSession::application(member.pool.clone()));
     let observed = Box::pin(crate::instance::read(preparation.as_mut())).await;
     let preparation_queries = preparation.queries();

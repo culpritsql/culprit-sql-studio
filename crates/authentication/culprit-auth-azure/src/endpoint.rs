@@ -1,5 +1,6 @@
 //! Only these fixed identity endpoints receive assertions. Response/error bodies never become diagnostics.
 use super::*;
+use culprit_core::Secret;
 use std::{io::Read, sync::OnceLock};
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
@@ -11,7 +12,34 @@ pub(super) struct IdentityRequest {
 }
 pub(super) struct IdentityReply {
     pub status: u16,
-    pub json: serde_json::Value,
+    pub access_token: Option<Secret>,
+    pub token_type: Option<String>,
+    pub resource: Option<String>,
+    pub expires_in: Option<u64>,
+    pub expires_on: std::result::Result<Option<u64>, ()>,
+}
+
+impl IdentityReply {
+    fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Self> {
+        let status = response.status().as_u16();
+        let bytes =
+            response.body_mut().with_config().limit(MAX_REPLY_BYTES).read_to_vec().map_err(|_| transport_error())?;
+        let bytes = Zeroizing::new(bytes);
+        let json = serde_json::from_slice(&bytes).map_err(|_| authentication_error())?;
+        Ok(IdentityReply::from_json(status, json))
+    }
+
+    pub(super) fn from_json(status: u16, mut json: serde_json::Value) -> Self {
+        use crate::interactive_http::{seconds, take_text};
+        Self {
+            status,
+            access_token: take_text(&mut json, "access_token").map(Secret::from),
+            token_type: take_text(&mut json, "token_type"),
+            resource: take_text(&mut json, "resource"),
+            expires_in: json.get("expires_in").and_then(seconds),
+            expires_on: json.get("expires_on").map(|value| seconds(value).ok_or(())).transpose(),
+        }
+    }
 }
 #[async_trait::async_trait]
 pub(super) trait IdentityEndpoint: Send + Sync {
@@ -35,7 +63,7 @@ impl IdentityEndpoint for HttpEndpoint {
                             ("scope", scope.as_str()),
                             ("grant_type", "client_credentials"),
                             ("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
-                            ("client_assertion", assertion.as_str()),
+                            ("client_assertion", assertion.expose_secret()),
                         ])
                 }
                 IdentityConfig::ManagedIdentity { client_id } => {
@@ -50,16 +78,7 @@ impl IdentityEndpoint for HttpEndpoint {
                     call.call()
                 }
             };
-            let mut response = response.map_err(|_| transport_error())?;
-            let status = response.status().as_u16();
-            let bytes = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_REPLY_BYTES)
-                .read_to_vec()
-                .map_err(|_| transport_error())?;
-            let json = serde_json::from_slice(&bytes).map_err(|_| authentication_error())?;
-            Ok(IdentityReply { status, json })
+            IdentityReply::read(response.map_err(|_| transport_error())?)
         })
         .await
         .map_err(|_| transport_error())?
@@ -81,7 +100,7 @@ fn agent(metadata: bool) -> &'static ureq::Agent {
     })
 }
 // Projected Kubernetes tokens rotate by replacing a symlink. Reopen on every refresh, with a complete bounded read.
-pub(super) fn read_assertion(path: &std::path::Path) -> Result<Zeroizing<String>> {
+pub(super) fn read_assertion(path: &std::path::Path) -> Result<Secret> {
     let file = std::fs::File::open(path).map_err(|_| assertion_error())?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(assertion_error());
@@ -95,11 +114,31 @@ pub(super) fn read_assertion(path: &std::path::Path) -> Result<Zeroizing<String>
     if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace()) {
         return Err(assertion_error());
     }
-    Ok(Zeroizing::new(token.to_string()))
+    Ok(Secret::new(token.to_string()))
 }
 fn assertion_error() -> Error {
     Error::new(ErrorCode::AuthFailed, t!("engine.identity.assertion_unavailable"))
 }
 fn transport_error() -> Error {
     Error::new(ErrorCode::ConnectionFailed, t!("engine.identity.transport_failed"))
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn blocking_reader_preserves_the_identity_bound_and_distinguishes_invalid_json() {
+        let read = |bytes| IdentityReply::read(ureq::http::Response::new(ureq::Body::builder().data(bytes)));
+        let mut bytes = br#"{"access_token":"test-token"}"#.to_vec();
+        bytes.resize(MAX_REPLY_BYTES as usize, b' ');
+        let reply = read(bytes.clone()).unwrap();
+        assert!(
+            reply.access_token.is_some_and(|token| token.expose_secret() == "test-token"),
+            "missing bearer credential"
+        );
+        bytes.push(b' ');
+        assert_eq!(read(bytes).err().unwrap().code, transport_error().code);
+        assert_eq!(read(b"{".to_vec()).err().unwrap().code, authentication_error().code);
+    }
 }

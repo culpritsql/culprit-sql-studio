@@ -29,7 +29,7 @@ impl NotificationTransport for Repository {
         request: OutboundHttpRequest<'_>,
         _: &CollectionCancellation,
     ) -> Result<OutboundHttpResponse> {
-        let path = request.url.strip_prefix(REPO).unwrap();
+        let path = request.url.expose_secret().strip_prefix(REPO).unwrap();
         let (status, json) = match (request.method, path) {
             (HttpMethod::Get, path) if path.starts_with("/issues?") => {
                 let query: std::collections::BTreeMap<_, _> =
@@ -70,7 +70,7 @@ async fn assert_shift(transition: AlertTransition) {
         .deliver(
             &event("shop", transition, AlertSeverity::High),
             &config(),
-            &USER_CREDENTIALS,
+            &user_credentials(),
             &repo,
             &CollectionCancellation::default(),
         )
@@ -97,7 +97,7 @@ async fn a_user_who_can_edit_labels_still_needs_confirmed_push_access() {
         let repo = Repository::new(vec![], push);
         let cancellation = CollectionCancellation::default();
         for token in ["ghp_classic", "github_pat_fine_grained", "ghu_app_user", "gho_oauth_user"] {
-            let issues = GitHubIssues::new(REPO.into(), token, &repo, &cancellation);
+            let issues = GitHubIssues::new(REPO.into(), token.into(), &repo, &cancellation);
             let error = issues.create(&json!({})).await.unwrap_err();
             assert_eq!(repo.created.load(Ordering::Relaxed), 0);
             assert_eq!(error.message, t!("notify.github.push_required"));
@@ -132,7 +132,7 @@ async fn dispatch_preserves_the_failure_hint_and_successful_issue_repair_warning
         .dispatch(
             &[event("shop", AlertTransition::Triggered, AlertSeverity::High)],
             &routes,
-            &USER_CREDENTIALS,
+            &user_credentials(),
             &transport,
             &CollectionCancellation::default(),
         )

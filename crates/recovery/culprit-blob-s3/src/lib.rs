@@ -89,7 +89,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
                 .get(format!("{}{path}", endpoint.origin))
                 .header("accept-encoding", "identity");
             for (key, value) in &headers.headers {
-                request = request.header(key, value.as_str());
+                request = request.header(key, value.expose_secret());
             }
             let response = request.call().map_err(|_| transport())?;
             match response.status().as_u16() {
@@ -184,7 +184,7 @@ fn write(
         .header("content-length", body.len().to_string())
         .header("content-type", "application/octet-stream");
     for (key, value) in &headers.headers {
-        request = request.header(key, value.as_str());
+        request = request.header(key, value.expose_secret());
     }
     let response = match body {
         Upload::Bytes(bytes) => request.send(bytes),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_core::Secret;
 use culprit_core::{AuthKind, Engine};
 use std::sync::{
     Mutex,
@@ -16,10 +17,10 @@ fn builtin_registration_matches_compiled_capabilities_without_acquiring_credenti
 }
 struct UntouchedSecrets;
 impl SecretStore for UntouchedSecrets {
-    fn get(&self, _: &str) -> Result<Option<String>> {
+    fn get(&self, _: &str) -> Result<Option<Secret>> {
         panic!("unregistered authentication must not read a secret")
     }
-    fn set(&self, _: &str, _: &str) -> Result<()> {
+    fn set(&self, _: &str, _: &Secret) -> Result<()> {
         panic!("unregistered authentication must not write a secret")
     }
     fn forget(&self, _: &str) {

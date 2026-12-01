@@ -23,7 +23,7 @@ fn request(
     agent(origin)
         .post(format!("{origin}/"))
         .header("X-ClickHouse-User", &credentials.username)
-        .header("X-ClickHouse-Key", credentials.password.as_str())
+        .header("X-ClickHouse-Key", credentials.password.expose_secret())
         .header("Content-Type", "application/octet-stream")
         .header("Accept-Encoding", "identity")
         .query("database", &config.database)

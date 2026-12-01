@@ -105,7 +105,7 @@ impl SnapshotDatabase {
         self.acquiring = false;
         self.admin.as_mut().unwrap().execute(&format!("CREATE DATABASE {}", quote_ident(&self.database))).await?;
         self.created = true;
-        let mut selected = self.base.clone();
+        let mut selected = self.base.copy_with_credentials();
         selected.database = Some(self.database.clone());
         let workload_connector = Connector::new(&selected)?;
         self.acquiring = true;

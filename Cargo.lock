@@ -988,7 +988,6 @@ dependencies = [
  "culprit-core",
  "serde",
  "ts-rs",
- "zeroize",
 ]
 
 [[package]]
@@ -1038,7 +1037,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
- "zeroize",
 ]
 
 [[package]]
@@ -1101,7 +1099,6 @@ dependencies = [
  "tokio",
  "ureq",
  "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]
@@ -1133,7 +1130,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "ts-rs",
- "zeroize",
 ]
 
 [[package]]
@@ -1169,6 +1165,7 @@ dependencies = [
  "stacker",
  "thiserror 2.0.21",
  "ts-rs",
+ "zeroize",
 ]
 
 [[package]]
@@ -1224,7 +1221,6 @@ dependencies = [
  "ts-rs",
  "ureq",
  "winapi-util",
- "zeroize",
 ]
 
 [[package]]
@@ -1318,7 +1314,6 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1333,7 +1328,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1348,7 +1342,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1363,7 +1356,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1378,7 +1370,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1394,7 +1385,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -1520,7 +1510,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "ureq",
- "zeroize",
 ]
 
 [[package]]
@@ -1559,7 +1548,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "zeroize",
 ]
 
 [[package]]

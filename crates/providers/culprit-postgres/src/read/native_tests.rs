@@ -16,7 +16,7 @@ fn spec() -> ConnectionSpec {
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
         user: Some("postgres".into()),
-        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap()),
+        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap().into()),
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     }
@@ -203,7 +203,7 @@ async fn native_disconnect_without_ready_poisoning_blocks_the_next_source_withou
         freshness: Default::default(),
         executor: crate::SqlExecutor::with_connector(&default_spec, connection.clone()),
         connector: connection.clone(),
-        spec: default_spec,
+        environment: default_spec.environment,
     };
     assert_eq!(culprit_core::Provider::source_shutdown(&provider), SourceShutdown::Unconfirmed);
     let mut next = ReadSession::new(connection, CollectionBudget::default());

@@ -109,7 +109,14 @@ pub fn rds_ca_bundle() -> &'static [u8] {
 }
 impl AwsCli {
     /// A 15-minute RDS IAM authentication token for `user` on `host`, refused unless `host` is an RDS endpoint.
-    pub async fn iam_token(&self, engine: Engine, host: &str, port: u16, user: &str, region: &str) -> Result<String> {
+    pub async fn iam_token(
+        &self,
+        engine: Engine,
+        host: &str,
+        port: u16,
+        user: &str,
+        region: &str,
+    ) -> Result<culprit_core::Secret> {
         if engine == Engine::Mssql {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_sql_server"))
                 .with_hint(t!("engine.aws.iam_sql_server_hint")));
@@ -145,7 +152,7 @@ impl AwsCli {
         if token.is_empty() {
             return Err(Error::new(ErrorCode::AuthFailed, t!("engine.aws.empty_token")).with_hint(sign_in_hint()));
         }
-        Ok(token)
+        Ok(token.into())
     }
 }
 
@@ -181,7 +188,7 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
             })?;
 
         let token = self.iam_token(engine, request.host, port, &user, &region).await?;
-        Ok(culprit_auth::DatabaseCredential { token: zeroize::Zeroizing::new(token), username: Some(user) })
+        Ok(culprit_auth::DatabaseCredential { token, username: Some(user) })
     }
 }
 
@@ -263,7 +270,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(credential.token.as_str(), "owned-iam-token");
+        assert_eq!(credential.token.expose_secret(), "owned-iam-token");
         assert_eq!(credential.username.as_deref(), Some("app"));
         let requests = commands.0.lock().unwrap();
         for pair in [["--port", "6432"], ["--username", "app"], ["--region", "eu-central-1"]] {
@@ -308,17 +315,20 @@ mod tests {
         let e = cli()
             .iam_token(Engine::Postgres, "collector.attacker.example", 5432, "app", "us-east-1")
             .await
-            .unwrap_err();
+            .err()
+            .expect("IAM token refused");
         assert_eq!(e.code, ErrorCode::PermissionDenied);
         let e = cli()
             .iam_token(Engine::Mssql, "shop.abc.us-east-1.rds.amazonaws.com", 1433, "app", "us-east-1")
             .await
-            .unwrap_err();
+            .err()
+            .expect("IAM token refused");
         assert_eq!(e.code, ErrorCode::Unsupported);
         let e = cli()
             .iam_token(Engine::Postgres, "shop.abc.us-east-1.rds.amazonaws.com", 5432, "app", "x; y")
             .await
-            .unwrap_err();
+            .err()
+            .expect("IAM token refused");
         assert_eq!(e.code, ErrorCode::InvalidInput);
     }
 
@@ -354,10 +364,14 @@ mod tests {
     #[tokio::test]
     async fn iam_tokens_refused_before_the_cli_say_why_in_english() {
         let host = "shop.abc123.us-east-1.rds.amazonaws.com";
-        let e = cli().iam_token(Engine::Mssql, host, 1433, "app", "us-east-1").await.unwrap_err();
+        let e = cli().iam_token(Engine::Mssql, host, 1433, "app", "us-east-1").await.err().expect("IAM token refused");
         assert_eq!(e.message, "Amazon RDS for SQL Server does not support IAM database authentication");
         assert_eq!(e.hint.as_deref(), Some("Use password authentication for this connection"));
-        let e = cli().iam_token(Engine::Postgres, "db.example.com", 5432, "app", "us-east-1").await.unwrap_err();
+        let e = cli()
+            .iam_token(Engine::Postgres, "db.example.com", 5432, "app", "us-east-1")
+            .await
+            .err()
+            .expect("IAM token refused");
         assert_eq!(
             e.message,
             "Refusing to send an AWS IAM token to 'db.example.com', which is not an Amazon RDS endpoint"
@@ -369,7 +383,7 @@ mod tests {
                  other servers"
             )
         );
-        let e = cli().iam_token(Engine::Postgres, host, 5432, "app", "nowhere").await.unwrap_err();
+        let e = cli().iam_token(Engine::Postgres, host, 5432, "app", "nowhere").await.err().expect("IAM token refused");
         assert_eq!(e.message, "'nowhere' is not an AWS region");
     }
 }

@@ -194,8 +194,8 @@ mod tests {
     struct MockAzureTokens;
     #[async_trait]
     impl culprit_auth::BearerTokenProvider for MockAzureTokens {
-        async fn bearer_token(&self, _: &str) -> Result<zeroize::Zeroizing<String>> {
-            Ok(zeroize::Zeroizing::new("fake-arm-token".into()))
+        async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+            Ok("fake-arm-token".into())
         }
     }
 
@@ -210,7 +210,7 @@ mod tests {
     struct MockAzureHttp;
     #[async_trait]
     impl CloudHttp for MockAzureHttp {
-        async fn get_bearer(&self, _: &str, _: &str, _: u64) -> Result<JsonReply> {
+        async fn get_bearer(&self, _: &str, _: &culprit_core::Secret, _: u64) -> Result<JsonReply> {
             unreachable!()
         }
     }

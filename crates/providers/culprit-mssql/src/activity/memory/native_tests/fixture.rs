@@ -110,7 +110,7 @@ impl Fixture {
                 &self.cancellation,
                 Box::pin(async {
                     let mut admin = crate::test_support::connect(
-                        &config(admitted.port, "master", admitted.password(), "grant-fixture-admin"),
+                        &config(admitted.port, "master", admitted.password().expose_secret(), "grant-fixture-admin"),
                         SessionKind::User,
                     )
                     .await?;
@@ -148,11 +148,15 @@ impl Fixture {
         let admitted = self.admitted.as_ref().ok_or_else(invalid_data)?;
         for index in 0..MAX_FIXTURE_REQUESTS {
             let route = self.profile.as_ref().ok_or_else(invalid_data)?.route(index)?;
-            self.actor_pools
-                .push(Pool::new(config(admitted.port, &database, admitted.password(), &route.application), None));
+            self.actor_pools.push(Pool::new(
+                config(admitted.port, &database, admitted.password().expose_secret(), &route.application),
+                None,
+            ));
         }
-        self.observer =
-            Some(Arc::new(Pool::new(config(admitted.port, &database, admitted.password(), "culprit"), None)));
+        self.observer = Some(Arc::new(Pool::new(
+            config(admitted.port, &database, admitted.password().expose_secret(), "culprit"),
+            None,
+        )));
         Ok(())
     }
 
@@ -377,7 +381,7 @@ impl Fixture {
         let point = observations::capture(
             self.source_pool()?,
             self.admitted.as_ref().ok_or_else(invalid_data)?.port,
-            self.admitted.as_ref().ok_or_else(invalid_data)?.password(),
+            self.admitted.as_ref().ok_or_else(invalid_data)?.password().expose_secret(),
             self.database.as_deref().ok_or_else(invalid_data)?,
             &self.cancellation,
             &self.directory,

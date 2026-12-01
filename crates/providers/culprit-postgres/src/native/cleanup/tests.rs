@@ -190,7 +190,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
         user: Some("postgres".into()),
-        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap()),
+        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap().into()),
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };
@@ -232,7 +232,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     admin.batch_execute("ALTER ROLE smoke_reader NOINHERIT; GRANT pg_read_all_stats TO smoke_reader").await.unwrap();
     let mut limited = specification;
     limited.user = Some("smoke_reader".into());
-    limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap());
+    limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into());
     let limited = crate::PostgresProvider::new(&limited).unwrap();
     let client = limited.connector.connect_unsettled_for_test(COLLECTOR).await.unwrap();
     let probe = crate::probe::probe(&mut &client, "127.0.0.1").await;

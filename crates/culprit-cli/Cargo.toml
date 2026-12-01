@@ -46,7 +46,6 @@ culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-checks.workspace = true
 culprit-collector = { workspace = true, features = ["test-support"] }
-zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Hides a typed password (console echo off), as `stty -echo` does on Unix.

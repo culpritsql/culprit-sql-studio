@@ -33,7 +33,7 @@ impl Actor {
             .env("CULPRIT_CENSUS_MARS_RELEASE", directory.path().join("release"))
             .env("CULPRIT_MSSQL_SOURCE_TEST_PORT", fixture.port.to_string())
             .env("CULPRIT_SMOKE_DATABASE", &fixture.database)
-            .env("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD", fixture.password())
+            .env("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD", fixture.password().expose_secret())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -14,7 +14,7 @@ mod tests {
             port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
             database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
             user: Some("postgres".into()),
-            password: std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").ok(),
+            password: std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").ok().map(Into::into),
             ..Default::default()
         };
         spec.options.insert("sslmode".into(), "disable".into());
@@ -37,7 +37,7 @@ mod tests {
             port: Some(port),
             user: Some("postgres".into()),
             database: Some("culprit_hypopg".into()),
-            password: std::env::var("CULPRIT_HYPOPG_PG_TEST_PASSWORD").ok(),
+            password: std::env::var("CULPRIT_HYPOPG_PG_TEST_PASSWORD").ok().map(Into::into),
             environment: culprit_core::Environment::Local,
             ..Default::default()
         };

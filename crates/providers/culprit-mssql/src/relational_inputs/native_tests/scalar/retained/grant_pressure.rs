@@ -685,7 +685,7 @@ pub(crate) async fn source_phase_control(fixture: &mut Fixture) -> culprit_core:
             assert!(fixture.outputs_are_held());
             let (admitted, database) = fixture.original_context()?;
             let observer = Arc::new(Pool::new(
-                config(admitted.port, database, admitted.password(), "culprit-cache-phase-observer"),
+                config(admitted.port, database, admitted.password().expose_secret(), "culprit-cache-phase-observer"),
                 None,
             ));
             probe.observe_memory_source_phases(&prime.context, observer, &fixture.directory).await?;

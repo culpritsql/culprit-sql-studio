@@ -24,16 +24,17 @@ pub(super) fn specification() -> (ConnectionSpec, String) {
             port: Some(port),
             database: Some("culprit_smoke".into()),
             user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or_else(|_| "root".into())),
-            password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("owned root secret")),
+            password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("owned root secret").into()),
             ..Default::default()
         },
         owner,
     )
 }
 pub(super) fn limited(original: &ConnectionSpec) -> ConnectionSpec {
-    let mut specification = original.clone();
+    let mut specification = original.copy_with_credentials();
     specification.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited reader"));
-    specification.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited secret"));
+    specification.password =
+        Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited secret").into());
     specification
 }
 pub(super) fn budget() -> CollectionBudget {

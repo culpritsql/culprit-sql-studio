@@ -4,7 +4,7 @@ use crate::private_fs;
 use culprit_core::telemetry::{digest, valid_digest};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Read};
-use zeroize::Zeroizing;
+
 const FORMAT: u32 = 1;
 const MAX_CONNECTIONS: usize = 64;
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
@@ -119,10 +119,11 @@ impl Storage {
     pub fn add(&self, input: SaveWarehouseConnection, secrets: &dyn SecretStore) -> Result<WarehouseConnectionInfo> {
         crate::store::validate_name(&input.name)?;
         credentials::validate_settings(&input.settings)?;
-        let password = input.password.map(Zeroizing::new);
+        let password = input.password;
         match &input.settings.warehouse {
             WarehouseEndpoint::Clickhouse { .. }
                 if password.as_ref().is_none_or(|password| {
+                    let password = password.expose_secret();
                     password.is_empty() || password.len() > 32 * 1024 || password.chars().any(char::is_control)
                 }) =>
             {
@@ -148,7 +149,7 @@ impl Storage {
         stored.validate()?;
         let info = stored.info(&input.name)?;
         if let Some(account) = &stored.password_account {
-            secrets.set(account, password.as_ref().ok_or_else(invalid)?.as_str())?;
+            secrets.set(account, password.as_ref().ok_or_else(invalid)?)?;
         }
         file.connections.insert(input.name, stored.clone());
         if let Err(error) = self.save(&file) {
@@ -167,7 +168,7 @@ impl Storage {
         let stored = file.current(reference)?.clone();
         let password = match &stored.password_account {
             Some(account) => {
-                let previous = secrets.get(account)?.map(Zeroizing::new);
+                let previous = secrets.get(account)?;
                 secrets.delete(account)?;
                 previous
             }
@@ -176,7 +177,7 @@ impl Storage {
         file.connections.remove(&reference.name);
         if let Err(error) = self.save(&file) {
             if let (Some(account), Some(password)) = (&stored.password_account, &password)
-                && secrets.set(account, password.as_str()).is_err()
+                && secrets.set(account, password).is_err()
             {
                 return Err(error.with_hint(culprit_core::t!("warehouse.connection.secret_restore_failed")));
             }

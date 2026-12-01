@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Secret;
 use culprit_core::{AuthKind, ErrorCode, SessionAction};
 
 #[path = "../tests/session_actions/support.rs"]
@@ -12,25 +13,34 @@ fn temp_home(tag: &str) -> std::path::PathBuf {
 fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     let home = temp_home("secrets");
     let ws = Workspace::open_in(&home);
-    ws.add_connection(NewConnection {
-        name: "shop".into(),
-        input: "postgres://app:s3cret@db.example:5432/shop".into(),
-        ..Default::default()
-    })
+    let draft: NewConnection = serde_json::from_value(serde_json::json!({
+        "name": "shop", "environment": "development",
+        "input": "postgres://app:embedded-password@db.example:5432/shop", "password": "s3cret"
+    }))
     .unwrap();
+    ws.add_connection(draft).unwrap();
     assert!(ws.connection("shop").unwrap().has_secret);
     let shop_id = ws.connection_id("shop").unwrap();
     assert!(shop_id.starts_with("conn-"));
-    assert_eq!(ws.secrets.get(&shop_id).unwrap().as_deref(), Some("s3cret"));
-    assert_eq!(ws.secrets.get("shop").unwrap(), None, "keychain entries are keyed by immutable ID, not editable alias");
+    assert!(
+        ws.secrets.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
+        "credential did not match the fixture"
+    );
+    assert!(
+        ws.secrets.get("shop").unwrap().is_none(),
+        "keychain entries are keyed by immutable ID, not editable alias"
+    );
     let file = std::fs::read_to_string(home.join("connections.toml")).unwrap();
-    assert!(!file.contains("s3cret"));
+    assert!(!file.contains("s3cret") && !file.contains("embedded-password"));
 
     ws.rename_connection("shop", "shop-main").unwrap();
     assert_eq!(ws.connection_id("shop-main").unwrap(), shop_id, "renaming preserves the immutable connection ID");
-    assert_eq!(ws.secrets.get(&shop_id).unwrap().as_deref(), Some("s3cret"));
+    assert!(
+        ws.secrets.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
+        "credential did not match the fixture"
+    );
     ws.remove_connection("shop-main").unwrap();
-    assert_eq!(ws.secrets.get(&shop_id).unwrap(), None);
+    assert!(ws.secrets.get(&shop_id).unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -42,10 +52,10 @@ struct Refusing {
 }
 
 impl SecretStore for Refusing {
-    fn get(&self, account: &str) -> Result<Option<String>> {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
         self.secrets.get(account)
     }
-    fn set(&self, account: &str, secret: &str) -> Result<()> {
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
         self.secrets.set(account, secret)
     }
     fn delete(&self, account: &str) -> Result<()> {
@@ -74,7 +84,10 @@ fn a_refused_password_delete_keeps_the_whole_connection_so_removing_it_again_wor
 
     assert!(ws.remove_connection("shop").is_err());
     assert!(ws.connection("shop").unwrap().has_secret);
-    assert_eq!(keychain.get(&shop_id).unwrap().as_deref(), Some("s3cret"));
+    assert!(
+        keychain.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
+        "credential did not match the fixture"
+    );
 
     // Nothing was saved for a connection added without a password: the keychain's answer doesn't hold it up.
     let imported = add("imported", "postgres://app@db.example:5432/shop");
@@ -85,12 +98,18 @@ fn a_refused_password_delete_keeps_the_whole_connection_so_removing_it_again_wor
     keychain.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
     ws.remove_connection("shop").unwrap();
     assert_eq!(ws.connection("shop").unwrap_err().code, ErrorCode::NotFound);
-    assert_eq!(keychain.get(&shop_id).unwrap(), None);
+    assert!(keychain.get(&shop_id).unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }
 
 #[tokio::test]
 async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_name() {
+    #[derive(Debug, PartialEq)]
+    enum PasswordObservation {
+        Absent,
+        Matched,
+        Unexpected,
+    }
     let home = temp_home("stale-secret");
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
@@ -98,7 +117,12 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
         Engine::Postgres,
         crate::ProviderRegistration::new(
             Arc::new(move |spec: &ConnectionSpec, _context| {
-                seen.lock().unwrap().push(spec.password.clone());
+                let observation = match &spec.password {
+                    None => PasswordObservation::Absent,
+                    Some(password) if password.expose_secret() == "new-password" => PasswordObservation::Matched,
+                    Some(_) => PasswordObservation::Unexpected,
+                };
+                seen.lock().unwrap().push(observation);
                 Ok(Box::new(Sessions(Engine::Postgres, Arc::default())) as Box<dyn Provider>)
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
@@ -114,18 +138,18 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     .unwrap();
     // A password left behind under either the alias or the ID must never be sent while password_saved == Some(false).
     let shop_id = ws.connection_id("shop").unwrap();
-    ws.secrets.set("shop", "old-server-password").unwrap();
-    ws.secrets.set(&shop_id, "old-id-password").unwrap();
+    ws.secrets.set("shop", &"old-server-password".into()).unwrap();
+    ws.secrets.set(&shop_id, &"old-id-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.probe("shop", operation).await
     })
     .await;
-    ws.set_password("shop", "new-password").unwrap();
+    ws.set_password("shop", &"new-password".into()).unwrap();
     let _ = crate::tests::observe_provider(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.probe("shop", operation).await
     })
     .await;
-    assert_eq!(*sent.lock().unwrap(), vec![None, Some("new-password".to_string())]);
+    assert_eq!(*sent.lock().unwrap(), [PasswordObservation::Absent, PasswordObservation::Matched]);
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -150,7 +174,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     let add = |name: &str, host: &str| {
         ws.add_connection(NewConnection {
             name: name.into(),
-            input: format!("postgres://app@{host}:5432/shop"),
+            input: format!("postgres://app@{host}:5432/shop").into(),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -387,18 +411,18 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     let file = home.join("app.db");
     ws.add_connection(NewConnection {
         name: "file".into(),
-        input: file.to_string_lossy().into(),
+        input: file.to_string_lossy().into_owned().into(),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(said(ws.set_password("file", "x")).0, "'file' does not use password authentication");
+    assert_eq!(said(ws.set_password("file", &"x".into())).0, "'file' does not use password authentication");
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "postgres://app@db.example:5432/shop".into(),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(said(ws.set_password("shop", "")).0, "The password is empty");
+    assert_eq!(said(ws.set_password("shop", &"".into())).0, "The password is empty");
     let missing = home.join("missing.log");
     let (message, hint) = said(ws.set_query_log("file", Some(&missing)));
     assert!(message.starts_with(&format!("Can't read {}: ", missing.display())), "{message}");

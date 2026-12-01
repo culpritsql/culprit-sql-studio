@@ -219,7 +219,12 @@ async fn plan_control(
     let sql = sql();
     let sent = crate::statement_origin::monitoring_batch(&sql);
     let mut actor = connect(
-        &config(fixture.port, &fixture.database, fixture.password(), "culprit-performance-plan-control"),
+        &config(
+            fixture.port,
+            &fixture.database,
+            fixture.password().expose_secret(),
+            "culprit-performance-plan-control",
+        ),
         SessionKind::Stats,
     )
     .await?;

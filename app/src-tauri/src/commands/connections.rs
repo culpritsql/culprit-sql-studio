@@ -2,6 +2,7 @@
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
+use culprit_core::Secret;
 use culprit_engine::SshConfig;
 use culprit_engine::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSource, NewConnection, ParsedConnection,
@@ -20,14 +21,14 @@ pub(crate) async fn connections(ws: Ws<'_>) -> Result<Vec<ConnectionInfo>> {
 }
 #[tauri::command]
 pub(crate) fn parse_connection(
-    input: String,
+    input: Secret,
     engine: Option<culprit_core::Engine>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
     if ssh.unwrap_or(false) {
-        culprit_engine::parse_connection_with_ssh(&input, engine)
+        culprit_engine::parse_connection_with_ssh(input.expose_secret(), engine)
     } else {
-        culprit_engine::parse_connection(&input, engine)
+        culprit_engine::parse_connection(input.expose_secret(), engine)
     }
 }
 #[tauri::command]
@@ -113,7 +114,7 @@ pub(crate) async fn rename_connection(ws: Ws<'_>, old: String, new: String) -> R
     blocking_workspace(ws.inner().clone(), move |ws| ws.rename_connection(&old, &new)).await
 }
 #[tauri::command]
-pub(crate) async fn set_password(ws: Ws<'_>, name: String, password: String) -> Result<ConnectionInfo> {
+pub(crate) async fn set_password(ws: Ws<'_>, name: String, password: Secret) -> Result<ConnectionInfo> {
     blocking_workspace(ws.inner().clone(), move |ws| ws.set_password(&name, &password)).await
 }
 #[tauri::command]

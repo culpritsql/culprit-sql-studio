@@ -32,7 +32,7 @@ pub(super) async fn run(label: &str, work: impl AsyncFnOnce(&OwnedSourceFixture,
 
 async fn create_database(fixture: &OwnedSourceFixture, database: &str) {
     let mut setup = crate::test_support::connect(
-        &config(fixture.port, "master", fixture.password(), "tvp-expression-setup"),
+        &config(fixture.port, "master", fixture.password().expose_secret(), "tvp-expression-setup"),
         SessionKind::User,
     )
     .await
@@ -58,7 +58,7 @@ async fn create_database(fixture: &OwnedSourceFixture, database: &str) {
 
 async fn delete_database(fixture: &OwnedSourceFixture, database: &str) {
     let mut cleanup = crate::test_support::connect(
-        &config(fixture.port, "master", fixture.password(), "tvp-expression-cleanup"),
+        &config(fixture.port, "master", fixture.password().expose_secret(), "tvp-expression-cleanup"),
         SessionKind::User,
     )
     .await

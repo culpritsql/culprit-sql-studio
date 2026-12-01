@@ -273,7 +273,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     }
     let mut restricted = spec();
     restricted.user = Some("smoke_reader".into());
-    restricted.password = std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").ok();
+    restricted.password = std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").ok().map(Into::into);
     let provider = crate::YugabyteProvider::new(&restricted).unwrap();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,

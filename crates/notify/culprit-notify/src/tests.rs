@@ -1,7 +1,36 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
+use culprit_core::Secret;
 use std::collections::BTreeMap;
-use zeroize::Zeroizing;
+
+#[tokio::test]
+async fn recorded_calls_are_independent_owned_snapshots() {
+    let transport = RecordedTransport::default();
+    let request = OutboundHttpRequest {
+        method: HttpMethod::Post,
+        url: "https://example.test/events".into(),
+        headers: vec![("Content-Type", "application/json".into()), ("Authorization", "fixture".into())],
+        body: Some(Secret::new(b"{}".to_vec())),
+        max_response_bytes: 10,
+    };
+    transport.send_http(request, &CollectionCancellation::default()).await.unwrap();
+
+    let mut snapshots: Vec<RecordedCall> = transport.calls();
+    let mut first = snapshots.pop().unwrap();
+    first.header_names.clear();
+    let url = first.url;
+    let body = first.body.unwrap();
+    let (_, content_type) = first.non_secret_headers.pop().unwrap();
+    let next = transport.calls().pop().unwrap();
+    assert_eq!(next.method, HttpMethod::Post);
+    assert_eq!(next.header_names, ["Content-Type", "Authorization"]);
+    assert_eq!(next.non_secret_headers.len(), 1);
+    assert_eq!(next.non_secret_headers[0].0, "Content-Type");
+    assert!(url.expose_secret() == next.url.expose_secret() && url.expose_secret() == "https://example.test/events");
+    assert!(body.expose_secret() == next.body.unwrap().expose_secret() && body.expose_secret() == b"{}");
+    assert!(content_type.expose_secret() == next.non_secret_headers[0].1.expose_secret());
+    assert!(content_type.expose_secret() == "application/json");
+}
 
 mod incident_history;
 mod lifecycle_validation;
@@ -17,7 +46,7 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
     for _ in 0..2 {
         let request = OutboundHttpRequest {
             method: HttpMethod::Post,
-            url: "https://example.test/events",
+            url: "https://example.test/events".into(),
             headers: vec![],
             body: None,
             max_response_bytes: 10,
@@ -30,13 +59,13 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
 
 #[derive(Default)]
 struct FakeCredentials {
-    secrets: BTreeMap<String, String>,
+    secrets: BTreeMap<String, Secret>,
 }
 
 impl FakeCredentials {
     fn with(profile: &str, secret: &str) -> Self {
         let mut secrets = BTreeMap::new();
-        secrets.insert(profile.to_string(), secret.to_string());
+        secrets.insert(profile.to_string(), secret.into());
         Self { secrets }
     }
 }
@@ -53,7 +82,7 @@ impl CredentialResolver for FakeCredentials {
     }
     fn password(&self, profile: &str) -> Result<PasswordCredential> {
         let value = self.secrets.get(profile).ok_or_else(|| Error::invalid("missing profile"))?;
-        Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new(value.clone()) })
+        Ok(PasswordCredential { username: "bot".into(), password: value.copy_secret() })
     }
 }
 
@@ -83,9 +112,12 @@ impl NotificationSink for CustomSink {
             .send_http(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
-                    url: "https://hooks.example.com/custom",
-                    headers: vec![("Authorization", Zeroizing::new(format!("Bearer {}", secret.password.as_str())))],
-                    body: Some(&body),
+                    url: "https://hooks.example.com/custom".into(),
+                    headers: vec![(
+                        "Authorization",
+                        Secret::new(format!("Bearer {}", secret.password.expose_secret())),
+                    )],
+                    body: Some(Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -423,17 +455,21 @@ async fn pluggable_notifier_validates_offline_routes_by_category_and_persists_du
 #[test]
 fn secret_endpoint_resolution_enforces_https_origin_pinning_and_rejects_host_redirects() {
     assert_eq!(
-        resolve_secret_endpoint("https://hooks.slack.com", "/services/T1/B2/XYZ").unwrap(),
+        resolve_secret_endpoint("https://hooks.slack.com", &"/services/T1/B2/XYZ".into()).unwrap().expose_secret(),
         "https://hooks.slack.com/services/T1/B2/XYZ"
     );
     assert_eq!(
-        resolve_secret_endpoint("https://hooks.slack.com", "https://hooks.slack.com/services/T1/B2/XYZ").unwrap(),
+        resolve_secret_endpoint("https://hooks.slack.com", &"https://hooks.slack.com/services/T1/B2/XYZ".into())
+            .unwrap()
+            .expose_secret(),
         "https://hooks.slack.com/services/T1/B2/XYZ"
     );
-    assert!(resolve_secret_endpoint("http://hooks.slack.com", "/services/T1").is_err());
-    assert!(resolve_secret_endpoint("https://hooks.slack.com", "https://evil.example.com/services/T1").is_err());
-    assert!(resolve_secret_endpoint("https://hooks.slack.com", "//evil.example.com/services/T1").is_err());
-    assert!(resolve_secret_endpoint("https://hooks.slack.com", "/services/../admin").is_err());
+    assert!(resolve_secret_endpoint("http://hooks.slack.com", &"/services/T1".into()).is_err());
+    assert!(
+        resolve_secret_endpoint("https://hooks.slack.com", &"https://evil.example.com/services/T1".into()).is_err()
+    );
+    assert!(resolve_secret_endpoint("https://hooks.slack.com", &"//evil.example.com/services/T1".into()).is_err());
+    assert!(resolve_secret_endpoint("https://hooks.slack.com", &"/services/../admin".into()).is_err());
 }
 
 #[test]
@@ -777,11 +813,12 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     assert!(recovered.pending_deliveries.is_empty());
     let calls = transport.calls();
     assert_eq!(calls.len(), 2);
-    let payload =
-        |index: usize| serde_json::from_slice::<serde_json::Value>(calls[index].body.as_ref().unwrap()).unwrap();
+    let payload = |index: usize| {
+        serde_json::from_slice::<serde_json::Value>(calls[index].body.as_ref().unwrap().expose_secret()).unwrap()
+    };
     assert_eq!(payload(0)["headline"], payload(1)["headline"]);
     assert_eq!(payload(0), expected);
-    assert_eq!(calls[0].body, calls[1].body);
+    assert!(calls[0].body.as_ref().unwrap().expose_secret() == calls[1].body.as_ref().unwrap().expose_secret());
 }
 
 #[tokio::test]

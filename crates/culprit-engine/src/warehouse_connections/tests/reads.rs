@@ -95,7 +95,10 @@ impl crate::evidence::EvidenceStoreProvider for WarehouseProvider {
         assert!(credentials.validate_password("recovery-read").is_err());
         let password = credentials.password(profile)?;
         assert_eq!(password.username, "archive_reader");
-        assert_eq!(password.password.as_str(), "private-warehouse-password");
+        assert!(
+            password.password.expose_secret() == "private-warehouse-password",
+            "credential did not match the fixture"
+        );
         self.configured.fetch_add(1, Ordering::SeqCst);
         if let Some(action) = self.store.after_configure.lock().unwrap().take() {
             action();

@@ -5,12 +5,11 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Mutex};
-use zeroize::Zeroizing;
 
 struct NoAcquisition;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoAcquisition {
-    async fn bearer_token(&self, _: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
         panic!("constructing a read-only client must not acquire a token")
     }
 }
@@ -30,10 +29,7 @@ impl CredentialResolver for Profiles {
     }
     fn password(&self, profile: &str) -> Result<PasswordCredential> {
         self.0.lock().unwrap().push(format!("password:{profile}"));
-        Ok(PasswordCredential {
-            username: "query-reader".into(),
-            password: Zeroizing::new("private-password-canary".into()),
-        })
+        Ok(PasswordCredential { username: "query-reader".into(), password: "private-password-canary".into() })
     }
 }
 struct Recovery {

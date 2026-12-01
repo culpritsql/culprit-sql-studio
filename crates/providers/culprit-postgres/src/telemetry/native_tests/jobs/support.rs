@@ -77,9 +77,9 @@ impl Fixture {
             rows.iter().map(|row| (row.text("kind").unwrap(), row.text("job_id").unwrap())).collect::<BTreeMap<_, _>>();
         assert_eq!(jobs.keys().map(String::as_str).collect::<Vec<_>>(), vec!["admin", "limited"]);
         assert!(jobs.values().all(|id| id.parse::<u32>().is_ok_and(|id| id > 0)));
-        let mut limited = admin.clone();
+        let mut limited = admin.copy_with_credentials();
         limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").expect("owned limited login"));
-        limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited secret"));
+        limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").expect("owned limited secret").into());
         Self { admin, limited, jobs }
     }
 }

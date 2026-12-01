@@ -174,32 +174,35 @@ impl Connector {
             // Names Culprit's sessions (performance_schema.session_connect_attrs), so its own idle connections can be
             // left out of what the application uses.
             .connect_attribute("program_name", "culprit");
+        // mysql_async owns the exposed credential in the options retained by this connector.
         match spec.auth {
-            AuthKind::Password => base = base.pass(spec.password.clone()),
+            AuthKind::Password => {
+                base = base.pass(spec.password.as_ref().map(|value| value.expose_secret().to_owned()))
+            }
             AuthKind::None => {}
             AuthKind::Entra => {
                 if !entra_host_allowed(Engine::Mysql, &host) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.entra_hosts_only")));
                 }
-                let token = spec.token.clone().ok_or_else(|| {
+                let token = spec.token.as_ref().ok_or_else(|| {
                     Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_entra_token"))
                         .with_hint(t!("provider.mysql.connect.no_entra_token_hint"))
                 })?;
                 // The token travels as a cleartext password, so it only ever goes over fully verified TLS.
                 tls = Tls::VerifyIdentity;
-                base = base.pass(Some(token)).enable_cleartext_plugin(true);
+                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
             AuthKind::AwsIam => {
                 if !aws_iam_host_allowed(&host) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mysql.connect.iam_hosts_only")));
                 }
-                let token = spec.token.clone().ok_or_else(|| {
+                let token = spec.token.as_ref().ok_or_else(|| {
                     Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_iam_token"))
                         .with_hint(t!("provider.mysql.connect.no_iam_token_hint"))
                 })?;
                 // RDS IAM tokens go through the cleartext plugin; like Entra tokens, only over verified TLS.
                 tls = Tls::VerifyIdentity;
-                base = base.pass(Some(token)).enable_cleartext_plugin(true);
+                base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
         }
         let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]

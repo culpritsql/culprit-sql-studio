@@ -71,7 +71,7 @@ pub fn database_resource(engine: Engine) -> Option<&'static str> {
 }
 
 struct AccessToken {
-    value: Zeroizing<String>,
+    value: culprit_core::Secret,
     refresh_at: Instant,
 }
 #[derive(Default)]
@@ -109,13 +109,13 @@ impl AzureCredential {
         config.validate()?;
         Ok(Self { config, endpoint, audiences: Mutex::new(BTreeMap::new()) })
     }
-    pub async fn token(&self, audience: &Audience) -> Result<String> {
+    pub async fn token(&self, audience: &Audience) -> Result<culprit_core::Secret> {
         let cache = self.audience(audience)?;
         let mut cache = cache.lock().await;
         if let Some(token) = &cache.token
             && Instant::now() < token.refresh_at
         {
-            return Ok(token.value.to_string());
+            return Ok(token.value.copy_secret());
         }
         if let Some((at, failure)) = &cache.failure
             && at.elapsed() < FAILURE_BACKOFF
@@ -127,7 +127,7 @@ impl AzureCredential {
         let result = self.endpoint.request(request).await.and_then(|reply| parse_token(reply, audience, started));
         match result {
             Ok(token) => {
-                let value = token.value.to_string();
+                let value = token.value.copy_secret();
                 cache.token = Some(token);
                 cache.failure = None;
                 Ok(value)
@@ -146,7 +146,7 @@ impl AzureCredential {
         Ok(caches.entry(audience.clone()).or_default().clone())
     }
     /// Host validation applies before acquisition, including when a token already exists in memory.
-    pub async fn database_token(&self, engine: Engine, host: &str) -> Result<String> {
+    pub async fn database_token(&self, engine: Engine, host: &str) -> Result<culprit_core::Secret> {
         if !culprit_core::entra_host_allowed(engine, host) {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
@@ -158,37 +158,23 @@ impl AzureCredential {
 }
 
 fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Instant) -> Result<AccessToken> {
-    let json = reply.json;
-    if reply.status != 200
-        || !json
-            .get("token_type")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|value| value.eq_ignore_ascii_case("Bearer"))
-    {
+    if reply.status != 200 || !reply.token_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("Bearer")) {
         return Err(authentication_error());
     }
-    if json.get("resource").and_then(serde_json::Value::as_str).is_some_and(|resource| resource != audience.resource())
-    {
+    if reply.resource.as_deref().is_some_and(|resource| resource != audience.resource()) {
         return Err(authentication_error());
     }
-    let value = json
-        .get("access_token")
-        .and_then(serde_json::Value::as_str)
+    let value = reply
+        .access_token
         .filter(|value| {
+            let value = value.expose_secret();
             !value.is_empty()
                 && value.len() <= MAX_TOKEN_BYTES
                 && !value.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
         })
         .ok_or_else(authentication_error)?;
-    let seconds =
-        |value: &serde_json::Value| value.as_u64().or_else(|| value.as_str().and_then(|value| value.parse().ok()));
-    let mut lifetime =
-        json.get("expires_in").and_then(seconds).map(Duration::from_secs).ok_or_else(authentication_error)?;
-    if let Some(expires_on) = json.get("expires_on") {
-        let expires_on = expires_on
-            .as_u64()
-            .or_else(|| expires_on.as_str().and_then(|value| value.parse().ok()))
-            .ok_or_else(authentication_error)?;
+    let mut lifetime = reply.expires_in.map(Duration::from_secs).ok_or_else(authentication_error)?;
+    if let Some(expires_on) = reply.expires_on.map_err(|()| authentication_error())? {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| authentication_error())?
@@ -202,7 +188,7 @@ fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Ins
     if Instant::now() >= refresh_at {
         return Err(authentication_error());
     }
-    Ok(AccessToken { value: Zeroizing::new(value.to_owned()), refresh_at })
+    Ok(AccessToken { value, refresh_at })
 }
 fn configuration_error() -> Error {
     Error::invalid(t!("engine.identity.invalid_configuration"))
@@ -213,7 +199,7 @@ fn authentication_error() -> Error {
 
 #[async_trait::async_trait]
 impl culprit_auth::BearerTokenProvider for AzureCredential {
-    async fn bearer_token(&self, resource: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, resource: &str) -> Result<culprit_core::Secret> {
         let fixed = [Audience::storage(), Audience::arm(), Audience::monitor()];
         let audience = if let Some(audience) = fixed.into_iter().find(|a| a.resource() == resource) {
             audience
@@ -224,7 +210,7 @@ impl culprit_auth::BearerTokenProvider for AzureCredential {
             }
             Audience(origin)
         };
-        self.token(&audience).await.map(Zeroizing::new)
+        self.token(&audience).await
     }
 }
 #[async_trait::async_trait]
@@ -250,7 +236,7 @@ pub fn is_guid(text: &str) -> bool {
 pub mod entra;
 pub mod interactive_http;
 
-fn database_credential(engine: Engine, token: String) -> culprit_auth::DatabaseCredential {
-    let username = if engine == Engine::Mssql { None } else { entra::token_user(&token) };
-    culprit_auth::DatabaseCredential { token: Zeroizing::new(token), username }
+fn database_credential(engine: Engine, token: culprit_core::Secret) -> culprit_auth::DatabaseCredential {
+    let username = if engine == Engine::Mssql { None } else { entra::token_user(token.expose_secret()) };
+    culprit_auth::DatabaseCredential { token, username }
 }

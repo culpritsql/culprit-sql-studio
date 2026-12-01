@@ -10,7 +10,6 @@ use culprit_notify::{
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub struct PagerDutySink;
@@ -76,7 +75,7 @@ impl NotificationSink for PagerDutySink {
             event.deep_link.iter().map(|href| json!({ "href": href, "text": "Inspect in Culprit" })).collect();
 
         let body_value = json!({
-            "routing_key": routing_key.password.as_str(),
+            "routing_key": routing_key.password.expose_secret(),
             "event_action": action,
             "dedup_key": event.dedup_key,
             "links": links,
@@ -98,7 +97,7 @@ impl NotificationSink for PagerDutySink {
                 }
             }
         });
-        let body = Zeroizing::new(
+        let body = culprit_core::Secret::new(
             serde_json::to_vec(&body_value).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?,
         );
         let endpoint = format!("{origin}/v2/enqueue");
@@ -106,9 +105,9 @@ impl NotificationSink for PagerDutySink {
             .send_http(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
-                    url: &endpoint,
-                    headers: vec![("Content-Type", Zeroizing::new("application/json".into()))],
-                    body: Some(&body),
+                    url: endpoint.into(),
+                    headers: vec![("Content-Type", "application/json".into())],
+                    body: Some(body),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -149,7 +148,7 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "pd".into(), password: Zeroizing::new("rk-secret-123".into()) })
+            Ok(PasswordCredential { username: "pd".into(), password: "rk-secret-123".into() })
         }
     }
 
@@ -193,8 +192,8 @@ mod tests {
 
         let calls = transport.calls();
         assert_eq!(calls.len(), 2);
-        let trigger_json: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
-        let resolve_json: Value = serde_json::from_slice(calls[1].body.as_deref().unwrap()).unwrap();
+        let trigger_json: Value = serde_json::from_slice(calls[0].body.as_ref().unwrap().expose_secret()).unwrap();
+        let resolve_json: Value = serde_json::from_slice(calls[1].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(
             trigger_json["payload"]["custom_details"]["summary"],
             r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#

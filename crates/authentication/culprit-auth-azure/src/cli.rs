@@ -1,5 +1,6 @@
 //! Azure CLI bearer credentials for one explicit audience. ARM is the default; archive scopes are host-validated.
 use culprit_auth::{BearerTokenProvider, CommandRunner};
+use culprit_core::Secret;
 use culprit_core::{Error, ErrorCode, Result, t};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -28,7 +29,7 @@ impl AzureCliCredential {
 }
 #[async_trait::async_trait]
 impl BearerTokenProvider for AzureCliCredential {
-    async fn bearer_token(&self, resource: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, resource: &str) -> Result<Secret> {
         if resource != self.resource {
             return Err(Error::invalid(t!("engine.credentials.invalid_profile")));
         }
@@ -54,7 +55,7 @@ impl BearerTokenProvider for AzureCliCredential {
         if token.trim().is_empty() || token.len() > 32768 || token.trim().bytes().any(|b| !b.is_ascii_graphic()) {
             return Err(Error::new(ErrorCode::AuthFailed, t!("engine.discover.empty_token")));
         }
-        Ok(Zeroizing::new(token.trim().into()))
+        Ok(Secret::new(token.trim().into()))
     }
 }
 
@@ -62,7 +63,7 @@ impl BearerTokenProvider for AzureCliCredential {
 mod tests {
     use super::*;
     struct Runner {
-        token: &'static [u8],
+        token: Secret<Vec<u8>>,
         calls: std::sync::atomic::AtomicUsize,
     }
     #[async_trait::async_trait]
@@ -80,7 +81,7 @@ mod tests {
                 use std::os::windows::process::ExitStatusExt;
                 std::process::ExitStatus::from_raw(0)
             };
-            Ok(std::process::Output { status, stdout: self.token.to_vec(), stderr: vec![] })
+            Ok(std::process::Output { status, stdout: self.token.expose_secret().to_vec(), stderr: vec![] })
         }
     }
     struct ScopedRunner {
@@ -122,10 +123,14 @@ mod tests {
         assert!(kusto.bearer_token("https://storage.azure.com/").await.is_err());
         assert!(AzureCliCredential::new(runner.clone()).bearer_token("https://storage.azure.com/").await.is_err());
         assert!(runner.arguments.lock().unwrap().is_empty());
-        assert_eq!(storage.bearer_token("https://storage.azure.com/").await.unwrap().as_str(), "opaque-read-token");
-        assert_eq!(
-            kusto.bearer_token("https://cluster.westeurope.kusto.windows.net").await.unwrap().as_str(),
-            "opaque-read-token"
+        assert!(
+            storage.bearer_token("https://storage.azure.com/").await.unwrap().expose_secret() == "opaque-read-token",
+            "credential did not match the fixture"
+        );
+        assert!(
+            kusto.bearer_token("https://cluster.westeurope.kusto.windows.net").await.unwrap().expose_secret()
+                == "opaque-read-token",
+            "credential did not match the fixture"
         );
         let arguments = runner.arguments.lock().unwrap();
         assert_eq!(arguments[0][8..], ["--tenant", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"]);
@@ -150,13 +155,14 @@ mod tests {
     #[tokio::test]
     async fn control_plane_tokens_validate_the_native_audience_and_sanitize_invalid_output() {
         for token in [b"owned-token\n".as_slice(), b"\n", b"private-canary token", &[0xff]] {
-            let runner = Arc::new(Runner { token, calls: std::sync::atomic::AtomicUsize::new(0) });
+            let runner =
+                Arc::new(Runner { token: Secret::new(token.to_vec()), calls: std::sync::atomic::AtomicUsize::new(0) });
             let credential = AzureCliCredential::new(runner.clone());
             assert!(credential.bearer_token("https://foreign.invalid/").await.is_err());
             assert_eq!(runner.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
             let result = credential.bearer_token("https://management.azure.com/").await;
             if token == b"owned-token\n" {
-                assert_eq!(result.unwrap().as_str(), "owned-token");
+                assert!(result.unwrap().expose_secret() == "owned-token", "credential did not match the fixture");
             } else {
                 assert!(!format!("{:?}", result.err().unwrap()).contains("private-canary"));
             }

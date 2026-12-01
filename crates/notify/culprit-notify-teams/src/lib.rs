@@ -10,7 +10,6 @@ use culprit_notify::{
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub struct TeamsSink;
@@ -130,16 +129,16 @@ impl NotificationSink for TeamsSink {
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
         let secret = credentials.password(&cfg.credential)?;
-        let url = resolve_secret_endpoint(&cfg.origin, secret.password.as_str())?;
+        let url = resolve_secret_endpoint(&cfg.origin, &secret.password)?;
         let payload = Self::format_adaptive_card(event);
         let body = serde_json::to_vec(&payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
         let response = transport
             .send_http(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
-                    url: &url,
-                    headers: vec![("Content-Type", Zeroizing::new("application/json".into()))],
-                    body: Some(&body),
+                    url,
+                    headers: vec![("Content-Type", "application/json".into())],
+                    body: Some(culprit_core::Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -182,7 +181,7 @@ mod tests {
             self.validate_password(profile)?;
             Ok(PasswordCredential {
                 username: "teams".into(),
-                password: Zeroizing::new("/webhookb2/guid/IncomingWebhook/secret".into()),
+                password: "/webhookb2/guid/IncomingWebhook/secret".into(),
             })
         }
     }
@@ -217,8 +216,11 @@ mod tests {
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
         let calls = transport.calls();
-        assert_eq!(calls[0].url, "https://contoso.webhook.office.com/webhookb2/guid/IncomingWebhook/secret");
-        let card: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            calls[0].url.expose_secret(),
+            "https://contoso.webhook.office.com/webhookb2/guid/IncomingWebhook/secret"
+        );
+        let card: Value = serde_json::from_slice(calls[0].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(
             card["attachments"][0]["content"]["body"][1]["text"],
             r#"shop\\'s \\"orders\\" in \\\\staging \[link\]\(https\://example\.org\) \*bold\* \<\!channel\>"#

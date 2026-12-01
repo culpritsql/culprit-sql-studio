@@ -63,7 +63,8 @@ pub struct WarehouseConnectionInfo {
 pub struct SaveWarehouseConnection {
     pub name: String,
     pub settings: WarehouseConnectionSettings,
-    pub password: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub password: Option<crate::Secret>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

@@ -71,7 +71,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
     let io = crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password(),
+        fixture.password().expose_secret(),
         &fixture.database,
         budget,
     )

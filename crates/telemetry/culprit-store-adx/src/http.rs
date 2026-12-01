@@ -63,7 +63,7 @@ impl Service {
     }
     pub async fn execute<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&str, &str) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&str, &culprit_core::Secret) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let permit = self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?;
         let token = self.credential.bearer_token(self.audience().await?.resource()).await?;
@@ -84,8 +84,8 @@ pub(crate) fn request_id() -> Result<String> {
 }
 
 #[cfg(feature = "write")]
-pub(crate) fn command(origin: &str, token: &str, command: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let authorization = Zeroizing::new(format!("Bearer {token}"));
+pub(crate) fn command(origin: &str, token: &culprit_core::Secret, command: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let authorization = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
     let body = serde_json::json!({"csl":command,
         "properties":serde_json::json!({"Options":{"servertimeout":"00:00:30"}}).to_string()});
     let mut response = agent(origin)
@@ -142,14 +142,14 @@ pub(crate) fn audience(origin: &str, bytes: &[u8]) -> Result<Audience> {
 }
 pub(crate) fn query(
     origin: &str,
-    token: &str,
+    token: &culprit_core::Secret,
     request_id: &str,
     body: Vec<u8>,
     columns: &[Column],
     row_limit: usize,
     byte_limit: usize,
 ) -> Result<QueryTable> {
-    let auth = Zeroizing::new(format!("Bearer {token}"));
+    let auth = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
     let mut response = agent(origin)
         .post(format!("{origin}/v2/rest/query"))
         .header("Accept", "application/json")
@@ -185,7 +185,7 @@ pub(crate) fn query(
         .map_err(|_| DeliveryProblem::Transport.error())?;
     let result = response::parse(&bytes, columns, row_limit, byte_limit);
     #[cfg(test)]
-    if origin.starts_with("http://127.0.0.1:") && token == "owned-emulator-only" {
+    if origin.starts_with("http://127.0.0.1:") && token.expose_secret() == "owned-emulator-only" {
         emulator_diagnostics::report(request_id, &bytes, result.is_ok());
     }
     #[cfg(test)]

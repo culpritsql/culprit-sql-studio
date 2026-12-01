@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Secret;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -62,10 +63,10 @@ impl ListingCredentials {
     }
 }
 impl culprit_auth::SecretStore for ListingCredentials {
-    fn get(&self, _: &str) -> Result<Option<String>> {
+    fn get(&self, _: &str) -> Result<Option<Secret>> {
         Err(self.touched())
     }
-    fn set(&self, _: &str, _: &str) -> Result<()> {
+    fn set(&self, _: &str, _: &Secret) -> Result<()> {
         Err(self.touched())
     }
     fn delete(&self, _: &str) -> Result<()> {
@@ -462,7 +463,7 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
         crate::ProviderRegistration::new(
             Arc::new(move |spec, _context| {
                 assert_eq!(spec.host, "db.internal");
-                assert_eq!(spec.password.as_deref(), Some("private-db-password"));
+                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("private-db-password"));
                 assert_eq!(spec.ssh.as_ref().unwrap().destination, "test-bastion");
                 assert!(spec.transport.is_some());
                 observed.fetch_add(1, Ordering::SeqCst);
@@ -505,7 +506,8 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     for (name, host) in [("valid", "localhost"), ("mismatch", "127.0.0.1")] {
         ws.add_connection(crate::NewConnection {
             name: name.into(),
-            input: format!("postgres://ssh_fixture@{host}:{port}/ssh_fixture?sslmode=verify-full&sslrootcert={ca}"),
+            input: format!("postgres://ssh_fixture@{host}:{port}/ssh_fixture?sslmode=verify-full&sslrootcert={ca}")
+                .into(),
             password: Some("fixture-only-password".into()),
             ssh: Some(ssh("fixture-bastion")),
             ..Default::default()

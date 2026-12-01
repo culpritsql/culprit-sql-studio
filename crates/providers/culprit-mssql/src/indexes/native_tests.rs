@@ -29,7 +29,12 @@ impl Fixture<'_> {
         // A failed acquisition/verification cannot be followed by a new actor either.
         self.control_available = false;
         let mut actor = connect(
-            &config(self.owned.port, &self.owned.database, self.owned.password(), "culprit-columnstore-control"),
+            &config(
+                self.owned.port,
+                &self.owned.database,
+                self.owned.password().expose_secret(),
+                "culprit-columnstore-control",
+            ),
             SessionKind::User,
         )
         .await
@@ -149,7 +154,12 @@ async fn read(
     stream: bool,
 ) -> Option<Box<MssqlColumnstoreConfiguration>> {
     let pool = Arc::new(Pool::new(
-        config(fixture.owned.port, &fixture.owned.database, fixture.owned.password(), "culprit-columnstore-source"),
+        config(
+            fixture.owned.port,
+            &fixture.owned.database,
+            fixture.owned.password().expose_secret(),
+            "culprit-columnstore-source",
+        ),
         None,
     ));
     let mut reader = ReadSession::application(pool.clone());

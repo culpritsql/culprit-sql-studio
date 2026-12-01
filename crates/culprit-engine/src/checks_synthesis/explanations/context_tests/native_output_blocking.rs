@@ -135,12 +135,12 @@ async fn capture(
         total_timeout_ms: 5000,
         ..CollectionBudget::default()
     };
-    let specification = fixture.specification.clone();
     let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget };
     fixture.begin_source();
+    let specification = &fixture.specification;
     let captured = Box::new(
         Box::pin(captures.capture("owned-output-consumer", request, &fixture.cancellation, move |_| {
-            Factory(PostgresProvider::new(&specification).unwrap())
+            Factory(PostgresProvider::new(specification).unwrap())
         }))
         .await
         .unwrap(),

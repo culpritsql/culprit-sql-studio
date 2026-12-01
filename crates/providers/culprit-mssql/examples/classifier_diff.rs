@@ -167,11 +167,11 @@ fn batch(rng: &mut Rng) -> String {
 
 #[tokio::main]
 async fn main() {
-    let ado = std::env::var("CULPRIT_MSSQL_ADO").expect("set CULPRIT_MSSQL_ADO");
+    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_core::Secret::from).expect("set CULPRIT_MSSQL_ADO");
     let mut args = std::env::args().skip(1);
     let batches: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(5_000);
     let seed: u64 = args.next().and_then(|n| n.parse().ok()).unwrap_or(0x5eed_c0de);
-    let provider = MssqlProvider::new(&parse_ado(&ado).expect("valid ADO string")).expect("valid spec");
+    let provider = MssqlProvider::new(&parse_ado(ado.expose_secret()).expect("valid ADO string")).expect("valid spec");
 
     // The reads alone must pass both: otherwise the run proves nothing.
     for read in READS {

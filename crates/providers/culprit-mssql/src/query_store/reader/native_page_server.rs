@@ -36,7 +36,7 @@ async fn owned_page_server_runtime_projection_keeps_native_profile_and_settles_t
     let io = crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password(),
+        fixture.password().expose_secret(),
         &fixture.database,
         budget,
     )

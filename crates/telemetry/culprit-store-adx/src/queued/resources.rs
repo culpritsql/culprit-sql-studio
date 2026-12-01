@@ -1,4 +1,5 @@
 //! Service-issued SAS locations and identity evidence stay in memory and expire as one bounded cache entry.
+use culprit_core::Secret;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use serde_json::Value;
 use std::{
@@ -6,7 +7,6 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
-use zeroize::Zeroizing;
 
 const MAX_RESOURCE_BYTES: usize = 64 * 1024;
 const MAX_RESOURCES: usize = 128;
@@ -17,7 +17,7 @@ const MIN_RESOURCE_LIFETIME_SECONDS: i64 = 15 * 60;
 pub(super) struct Resources {
     pub containers: Vec<StorageResource>,
     pub queues: Vec<StorageResource>,
-    pub identity: Zeroizing<String>,
+    pub identity: Secret,
     expires: Instant,
     valid: AtomicBool,
 }
@@ -57,7 +57,7 @@ impl Resources {
         Ok(Self {
             containers,
             queues,
-            identity: Zeroizing::new(identity.into()),
+            identity: Secret::new(identity.into()),
             expires: Instant::now() + MAX_CACHE_AGE.min(Duration::from_secs(remaining as u64)),
             valid: AtomicBool::new(true),
         })
@@ -73,7 +73,7 @@ impl Resources {
 pub(super) struct StorageResource {
     pub origin: String,
     path: String,
-    sas: Zeroizing<String>,
+    sas: Secret,
     expires: chrono::DateTime<chrono::Utc>,
 }
 impl StorageResource {
@@ -133,12 +133,12 @@ impl StorageResource {
         Ok(Self {
             origin: format!("https://{host}"),
             path: path.into(),
-            sas: Zeroizing::new(sas.into()),
+            sas: Secret::new(sas.into()),
             expires: expiry.ok_or_else(invalid)?,
         })
     }
-    pub fn url(&self, suffix: &str) -> Zeroizing<String> {
-        Zeroizing::new(format!("{}{}/{suffix}?{}", self.origin, self.path, self.sas.as_str()))
+    pub fn url(&self, suffix: &str) -> Secret {
+        Secret::new(format!("{}{}/{suffix}?{}", self.origin, self.path, self.sas.expose_secret()))
     }
 }
 fn decode_expiry(value: &str) -> Result<String> {

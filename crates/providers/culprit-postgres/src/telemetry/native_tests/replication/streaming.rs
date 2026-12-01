@@ -28,8 +28,8 @@ async fn real_streaming_sender_receiver_and_slot_share_native_identity_across_sc
     run_case(|fixture| {
         async move {
             let _barrier = fixture.create_role("streaming", true).await;
-            let primary_spec = fixture.primary_spec.clone();
-            let standby_spec = fixture.standby_spec.clone();
+            let primary_spec = fixture.primary_spec.copy_with_credentials();
+            let standby_spec = fixture.standby_spec.copy_with_credentials();
             let (primary, _, visible) = fixture.scan(&primary_spec).await;
             assert!(visible);
             let sender = sender_for(&primary, &fixture.application);
@@ -145,7 +145,7 @@ async fn an_idle_replayed_commit_gets_older_without_becoming_a_replay_latency_me
     run_case(|fixture| {
         async move {
             let _barrier = fixture.create_role("idle", true).await;
-            let standby = fixture.standby_spec.clone();
+            let standby = fixture.standby_spec.copy_with_credentials();
             let (before, replicas, _) = fixture.scan(&standby).await;
             let first = point(&before.observations, "pg_recovery");
             let commit = first.measurements.properties["last_replay_commit_at"].clone();
@@ -185,7 +185,7 @@ async fn an_idle_replayed_commit_gets_older_without_becoming_a_replay_latency_me
 async fn incident_owner_cost_on_a_replication_slot() {
     run_case(|fixture| {
         async move {
-            let spec = fixture.primary_spec.clone();
+            let spec = fixture.primary_spec.copy_with_credentials();
             for round in 0..6 {
                 for candidate in [round % 2 == 0, round % 2 != 0] {
                     let mut limits = budget();

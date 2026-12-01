@@ -2,6 +2,7 @@ use super::*;
 use crate::{NewConnection, ProviderRegistration};
 use culprit_auth::{DatabaseAuthentication, DatabaseCredential};
 use culprit_collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
+use culprit_core::Secret;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     AuthKind, ConnectionSpec, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
@@ -9,7 +10,6 @@ use culprit_core::{
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
-use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SavedRoute {
@@ -80,15 +80,15 @@ impl DatabaseAuthentication for Credentials {
             return Err(Error::new(ErrorCode::PermissionDenied, "fixture authentication rejected"));
         }
         self.0.authenticated.fetch_add(1, Ordering::SeqCst);
-        Ok(DatabaseCredential { token: Zeroizing::new("admission-fixture-private-token".into()), username: None })
+        Ok(DatabaseCredential { token: "admission-fixture-private-token".into(), username: None })
     }
 }
 struct UnusedSecrets(Arc<Boundaries>);
 impl culprit_auth::SecretStore for UnusedSecrets {
-    fn get(&self, _: &str) -> Result<Option<String>> {
+    fn get(&self, _: &str) -> Result<Option<Secret>> {
         self.touched()
     }
-    fn set(&self, _: &str, _: &str) -> Result<()> {
+    fn set(&self, _: &str, _: &Secret) -> Result<()> {
         self.touched()
     }
     fn delete(&self, _: &str) -> Result<()> {
@@ -178,7 +178,7 @@ fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
                 Arc::new(move |spec, _context| {
                     factories.factories.fetch_add(1, Ordering::SeqCst);
                     factories.constructed.lock().unwrap().push(SavedRoute::from(spec));
-                    assert_eq!(spec.token.as_deref(), Some("admission-fixture-private-token"));
+                    assert_eq!(spec.token.as_ref().map(Secret::expose_secret), Some("admission-fixture-private-token"));
                     Ok(Box::new(ProviderProbe(factories.clone())))
                 }),
                 crate::ProviderConstructionPolicy::DeferredNativeWork,

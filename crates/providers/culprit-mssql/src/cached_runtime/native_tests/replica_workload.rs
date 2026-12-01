@@ -217,15 +217,17 @@ async fn owned_readable_ag_workload_uses_real_factory_and_isolates_original_memb
         .unwrap()
         .unwrap();
     let mut actor = connect(
-        &config(fixture.port, &fixture.database, fixture.password(), "culprit-owned-readable-workload"),
+        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit-owned-readable-workload"),
         SessionKind::User,
     )
     .await
     .unwrap();
-    let mut master =
-        connect(&config(fixture.port, "master", fixture.password(), "culprit-owned-foreign-cache"), SessionKind::User)
-            .await
-            .unwrap();
+    let mut master = connect(
+        &config(fixture.port, "master", fixture.password().expose_secret(), "culprit-owned-foreign-cache"),
+        SessionKind::User,
+    )
+    .await
+    .unwrap();
     let result = AssertUnwindSafe(async {
         let selected_database_id = database_id(&mut actor).await;
         assert!(selected_database_id > 4);

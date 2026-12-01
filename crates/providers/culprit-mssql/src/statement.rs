@@ -278,7 +278,7 @@ mod tests {
             port: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PORT").unwrap().parse().unwrap()),
             database: Some("master".into()),
             user: Some("sa".into()),
-            password: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PASSWORD").unwrap()),
+            password: Some(std::env::var("CULPRIT_PREVIEW_MSSQL_PASSWORD").unwrap().into()),
             ..Default::default()
         };
         spec.options.insert("encrypt".into(), "false".into());

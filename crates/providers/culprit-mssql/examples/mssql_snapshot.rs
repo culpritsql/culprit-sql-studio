@@ -8,7 +8,7 @@ use culprit_mssql::{MssqlProvider, parse_ado};
 
 #[tokio::main]
 async fn main() {
-    let Ok(ado) = std::env::var("CULPRIT_MSSQL_ADO") else {
+    let Ok(ado) = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_core::Secret::from) else {
         eprintln!("Set CULPRIT_MSSQL_ADO to an ADO.NET connection string");
         std::process::exit(2);
     };
@@ -21,7 +21,7 @@ async fn main() {
         _ => Environment::Development,
     };
     let result = async {
-        let mut spec = parse_ado(&ado)?;
+        let mut spec = parse_ado(ado.expose_secret())?;
         spec.environment = environment;
         let provider = MssqlProvider::new(&spec)?;
         provider.snapshot(&connection, &SnapshotOptions::default()).await

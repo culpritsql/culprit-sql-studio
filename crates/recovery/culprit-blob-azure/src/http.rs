@@ -24,7 +24,7 @@ impl BlobRequest {
             .header("Content-Length", body.len().to_string())
             .header("Content-Type", "application/octet-stream")
             .header("x-ms-date", &date)
-            .header("Authorization", auth.as_str());
+            .header("Authorization", auth.expose_secret());
         request = match &condition {
             Condition::Absent => request.header("If-None-Match", "*"),
             Condition::Matches(etag) => request.header("If-Match", etag),
@@ -39,7 +39,7 @@ impl BlobRequest {
             .get(format!("{}{}", self.endpoint.origin, self.path))
             .header("x-ms-version", STORAGE_VERSION)
             .header("x-ms-date", &date)
-            .header("Authorization", auth.as_str())
+            .header("Authorization", auth.expose_secret())
             .header("Accept-Encoding", "identity")
             .call()
             .map_err(|_| transport_error())?;

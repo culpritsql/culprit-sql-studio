@@ -129,7 +129,7 @@ pub(super) fn emulator_query(port: u16, request: QueryRequest) -> Result<QueryTa
     let body = request.encode("CulpritFixture", &id)?;
     http::query(
         &format!("http://127.0.0.1:{port}"),
-        "owned-emulator-only",
+        &"owned-emulator-only".into(),
         &id,
         body,
         &request.columns,

@@ -46,7 +46,10 @@ impl Fixture<'_> {
         self.control_connections += 1; // Reserve this original connection's one SET batch, even if login fails.
         let mut actor = tokio::time::timeout(
             COMMAND_TIMEOUT,
-            connect(&config(self.owned.port, &self.owned.database, self.owned.password(), label), SessionKind::User),
+            connect(
+                &config(self.owned.port, &self.owned.database, self.owned.password().expose_secret(), label),
+                SessionKind::User,
+            ),
         )
         .await
         .unwrap()

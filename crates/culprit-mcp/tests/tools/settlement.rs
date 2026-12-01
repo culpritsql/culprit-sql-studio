@@ -499,7 +499,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         f.ws.add_connection(NewConnection {
             name: connection.into(),
             engine: Some(Engine::Sqlite),
-            input: database.display().to_string(),
+            input: database.display().to_string().into(),
             auth: Some(AuthKind::None),
             ..Default::default()
         })

@@ -2,6 +2,7 @@
 use super::*;
 use clap::Parser;
 use culprit_core::Engine;
+use culprit_core::Secret;
 use culprit_engine::{ProviderConstructionPolicy, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -39,11 +40,11 @@ fn warehouse_startup_is_explicit_and_rejects_native_connection_selection_instead
 }
 struct NoSourceSecrets(AtomicUsize);
 impl culprit_engine::secrets::SecretStore for NoSourceSecrets {
-    fn get(&self, _: &str) -> Result<Option<String>> {
+    fn get(&self, _: &str) -> Result<Option<Secret>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Err(Error::internal("source credentials forbidden"))
     }
-    fn set(&self, _: &str, _: &str) -> Result<()> {
+    fn set(&self, _: &str, _: &Secret) -> Result<()> {
         Ok(())
     }
     fn delete(&self, _: &str) -> Result<()> {

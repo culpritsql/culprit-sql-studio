@@ -64,7 +64,7 @@ impl Fixture {
             port: Some(port),
             database: Some(database),
             user: Some("postgres".into()),
-            password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap()),
+            password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap().into()),
             options: [("sslmode".into(), "disable".into())].into(),
             ..Default::default()
         };
@@ -99,7 +99,7 @@ impl Fixture {
     }
 
     fn route(&self, database: &str) -> ConnectionSpec {
-        let mut specification = self.specification.clone();
+        let mut specification = self.specification.copy_with_credentials();
         specification.database = Some(database.into());
         specification
     }

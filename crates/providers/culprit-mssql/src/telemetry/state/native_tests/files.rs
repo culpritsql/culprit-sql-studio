@@ -59,7 +59,7 @@ async fn owned_database_files_log_io_and_versions_retain_one_local_generation_wi
 }
 async fn capture_native_file_census() {
     let fixture = Box::pin(OwnedSourceFixture::open("culprit")).await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password());
+    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
     let expected = Box::pin(oracle(&member)).await;
     assert_eq!(expected.major, 16, "this positive exercises the existing owned SQL Server2022 fixture");
     assert!(expected.data_files > 0 && expected.log_files > 0, "owned fixture must expose real data and log files");

@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use culprit_core::Secret;
 use culprit_core::{
     AuthKind, ConnectionSecurity, Engine, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider,
     Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
@@ -75,7 +76,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
                 input: if engine.has_server() {
                     "db.example:3306/orders".into()
                 } else {
-                    home.join("orders.db").to_string_lossy().into_owned()
+                    home.join("orders.db").to_string_lossy().into_owned().into()
                 },
                 engine: Some(engine),
                 user: Some("reader".into()),
@@ -102,7 +103,10 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
             (original.host, original.port, original.database, original.user, original.auth, original.ssh)
         );
         let saved_id = ws.connection_id("saved").unwrap();
-        assert_eq!(secrets.get(&saved_id).unwrap().as_deref(), engine.has_server().then_some("test-secret"));
+        assert_eq!(
+            secrets.get(&saved_id).unwrap().as_ref().map(Secret::expose_secret),
+            engine.has_server().then_some("test-secret")
+        );
         assert_eq!(std::fs::read_to_string(reports.join("retained")).unwrap(), "saved history");
         assert_eq!(
             ws.connection("saved").unwrap().security.map(|info| info.settings),
@@ -120,7 +124,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
         Engine::Mysql,
         culprit_engine::ProviderRegistration::new(
             Arc::new(|spec, _context| {
-                assert_eq!(spec.password.as_deref(), Some("saved-secret"));
+                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("saved-secret"));
                 assert_eq!(spec.option("ssl-mode"), Some("DISABLED"));
                 Err(Error::new(ErrorCode::ConnectionFailed, "test connection refused"))
             }),
@@ -163,7 +167,7 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
         culprit_engine::ProviderRegistration::new(
             Arc::new(move |spec, _context| {
                 assert_eq!(spec.option("sslmode"), Some("disable"));
-                assert_eq!(spec.password.as_deref(), Some("draft-secret"));
+                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("draft-secret"));
                 Ok(Box::new(Probe { engine: Engine::Postgres, started: None, released: observed.clone() }))
             }),
             culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,

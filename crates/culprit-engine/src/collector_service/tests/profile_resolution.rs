@@ -1,12 +1,11 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use std::sync::Mutex;
-use zeroize::Zeroizing;
 
 struct NoAcquisition;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoAcquisition {
-    async fn bearer_token(&self, _: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
         panic!("offline validation acquired a bearer token")
     }
 }

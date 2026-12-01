@@ -40,7 +40,7 @@ fn add_file(ws: &Workspace, name: &str, path: &Path) -> culprit_core::Result<cul
     ws.add_connection(NewConnection {
         security: None,
         name: name.into(),
-        input: database_file_input(path),
+        input: database_file_input(path).into(),
         environment: Environment::Development,
         engine: None,
         database: None,

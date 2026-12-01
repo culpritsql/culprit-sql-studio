@@ -9,7 +9,7 @@ use crate::{
     workload::collect_workload,
 };
 use culprit_core::{
-    Capability, ConnectionSpec, Coverage, Engine, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
+    Capability, Coverage, Engine, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
     StatisticsInfo,
 };
 use std::time::Instant;
@@ -17,7 +17,7 @@ use std::time::Instant;
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
 pub async fn snapshot(
     connector: &Connector,
-    spec: &ConnectionSpec,
+    environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
     freshness: &crate::jobs::FreshnessObjectives,
@@ -235,7 +235,7 @@ pub async fn snapshot(
         format: SNAPSHOT_FORMAT,
         id: probe.now.replace(['-', ':'], ""),
         connection: connection.to_string(),
-        environment: spec.environment,
+        environment,
         taken_at: probe.now.clone(),
         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
         server,

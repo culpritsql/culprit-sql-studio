@@ -101,7 +101,7 @@ async fn prepare_catalog_fixture(fixture: &OwnedSourceFixture) -> Result<()> {
         CREATE TABLE culprit_catalog_native.partitioned(id int NOT NULL PRIMARY KEY CLUSTERED) ON culprit_native_scheme(id);
         EXEC(N'CREATE TRIGGER culprit_catalog_native.child_trigger ON culprit_catalog_native.child AFTER INSERT AS BEGIN SET NOCOUNT ON; END');";
     let mut client = connect(
-        &config(fixture.port, &fixture.database, fixture.password(), "native-catalog-fixture-setup"),
+        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "native-catalog-fixture-setup"),
         SessionKind::User,
     )
     .await?;

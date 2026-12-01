@@ -377,6 +377,12 @@ telemetry adapters receive resolved credentials or token-provider interfaces, ne
 The unattended source path never falls back to interactive sign-in. Azure credentials retain bounded per-audience
 caches, single-flight refresh, rotating assertion reads, fixed identity endpoints and database-host validation.
 
+`culprit_core::Secret` implements none of `Debug`, `Display`, `Serialize` or `Clone`. Rust rejects a derive
+that needs one of those traits on a stored secret. The boundary check also rejects hand-written formatting and
+serialization on the holders it can reach. The secret holder graph does not follow trait objects, procedural
+macros or `include!`. Borrowing the plaintext requires `expose_secret`, and making another protected owner
+requires `copy_secret`. Each crate has a separate production call-site ceiling for each method.
+
 `collector_service` selects named credential profiles independently for source access, recovery storage, warehouse
 queries and ADX staging uploads. Explicitly reusing a profile shares its credential owner; different profiles never
 inherit another role's identity. Offline validation checks references and credential kinds without acquiring tokens or

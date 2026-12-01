@@ -7,7 +7,7 @@ fn config(endpoint: String) -> ClickHouseConfig {
     ClickHouseConfig { endpoint, database: "fixture".into() }
 }
 fn credentials() -> Credentials {
-    Credentials::new("fixture-user".into(), Zeroizing::new("private-header-canary".into())).unwrap()
+    Credentials::new("fixture-user".into(), "private-header-canary".into()).unwrap()
 }
 #[test]
 fn configuration_is_canonical_and_cannot_hide_credentials_or_remote_plaintext() {
@@ -32,7 +32,7 @@ fn configuration_is_canonical_and_cannot_hide_credentials_or_remote_plaintext() 
         config("https://one.example".into()).destination_id().unwrap(),
         config("https://two.example".into()).destination_id().unwrap()
     );
-    assert!(Credentials::new("a\r\nx-secret: bad".into(), Zeroizing::new(String::new())).is_err());
+    assert!(Credentials::new("a\r\nx-secret: bad".into(), culprit_core::Secret::new(String::new())).is_err());
 }
 
 #[cfg(feature = "write")]

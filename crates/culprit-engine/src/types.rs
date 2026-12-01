@@ -1,6 +1,7 @@
 //! The plain data the workspace takes and returns: connections as the app lists them, a new connection, a pasted
 //! connection string read back, and the request and answer for a period's events.
 
+use culprit_core::Secret;
 use culprit_core::{
     AuthKind, ConnectionSecurity, ConnectionSecurityInfo, Engine, Environment, Error, Result, SshConfig, t,
 };
@@ -96,16 +97,18 @@ pub struct EventLog {
 }
 
 /// What the UI and CLI send to save a connection. `input` is anything `connstr::parse` understands; explicit fields win over it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
+#[derive(Deserialize, TS, Default)]
 #[ts(export)]
 pub struct NewConnection {
     pub name: String,
-    pub input: String,
+    #[ts(as = "String")]
+    pub input: Secret,
     pub environment: Environment,
     pub engine: Option<Engine>,
     pub database: Option<String>,
     pub user: Option<String>,
-    pub password: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub password: Option<Secret>,
     /// Read the password from this environment variable at connect time instead of storing it.
     pub password_env: Option<String>,
     pub auth: Option<AuthKind>,

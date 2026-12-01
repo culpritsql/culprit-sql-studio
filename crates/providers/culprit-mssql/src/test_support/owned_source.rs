@@ -88,7 +88,7 @@ pub(crate) struct OwnedSourceFixture {
     pub(crate) pool: Arc<Pool>,
     #[cfg(test)]
     pub(crate) admission_elapsed_ms: f64,
-    password: String,
+    password: culprit_core::Secret,
 }
 
 #[cfg(any(test, feature = "native-test-support"))]
@@ -109,13 +109,13 @@ impl OwnedSourceFixture {
             pool: Arc::new(Pool::new(config(port, &database, &password, application), None)),
             port,
             database,
-            password,
+            password: password.into(),
             #[cfg(test)]
             admission_elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
         })
     }
 
-    pub(crate) fn password(&self) -> &str {
+    pub(crate) fn password(&self) -> &culprit_core::Secret {
         &self.password
     }
 }

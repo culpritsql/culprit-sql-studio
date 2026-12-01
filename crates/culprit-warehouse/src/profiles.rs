@@ -7,7 +7,6 @@ use culprit_auth_azure::{AzureCredential, IdentityConfig};
 use culprit_core::{Error, ErrorCode, Result, t};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
-use zeroize::Zeroizing;
 
 const MAX_PROFILES: usize = 128;
 const MAX_PROFILE_NAME_BYTES: usize = 128;
@@ -146,7 +145,7 @@ impl CredentialResolver for ConfiguredCredentials {
                 let password = std::env::var(variable).map_err(|_| {
                     Error::new(ErrorCode::AuthFailed, t!("engine.connection.password_env_unset", variable = variable))
                 })?;
-                Ok(PasswordCredential { username: username.clone(), password: Zeroizing::new(password) })
+                Ok(PasswordCredential { username: username.clone(), password: culprit_core::Secret::new(password) })
             }
             #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
             _ => Err(invalid()),

@@ -296,7 +296,7 @@ async fn capture_probe(application: &mut MsClient, pool: &Arc<Pool>, case: Probe
 
 async fn capture_cases(fixture: &OwnedSourceFixture, database: &str, cases: &[Probe]) {
     let mut application = crate::test_support::connect(
-        &config(fixture.port, database, fixture.password(), "tvp-expression-actor"),
+        &config(fixture.port, database, fixture.password().expose_secret(), "tvp-expression-actor"),
         SessionKind::User,
     )
     .await
@@ -308,7 +308,7 @@ async fn capture_cases(fixture: &OwnedSourceFixture, database: &str, cases: &[Pr
         "ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP=1;CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL)",
     )
     .await;
-    let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password(), "culprit"), None));
+    let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
     for &case in cases {
         capture_probe(&mut application, &pool, case).await;
     }

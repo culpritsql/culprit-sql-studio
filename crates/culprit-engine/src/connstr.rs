@@ -204,7 +204,7 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
             spec.user = Some(decode(user));
         }
         if !password.is_empty() {
-            spec.password = Some(decode(password));
+            spec.password = Some(decode(password).into());
         }
     }
     let (host, port) = split_host_port(hostport, ':')?;
@@ -239,7 +239,7 @@ fn parse_ado(input: &str) -> Result<ConnectionSpec> {
             "port" => spec.port = Some(value.parse().map_err(|_| properties::invalid())?),
             "database" | "initial catalog" => spec.database = Some(value),
             "user id" | "uid" | "user" | "username" => spec.user = Some(value),
-            "password" | "pwd" => spec.password = Some(value),
+            "password" | "pwd" => spec.password = Some(value.into()),
             "dbname" | "hostaddr" => return Err(properties::invalid()),
             _ => absorb_option(&mut spec, key, &value),
         }
@@ -261,7 +261,7 @@ fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionSpec> {
         match k.trim().to_ascii_lowercase().as_str() {
             "databasename" | "database" => spec.database = Some(v.trim().to_string()),
             "user" | "username" => spec.user = Some(v.trim().to_string()),
-            "password" => spec.password = Some(v.trim().to_string()),
+            "password" => spec.password = Some(v.trim().to_string().into()),
             _ => absorb_option(&mut spec, k.trim(), v.trim()),
         }
     }
@@ -279,7 +279,7 @@ fn parse_libpq(input: &str) -> Result<ConnectionSpec> {
             "port" => spec.port = Some(value.parse().map_err(|_| properties::invalid())?),
             "dbname" => spec.database = Some(value),
             "user" => spec.user = Some(value),
-            "password" => spec.password = Some(value),
+            "password" => spec.password = Some(value.into()),
             "server" | "database" | "uid" | "pwd" | "username" => return Err(properties::invalid()),
             _ => absorb_option(&mut spec, key, &value),
         }
@@ -437,7 +437,7 @@ mod tests {
             Some(Engine::Yugabyte),
         ] {
             let spec = parse_as(input, picked).unwrap();
-            assert_eq!(spec.password.as_deref(), Some(password));
+            assert_eq!(spec.password.as_ref().map(culprit_core::Secret::expose_secret), Some(password));
             let preview = crate::connection::parse_connection(input, picked, false).unwrap();
             assert!(preview.has_password);
             let shown = serde_json::to_string(&preview).unwrap();
@@ -487,7 +487,10 @@ mod tests {
         assert_eq!(ado.port, Some(1433));
         assert_eq!(ado.user.as_deref(), postgres.user.as_deref());
         assert_eq!(ado.database.as_deref(), postgres.database.as_deref());
-        assert_eq!(ado.password.as_deref(), postgres.password.as_deref());
+        assert_eq!(
+            ado.password.as_ref().map(culprit_core::Secret::expose_secret),
+            postgres.password.as_ref().map(culprit_core::Secret::expose_secret)
+        );
     }
 
     #[test]
@@ -538,7 +541,7 @@ mod tests {
                 assert_eq!(error.message, t!("engine.connstr.invalid_properties"));
                 assert!(!serde_json::to_string(&error).unwrap().contains("credential_owned_42"));
             }
-            let error = parse_sqlite(input).unwrap_err();
+            let error = parse_sqlite(input).err().expect("connection refused");
             assert!(!serde_json::to_string(&error).unwrap().contains("credential_owned_42"));
         }
     }
@@ -569,7 +572,10 @@ mod tests {
                 for picked in [None, Some(Engine::Sqlite)] {
                     let spec = parse_as(&input, picked).unwrap();
                     assert_eq!(spec.engine, Some(engine));
-                    assert_eq!(spec.password.as_deref(), Some(password.as_str()));
+                    assert_eq!(
+                        spec.password.as_ref().map(culprit_core::Secret::expose_secret),
+                        Some(password.as_str())
+                    );
                     assert!(!describe(&spec).contains(&password));
                     let preview = crate::connection::parse_connection(&input, picked, false).unwrap();
                     assert!(preview.has_password);
@@ -593,7 +599,7 @@ mod tests {
             "unknown://app:credential_not_a_file@server.example/shop",
         ] {
             for result in [parse_as(input, None), parse_as(input, Some(Engine::Sqlite)), parse_sqlite(input)] {
-                let error = result.unwrap_err();
+                let error = result.err().expect("connection refused");
                 assert!(!serde_json::to_string(&error).unwrap().contains("credential_not_a_file"));
             }
         }
@@ -651,7 +657,7 @@ mod tests {
         assert_eq!(s.host, "db.example.com");
         assert_eq!(s.port, Some(6432));
         assert_eq!(s.user.as_deref(), Some("app"));
-        assert_eq!(s.password.as_deref(), Some("p@ss"));
+        assert_eq!(s.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p@ss"));
         assert_eq!(s.database.as_deref(), Some("orders"));
         assert_eq!(s.option("sslmode"), Some("require"));
     }
@@ -692,7 +698,7 @@ mod tests {
     #[test]
     fn percent_signs_before_multibyte_characters_never_panic() {
         let s = parse("postgres://app:p%aé%20x@h:5432/db").unwrap();
-        assert_eq!(s.password.as_deref(), Some("p%aé x"));
+        assert_eq!(s.password.as_ref().map(culprit_core::Secret::expose_secret), Some("p%aé x"));
     }
 
     #[test]
@@ -746,7 +752,7 @@ mod tests {
     // What a person reads when the text isn't a connection, word for word: its messages come from locales/en.json.
     #[test]
     fn a_text_that_is_not_a_connection_says_why_in_english() {
-        let said = |input: &str| parse(input).unwrap_err().message;
+        let said = |input: &str| parse(input).err().expect("connection refused").message;
         assert_eq!(said("  "), "Paste a connection string or a host name");
         assert_eq!(said("sqlite:"), "A SQLite connection needs the database file's path");
         assert_eq!(said("[::1"), "Unclosed IPv6 address");

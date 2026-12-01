@@ -160,7 +160,7 @@ async fn verify_actor_count(
 ) {
     owned_case::require_active(cancellation).unwrap();
     let mut control = crate::test_support::connect(
-        &config(fixture.port, database, fixture.password(), "scalar-retained-proof"),
+        &config(fixture.port, database, fixture.password().expose_secret(), "scalar-retained-proof"),
         SessionKind::User,
     )
     .await

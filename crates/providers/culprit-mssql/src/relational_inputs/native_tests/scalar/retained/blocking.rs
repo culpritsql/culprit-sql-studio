@@ -14,7 +14,7 @@ struct HeldBlocker {
 impl HeldBlocker {
     async fn open(fixture: &OwnedSourceFixture, database: &str) -> Self {
         let mut client = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password(), "scalar-original-blocker"),
+            &config(fixture.port, database, fixture.password().expose_secret(), "scalar-original-blocker"),
             SessionKind::User,
         )
         .await

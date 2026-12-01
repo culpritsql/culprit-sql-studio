@@ -43,7 +43,7 @@ async fn assert_finds_and_closes_issue(body_size: usize) {
             .deliver(
                 &event("shop", transition, AlertSeverity::High),
                 &cfg,
-                &USER_CREDENTIALS,
+                &user_credentials(),
                 &transport,
                 &cancellation,
             )
@@ -57,7 +57,7 @@ async fn assert_finds_and_closes_issue(body_size: usize) {
         &[(HttpMethod::Get, OPEN_ISSUES), (HttpMethod::Get, OPEN_ISSUES), (HttpMethod::Patch, "issues/31")],
     );
     assert_eq!(
-        serde_json::from_slice::<Value>(calls[2].body.as_deref().unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(calls[2].body.as_ref().unwrap().expose_secret()).unwrap(),
         json!({ "state": "closed", "state_reason": "completed" })
     );
 }
@@ -67,7 +67,7 @@ async fn deliver(transition: AlertTransition, transport: &dyn NotificationTransp
         .deliver(
             &event("shop", transition, AlertSeverity::High),
             &config(),
-            &USER_CREDENTIALS,
+            &user_credentials(),
             transport,
             &CollectionCancellation::default(),
         )
@@ -79,7 +79,7 @@ fn assert_requests(transport: &RecordedTransport, expected: &[(HttpMethod, &str)
     assert_eq!(calls.len(), expected.len());
     for (call, (method, path)) in calls.iter().zip(expected) {
         assert_eq!(call.method, *method);
-        assert_eq!(call.url, if path.is_empty() { REPO.to_string() } else { format!("{REPO}/{path}") });
+        assert_eq!(call.url.expose_secret(), if path.is_empty() { REPO.to_string() } else { format!("{REPO}/{path}") });
     }
 }
 
@@ -112,7 +112,7 @@ async fn creates_a_missing_repository_label_before_opening_the_issue() {
         ],
     );
     let calls = transport.calls();
-    let payload: Value = serde_json::from_slice(calls[3].body.as_deref().unwrap()).unwrap();
+    let payload: Value = serde_json::from_slice(calls[3].body.as_ref().unwrap().expose_secret()).unwrap();
     assert_eq!(payload["name"], "culprit");
     let color = payload["color"].as_str().unwrap();
     assert!(color.len() == 6 && color.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -143,7 +143,7 @@ async fn installation_checks_label_write_access_without_requiring_human_push() {
         reply(403, json!("sensitive response")),
     ]);
     let cancellation = CollectionCancellation::default();
-    let issues = GitHubIssues::new(REPO.into(), "ghs_installation", &transport, &cancellation);
+    let issues = GitHubIssues::new(REPO.into(), "ghs_installation".into(), &transport, &cancellation);
     let error = issues.create(&json!({})).await.unwrap_err();
     assert_eq!(error.message, t!("notify.github.label_access", label = "culprit", status = "403"));
     assert_eq!(error.hint, Some(t!("notify.github.forbidden_hint")));
@@ -174,7 +174,7 @@ async fn repairs_a_dropped_label_by_number_without_replacing_other_labels() {
         reply(200, json!([{"name":"database"},{"name":"culprit"}])),
     ]);
     let cancellation = CollectionCancellation::default();
-    let issues = GitHubIssues::new(REPO.into(), "ghs_installation", &transport, &cancellation);
+    let issues = GitHubIssues::new(REPO.into(), "ghs_installation".into(), &transport, &cancellation);
     let result = issues.create(&json!({})).await.unwrap();
     assert_eq!(result.external_id.as_deref(), Some("42"));
     assert_eq!(result.warning, None);
@@ -189,11 +189,11 @@ async fn repairs_a_dropped_label_by_number_without_replacing_other_labels() {
     );
     let calls = transport.calls();
     assert_eq!(
-        serde_json::from_slice::<Value>(calls[1].body.as_deref().unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(calls[1].body.as_ref().unwrap().expose_secret()).unwrap(),
         json!({"new_name":"Culprit"})
     );
     assert_eq!(
-        serde_json::from_slice::<Value>(calls[3].body.as_deref().unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(calls[3].body.as_ref().unwrap().expose_secret()).unwrap(),
         json!({"labels":["culprit"]})
     );
 }
@@ -393,7 +393,7 @@ impl NotificationTransport for BufferedTransport {
         request: culprit_notify::OutboundHttpRequest<'_>,
         cancellation: &CollectionCancellation,
     ) -> Result<OutboundHttpResponse> {
-        let pad_body = request.url.ends_with(self.oversized_path);
+        let pad_body = request.url.expose_secret().ends_with(self.oversized_path);
         let limit = request.max_response_bytes;
         let mut response = self.recorded.send_http(request, cancellation).await?;
         if pad_body {
@@ -462,7 +462,7 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
             .dispatch_pending(
                 &mut state,
                 &routes,
-                &Creds("ghs_installation"),
+                &Creds("ghs_installation".into()),
                 &transport,
                 &CollectionCancellation::default(),
             )

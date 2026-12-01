@@ -453,7 +453,7 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
         .ws
         .add_connection(NewConnection {
             name: "shop".into(),
-            input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)),
+            input: format!("Server=localhost;Database={}", "x".repeat(response::MAX_OUTPUT_BYTES)).into(),
             engine: Some(culprit_core::Engine::Mssql),
             auth: Some(culprit_core::AuthKind::None),
             ..Default::default()

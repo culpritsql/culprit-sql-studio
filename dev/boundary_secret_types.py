@@ -1,0 +1,297 @@
+"""Resolve storage through instantiated Rust field types. Declaration identities include the Cargo target."""
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from functools import cached_property
+import re
+
+from boundary_rust import PATH, after_balanced, comma_separated, path_parts
+
+ANGLES = re.compile(r"[<>]")
+PRELUDE = set("bool char str f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize String Vec Box Option "
+              "Result Send Sync Sized Copy Clone Unpin Default Ord PartialOrd Eq PartialEq Iterator IntoIterator AsRef Into From Drop Fn FnMut FnOnce".split())
+GROUP = ("<sequence>",)
+BORROW = ("<borrow>",)
+CALLABLE = ("<callable>",)
+OPTION = ("<external>", "Option")
+SYMBOL = "<parameter>"
+# Bound recursive defaults and expanding higher-order storage graphs with a named diagnostic.
+MAX_TYPE_DEPTH = 64
+
+
+@dataclass(frozen=True)
+class Type:
+    name: tuple
+    args: tuple = ()
+
+    @cached_property
+    def depth(self):
+        return 1 + max((arg.depth for arg in self.args), default=0)
+
+    def substitute(self, bindings):
+        if self.name[0] == SYMBOL:
+            return bindings.get(self.name, self)
+        return Type(self.name, tuple(arg.substitute(bindings) for arg in self.args)) if self.args else self
+
+
+@dataclass
+class Definition:
+    path: object
+    parameters: tuple
+    defaults: tuple
+    fields: list = field(default_factory=list)
+    alias: bool = False
+
+
+def arguments(text):
+    return [value.strip() for _, value in comma_separated(text.replace("->", "→ ")) if value.strip()]
+
+
+def generic_header(text):
+    text = text.lstrip()
+    if not text.startswith("<"):
+        return "", text
+    end = after_balanced(text.replace("->", "  "), 1, ANGLES, "<")
+    return text[1:end-1], text[end:].lstrip()
+
+
+def split_top_level(text, delimiter):
+    depth, start = 0, 0
+    for token in re.finditer(r"->|[<>(){}\[\]=+]", text):
+        ch = token[0]
+        if ch in {"<", "(", "[", "{"}:
+            depth += 1
+        elif ch in {">", ")", "]", "}"}:
+            depth -= 1
+        elif ch == delimiter and not depth:
+            yield text[start:token.start()].strip()
+            start = token.end()
+    yield text[start:].strip()
+
+
+@dataclass(frozen=True)
+class Parameter:
+    name: str
+    default: str
+    bounds: tuple
+
+
+def parameters(header):
+    """Lifetimes and const values cannot carry credentials."""
+    for entry in arguments(header):
+        if entry.startswith(("'", "const ")):
+            continue
+        declaration, *default = split_top_level(entry, "=")
+        name, _, bounds = declaration.partition(":")
+        yield Parameter(name.strip(), default[0] if default else "", tuple(split_top_level(bounds, "+")) if bounds else ())
+
+
+class TypeScope:
+    def __init__(self, path, resolve, params=(), owner=None, projections=None):
+        self.path, self.resolve = path, resolve
+        self.params = tuple(params)
+        self.owner = owner
+        self.projections = projections or {}
+
+    def type(self, text):
+        text = text.strip().replace("→ ", "->")
+        if not text:
+            return Type(GROUP)
+        if text.startswith("&"):
+            return Type(BORROW, (self.type(re.sub(r"^&\s*(?:'\w+\s*)?(?:mut\s+)?", "", text)),))
+        if text.startswith(("*mut ", "*const ")):
+            return Type(BORROW, (self.type(text.split(None, 1)[1]),))
+        if text.startswith("(") and text.endswith(")"):
+            return Type(GROUP, tuple(self.type(x) for x in arguments(text[1:-1])))
+        if text.startswith("[") and text.endswith("]"):
+            return Type(GROUP, (self.type(text[1:-1].split(";")[0]),))
+        if text.startswith(("dyn ", "impl ")):
+            return self.type(text.split(None, 1)[1])
+        if text.startswith("for<"):
+            _, rest = generic_header(text[3:])
+            return self.type(rest)
+        match = PATH.match(text.lstrip(":"))
+        if not match:
+            raise RuntimeError(f"{self.path}: unresolved Rust type {text!r}")
+        parts = path_parts(match[0])
+        tail = text.lstrip(":")[match.end():].strip()
+        if parts[-1] in {"fn", "Fn", "FnOnce", "FnMut"} and tail.startswith("("):
+            end = after_balanced(tail, 1, re.compile(r"[()]"), "(")
+            for arg in arguments(tail[1:end-1]):
+                self.type(arg)
+            tail = tail[end:].strip()
+            if tail.startswith("->"):
+                self.type(tail[2:])
+            elif tail:
+                self.bounds(tail)
+            return Type(CALLABLE)
+        if parts[0] in self.params:
+            identity = (SYMBOL, parts[0])
+            if len(parts) > 1:
+                if tail or not self.projections.get(parts):
+                    raise RuntimeError(f"{self.path}: unresolved associated type {'::'.join(parts)}")
+                return Type(self.projections[parts], (variable(parts[0]),))
+        elif parts == ("Self",) and self.owner:
+            if not tail:
+                return Type(self.owner, tuple(variable(p) for p in self.params))
+            identity = self.owner
+        else:
+            identity = self.resolve(parts)
+            if identity is None:
+                raise RuntimeError(f"{self.path}: unresolved Rust type {'::'.join(parts)}")
+        header, tail = generic_header(tail)
+        args = []
+        for arg in arguments(header):
+            if arg.startswith("'") or arg.isdigit():
+                continue
+            # Associated bindings (such as Future<Output = T>) are signature types.
+            if "=" in arg and re.match(r"^\w+\s*=", arg):
+                self.type(arg.split("=", 1)[1])
+            else:
+                args.append(self.type(arg))
+        if tail:
+            self.bounds(tail)
+        return Type(identity, tuple(args))
+
+    def bounds(self, text):
+        if not text.startswith("+"):
+            raise RuntimeError(f"{self.path}: unresolved Rust type suffix {text!r}")
+        for bound in text[1:].split("+"):
+            if not bound.strip().startswith("'"):
+                self.type(bound)
+
+
+def variable(name):
+    return Type((SYMBOL, name))
+
+
+def matches(pattern, value, bindings=None):
+    if bindings is None:
+        bindings = {}
+    if pattern.name[0] == SYMBOL:
+        return bindings.setdefault(pattern.name, value) == value
+    return (pattern.name == value.name and len(pattern.args) == len(value.args)
+            and all(matches(a, b, bindings) for a, b in zip(pattern.args, value.args)))
+
+
+class Storage:
+    """An edge is between actual instantiations. A safe specialization cannot inherit another's trait violation."""
+    def __init__(self, definitions, projections, local_items):
+        self.definitions = definitions
+        self.projections = projections
+        self.local_items = local_items
+        self.edges = defaultdict(set)
+        self.instances = set()
+        self.pending = deque()
+        self.canonical_types = {}
+        self.completed = {}
+
+    def complete(self, value, trail=()):
+        if max(len(trail), value.depth) >= MAX_TYPE_DEPTH:
+            owner = next((name for name in reversed((*trail, value.name)) if name in self.definitions), None)
+            if owner:
+                raise RuntimeError(f"{self.definitions[owner].path}: cannot resolve nested type arguments of {owner[-1]}")
+        if value in self.completed:
+            return self.completed[value]
+        args = [self.complete(arg, trail + (value.name,)) for arg in value.args]
+        definition = self.definitions.get(value.name)
+        if not definition:
+            if value.name in self.local_items:
+                kind, path = self.local_items[value.name]
+                if kind in {"struct", "enum", "union", "type"}:
+                    raise RuntimeError(f"{path}: unresolved {kind} declaration {'::'.join(value.name[1:])}")
+            result = Type(value.name, tuple(args)) if args else value
+            self.completed[value] = result
+            return result
+        for i in range(len(args), len(definition.parameters)):
+            bindings = dict(zip(definition.parameters, args))
+            default = definition.defaults[i].substitute(bindings)
+            if definition.defaults[i].name == definition.parameters[i]:
+                raise RuntimeError(f"{definition.path}: unresolved type argument {definition.parameters[i][1]} for {value.name[-1]}")
+            args.append(self.complete(default, trail + (value.name,)))
+        if len(args) != len(definition.parameters):
+            raise RuntimeError(f"{definition.path}: unexpected type arguments for {value.name[-1]}")
+        result = Type(value.name, tuple(args))
+        self.completed[value] = result
+        return result
+
+    def register(self, value):
+        value = self.complete(value)
+        if value not in self.instances:
+            self.instances.add(value)
+            self.pending.append(value)
+            for arg in value.args:
+                self.register(arg)
+        return value
+
+    def expand(self):
+        while self.pending:
+            value = self.pending.popleft()
+            definition = self.definitions.get(value.name)
+            if definition:
+                bindings = dict(zip(definition.parameters, value.args, strict=True))
+                children = (child.substitute(bindings) for child in definition.fields)
+            elif value.name[0] == "<associated>":
+                children = self.associated_values(value)
+            elif value.name[-1] == "PhantomData" and value.name[:2] in {("<external>", "std"), ("<external>", "core")}:
+                children = ()
+            else:
+                children = value.args
+            for child in children:
+                self.edges[self.register(child)].add(value)
+
+    def canonical(self, value, seen=frozenset()):
+        """Rust aliases name the same type when matching trait implementations."""
+        value = self.complete(value)
+        if value in self.canonical_types:
+            return self.canonical_types[value]
+        definition = self.definitions.get(value.name)
+        if definition and definition.alias:
+            if value in seen:
+                raise RuntimeError(f"{definition.path}: cyclic type alias {value.name[-1]}")
+            bindings = dict(zip(definition.parameters, value.args, strict=True))
+            alternatives = {self.canonical(child.substitute(bindings), seen | {value}) for child in definition.fields}
+            if len(alternatives) != 1:
+                raise RuntimeError(f"{definition.path}: cannot resolve type alias {value.name[-1]} uniquely")
+            result, = alternatives
+        else:
+            result = Type(value.name, tuple(self.canonical(arg, seen) for arg in value.args))
+        self.canonical_types[value] = result
+        return result
+
+    def matches(self, pattern, instance, bindings=None):
+        return matches(self.canonical(pattern), self.canonical(instance), bindings)
+
+    def associated_values(self, value):
+        _, interface, member = value.name
+        receiver, = value.args
+        found = []
+        for pattern, output in self.projections[interface, member]:
+            bindings = {}
+            if receiver.name[0] == SYMBOL or self.matches(pattern, receiver, bindings):
+                found.append(output.substitute(bindings))
+        if not found:
+            path = self.definitions[receiver.name].path if receiver.name in self.definitions else interface[0]
+            raise RuntimeError(f"{path}: unresolved associated type {receiver.name[-1]}::{member}")
+        return found
+
+    def reaching(self, names, stop=()):
+        reached = {node for node in self.instances if node.name in names}
+        todo = deque(reached)
+        while todo:
+            for parent in self.edges[todo.popleft()] - reached:
+                if parent.name not in stop:
+                    reached.add(parent)
+                    todo.append(parent)
+        return reached
+
+    def secret_slot(self, value, secret, seen=frozenset()):
+        value = self.complete(value)
+        if value.name == secret:
+            return True
+        if value.name in {BORROW, OPTION, ("<external>", "std", "option", "Option"), ("<external>", "core", "option", "Option")}:
+            return len(value.args) == 1 and self.secret_slot(value.args[0], secret, seen)
+        definition = self.definitions.get(value.name)
+        if definition and definition.alias and value not in seen:
+            bindings = dict(zip(definition.parameters, value.args, strict=True))
+            return all(self.secret_slot(field.substitute(bindings), secret, seen | {value}) for field in definition.fields)
+        return False

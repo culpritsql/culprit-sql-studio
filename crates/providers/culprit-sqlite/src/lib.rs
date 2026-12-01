@@ -39,7 +39,7 @@ pub fn component_version() -> culprit_core::ComponentVersion {
 
 pub struct SqliteProvider {
     path: PathBuf,
-    spec: ConnectionSpec,
+    environment: culprit_core::Environment,
     reader: read::FileReader,
 }
 
@@ -59,7 +59,7 @@ impl SqliteProvider {
             .filter(|p| !p.is_empty())
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
         let path = culprit_core::expand_home(path);
-        Ok(SqliteProvider { reader: read::FileReader::new(path.clone()), path, spec: spec.clone() })
+        Ok(SqliteProvider { reader: read::FileReader::new(path.clone()), path, environment: spec.environment })
     }
 }
 
@@ -151,7 +151,7 @@ impl Provider for SqliteProvider {
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
         options.require_default_workload_population()?;
-        let (connection, environment) = (connection.to_string(), self.spec.environment);
+        let (connection, environment) = (connection.to_string(), self.environment);
         let mut snapshot = self
             .reader
             .with_handle(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, path, handle| {

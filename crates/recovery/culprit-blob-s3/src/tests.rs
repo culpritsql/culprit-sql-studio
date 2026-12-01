@@ -2,7 +2,6 @@ use super::*;
 use culprit_auth::AccessKeyCredential;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use tokio::io::AsyncReadExt;
-use zeroize::Zeroizing;
 
 fn server(response: Vec<u8>) -> (u16, std::thread::JoinHandle<String>) {
     use std::io::Write;
@@ -25,8 +24,8 @@ pub(super) struct Keys;
 impl AccessKeyProvider for Keys {
     async fn access_keys(&self) -> Result<AccessKeyCredential> {
         Ok(AccessKeyCredential {
-            key_id: Zeroizing::new("fixture-access-key".into()),
-            secret_key: Zeroizing::new("fixture-secret-key".into()),
+            key_id: "fixture-access-key".into(),
+            secret_key: "fixture-secret-key".into(),
             session_token: None,
             expires_at: None,
         })
@@ -72,8 +71,8 @@ async fn signature_matches_the_published_aws_get_object_vector() {
         expected_owner: None,
     };
     let credentials = AccessKeyCredential {
-        key_id: Zeroizing::new("AKIAIOSFODNN7EXAMPLE".into()),
-        secret_key: Zeroizing::new("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into()),
+        key_id: "AKIAIOSFODNN7EXAMPLE".into(),
+        secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(),
         session_token: None,
         expires_at: None,
     };
@@ -90,6 +89,7 @@ async fn signature_matches_the_published_aws_get_object_vector() {
     .unwrap();
     assert!(
         signed.headers["authorization"]
+            .expose_secret()
             .ends_with("Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")
     );
 }
@@ -157,7 +157,7 @@ async fn owned_transport(settings: S3Config) -> Arc<S3Transport> {
                 signing::sign("PUT", &path, &endpoint, &keys, &signing::sha256(b""), None, chrono::Utc::now()).unwrap();
             let mut request = agent(false).put(format!("{}{path}", endpoint.origin));
             for (key, value) in &headers.headers {
-                request = request.header(key, value.as_str());
+                request = request.header(key, value.expose_secret());
             }
             let status = request.send_empty().unwrap().status().as_u16();
             if status == 200 {
@@ -222,7 +222,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let ingestion = Arc::new(
         ClickHouseIngestor::new(
             ClickHouseConfig { endpoint, database: "culprit_fixture".into() },
-            Credentials::new("culprit_fixture".into(), Zeroizing::new("owned-fixture-password".into())).unwrap(),
+            Credentials::new("culprit_fixture".into(), "owned-fixture-password".into()).unwrap(),
             WritePolicy::default(),
         )
         .unwrap(),

@@ -23,7 +23,7 @@ impl CredentialResolver for WebhookCredentials {
 
     fn password(&self, profile: &str) -> Result<PasswordCredential> {
         self.validate_password(profile)?;
-        Ok(PasswordCredential { username: "bot".into(), password: Zeroizing::new("test-key".into()) })
+        Ok(PasswordCredential { username: "bot".into(), password: "test-key".into() })
     }
 }
 
@@ -99,7 +99,10 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     assert!(evaluate(&valid, &healthy_sink).await.unwrap().deliveries.is_empty());
     let calls = healthy_sink.calls();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].body, unavailable.calls()[0].body);
+    assert!(
+        calls[0].body.as_ref().unwrap().expose_secret()
+            == unavailable.calls()[0].body.as_ref().unwrap().expose_secret()
+    );
 
     // Invalid input is refused even before opening an incompatible journal for recovery.
     std::fs::write(&path, b"{}").unwrap();

@@ -14,8 +14,8 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 type Db = Client<Compat<TcpStream>>;
 
-async fn connect(ado: &str) -> Db {
-    let config = Config::from_ado_string(ado).expect("valid ADO string");
+async fn connect(ado: &culprit_core::Secret) -> Db {
+    let config = Config::from_ado_string(ado.expose_secret()).expect("valid ADO string");
     let tcp = TcpStream::connect(config.get_addr()).await.expect("tcp connect");
     tcp.set_nodelay(true).expect("nodelay");
     Client::connect(config, tcp.compat_write()).await.expect("login")
@@ -42,7 +42,7 @@ async fn step(db: &mut Db, label: &str, times: usize, mut make: impl FnMut(usize
 
 #[tokio::main]
 async fn main() {
-    let ado = std::env::var("CULPRIT_MSSQL_ADO").expect("set CULPRIT_MSSQL_ADO");
+    let ado = std::env::var("CULPRIT_MSSQL_ADO").map(culprit_core::Secret::from).expect("set CULPRIT_MSSQL_ADO");
     let mut db = connect(&ado).await;
 
     let customers: Vec<i32> =

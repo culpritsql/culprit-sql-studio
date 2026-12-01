@@ -23,7 +23,6 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Semaphore;
-use zeroize::Zeroizing;
 
 const STORAGE_VERSION: &str = "2023-11-03";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -34,7 +33,7 @@ enum Authorization {
     #[cfg(test)]
     Emulator {
         account: String,
-        key: Zeroizing<Vec<u8>>,
+        key: culprit_core::Secret<Vec<u8>>,
     },
 }
 pub struct AzureBlobTransport {
@@ -57,7 +56,7 @@ impl AzureBlobTransport {
             }
             #[cfg(test)]
             Authorization::Emulator { account, key } => {
-                Ok(RequestAuthorization::SharedKey { account: account.clone(), key: key.clone() })
+                Ok(RequestAuthorization::SharedKey { account: account.clone(), key: key.copy_secret() })
             }
         }
     }
@@ -138,11 +137,11 @@ impl From<WriteCondition<'_>> for Condition {
     }
 }
 enum RequestAuthorization {
-    Bearer(Zeroizing<String>),
+    Bearer(culprit_core::Secret),
     #[cfg(all(test, feature = "write"))]
     SharedKey {
         account: String,
-        key: Zeroizing<Vec<u8>>,
+        key: culprit_core::Secret<Vec<u8>>,
     },
 }
 impl RequestAuthorization {
@@ -153,14 +152,16 @@ impl RequestAuthorization {
         bytes: u64,
         condition: Option<&WriteCondition<'_>>,
         date: &str,
-    ) -> Zeroizing<String> {
+    ) -> culprit_core::Secret {
         match self {
             Self::Bearer(token) => {
                 let _ = (method, path, bytes, condition, date);
-                Zeroizing::new(format!("Bearer {}", token.as_str()))
+                culprit_core::Secret::new(format!("Bearer {}", token.expose_secret()))
             }
             #[cfg(all(test, feature = "write"))]
-            Self::SharedKey { account, key } => tests::shared_key(account, key, method, path, bytes, condition, date),
+            Self::SharedKey { account, key } => {
+                tests::shared_key(account, key.expose_secret(), method, path, bytes, condition, date)
+            }
         }
     }
 }

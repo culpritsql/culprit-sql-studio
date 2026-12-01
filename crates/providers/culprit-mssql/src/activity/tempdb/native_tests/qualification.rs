@@ -65,7 +65,7 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
             let limited = capture_with_budget(&fixture, CollectionBudget { max_snapshot_rows:1,page_rows:1,..crate::task_space::bounded_budget(&CollectionBudget::default()) }).await?;
             save_cost_receipt(&directory, &format!("actors-{actors}-row-cap"), &json!({"case":"strict-caller-row-cap","source_work":limited,"native_cpu_io_cost_qualified":false}))?;
             if actors == *ACTOR_COUNTS.last().unwrap() {
-                let lifecycle = lifecycle_cases(fixture.pool.clone(), fixture.port, &fixture.password, &fixture.database).await?;
+                let lifecycle = lifecycle_cases(fixture.pool.clone(), fixture.port, fixture.password.expose_secret(), &fixture.database).await?;
                 save_cost_receipt(&directory, "lifecycle", &json!({"schema_version":RECEIPT_SCHEMA_VERSION,"cases":lifecycle,"production_admission":"unqualified"}))?;
             }
             Ok::<_, culprit_core::Error>(())
@@ -101,7 +101,7 @@ async fn capture_with_budget(fixture: &CostFixture, budget: CollectionBudget) ->
     let io = crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        &fixture.password,
+        fixture.password.expose_secret(),
         &fixture.database,
         budget.clone(),
     )

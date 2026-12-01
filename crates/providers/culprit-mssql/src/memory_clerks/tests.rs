@@ -165,7 +165,7 @@ async fn live_native_memory_clerk_groups_preserve_scope_and_permission_failures(
             .and_then(|counter| counter.value.integer())
             .is_some_and(|count| count > 0)
     }));
-    let mut configuration = config(fixture.port, &fixture.database, fixture.password(), "culprit");
+    let mut configuration = config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit");
     configuration.authentication(tiberius::AuthMethod::sql_server(
         std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap(),
         std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap(),

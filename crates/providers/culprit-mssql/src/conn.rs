@@ -108,6 +108,7 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
 }
 
 fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
+    // Tiberius owns the exposed credential in the authentication configuration retained by the pool.
     match spec.auth {
         AuthKind::Password => {
             let user = spec
@@ -115,13 +116,16 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
                 .as_deref()
                 .filter(|u| !u.is_empty())
                 .ok_or_else(|| Error::invalid(t!("provider.mssql.connect.user_required")))?;
-            Ok(AuthMethod::sql_server(user, spec.password.as_deref().unwrap_or("")))
+            Ok(AuthMethod::sql_server(
+                user,
+                spec.password.as_ref().map(culprit_core::Secret::expose_secret).unwrap_or(""),
+            ))
         }
         AuthKind::Entra => {
             if !entra_host_allowed(Engine::Mssql, &spec.host) {
                 return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.connect.entra_host")));
             }
-            let token = spec.token.as_deref().ok_or_else(|| {
+            let token = spec.token.as_ref().map(culprit_core::Secret::expose_secret).ok_or_else(|| {
                 Error::new(ErrorCode::AuthFailed, t!("provider.mssql.connect.no_entra_token"))
                     .with_hint(t!("provider.mssql.connect.no_entra_token.hint"))
             })?;

@@ -12,12 +12,16 @@ use tokio_postgres::config::Host;
 
 #[tokio::main]
 async fn main() {
-    let url = std::env::var("CULPRIT_PG_URL").expect("set CULPRIT_PG_URL to a postgres:// URL");
+    let url = std::env::var("CULPRIT_PG_URL")
+        .map(culprit_core::Secret::from)
+        .expect("set CULPRIT_PG_URL to a postgres:// URL");
     // tokio-postgres only knows disable/prefer/require; Culprit handles the verify-* modes itself.
-    let sslmode = url.split(['?', '&']).find_map(|p| p.strip_prefix("sslmode=")).unwrap_or("prefer").to_string();
-    let without_sslmode = url.replace(&format!("sslmode={sslmode}"), "sslmode=prefer");
-    let config =
-        tokio_postgres::Config::from_str(&without_sslmode).expect("CULPRIT_PG_URL is not a valid Postgres URL");
+    let sslmode =
+        url.expose_secret().split(['?', '&']).find_map(|p| p.strip_prefix("sslmode=")).unwrap_or("prefer").to_string();
+    let without_sslmode =
+        culprit_core::Secret::from(url.expose_secret().replace(&format!("sslmode={sslmode}"), "sslmode=prefer"));
+    let config = tokio_postgres::Config::from_str(without_sslmode.expose_secret())
+        .expect("CULPRIT_PG_URL is not a valid Postgres URL");
     let host = match config.get_hosts().first() {
         Some(Host::Tcp(host)) => host.clone(),
         _ => "localhost".to_string(),
@@ -29,7 +33,7 @@ async fn main() {
         database: config.get_dbname().map(str::to_string),
         user: config.get_user().map(str::to_string),
         environment: Environment::Local,
-        password: config.get_password().map(|p| String::from_utf8_lossy(p).into_owned()),
+        password: config.get_password().map(|p| String::from_utf8_lossy(p).into_owned().into()),
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), sslmode);

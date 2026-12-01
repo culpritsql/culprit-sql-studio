@@ -1,4 +1,5 @@
 use crate::*;
+use culprit_core::Secret;
 struct NoIo;
 #[async_trait]
 impl culprit_auth::CommandRunner for NoIo {
@@ -14,13 +15,13 @@ impl culprit_auth::CommandClient for NoIo {
 }
 #[async_trait]
 impl culprit_auth::BearerTokenProvider for NoIo {
-    async fn bearer_token(&self, _: &str) -> Result<zeroize::Zeroizing<String>> {
+    async fn bearer_token(&self, _: &str) -> Result<Secret> {
         panic!("unexpected token acquisition")
     }
 }
 #[async_trait]
 impl CloudHttp for NoIo {
-    async fn get_bearer(&self, _: &str, _: &str, _: u64) -> Result<JsonReply> {
+    async fn get_bearer(&self, _: &str, _: &Secret, _: u64) -> Result<JsonReply> {
         panic!("unexpected HTTP")
     }
 }

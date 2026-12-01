@@ -1,4 +1,5 @@
 use super::{SINK_KIND, receipt};
+use culprit_core::Secret;
 use culprit_core::{Error, ErrorCode, Result, format, i18n, key, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest,
@@ -7,7 +8,6 @@ use culprit_notify::{
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 pub(super) const ALERT_LABEL: &str = "culprit";
 const ALERT_LABEL_COLOR: &str = "1d76db";
@@ -27,7 +27,7 @@ struct IssueCandidate {
 
 pub(super) struct GitHubIssues<'a> {
     repository: String,
-    token: &'a str,
+    token: Secret,
     transport: &'a dyn NotificationTransport,
     cancellation: &'a CollectionCancellation,
 }
@@ -35,7 +35,7 @@ pub(super) struct GitHubIssues<'a> {
 impl<'a> GitHubIssues<'a> {
     pub(super) fn new(
         repository: String,
-        token: &'a str,
+        token: Secret,
         transport: &'a dyn NotificationTransport,
         cancellation: &'a CollectionCancellation,
     ) -> Self {
@@ -85,7 +85,7 @@ impl<'a> GitHubIssues<'a> {
     async fn prepare_label(&self) -> Result<()> {
         // User tokens need the repository's push verdict even when they can edit labels.
         // GitHub identifies installation tokens by ghs_; their Issues write grant authorizes creation.
-        let installation = self.token.starts_with("ghs_");
+        let installation = self.token.expose_secret().starts_with("ghs_");
         if !installation {
             self.require_user_push().await?;
         }
@@ -166,14 +166,14 @@ impl<'a> GitHubIssues<'a> {
             .send_http_observed(
                 OutboundHttpRequest {
                     method,
-                    url: &url,
+                    url: url.into(),
                     headers: vec![
-                        ("Authorization", Zeroizing::new(format!("Bearer {}", self.token))),
-                        ("Accept", Zeroizing::new("application/vnd.github+json".into())),
-                        ("X-GitHub-Api-Version", Zeroizing::new("2022-11-28".into())),
-                        ("Content-Type", Zeroizing::new("application/json".into())),
+                        ("Authorization", Secret::new(format!("Bearer {}", self.token.expose_secret()))),
+                        ("Accept", "application/vnd.github+json".into()),
+                        ("X-GitHub-Api-Version", "2022-11-28".into()),
+                        ("Content-Type", "application/json".into()),
                     ],
-                    body: body.as_deref(),
+                    body: body.map(Secret::new),
                     max_response_bytes,
                 },
                 self.cancellation,

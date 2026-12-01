@@ -48,7 +48,7 @@ enum GateConnectionOwner {
 pub(crate) struct Fixture {
     name: String,
     pub(crate) port: u16,
-    password: String,
+    password: culprit_core::Secret,
     pub(crate) pool: Option<Arc<Pool>>,
     pub(super) workers: Vec<Option<tokio::task::JoinHandle<Result<super::workload::CompletedWorker>>>>,
     #[cfg(test)]
@@ -78,7 +78,7 @@ impl Fixture {
         Ok(Self {
             name,
             port,
-            password,
+            password: password.into(),
             pool: None,
             workers: Vec::new(),
             #[cfg(test)]
@@ -106,7 +106,7 @@ impl Fixture {
             self.name, self.name, self.name, self.name, self.name, self.name, self.name
         ))
         .await?;
-        let pool = Arc::new(Pool::new(config(self.port, &self.name, &self.password, "culprit"), None));
+        let pool = Arc::new(Pool::new(config(self.port, &self.name, self.password.expose_secret(), "culprit"), None));
         self.pool = Some(pool);
         let mut setup = self.client("page-fixture-setup").await?;
         // Delayed durability is an owned-fixture control to isolate page synchronization from log flush waits.
@@ -123,12 +123,15 @@ impl Fixture {
         Ok(())
     }
     pub async fn client(&self, application: &str) -> Result<MsClient> {
-        crate::test_support::connect(&config(self.port, &self.name, &self.password, application), SessionKind::User)
-            .await
+        crate::test_support::connect(
+            &config(self.port, &self.name, self.password.expose_secret(), application),
+            SessionKind::User,
+        )
+        .await
     }
     #[cfg(feature = "native-test-support")]
     pub(super) fn isolated_pool(&self, application: &str) -> Arc<Pool> {
-        Arc::new(Pool::new(config(self.port, &self.name, &self.password, application), None))
+        Arc::new(Pool::new(config(self.port, &self.name, self.password.expose_secret(), application), None))
     }
     pub(super) async fn execute(&mut self, sql: &str) -> Result<()> {
         let mut admin = self.admin.take().ok_or_else(|| invalid("owned fixture admin connection was retired"))?;
@@ -551,7 +554,7 @@ mod cleanup_tests {
         Fixture {
             name: String::new(),
             port: 0,
-            password: String::new(),
+            password: Default::default(),
             pool: None,
             workers: Vec::new(),
             #[cfg(test)]

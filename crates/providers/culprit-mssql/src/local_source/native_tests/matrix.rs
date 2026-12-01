@@ -170,7 +170,7 @@ async fn grant_control(fixture: &OwnedSourceFixture, detail: Detail) -> Result<V
     // A panic/timeout in the shared capture helper retires this separately owned actor on unwind. No cleanup
     // SQL uses it afterwards; it neither shares the source owner nor changes the production query.
     let mut actor = connect(
-        &config(fixture.port, &fixture.database, fixture.password(), "culprit-context-plan-control"),
+        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit-context-plan-control"),
         SessionKind::Stats,
     )
     .await?;

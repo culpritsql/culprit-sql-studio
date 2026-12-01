@@ -24,7 +24,7 @@ pub struct JsonReply {
 }
 #[async_trait]
 pub trait CloudHttp: Send + Sync {
-    async fn get_bearer(&self, url: &str, token: &str, max_bytes: u64) -> Result<JsonReply>;
+    async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply>;
 }
 #[derive(Default)]
 pub struct DiscoveryRequest {

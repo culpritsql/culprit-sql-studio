@@ -16,13 +16,13 @@ async fn disposable_http_source() {
         port: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse().unwrap()),
         user: Some("source_reader".into()),
         database: Some("orders".into()),
-        password: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PASSWORD").unwrap()),
+        password: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PASSWORD").unwrap().into()),
         auth: culprit_core::AuthKind::Password,
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };
     // Losing workload visibility still leaves independently authorized catalog evidence.
-    let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.clone() };
+    let restricted_spec = ConnectionSpec { user: Some("catalog_reader".into()), ..spec.copy_with_credentials() };
     let restricted = ClickHouseProvider::new(&restricted_spec, Default::default()).unwrap();
     let catalog_only = restricted.snapshot("restricted", &SnapshotOptions::default()).await.unwrap();
     assert!(catalog_only.tables.iter().any(|t| t.name == "events"), "{:?}", catalog_only.notes);

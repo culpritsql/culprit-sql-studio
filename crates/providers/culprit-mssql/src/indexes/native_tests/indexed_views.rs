@@ -74,7 +74,12 @@ async fn owned_indexed_view_keeps_native_parent_and_scan_stream_rows_out_of_tabl
 }
 async fn read_views(fixture: &mut Fixture<'_>, view: &str, stream: bool) -> Vec<MssqlIndexSnapshot> {
     let pool = Arc::new(Pool::new(
-        config(fixture.owned.port, &fixture.owned.database, fixture.owned.password(), "culprit-indexed-view-source"),
+        config(
+            fixture.owned.port,
+            &fixture.owned.database,
+            fixture.owned.password().expose_secret(),
+            "culprit-indexed-view-source",
+        ),
         None,
     ));
     let mut reader = Box::new(ReadSession::application(pool.clone()));

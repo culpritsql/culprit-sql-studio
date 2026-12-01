@@ -84,7 +84,7 @@ mod tests {
                 ),
                 user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
                 password: Some(
-                    std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("set the disposable MySQL password"),
+                    std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("set the disposable MySQL password").into(),
                 ),
                 ..Default::default()
             })

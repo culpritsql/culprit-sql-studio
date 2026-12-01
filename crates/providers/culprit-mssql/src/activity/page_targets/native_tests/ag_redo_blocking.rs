@@ -32,7 +32,7 @@ struct PausedSecondaryReader {
 pub struct AgRedoBlockingFixture {
     secondary: OwnedSourceFixture,
     primary_port: u16,
-    primary_password: String,
+    primary_password: culprit_core::Secret,
     paused: Option<PausedSecondaryReader>,
     table_created: bool,
 }
@@ -81,7 +81,13 @@ impl AgRedoBlockingFixture {
         }
         owned_case::retire(primary_check).await?;
 
-        Ok(Self { secondary, primary_port, primary_password, paused: None, table_created: false })
+        Ok(Self {
+            secondary,
+            primary_port,
+            primary_password: primary_password.into(),
+            paused: None,
+            table_created: false,
+        })
     }
 
     pub fn secondary_endpoint(&self) -> SourceEndpoint {
@@ -90,7 +96,7 @@ impl AgRedoBlockingFixture {
 
     async fn primary_client(&self, application: &str) -> Result<MsClient> {
         connect(
-            &config(self.primary_port, &self.secondary.database, &self.primary_password, application),
+            &config(self.primary_port, &self.secondary.database, self.primary_password.expose_secret(), application),
             SessionKind::User,
         )
         .await
@@ -98,7 +104,12 @@ impl AgRedoBlockingFixture {
 
     async fn secondary_client(&self, application: &str) -> Result<MsClient> {
         connect(
-            &config(self.secondary.port, &self.secondary.database, self.secondary.password(), application),
+            &config(
+                self.secondary.port,
+                &self.secondary.database,
+                self.secondary.password().expose_secret(),
+                application,
+            ),
             SessionKind::User,
         )
         .await

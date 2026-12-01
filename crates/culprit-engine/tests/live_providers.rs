@@ -20,7 +20,7 @@ fn connection() -> ConnectionSpec {
         port: Some(configured("CULPRIT_SMOKE_PORT").parse().expect("disposable loopback port")),
         database: Some(configured("CULPRIT_SMOKE_DATABASE")),
         user: Some(configured("CULPRIT_SMOKE_USER")),
-        password: Some(configured("CULPRIT_SMOKE_PASSWORD")),
+        password: Some(configured("CULPRIT_SMOKE_PASSWORD").into()),
         environment: Environment::Local,
         ..Default::default()
     };
@@ -208,7 +208,7 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
-            input: format!("{}://127.0.0.1:{}?{query}", culprit_core::wire_name(&engine), spec.port.unwrap()),
+            input: format!("{}://127.0.0.1:{}?{query}", culprit_core::wire_name(&engine), spec.port.unwrap()).into(),
             database: spec.database,
             user: spec.user,
             password: spec.password,
@@ -232,7 +232,7 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
-            input: format!("sqlite://{}", path.display()),
+            input: format!("sqlite://{}", path.display()).into(),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -278,7 +278,7 @@ async fn live_registered_provider_collects_and_degrades_without_changing_data() 
     assert_eq!(provider.run(&rows_sql, 101).await.unwrap().rows, before.rows, "collection changed the fixture data");
 
     spec.user = Some(configured("CULPRIT_SMOKE_LIMITED_USER"));
-    spec.password = Some(configured("CULPRIT_SMOKE_LIMITED_PASSWORD"));
+    spec.password = Some(configured("CULPRIT_SMOKE_LIMITED_PASSWORD").into());
     let limited = culprit_engine::registry::provider(&spec).unwrap();
     let restricted = tokio::time::timeout(COLLECTION_BUDGET, limited.snapshot("restricted-smoke", &options))
         .await
@@ -343,7 +343,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     workspace
         .add_connection(NewConnection {
             name: "native".into(),
-            input,
+            input: input.into(),
             auth: Some(AuthKind::None),
             ..Default::default()
         })

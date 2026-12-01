@@ -73,7 +73,7 @@ pub enum AuthKind {
 }
 
 /// Everything a provider needs to open connections. Secrets are resolved by the engine at connect time and never persisted here.
-#[derive(Serialize, Deserialize, TS, Clone, Default)]
+#[derive(Deserialize, TS, Default)]
 #[ts(export)]
 pub struct ConnectionSpec {
     pub engine: Option<Engine>,
@@ -94,10 +94,10 @@ pub struct ConnectionSpec {
     pub transport: Option<Arc<dyn ConnectionTransport>>,
     #[serde(skip)]
     #[ts(skip)]
-    pub password: Option<String>,
+    pub password: Option<crate::Secret>,
     #[serde(skip)]
     #[ts(skip)]
-    pub token: Option<String>,
+    pub token: Option<crate::Secret>,
 }
 
 /// A file path as a person writes it, with `~/` meaning their home folder (a SQLite connection's file).
@@ -161,22 +161,23 @@ impl ConnectionSpec {
     }
 }
 
-impl std::fmt::Debug for ConnectionSpec {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConnectionSpec")
-            .field("engine", &self.engine)
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("database", &self.database)
-            .field("user", &self.user)
-            .field("auth", &self.auth)
-            .field("environment", &self.environment)
-            .field("options", &self.options)
-            .field("ssh", &self.ssh)
-            .field("transport", &self.transport.as_ref().map(|_| "<managed>"))
-            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
-            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
-            .finish()
+impl ConnectionSpec {
+    /// An independent provider or session that must retain the resolved credentials.
+    pub fn copy_with_credentials(&self) -> Self {
+        Self {
+            engine: self.engine,
+            host: self.host.clone(),
+            port: self.port,
+            database: self.database.clone(),
+            user: self.user.clone(),
+            auth: self.auth,
+            environment: self.environment,
+            options: self.options.clone(),
+            ssh: self.ssh.clone(),
+            transport: self.transport.clone(),
+            password: self.password.as_ref().map(crate::Secret::copy_secret),
+            token: self.token.as_ref().map(crate::Secret::copy_secret),
+        }
     }
 }
 
@@ -198,19 +199,13 @@ mod tests {
     }
 
     #[test]
-    fn forwarding_owners_and_secrets_cannot_cross_serialization() {
-        let spec = ConnectionSpec {
-            host: "db.example.com".into(),
-            transport: Some(Arc::new(Route)),
-            password: Some("private-password".into()),
-            token: Some("private-token".into()),
-            ..Default::default()
-        };
-        let mut serialized = serde_json::to_value(&spec).unwrap();
-        assert!(!serialized.to_string().contains("private-"));
-        assert!(serialized.get("transport").is_none());
-        serialized["transport"] = serde_json::json!({"address": "attacker.example:1234"});
-        let loaded: ConnectionSpec = serde_json::from_value(serialized).unwrap();
+    fn serialized_input_cannot_supply_a_forwarding_owner_or_credentials() {
+        let loaded: ConnectionSpec = serde_json::from_value(serde_json::json!({
+            "engine": null, "host": "db.example.com", "database": null, "auth": "password",
+            "environment": "development", "options": {}, "transport": {"address": "other.example:1234"},
+            "password": "injected-password", "token": "injected-token"
+        }))
+        .unwrap();
         assert!(loaded.transport.is_none() && loaded.password.is_none() && loaded.token.is_none());
     }
 

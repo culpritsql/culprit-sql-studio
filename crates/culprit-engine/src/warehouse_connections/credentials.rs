@@ -8,8 +8,8 @@ use crate::{
 use culprit_auth::{
     AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential,
 };
+use culprit_core::Secret;
 use serde_json::json;
-use zeroize::Zeroizing;
 
 #[derive(Clone)]
 enum BearerScope {
@@ -22,7 +22,7 @@ struct ScopedAzure {
 }
 #[async_trait::async_trait]
 impl BearerTokenProvider for ScopedAzure {
-    async fn bearer_token(&self, resource: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, resource: &str) -> Result<Secret> {
         match &self.scope {
             BearerScope::Kusto(endpoint) => validate_kusto_audience(endpoint, resource)?,
             BearerScope::Storage if resource == "https://storage.azure.com/" => {}
@@ -32,7 +32,7 @@ impl BearerTokenProvider for ScopedAzure {
     }
 }
 #[cfg(feature = "auth-azure")]
-async fn azure_token(resource: &str, tenant: Option<String>) -> Result<Zeroizing<String>> {
+async fn azure_token(resource: &str, tenant: Option<String>) -> Result<Secret> {
     let credential = culprit_auth_azure::cli::AzureCliCredential::for_audience(
         crate::credentials::azure_commands(),
         resource.into(),
@@ -41,7 +41,7 @@ async fn azure_token(resource: &str, tenant: Option<String>) -> Result<Zeroizing
     credential.bearer_token(resource).await
 }
 #[cfg(not(feature = "auth-azure"))]
-async fn azure_token(_: &str, _: Option<String>) -> Result<Zeroizing<String>> {
+async fn azure_token(_: &str, _: Option<String>) -> Result<Secret> {
     Err(DeliveryProblem::UnsupportedSchema.error())
 }
 #[cfg(feature = "warehouse-adx")]
@@ -60,7 +60,7 @@ struct PasswordReference {
 struct Credentials {
     bearer: BTreeMap<String, Arc<dyn BearerTokenProvider>>,
     cloud: ConfiguredCredentials,
-    password: Option<PasswordReference>,
+    password_reference: Option<PasswordReference>,
     secrets: Arc<dyn SecretStore>,
 }
 impl CredentialResolver for Credentials {
@@ -74,18 +74,18 @@ impl CredentialResolver for Credentials {
         Err(invalid())
     }
     fn validate_password(&self, profile: &str) -> Result<()> {
-        if self.password.as_ref().is_none_or(|reference| reference.profile != profile) {
+        if self.password_reference.as_ref().is_none_or(|reference| reference.profile != profile) {
             return Err(invalid());
         }
         Ok(())
     }
     fn password(&self, profile: &str) -> Result<PasswordCredential> {
         self.validate_password(profile)?;
-        let reference = self.password.as_ref().ok_or_else(invalid)?;
+        let reference = self.password_reference.as_ref().ok_or_else(invalid)?;
         let password = self.secrets.get(&reference.account)?.ok_or_else(|| {
             Error::new(ErrorCode::AuthFailed, culprit_core::t!("warehouse.connection.password_unavailable"))
         })?;
-        Ok(PasswordCredential { username: reference.username.clone(), password: Zeroizing::new(password) })
+        Ok(PasswordCredential { username: reference.username.clone(), password })
     }
 }
 pub(super) fn validate_settings(settings: &WarehouseConnectionSettings) -> Result<()> {
@@ -214,7 +214,7 @@ pub(super) fn compose(
     let settings = &saved.settings;
     let mut bearer = BTreeMap::<String, Arc<dyn BearerTokenProvider>>::new();
     let mut cloud = BTreeMap::new();
-    let mut password = None;
+    let mut password_reference = None;
     let warehouse = match &settings.warehouse {
         WarehouseEndpoint::Adx { endpoint, database, authentication } => {
             bearer.insert(
@@ -231,7 +231,7 @@ pub(super) fn compose(
             }
         }
         WarehouseEndpoint::Clickhouse { endpoint, database, username, credential_name } => {
-            password = Some(PasswordReference {
+            password_reference = Some(PasswordReference {
                 profile: credential_name.clone(),
                 username: username.clone(),
                 account: saved.password_account.clone().ok_or_else(invalid)?,
@@ -264,7 +264,8 @@ pub(super) fn compose(
             }
         }
     };
-    let credentials = Arc::new(Credentials { bearer, cloud: ConfiguredCredentials::new(&cloud)?, password, secrets });
+    let credentials =
+        Arc::new(Credentials { bearer, cloud: ConfiguredCredentials::new(&cloud)?, password_reference, secrets });
     Ok((
         EvidenceConfig {
             pipeline: settings.pipeline.clone(),

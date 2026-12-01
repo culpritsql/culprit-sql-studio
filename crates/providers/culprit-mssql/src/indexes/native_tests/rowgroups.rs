@@ -38,7 +38,7 @@ async fn denied_target(fixture: &mut Fixture<'_>, target: &MssqlColumnstoreTarge
         config(
             fixture.owned.port,
             &fixture.owned.database,
-            fixture.owned.password(),
+            fixture.owned.password().expose_secret(),
             "culprit-rowgroup-denied-control",
         ),
         None,

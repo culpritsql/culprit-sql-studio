@@ -84,7 +84,7 @@ impl ReadableSecondaryFixture {
                 port: Some(port),
                 database: Some(DATABASE.into()),
                 user: Some("postgres".into()),
-                password: Some(std::env::var("CULPRIT_PG_REPLICATION_PASSWORD").unwrap()),
+                password: Some(std::env::var("CULPRIT_PG_REPLICATION_PASSWORD").unwrap().into()),
                 options: [("sslmode".into(), "disable".into())].into(),
                 ..Default::default()
             }

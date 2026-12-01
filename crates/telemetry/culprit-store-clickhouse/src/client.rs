@@ -14,7 +14,6 @@ use ring::rand::SecureRandom;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Semaphore;
-use zeroize::Zeroizing;
 mod http;
 #[cfg(test)]
 mod tests;
@@ -76,15 +75,15 @@ impl ClickHouseConfig {
 }
 pub struct Credentials {
     username: String,
-    password: Zeroizing<String>,
+    password: culprit_core::Secret,
 }
 impl Credentials {
-    pub fn new(username: String, password: Zeroizing<String>) -> Result<Self> {
+    pub fn new(username: String, password: culprit_core::Secret) -> Result<Self> {
         if username.is_empty()
             || username.len() > 256
             || username.chars().any(char::is_control)
-            || password.len() > 32 * 1024
-            || password.chars().any(char::is_control)
+            || password.expose_secret().len() > 32 * 1024
+            || password.expose_secret().chars().any(char::is_control)
         {
             return Err(invalid());
         }

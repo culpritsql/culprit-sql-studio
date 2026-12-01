@@ -35,41 +35,41 @@ fn spec() -> ConnectionSpec {
 
 #[test]
 fn connection_errors() {
-    let refused = |s: ConnectionSpec| said(&crate::conn::build_config(&s).unwrap_err());
-    assert_eq!(refused(ConnectionSpec { host: " ".into(), ..spec() }), "A SQL Server host is required");
+    let refused = |s: &ConnectionSpec| said(&crate::conn::build_config(s).unwrap_err());
+    assert_eq!(refused(&ConnectionSpec { host: " ".into(), ..spec() }), "A SQL Server host is required");
     assert_eq!(
-        refused(ConnectionSpec { user: None, ..spec() }),
+        refused(&ConnectionSpec { user: None, ..spec() }),
         "SQL Server password authentication needs a user name"
     );
     let entra = ConnectionSpec { auth: AuthKind::Entra, ..spec() };
-    assert_eq!(refused(entra.clone()), "Microsoft Entra ID tokens are only sent to Azure SQL hosts");
+    assert_eq!(refused(&entra), "Microsoft Entra ID tokens are only sent to Azure SQL hosts");
     let azure = ConnectionSpec { host: "shop.database.windows.net".into(), ..entra };
-    assert_eq!(
-        refused(azure.clone()),
-        "No Microsoft Entra ID token is available | Sign in with `az login`, then try again."
-    );
+    assert_eq!(refused(&azure), "No Microsoft Entra ID token is available | Sign in with `az login`, then try again.");
     let mut trusting = ConnectionSpec { token: Some("t".into()), ..azure };
     trusting.options.insert("trustServerCertificate".into(), "true".into());
     assert_eq!(
-        refused(trusting),
+        refused(&trusting),
         "Microsoft Entra ID authentication needs a verified server certificate | Remove \
          TrustServerCertificate=true: the token would otherwise be readable by anyone in the middle"
     );
     assert_eq!(
-        refused(ConnectionSpec { auth: AuthKind::AwsIam, ..spec() }),
+        refused(&ConnectionSpec { auth: AuthKind::AwsIam, ..spec() }),
         "Amazon RDS for SQL Server does not support IAM database authentication | Use password authentication for \
          this connection"
     );
     assert_eq!(
-        refused(ConnectionSpec { auth: AuthKind::None, ..spec() }),
+        refused(&ConnectionSpec { auth: AuthKind::None, ..spec() }),
         "SQL Server needs either password or Microsoft Entra ID authentication"
     );
     assert_eq!(
         said(&crate::conn::redirect_refused("collector.example")),
         "Refusing a redirect from an Azure SQL gateway to 'collector.example', outside Azure SQL"
     );
-    assert_eq!(said(&crate::ado::parse_ado("Server=db,abc").unwrap_err()), "Invalid port `abc`");
-    assert_eq!(said(&crate::ado::parse_ado("Database=shop").unwrap_err()), "The connection string has no Server");
+    assert_eq!(said(&crate::ado::parse_ado("Server=db,abc").err().expect("ADO input refused")), "Invalid port `abc`");
+    assert_eq!(
+        said(&crate::ado::parse_ado("Database=shop").err().expect("ADO input refused")),
+        "The connection string has no Server"
+    );
 }
 
 #[test]

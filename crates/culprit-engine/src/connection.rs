@@ -2,6 +2,7 @@
 //! query execution do not belong to this service.
 
 use culprit_auth::AuthenticationService;
+use culprit_core::Secret;
 use culprit_core::cloud::aws;
 use culprit_core::{
     AuthKind, ConnectionSpec, Engine, Environment, Error, ErrorCode, Provider, Result, ServerInfo, entra_host_allowed,
@@ -341,7 +342,7 @@ impl Connections<'_> {
             Error::invalid(t!("engine.connection.unknown_engine")).with_hint(t!("engine.connection.choose_engine_hint"))
         })?;
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
-        let password = spec.password.as_deref().filter(|p| !p.is_empty() && password_env.is_none());
+        let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
         let id = store::new_connection_id();
         if let Some(password) = password {
             self.secrets.set(&id, password)?;
@@ -386,12 +387,12 @@ impl Connections<'_> {
     }
 
     /// Store the password for a password-authenticated connection in the OS keychain.
-    pub(crate) fn set_password(&self, name: &str, password: &str) -> Result<ConnectionInfo> {
+    pub(crate) fn set_password(&self, name: &str, password: &Secret) -> Result<ConnectionInfo> {
         let stored = self.store.get(name)?;
         if stored.auth != AuthKind::Password {
             return Err(Error::invalid(t!("engine.connection.not_password_auth", name = name)));
         }
-        if password.is_empty() {
+        if password.expose_secret().is_empty() {
             return Err(Error::invalid(t!("engine.connection.empty_password")));
         }
         self.secrets.set(&stored.id, password)?;
@@ -846,7 +847,7 @@ impl Connections<'_> {
         if spec.user.as_deref().is_none_or(str::is_empty) {
             spec.user = credential.username;
         }
-        spec.token = Some(credential.token.to_string());
+        spec.token = Some(credential.token);
         Ok(())
     }
 
@@ -858,7 +859,7 @@ impl Connections<'_> {
                     Error::new(ErrorCode::AuthFailed, t!("engine.connection.password_env_unset", variable = var))
                         .with_hint(t!("engine.connection.password_env_hint", name = name, variable = var))
                 })?;
-                spec.password = Some(value);
+                spec.password = Some(value.into());
             }
             // Saved without a password (imported, discovered, or added before one was set): a keychain entry under its
             // name would be another connection's, left by one removed before, and must never reach this server.
@@ -898,8 +899,8 @@ fn spec_cache_digest(route_revision: &str, spec: &ConnectionSpec) -> String {
     push_opt(&mut bytes, spec.database.as_deref());
     push_opt(&mut bytes, spec.user.as_deref());
     push(&mut bytes, format!("{:?}", spec.auth).as_bytes());
-    push_opt(&mut bytes, spec.password.as_deref());
-    push_opt(&mut bytes, spec.token.as_deref());
+    push_opt(&mut bytes, spec.password.as_ref().map(Secret::expose_secret));
+    push_opt(&mut bytes, spec.token.as_ref().map(Secret::expose_secret));
     bytes.extend_from_slice(&(spec.options.len() as u64).to_le_bytes());
     for (key, value) in &spec.options {
         push(&mut bytes, key.as_bytes());
@@ -921,9 +922,9 @@ pub(crate) fn database_file_input(path: &std::path::Path) -> String {
 pub(crate) use discovery::resolve_cloud_target;
 
 fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
-    let mut spec = connstr::parse_as(&new.input, new.engine)?;
+    let mut spec = connstr::parse_as(new.input.expose_secret(), new.engine)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
-        spec.password = std::env::var(var).ok().or(spec.password);
+        spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
     }
     if let Some(db) = new.database.clone().filter(|d| !d.is_empty()) {
         spec.database = Some(db);
@@ -931,8 +932,8 @@ fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
     if let Some(user) = new.user.clone().filter(|u| !u.is_empty()) {
         spec.user = Some(user);
     }
-    if let Some(password) = new.password.clone().filter(|p| !p.is_empty()) {
-        spec.password = Some(password);
+    if let Some(password) = new.password.as_ref().filter(|p| !p.expose_secret().is_empty()) {
+        spec.password = Some(password.copy_secret());
     }
     if let Some(auth) = new.auth {
         spec.auth = auth;
@@ -1119,7 +1120,7 @@ mod tests {
         let sqlserver = ws.add_discovered(&rds_row("reports", Engine::Mssql, AuthKind::AwsIam)).unwrap();
         assert_eq!(sqlserver.auth, AuthKind::Password, "RDS for SQL Server has no IAM database auth");
 
-        assert_eq!(ws.set_password("shop-api", "x").unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(ws.set_password("shop-api", &"x".into()).unwrap_err().code, ErrorCode::InvalidInput);
 
         let saved_mysql = ws
             .add_connection(NewConnection {
@@ -1213,7 +1214,7 @@ mod tests {
         assert_eq!(opened.load(Ordering::SeqCst), 1, "unchanged route and secret must reuse warm provider");
         assert!(Arc::ptr_eq(&p1, &p2));
 
-        ws.set_password("eus-db", "second").unwrap();
+        ws.set_password("eus-db", &"second".into()).unwrap();
         let p3 = ws.connection_service().cached_provider("eus-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 2, "rotated secret must open a new provider");
         assert!(!Arc::ptr_eq(&p2, &p3));

@@ -62,7 +62,7 @@ async fn owned_pg18_subtrans_multixact_and_competing_retainer_interventions_reac
 }
 
 async fn prove(fixture: &mut TransactionMetadataInterventionFixture) {
-    let spec = fixture.specification.clone();
+    let spec = fixture.specification.copy_with_credentials();
     let cancellation = CollectionCancellation::default();
     let mut captures = OwnedCaptures::new().unwrap();
 
@@ -371,10 +371,9 @@ async fn capture_activity(
     request: CollectionRequest,
     cancellation: &CollectionCancellation,
 ) -> Box<Captured> {
-    let spec = spec.clone();
     let cap = Box::new(
         Box::pin(captures.capture("owned-pg18-txmeta", request, cancellation, move |_| {
-            Factory(PostgresProvider::new(&spec).unwrap())
+            Factory(PostgresProvider::new(spec).unwrap())
         }))
         .await
         .unwrap(),

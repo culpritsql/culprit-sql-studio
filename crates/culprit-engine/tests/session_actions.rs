@@ -177,10 +177,7 @@ impl culprit_auth::DatabaseAuthentication for Credentials {
             self.entered.notify_one();
             self.release.notified().await;
         }
-        Ok(culprit_auth::DatabaseCredential {
-            token: zeroize::Zeroizing::new("synthetic-test-credential".into()),
-            username: None,
-        })
+        Ok(culprit_auth::DatabaseCredential { token: "synthetic-test-credential".into(), username: None })
     }
 }
 

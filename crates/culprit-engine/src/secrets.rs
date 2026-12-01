@@ -2,6 +2,7 @@
 //! device-code sign-in (account = `entra-refresh:<tenant>:<client>`). The OS keychain in normal use; memory for tests,
 //! embedders that keep state out of the global config, and `CULPRIT_KEYCHAIN=off`.
 
+use culprit_core::Secret;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -17,10 +18,10 @@ pub use culprit_auth::{Memory, SecretStore};
 /// "Always Allow"-ed is a password prompt. So each secret is read at most once per process and kept in memory (wiped
 /// when dropped or replaced); the database drivers hold their own copies while connections are open anyway.
 #[derive(Default)]
-pub struct Keychain(Mutex<HashMap<String, zeroize::Zeroizing<String>>>);
+pub struct Keychain(Mutex<HashMap<String, Secret>>);
 
 impl Keychain {
-    fn read(&self) -> std::sync::MutexGuard<'_, HashMap<String, zeroize::Zeroizing<String>>> {
+    fn read(&self) -> std::sync::MutexGuard<'_, HashMap<String, Secret>> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
@@ -46,14 +47,15 @@ fn keychain_error(error: keyring::Error) -> Error {
 }
 
 impl SecretStore for Keychain {
-    fn get(&self, account: &str) -> Result<Option<String>> {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
         if let Some(secret) = self.read().get(account) {
-            return Ok(Some(secret.to_string()));
+            return Ok(Some(secret.copy_secret()));
         }
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(keychain_error)?;
         match entry.get_password() {
             Ok(secret) => {
-                self.read().insert(account.to_string(), zeroize::Zeroizing::new(secret.clone()));
+                let secret = Secret::from(secret);
+                self.read().insert(account.to_string(), secret.copy_secret());
                 Ok(Some(secret))
             }
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -61,9 +63,11 @@ impl SecretStore for Keychain {
         }
     }
 
-    fn set(&self, account: &str, secret: &str) -> Result<()> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, account).and_then(|e| e.set_password(secret)).map_err(keychain_error)?;
-        self.read().insert(account.to_string(), zeroize::Zeroizing::new(secret.to_string()));
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, account)
+            .and_then(|e| e.set_password(secret.expose_secret()))
+            .map_err(keychain_error)?;
+        self.read().insert(account.to_string(), secret.copy_secret());
         Ok(())
     }
 

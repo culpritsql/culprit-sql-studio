@@ -1,3 +1,4 @@
+use culprit_core::Secret;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -35,12 +36,14 @@ async fn live_native_workspace_session_progress_and_cancel() {
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
-    let wrong =
-        culprit_postgres::PostgresProvider::new(&ConnectionSpec { engine: Some(Engine::Postgres), ..spec.clone() })
-            .unwrap()
-            .probe()
-            .await
-            .unwrap_err();
+    let wrong = culprit_postgres::PostgresProvider::new(&ConnectionSpec {
+        engine: Some(Engine::Postgres),
+        ..spec.copy_with_credentials()
+    })
+    .unwrap()
+    .probe()
+    .await
+    .unwrap_err();
     assert_eq!(wrong.code, ErrorCode::InvalidInput);
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
     let connector = Connector::new(&spec).unwrap();
@@ -63,7 +66,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let ws = Workspace::open_in(&dir).with_secrets(Arc::new(Memory::default()));
     ws.add_connection(NewConnection {
         name: "native-session-test".into(),
-        input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable"),
+        input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
         environment: Environment::Local,
         auth: Some(AuthKind::None),
         ..Default::default()
@@ -233,7 +236,7 @@ fn add(ws: &Workspace, name: &str, password: Option<&str>) {
         input: "mssql://reader@service.invalid:1433/shop".into(),
         environment: Environment::Production,
         auth: Some(if password.is_some() { AuthKind::Password } else { AuthKind::None }),
-        password: password.map(str::to_string),
+        password: password.map(Into::into),
         ..Default::default()
     })
     .unwrap();
@@ -280,10 +283,10 @@ struct ObservedSecrets {
 }
 
 impl SecretStore for ObservedSecrets {
-    fn get(&self, name: &str) -> Result<Option<String>> {
+    fn get(&self, name: &str) -> Result<Option<Secret>> {
         self.values.get(name)
     }
-    fn set(&self, name: &str, value: &str) -> Result<()> {
+    fn set(&self, name: &str, value: &Secret) -> Result<()> {
         self.values.set(name, value)
     }
     fn delete(&self, name: &str) -> Result<()> {

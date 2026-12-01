@@ -15,8 +15,8 @@ struct Http;
 #[cfg(feature = "auth-azure")]
 #[async_trait::async_trait]
 impl CloudHttp for Http {
-    async fn get_bearer(&self, url: &str, token: &str, max_bytes: u64) -> Result<JsonReply> {
-        let reply = crate::http::get_bearer_limited(url.into(), token.into(), max_bytes).await?;
+    async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply> {
+        let reply = crate::http::get_bearer_limited(url.into(), token.copy_secret(), max_bytes).await?;
         Ok(JsonReply { status: reply.status, json: reply.json })
     }
 }

@@ -8,8 +8,9 @@ use mysql_async::Opts;
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let url = std::env::var("CULPRIT_MYSQL_URL").map_err(|_| "set CULPRIT_MYSQL_URL")?;
-    let opts = Opts::from_url(&url)?;
+    let url =
+        std::env::var("CULPRIT_MYSQL_URL").map(culprit_core::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
+    let opts = Opts::from_url(url.expose_secret())?;
     let spec = ConnectionSpec {
         engine: Some(Engine::Mysql),
         host: opts.ip_or_hostname().to_string(),
@@ -18,7 +19,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         user: opts.user().map(str::to_string),
         auth: if opts.pass().is_some() { AuthKind::Password } else { AuthKind::None },
         environment: Environment::Local,
-        password: opts.pass().map(str::to_string),
+        password: opts.pass().map(Into::into),
         ..Default::default()
     };
     let provider = MysqlProvider::new(&spec)?;

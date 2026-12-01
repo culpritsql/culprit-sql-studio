@@ -1,5 +1,6 @@
 use super::*;
 use base64::{Engine, prelude::BASE64_STANDARD};
+use culprit_core::Secret;
 use culprit_evidence::delivery::object_store::bridge::DOWNLOAD_CHUNK_BYTES;
 use std::io::{Read, Write};
 use tokio::{io::AsyncReadExt, sync::mpsc};
@@ -12,7 +13,7 @@ pub(super) fn shared_key(
     bytes: u64,
     condition: Option<&WriteCondition<'_>>,
     date: &str,
-) -> Zeroizing<String> {
+) -> Secret {
     let mut fields = vec![
         method.to_owned(),
         String::new(),
@@ -36,12 +37,12 @@ pub(super) fn shared_key(
     let canonical =
         format!("{}\n{blob_type}x-ms-date:{date}\nx-ms-version:{STORAGE_VERSION}\n/{account}{path}", fields.join("\n"));
     let signature = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), canonical.as_bytes());
-    Zeroizing::new(format!("SharedKey {account}:{}", BASE64_STANDARD.encode(signature.as_ref())))
+    Secret::new(format!("SharedKey {account}:{}", BASE64_STANDARD.encode(signature.as_ref())))
 }
 fn local_transport(port: u16, prefix: &str) -> AzureBlobTransport {
     AzureBlobTransport {
         endpoint: Arc::new(Endpoint { origin: format!("http://127.0.0.1:{port}"), path_prefix: prefix.into() }),
-        authorization: Authorization::Emulator { account: "culprittest".into(), key: Zeroizing::new(vec![42; 32]) },
+        authorization: Authorization::Emulator { account: "culprittest".into(), key: Secret::new(vec![42; 32]) },
         requests: Arc::new(Semaphore::new(MAX_PARALLEL_REQUESTS)),
     }
 }

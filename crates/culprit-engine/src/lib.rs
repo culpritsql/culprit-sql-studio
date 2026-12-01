@@ -430,7 +430,7 @@ impl Workspace {
     }
 
     /// Store the password for a password-authenticated connection in the OS keychain.
-    pub fn set_password(&self, name: &str, password: &str) -> Result<ConnectionInfo> {
+    pub fn set_password(&self, name: &str, password: &culprit_core::Secret) -> Result<ConnectionInfo> {
         self.connection_service().set_password(name, password)
     }
 

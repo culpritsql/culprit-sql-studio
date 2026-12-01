@@ -39,7 +39,11 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
     // 1. Relative configured filename on stock system_health is refused cleanly without target-data fallback.
     owned_fixture::run("native-failures-relative-path", false, |fixture| {
         Box::pin(async move {
-            let db_provider = provider(fixture.admitted.port, &fixture.admitted.database, fixture.admitted.password());
+            let db_provider = provider(
+                fixture.admitted.port,
+                &fixture.admitted.database,
+                fixture.admitted.password().expose_secret(),
+            );
             let scan = db_provider
                 .snapshot(
                     "native-failures-relative",
@@ -59,7 +63,11 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
     // 2. Owned absolute system_health .xel file with a real planted deadlock decodes identically across scan and collector.
     owned_fixture::run("native-failures-system-health", true, |fixture| {
         Box::pin(async move {
-            let db_provider = provider(fixture.admitted.port, &fixture.admitted.database, fixture.admitted.password());
+            let db_provider = provider(
+                fixture.admitted.port,
+                &fixture.admitted.database,
+                fixture.admitted.password().expose_secret(),
+            );
             let discovered = db_provider
                 .telemetry_resources(&culprit_core::telemetry::ResourceDiscoveryRequest {
                     kind: SharedResourceKind::Instance,
@@ -103,7 +111,11 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
                 budget: CollectionBudget::default(),
             };
             let factory = ProviderFactory {
-                provider: provider(fixture.admitted.port, &fixture.admitted.database, fixture.admitted.password()),
+                provider: provider(
+                    fixture.admitted.port,
+                    &fixture.admitted.database,
+                    fixture.admitted.password().expose_secret(),
+                ),
             };
             let cancellation = CollectionCancellation::default();
             let gate = SourceGate::default();

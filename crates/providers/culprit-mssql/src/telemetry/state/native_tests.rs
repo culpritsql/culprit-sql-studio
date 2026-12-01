@@ -53,8 +53,8 @@ async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
 #[ignore = "requires the owned loopback SQL Server provider fixture"]
 async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_scheduler_facts() {
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
-    let master = provider(fixture.port, "master", fixture.password());
-    let member = provider(fixture.port, &fixture.database, fixture.password());
+    let master = provider(fixture.port, "master", fixture.password().expose_secret());
+    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
     let identity = instance(&master).await;
     assert_eq!(identity, instance(&member).await, "the member database is a route, not the shared owner");
     // This independent fixture oracle is outside source accounting. Enabling the feature requires a restart,
@@ -307,7 +307,7 @@ async fn owned_boxed_settings_use_the_actual_factory_and_same_native_decoder_thr
     .await;
     let fixture = fixture.expect("existing nonce-owned SQL endpoint admission");
     assert!(!expired);
-    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password()));
+    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password().expose_secret()));
     let mut originals = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
     let (expired,outcome)=finish_case(tokio::time::Instant::now()+Duration::from_secs(20),&cancellation,async {
         let captured = originals
@@ -367,7 +367,7 @@ async fn owned_selected_database_performance_counters_use_the_real_factory_and_s
     .await;
     let fixture = fixture.expect("existing positively nonce-owned SQL fixture admission");
     assert!(!expired);
-    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password()));
+    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password().expose_secret()));
     let mut originals = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
     let (expired, outcome) = finish_case(
         tokio::time::Instant::now() + Duration::from_secs(20),
@@ -462,7 +462,7 @@ async fn owned_suspect_page_history_uses_the_existing_reader_and_sealed_original
     .await;
     let fixture = fixture.expect("positively nonce-owned original fixture");
     assert!(!expired);
-    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password()));
+    let factory = Factory(provider(fixture.port, &fixture.database, fixture.password().expose_secret()));
     let mut originals = OwnedCaptures::from_pool(fixture.pool.clone(), fixture.port).unwrap();
     let (expired, outcome) = finish_case(
         tokio::time::Instant::now() + Duration::from_secs(20),

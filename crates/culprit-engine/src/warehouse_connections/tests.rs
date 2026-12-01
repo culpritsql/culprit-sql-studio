@@ -1,5 +1,6 @@
 use super::*;
 use culprit_auth::{Memory, SecretStore};
+use culprit_core::Secret;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 fn settings() -> WarehouseConnectionSettings {
     WarehouseConnectionSettings {
@@ -37,11 +38,11 @@ struct Secrets {
     break_metadata_on_delete: Mutex<Option<std::path::PathBuf>>,
 }
 impl SecretStore for Secrets {
-    fn get(&self, account: &str) -> Result<Option<String>> {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.memory.get(account)
     }
-    fn set(&self, account: &str, secret: &str) -> Result<()> {
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
         self.accounts.lock().unwrap().push(account.into());
         if self.fail_set.load(Ordering::SeqCst) {
             return Err(Error::new(ErrorCode::PermissionDenied, "owned keychain write refusal"));
@@ -83,7 +84,7 @@ fn archive_metadata_has_no_secret_and_never_enters_native_connection_inventory()
     let account = secrets.accounts.lock().unwrap()[0].clone();
     assert!(account.starts_with("warehouse-password:"));
     assert_ne!(account, "warehouse");
-    assert_eq!(secrets.get(&account).unwrap().as_deref(), Some("private-warehouse-password"));
+    assert_eq!(secrets.get(&account).unwrap().as_ref().map(Secret::expose_secret), Some("private-warehouse-password"));
     let old = saved.reference;
     ws.remove_warehouse_connection(&old).unwrap();
     assert!(secrets.get(&account).unwrap().is_none());
@@ -183,14 +184,14 @@ mod reads;
 fn metadata_commit_failure_removes_only_the_new_archive_password_without_publishing_the_connection() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    secrets.memory.set("native-connection", "native-secret").unwrap();
+    secrets.memory.set("native-connection", &"native-secret".into()).unwrap();
     *secrets.break_metadata_on_set.lock().unwrap() = Some(dir.path().join("warehouse-connections.toml"));
     let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
     let error = ws.add_warehouse_connection(input("warehouse")).unwrap_err();
     assert!(!format!("{error:?}").contains("private-warehouse-password"));
     let account = secrets.accounts.lock().unwrap()[0].clone();
     assert!(secrets.get(&account).unwrap().is_none());
-    assert_eq!(secrets.get("native-connection").unwrap().as_deref(), Some("native-secret"));
+    assert_eq!(secrets.get("native-connection").unwrap().as_ref().map(Secret::expose_secret), Some("native-secret"));
 }
 #[test]
 #[cfg(feature = "warehouse-adx")]
@@ -240,7 +241,7 @@ fn restore_metadata_after_destination_fault(path: &std::path::Path, expected: &[
 fn failed_removal_metadata_commit_restores_only_the_same_archive_password_and_original_revision() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    secrets.memory.set("native-connection", "native-secret").unwrap();
+    secrets.memory.set("native-connection", &"native-secret".into()).unwrap();
     let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();
     let account = secrets.accounts.lock().unwrap()[0].clone();
@@ -250,8 +251,8 @@ fn failed_removal_metadata_commit_restores_only_the_same_archive_password_and_or
     let error = ws.remove_warehouse_connection(&saved.reference).unwrap_err();
     assert!(error.hint.is_none(), "successful compensation preserves the original metadata error");
     assert_eq!(secrets.accounts.lock().unwrap().as_slice(), &[account.clone(), account.clone()]);
-    assert_eq!(secrets.get(&account).unwrap().as_deref(), Some("private-warehouse-password"));
-    assert_eq!(secrets.get("native-connection").unwrap().as_deref(), Some("native-secret"));
+    assert_eq!(secrets.get(&account).unwrap().as_ref().map(Secret::expose_secret), Some("private-warehouse-password"));
+    assert_eq!(secrets.get("native-connection").unwrap().as_ref().map(Secret::expose_secret), Some("native-secret"));
     assert!(!serde_json::to_string(&error).unwrap().contains("private-warehouse-password"));
     restore_metadata_after_destination_fault(&metadata, &original);
     assert_eq!(ws.warehouse_connections().unwrap()[0].reference, saved.reference);

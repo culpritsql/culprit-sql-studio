@@ -475,7 +475,7 @@ async fn scan_shared_resource_replay(engine: Engine, evidence: SharedResourceEvi
     workspace
         .add_connection(NewConnection {
             name: "shop".into(),
-            input: format!("{}://reader@fixture.invalid/shop", culprit_core::wire_name(&engine)),
+            input: format!("{}://reader@fixture.invalid/shop", culprit_core::wire_name(&engine)).into(),
             auth: Some(AuthKind::None),
             environment: Environment::Local,
             ..Default::default()

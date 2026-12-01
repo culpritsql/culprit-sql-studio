@@ -9,7 +9,7 @@ fn connector() -> Arc<Connector> {
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
             user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),
-            password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture")),
+            password: Some(std::env::var("CULPRIT_MYSQL_TEST_PASSWORD").expect("use the owned MySQL fixture").into()),
             ..Default::default()
         })
         .unwrap(),

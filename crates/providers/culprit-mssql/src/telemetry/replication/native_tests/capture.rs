@@ -16,7 +16,7 @@ pub(super) async fn open(fixture: &OwnedSourceFixture, budget: CollectionBudget)
     let io = crate::test_support::measured_read(
         fixture.pool.clone(),
         fixture.port,
-        fixture.password(),
+        fixture.password().expose_secret(),
         &fixture.database,
         budget,
     )

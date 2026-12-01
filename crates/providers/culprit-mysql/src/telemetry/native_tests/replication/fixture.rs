@@ -29,7 +29,7 @@ impl Fixture {
             port: Some(port),
             database: Some("culprit_smoke".into()),
             user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or_else(|_| "root".into())),
-            password: Some(environment("CULPRIT_MYSQL_TEST_PASSWORD")),
+            password: Some(environment("CULPRIT_MYSQL_TEST_PASSWORD").into()),
             ..Default::default()
         };
         let provider = required(crate::MysqlProvider::new(&specification), "owned fixture construction");
@@ -51,13 +51,13 @@ impl Fixture {
     }
 
     pub fn provider(&self, login: Login) -> crate::MysqlProvider {
-        let mut specification = self.specification.clone();
+        let mut specification = self.specification.copy_with_credentials();
         let (user, password) = match login {
             Login::Monitor => ("CULPRIT_MYSQL_REPLICATION_MONITOR_USER", "CULPRIT_MYSQL_REPLICATION_MONITOR_PASSWORD"),
             Login::Denied => ("CULPRIT_SMOKE_LIMITED_USER", "CULPRIT_SMOKE_LIMITED_PASSWORD"),
         };
         specification.user = Some(environment(user));
-        specification.password = Some(environment(password));
+        specification.password = Some(environment(password).into());
         required(crate::MysqlProvider::new(&specification), "fixture provider construction")
     }
 }

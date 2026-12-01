@@ -1,3 +1,4 @@
+use culprit_core::Secret;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 
@@ -90,8 +91,8 @@ pub(crate) struct AddArgs {
     pub(crate) ssh: ssh::SshArgs,
     /// Connection string or host (postgres://…, mssql://…, Server=…;Database=…, jdbc:…, host=… dbname=…), or a SQLite
     /// file's path.
-    #[arg(long)]
-    pub(crate) url: String,
+    #[arg(long, value_parser = |text: &str| Ok::<_, std::convert::Infallible>(std::sync::Arc::new(Secret::from(text))))]
+    pub(crate) url: std::sync::Arc<Secret>,
     #[arg(long, value_enum, default_value = "development")]
     pub(crate) env: EnvArg,
     #[arg(long, value_enum)]
@@ -249,14 +250,14 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             let password = if args.password_stdin {
                 let mut buf = String::new();
                 std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
-                Some(buf.trim_end_matches(['\r', '\n']).to_string())
+                Some(buf.trim_end_matches(['\r', '\n']).into())
             } else {
                 None
             };
             let new = NewConnection {
                 security: None,
                 name: args.name.clone(),
-                input: args.url,
+                input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
                 environment: match args.env {
                     EnvArg::Production => Environment::Production,
                     EnvArg::Staging => Environment::Staging,
@@ -314,7 +315,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
 }
 
 /// One line from stdin. When stdin is a terminal the typed characters are hidden and a prompt goes to stderr.
-fn read_password(prompt: &str) -> culprit_core::Result<String> {
+fn read_password(prompt: &str) -> culprit_core::Result<Secret> {
     use std::io::{BufRead, Write};
     let interactive = std::io::stdin().is_terminal();
     let hide = |on: bool| {
@@ -334,7 +335,7 @@ fn read_password(prompt: &str) -> culprit_core::Result<String> {
         eprintln!();
     }
     read.map_err(|e| Error::invalid(e.to_string()))?;
-    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    Ok(line.trim_end_matches(['\r', '\n']).into())
 }
 
 /// Turn the terminal's echo of typed characters on or off.

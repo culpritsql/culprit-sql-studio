@@ -46,7 +46,7 @@ async fn observe(
         format: SNAPSHOT_FORMAT,
         id: probe.now.replace(['-', ':'], ""),
         connection: name.into(),
-        environment: provider.spec.environment,
+        environment: provider.environment,
         taken_at: probe.now.clone(),
         duration_ms: 0.0,
         server: probe.server(),

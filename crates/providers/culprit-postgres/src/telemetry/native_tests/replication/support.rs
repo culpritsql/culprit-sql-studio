@@ -154,7 +154,7 @@ impl Fixture {
                 port: Some(port),
                 database: Some(DATABASE.into()),
                 user: Some("postgres".into()),
-                password: Some(std::env::var("CULPRIT_PG_REPLICATION_PASSWORD").unwrap()),
+                password: Some(std::env::var("CULPRIT_PG_REPLICATION_PASSWORD").unwrap().into()),
                 options: [("sslmode".into(), "disable".into())].into(),
                 ..Default::default()
             }
@@ -197,7 +197,7 @@ impl Fixture {
         assert!(suffix.bytes().all(|byte| byte.is_ascii_lowercase()));
         let role = format!("culprit_repl_{}_{}", self.nonce, suffix);
         self.roles.push(role.clone()); // Retain cleanup ownership before the mutating request is polled.
-        let password = self.primary_spec.password.as_ref().unwrap().replace('\'', "''");
+        let password = self.primary_spec.password.as_ref().unwrap().expose_secret().replace('\'', "''");
         self.primary.execute(&format!("CREATE ROLE {} LOGIN PASSWORD '{password}'", quote_ident(&role))).await.unwrap();
         self.primary
             .execute(&format!(
@@ -212,7 +212,7 @@ impl Fixture {
             self.primary.execute(&format!("GRANT pg_read_all_stats TO {}", quote_ident(&role))).await.unwrap();
         }
         self.wait_for_replay().await;
-        let mut specification = self.standby_spec.clone();
+        let mut specification = self.standby_spec.copy_with_credentials();
         specification.user = Some(role);
         specification
     }

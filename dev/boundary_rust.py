@@ -76,10 +76,21 @@ TEST_ATTR = re.compile(r"(?:\w+\s*::\s*)*test(?:\s*\(.*\))?$", re.S)
 
 def item_end(syntax, start):
     # Attributes may guard a struct field, variant or expression as well as an item.
+    # Comparison operators in macro arguments (for example assert!(a <= b)) do not open type parameters.
+    # Skip a complete token tree before looking for the delimiter terminating the guarded item.
     depth = 0
-    for token in re.finditer(r"[()\[\]{}<>,;]", syntax[start:]):
+    skip = start
+    for token in re.finditer(r"!\s*[({\[]|[()\[\]{}<>,;]", syntax[start:]):
         ch = token[0]
         offset = start + token.start()
+        if offset < skip:
+            continue
+        if ch.startswith("!"):
+            opening = ch[-1]
+            skip = after_balanced(syntax, start + token.end(), {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}[opening], opening)
+            if opening == "{" and not depth:
+                return skip
+            continue
         if not depth:
             if ch == "{":
                 return after_balanced(syntax, offset + 1, BRACES, "{")
@@ -229,30 +240,38 @@ class RustSources:
     """New ceilings follow Cargo targets and production mod declarations, including literal #[path].
     Their module walk does not expand include!. Reading a file for a legacy rule never registers a module.
     """
-    def __init__(self, root, *, strict=None):
+    def __init__(self, root, *, strict=None, include_tests=False):
         if strict is None:
             manifest = root / "Cargo.toml"
             workspace = tomllib.loads(manifest.read_text()).get("workspace", {}) if manifest.is_file() else {}
             strict = "members" in workspace
         self.strict = strict
+        self.include_tests = include_tests
         self.root = root
         self._text = {}
         self.modules = {}
+        self.target_modules = {}
+        self._file_modules = {}
         self._loaded = set()
 
     def read(self, path):
         if path not in self._text:
-            self._text[path] = production_views(path.read_text())
+            text = path.read_text()
+            self._text[path] = RustText(text, mask_tokens(text)) if self.include_tests else production_views(text)
         return self._text[path]
 
-    def _load_file(self, path, module_name, module_dir, visited):
+    def _load_file(self, path, module_name, module_dir, visited, target):
         key = (path, module_name)
         if key in visited:
             return
         visited.add(key)
-        body = self.read(path).code
-        for module in modules_in_file(path, module_name, body, mask_tokens(body, literals=True)):
-            self.modules.setdefault(path, []).append(module)
+        if key not in self._file_modules:
+            body = self.read(path).code
+            group = list(modules_in_file(path, module_name, body, mask_tokens(body, literals=True)))
+            self._file_modules[key] = group
+            self.modules.setdefault(path, []).extend(group)
+        target.extend(self._file_modules[key])
+        for module in self._file_modules[key]:
             inline = module.name[len(module_name):]
             base = module_dir.joinpath(*inline)
             for decl in MOD.finditer(module.surface):
@@ -270,7 +289,7 @@ class RustSources:
                     if len(candidates) != 1:
                         raise RuntimeError(f"{path}: expected one source for mod {decl[1]}, found {candidates}")
                     child, = candidates
-                self._load_file(child, (*module.name, decl[1]), child_dir, visited)
+                self._load_file(child, (*module.name, decl[1]), child_dir, visited, target)
 
     def _production_targets(self, crate):
         manifest = crate / "Cargo.toml"
@@ -300,10 +319,9 @@ class RustSources:
         self._loaded.add(crate)
         src = crate / "src"
         targets = self._production_targets(crate)
-        visited = set()
         if targets:
             for path in sorted(targets):
-                self._load_file(path, (), path.parent, visited)
+                self._load_file(path, (), path.parent, set(), self.target_modules.setdefault((crate, path), []))
         elif self.strict:
             raise RuntimeError(f"no production Cargo target in {crate}")
         else:
@@ -417,12 +435,12 @@ class RustNames:
 
     Only literal model catalogs are read from macros. Associated items and type inference need the compiler.
     """
-    def __init__(self, modules, manifest):
+    def __init__(self, modules, manifest, *, types_only=False, external_glob=None, extra_externals=(), expanded_items=False):
         package = tomllib.loads(manifest.read_text()) if manifest.is_file() else {}
-        self.externals = {"std", "core", "alloc"} | {d.replace("-", "_") for d in package.get("dependencies", {})}
+        self.externals = {"std", "core", "alloc", *extra_externals} | {d.replace("-", "_") for d in package.get("dependencies", {})}
         self.catalogs = {}
         self.record_fields = {}
-        records, catalogs = model_macros(modules)
+        records, catalogs = ({}, {}) if expanded_items else model_macros(modules)
         self.items = {}
         self.visible = {}
         self.exports = {}
@@ -432,6 +450,8 @@ class RustNames:
             exports = self.exports.setdefault(mod.name, {})
             for decl in DECL.finditer(mod.surface):
                 public, kind, name = decl.groups()
+                if types_only and kind in {"fn", "const", "static"}:
+                    continue
                 identity = (*mod.name, name)
                 self.items[identity] = kind
                 local[name] = identity
@@ -462,7 +482,8 @@ class RustNames:
                 if name == "*":
                     target = self.resolve(mod, path[:-1])
                     table = self.visible if target is not None and mod[:len(target)] == target else self.exports
-                    names = table.get(target, {})
+                    names = (external_glob(target[1:]) if external_glob and target and target[0] == "<external>"
+                             else table.get(target, {}))
                 else:
                     target = ("<external>", *path) if path[0] in self.externals else self.resolve(mod, path)
                     names = {name: target} if target is not None else {}

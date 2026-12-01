@@ -17,7 +17,6 @@ culprit-notify.workspace = true
 culprit-read = { path = "../../culprit-read", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

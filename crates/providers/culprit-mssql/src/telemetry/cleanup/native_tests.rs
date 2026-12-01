@@ -78,7 +78,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn connect(&mut self, database: &str, label: &str) -> culprit_core::Result<MsClient> {
-        let mut options = config(self.admission.port, database, self.admission.password(), label);
+        let mut options = config(self.admission.port, database, self.admission.password().expose_secret(), label);
         options.command_timeout(Some(FIXTURE_STATEMENT_TIMEOUT));
         self.fixture_connect_attempts += 1;
         let client = crate::test_support::connect(&options, SessionKind::User).await?;
@@ -208,7 +208,7 @@ impl Fixture {
     }
     fn captures(&self) -> culprit_core::Result<OwnedCaptures> {
         let pool = Arc::new(Pool::new(
-            config(self.admission.port, &self.database, self.admission.password(), "culprit"),
+            config(self.admission.port, &self.database, self.admission.password().expose_secret(), "culprit"),
             None,
         ));
         OwnedCaptures::from_pool(pool, self.admission.port)

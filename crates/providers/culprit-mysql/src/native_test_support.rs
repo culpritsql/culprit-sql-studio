@@ -95,7 +95,7 @@ impl BlockingFixture {
             port: Some(port),
             database: Some("culprit_smoke".into()),
             user: Some(std::env::var("CULPRIT_SMOKE_USER").unwrap()),
-            password: Some(std::env::var("CULPRIT_SMOKE_PASSWORD").unwrap()),
+            password: Some(std::env::var("CULPRIT_SMOKE_PASSWORD").unwrap().into()),
             options: [("sslmode".into(), "disabled".into())].into(),
             ..Default::default()
         };

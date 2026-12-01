@@ -10,7 +10,6 @@ use culprit_notify::{
 use culprit_read::cancellation::CollectionCancellation;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub struct SlackSink;
@@ -166,16 +165,16 @@ impl NotificationSink for SlackSink {
     ) -> Result<SinkDeliveryReceipt> {
         let cfg = Self::parse_config(config)?;
         let secret = credentials.password(&cfg.credential)?;
-        let url = resolve_secret_endpoint(&cfg.origin, secret.password.as_str())?;
+        let url = resolve_secret_endpoint(&cfg.origin, &secret.password)?;
         let payload = Self::format_payload(event, cfg.channel.as_deref());
         let body = serde_json::to_vec(&payload).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
         let response = transport
             .send_http(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
-                    url: &url,
-                    headers: vec![("Content-Type", Zeroizing::new("application/json".into()))],
-                    body: Some(&body),
+                    url,
+                    headers: vec![("Content-Type", "application/json".into())],
+                    body: Some(culprit_core::Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -216,7 +215,7 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "slack".into(), password: Zeroizing::new("/services/T1/B2/SEC".into()) })
+            Ok(PasswordCredential { username: "slack".into(), password: "/services/T1/B2/SEC".into() })
         }
     }
 
@@ -255,8 +254,11 @@ mod tests {
         assert_eq!(receipt.status_code, 200);
         let calls = transport.calls();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].url, "https://hooks.slack.com/services/T1/B2/SEC");
-        let sent: Value = serde_json::from_slice(calls[0].body.as_deref().unwrap()).unwrap();
+        assert!(
+            calls[0].url.expose_secret() == "https://hooks.slack.com/services/T1/B2/SEC",
+            "credential did not match the fixture"
+        );
+        let sent: Value = serde_json::from_slice(calls[0].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(sent["mrkdwn"], false);
         assert_eq!(sent["parse"], "none");
         assert_eq!(sent["blocks"][1]["text"]["type"], "plain_text");

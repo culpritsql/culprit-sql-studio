@@ -159,10 +159,11 @@ impl Connector {
         if let Some(user) = spec.user.as_deref().filter(|u| !u.is_empty()) {
             config.user(user);
         }
+        // tokio-postgres copies the exposed credential into the configuration retained by this connector.
         match spec.auth {
             AuthKind::Password => {
                 if let Some(password) = &spec.password {
-                    config.password(password.as_bytes());
+                    config.password(password.expose_secret().as_bytes());
                 }
             }
             AuthKind::Entra => {
@@ -173,7 +174,7 @@ impl Connector {
                     Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_entra_token"))
                         .with_hint(t!("provider.postgres.connect.no_entra_token_hint"))
                 })?;
-                config.password(token.as_bytes());
+                config.password(token.expose_secret().as_bytes());
             }
             AuthKind::AwsIam => {
                 if !aws_iam_host_allowed(&spec.host) {
@@ -183,7 +184,7 @@ impl Connector {
                     Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_iam_token"))
                         .with_hint(t!("provider.postgres.connect.no_iam_token_hint"))
                 })?;
-                config.password(token.as_bytes());
+                config.password(token.expose_secret().as_bytes());
             }
             AuthKind::None => {}
         }

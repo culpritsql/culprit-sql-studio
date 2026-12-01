@@ -36,7 +36,7 @@ pub struct Reply {
 
 /// One page of an Azure Resource Manager database listing. Responses stay bounded even when an ARM endpoint returns an
 /// unpaged list.
-pub async fn get_bearer_limited(url: String, token: String, limit: u64) -> Result<Reply> {
+pub async fn get_bearer_limited(url: String, token: culprit_core::Secret, limit: u64) -> Result<Reply> {
     let guard = culprit_core::limits::OperationGuard::new(TIMEOUT)?;
     let handle = guard.handle();
     let permit = INVENTORY_HTTP.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
@@ -45,7 +45,7 @@ pub async fn get_bearer_limited(url: String, token: String, limit: u64) -> Resul
         handle.check()?;
         let mut response = agent()
             .get(&url)
-            .header("Authorization", &format!("Bearer {token}"))
+            .header("Authorization", &format!("Bearer {}", token.expose_secret()))
             .header("Accept", "application/json")
             .call()
             .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.http.azure_databases_failed")))?;

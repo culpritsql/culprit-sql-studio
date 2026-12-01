@@ -18,14 +18,13 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     sync::Mutex as StdMutex,
 };
-use zeroize::Zeroizing;
 
 struct Tokens(StdMutex<Vec<String>>);
 #[async_trait]
 impl TokenProvider for Tokens {
-    async fn bearer_token(&self, resource: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, resource: &str) -> Result<culprit_core::Secret> {
         self.0.lock().unwrap().push(resource.into());
-        Ok(Zeroizing::new("synthetic-bearer-canary".into()))
+        Ok("synthetic-bearer-canary".into())
     }
 }
 fn query() -> AdxConfig {

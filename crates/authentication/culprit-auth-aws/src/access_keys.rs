@@ -1,9 +1,10 @@
 //! AWS credential resolution stays in the native authentication adapter. Exports never reach the CLI's user output.
 use super::*;
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
+use culprit_core::Secret;
 use serde::Deserialize;
 use std::time::{Duration, SystemTime};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const CACHE_LIFETIME: Duration = Duration::from_secs(300);
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
@@ -15,17 +16,10 @@ pub(super) struct CachedKeys {
 #[serde(rename_all = "PascalCase")]
 struct ExportedKeys {
     version: u32,
-    access_key_id: String,
-    secret_access_key: String,
-    session_token: Option<String>,
+    access_key_id: Secret,
+    secret_access_key: Secret,
+    session_token: Option<Secret>,
     expiration: Option<String>,
-}
-impl Drop for ExportedKeys {
-    fn drop(&mut self) {
-        self.access_key_id.zeroize();
-        self.secret_access_key.zeroize();
-        self.session_token.zeroize();
-    }
 }
 #[async_trait::async_trait]
 impl AccessKeyProvider for AwsCli {
@@ -33,14 +27,14 @@ impl AccessKeyProvider for AwsCli {
         let mut cached = self.credentials.lock().await;
         let now = SystemTime::now();
         if let Some(keys) = cached.as_ref().filter(|keys| keys.refresh_at > now) {
-            return Ok(keys.credential.clone());
+            return Ok(keys.credential.copy_with_credentials());
         }
         let bytes = Zeroizing::new(self.run(&["configure", "export-credentials", "--format", "process"]).await?);
-        let mut exported: ExportedKeys = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let exported: ExportedKeys = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if exported.version != 1
-            || !valid_secret(&exported.access_key_id)
-            || !valid_secret(&exported.secret_access_key)
-            || exported.session_token.as_deref().is_some_and(|token| !valid_secret(token))
+            || !valid_secret(exported.access_key_id.expose_secret())
+            || !valid_secret(exported.secret_access_key.expose_secret())
+            || exported.session_token.as_ref().is_some_and(|token| !valid_secret(token.expose_secret()))
         {
             return Err(invalid());
         }
@@ -56,12 +50,12 @@ impl AccessKeyProvider for AwsCli {
             .and_then(|expiry| expiry.checked_sub(EXPIRY_MARGIN))
             .map_or(now + CACHE_LIFETIME, |expiry| expiry.min(now + CACHE_LIFETIME));
         let credential = AccessKeyCredential {
-            key_id: Zeroizing::new(std::mem::take(&mut exported.access_key_id)),
-            secret_key: Zeroizing::new(std::mem::take(&mut exported.secret_access_key)),
-            session_token: exported.session_token.take().map(Zeroizing::new),
+            key_id: exported.access_key_id,
+            secret_key: exported.secret_access_key,
+            session_token: exported.session_token,
             expires_at,
         };
-        *cached = Some(CachedKeys { credential: credential.clone(), refresh_at });
+        *cached = Some(CachedKeys { credential: credential.copy_with_credentials(), refresh_at });
         Ok(credential)
     }
 }
@@ -77,7 +71,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     struct Commands {
-        body: Vec<u8>,
+        body: Secret<Vec<u8>>,
         arguments: Mutex<Vec<Vec<String>>>,
     }
     #[async_trait::async_trait]
@@ -95,15 +89,15 @@ mod tests {
                 std::process::ExitStatus::from_raw(0)
             };
             tokio::task::yield_now().await;
-            Ok(std::process::Output { status, stdout: self.body.clone(), stderr: vec![] })
+            Ok(std::process::Output { status, stdout: self.body.expose_secret().to_vec(), stderr: vec![] })
         }
     }
     #[tokio::test]
     async fn one_profile_owns_single_flight_resolution_and_expiring_credentials() {
-        let commands = Arc::new(Commands { body: serde_json::to_vec(&serde_json::json!({
+        let commands = Arc::new(Commands { body: Secret::new(serde_json::to_vec(&serde_json::json!({
             "Version":1, "AccessKeyId":"fixture-key", "SecretAccessKey":"private-secret-canary", "SessionToken":"private-session-canary",
             "Expiration": (chrono::Utc::now()+chrono::Duration::hours(1)).to_rfc3339(),
-        })).unwrap(), arguments: Mutex::new(vec![]) });
+        })).unwrap()), arguments: Mutex::new(vec![]) });
         let provider = Arc::new(AwsCli::with_profile(commands.clone(), Some("archive-role".into())).unwrap());
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..16 {
@@ -112,7 +106,10 @@ mod tests {
         }
         while let Some(result) = tasks.join_next().await {
             let credential = result.unwrap();
-            assert_eq!(credential.session_token.as_deref().map(|s| s.as_str()), Some("private-session-canary"));
+            assert!(
+                credential.session_token.as_ref().map(Secret::expose_secret) == Some("private-session-canary"),
+                "credential did not match the fixture"
+            );
         }
         let calls = commands.arguments.lock().unwrap();
         assert_eq!(calls.len(), 1);
@@ -125,8 +122,10 @@ mod tests {
             serde_json::json!({"Version":1,"AccessKeyId":"key","SecretAccessKey":"private-canary","Expiration":"2000-01-01T00:00:00Z"}),
             serde_json::json!({"Version":1,"AccessKeyId":"key","SecretAccessKey":"private-canary","SessionToken":"invalid\nheader"}),
         ] {
-            let commands =
-                Arc::new(Commands { body: serde_json::to_vec(&body).unwrap(), arguments: Mutex::new(vec![]) });
+            let commands = Arc::new(Commands {
+                body: Secret::new(serde_json::to_vec(&body).unwrap()),
+                arguments: Mutex::new(vec![]),
+            });
             let error = AwsCli::new(commands).access_keys().await.err().unwrap();
             assert_eq!(error.code, ErrorCode::AuthFailed);
             assert!(!format!("{error:?}").contains("private-canary"));

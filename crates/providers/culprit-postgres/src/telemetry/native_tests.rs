@@ -63,7 +63,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
     let first = provider.telemetry_resources(&discovery).await.unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].collections, vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)]);
-    let mut peer = specification.clone();
+    let mut peer = specification.copy_with_credentials();
     peer.database = Some("postgres".into());
     let peer = crate::PostgresProvider::new(&peer).unwrap();
     let second = peer.telemetry_resources(&discovery).await.unwrap();
@@ -125,7 +125,7 @@ async fn native_instance_discovery_and_capture_share_identity_across_database_ro
 
     let mut limited_specification = specification;
     limited_specification.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap());
-    limited_specification.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap());
+    limited_specification.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into());
     let limited = crate::PostgresProvider::new(&limited_specification).unwrap();
     let visible = limited.telemetry_resources(&discovery).await.unwrap();
     assert_eq!(

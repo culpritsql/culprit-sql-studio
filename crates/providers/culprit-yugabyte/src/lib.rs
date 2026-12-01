@@ -49,24 +49,34 @@ pub fn component_version() -> culprit_core::ComponentVersion {
 pub struct YugabyteProvider {
     connector: Connector,
     execution: SqlExecutor,
-    spec: ConnectionSpec,
+    environment: culprit_core::Environment,
 }
 
 impl YugabyteProvider {
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
         context.complete_reader_coverage();
         self.connector = self.connector.with_read_context(context);
-        self.execution = SqlExecutor::with_connector(&self.spec, self.connector.clone());
+        self.execution = SqlExecutor::from_connector(self.connector.clone(), self.environment);
         Ok(self)
     }
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        let spec = Self::connection_spec(spec)?;
+        let connector = Connector::new(&spec)?;
+        Ok(Self {
+            execution: SqlExecutor::with_connector(&spec, connector.clone()),
+            connector,
+            environment: spec.environment,
+        })
+    }
+
+    fn connection_spec(spec: &ConnectionSpec) -> Result<ConnectionSpec> {
         if spec.engine.is_some_and(|e| e != Engine::Yugabyte) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
         if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
-        let mut spec = spec.clone();
+        let mut spec = spec.copy_with_credentials();
         spec.engine = Some(Engine::Yugabyte);
         spec.port = Some(culprit_core::Engine::Yugabyte.network_port(spec.port)?);
         if spec.user.is_none() {
@@ -75,8 +85,7 @@ impl YugabyteProvider {
         if spec.database.is_none() {
             spec.database = Some("yugabyte".into());
         }
-        let connector = Connector::new(&spec)?;
-        Ok(Self { execution: SqlExecutor::with_connector(&spec, connector.clone()), connector, spec })
+        Ok(spec)
     }
 
     pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -160,7 +169,7 @@ impl Provider for YugabyteProvider {
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         if mode == ExplainMode::Analyze
-            && self.spec.environment.is_production()
+            && self.environment.is_production()
             && !culprit_core::sql::reads_only(sql, Engine::Yugabyte)
         {
             return Err(Error::new(
@@ -222,7 +231,7 @@ impl Provider for YugabyteProvider {
         self.execution.execute(sql, limit).await
     }
     async fn live(&self) -> Result<LiveState> {
-        sessions::live(&self.connector, self.spec.environment).await
+        sessions::live(&self.connector, self.environment).await
     }
     async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         waits::sample(&self.connector, seconds).await
@@ -250,7 +259,7 @@ impl Provider for YugabyteProvider {
         target: &culprit_core::SessionActionTarget,
         action: culprit_core::SessionAction,
     ) -> Result<culprit_core::SessionActionOutcome> {
-        if self.spec.environment.is_production() {
+        if self.environment.is_production() {
             return Err(culprit_core::SessionActionTarget::production());
         }
         sessions::interrupt(&self.connector, target, action).await

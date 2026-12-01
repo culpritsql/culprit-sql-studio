@@ -22,7 +22,6 @@ use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
-use zeroize::Zeroizing;
 const USER: &str = "culprit_fixture";
 const PASSWORD: &str = "owned-fixture-password";
 mod evidence;
@@ -43,7 +42,7 @@ impl Server {
         let ingestion = Arc::new(
             ClickHouseIngestor::new(
                 ClickHouseConfig { endpoint: origin.clone(), database: "culprit_fixture".into() },
-                Credentials::new(USER.into(), Zeroizing::new(PASSWORD.into())).unwrap(),
+                Credentials::new(USER.into(), culprit_core::Secret::new(PASSWORD.into())).unwrap(),
                 WritePolicy::default(),
             )
             .unwrap(),

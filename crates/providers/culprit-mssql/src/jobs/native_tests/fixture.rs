@@ -235,7 +235,12 @@ SELECT /* culprit fixture */ @job AS job_id;"#,
         if self.client.is_none() {
             let client = tokio::time::timeout(CONTROL_TIMEOUT, async {
                 let mut client = connect(
-                    &config(self.fixture.port, "msdb", self.fixture.password(), "owned-agent-fixture-control"),
+                    &config(
+                        self.fixture.port,
+                        "msdb",
+                        self.fixture.password().expose_secret(),
+                        "owned-agent-fixture-control",
+                    ),
                     SessionKind::User,
                 )
                 .await?;

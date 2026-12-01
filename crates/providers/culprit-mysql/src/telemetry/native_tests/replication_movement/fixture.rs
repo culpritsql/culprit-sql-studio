@@ -113,7 +113,7 @@ fn specification(port: &str, user: String, password: String) -> ConnectionSpec {
         host: "127.0.0.1".into(),
         port: Some(port),
         user: Some(user),
-        password: Some(password),
+        password: Some(password.into()),
         database: Some("culprit_smoke".into()),
         ..Default::default()
     }

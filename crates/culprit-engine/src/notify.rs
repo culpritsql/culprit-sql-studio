@@ -18,7 +18,6 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use zeroize::Zeroizing;
 
 const NOTIFY_CONFIG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -60,19 +59,19 @@ impl NotificationTransport for EngineNotificationTransport {
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
         }
-        let Some(rest) = request.url.strip_prefix("https://") else {
+        let Some(rest) = request.url.expose_secret().strip_prefix("https://") else {
             return Err(Error::invalid(t!("notify.config.invalid_origin")));
         };
         let host_end = rest.find('/').unwrap_or(rest.len());
-        if https_origin(&request.url[..("https://".len() + host_end)]).is_none() {
+        if https_origin(&request.url.expose_secret()[..("https://".len() + host_end)]).is_none() {
             return Err(Error::invalid(t!("notify.config.invalid_origin")));
         }
 
         let method = request.method;
-        let url = request.url.to_string();
-        let headers: Vec<(String, Zeroizing<String>)> =
+        let url = request.url;
+        let headers: Vec<(String, culprit_core::Secret)> =
             request.headers.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        let body_bytes: Option<Zeroizing<Vec<u8>>> = request.body.map(|slice| Zeroizing::new(slice.to_vec()));
+        let body_bytes = request.body;
         let max_bytes = request.max_response_bytes;
 
         let permit =
@@ -85,25 +84,25 @@ impl NotificationTransport for EngineNotificationTransport {
             }
             let mut response = match method {
                 HttpMethod::Get => {
-                    let mut req = http_agent().get(&url);
+                    let mut req = http_agent().get(url.expose_secret());
                     for (k, v) in &headers {
-                        req = req.header(k, v.as_str());
+                        req = req.header(k, v.expose_secret());
                     }
                     req.call()
                 }
                 HttpMethod::Post => {
-                    let mut req = http_agent().post(&url);
+                    let mut req = http_agent().post(url.expose_secret());
                     for (k, v) in &headers {
-                        req = req.header(k, v.as_str());
+                        req = req.header(k, v.expose_secret());
                     }
-                    req.send(body_bytes.as_ref().map(|b| b.as_slice()).unwrap_or(&[]))
+                    req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
                 }
                 HttpMethod::Patch => {
-                    let mut req = http_agent().patch(&url);
+                    let mut req = http_agent().patch(url.expose_secret());
                     for (k, v) in &headers {
-                        req = req.header(k, v.as_str());
+                        req = req.header(k, v.expose_secret());
                     }
-                    req.send(body_bytes.as_ref().map(|b| b.as_slice()).unwrap_or(&[]))
+                    req.send(body_bytes.as_ref().map(|b| b.expose_secret()).unwrap_or(&[]))
                 }
             }
             .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;

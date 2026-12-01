@@ -64,7 +64,7 @@ async fn native_subscription_error_intervals() {
 
     let restricted = ConnectionSpec {
         user: Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap()),
-        password: Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap()),
+        password: Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into()),
         ..connection
     };
     let restricted_capture = captured.followup(&restricted, request, &CollectionCancellation::default()).await;

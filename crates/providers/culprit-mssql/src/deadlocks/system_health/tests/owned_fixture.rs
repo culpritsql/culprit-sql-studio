@@ -107,7 +107,7 @@ pub(crate) fn quote(value: &str) -> String {
 
 async fn administrative_client(fixture: &OwnedSourceFixture) -> Result<MsClient> {
     let mut client = connect(
-        &config(fixture.port, &fixture.database, fixture.password(), "culprit-owned-xe-fixture"),
+        &config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit-owned-xe-fixture"),
         SessionKind::User,
     )
     .await?;

@@ -1,8 +1,8 @@
 use async_trait::async_trait;
+use culprit_core::Secret;
 use culprit_core::{Error, Result, t, telemetry::CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, io::Read, sync::Mutex};
-use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HttpMethod {
@@ -13,9 +13,9 @@ pub enum HttpMethod {
 
 pub struct OutboundHttpRequest<'a> {
     pub method: HttpMethod,
-    pub url: &'a str,
-    pub headers: Vec<(&'a str, Zeroizing<String>)>,
-    pub body: Option<&'a [u8]>,
+    pub url: Secret,
+    pub headers: Vec<(&'a str, Secret)>,
+    pub body: Option<Secret<Vec<u8>>>,
     pub max_response_bytes: usize,
 }
 
@@ -88,15 +88,30 @@ pub trait NotificationTransport: Send + Sync {
     }
 }
 
-/// Recorded HTTP request with header names only (header values stay zeroized and are never retained in plain logs),
-/// plus an optional non-secret header map for signature/content-type assertions in unit tests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Retains the request for delivery assertions. Authorization is recorded by name only; other header values,
+/// the URL and the body may carry credentials and require explicit access.
 pub struct RecordedCall {
     pub method: HttpMethod,
-    pub url: String,
+    pub url: Secret,
     pub header_names: Vec<String>,
-    pub non_secret_headers: Vec<(String, String)>,
-    pub body: Option<Vec<u8>>,
+    pub non_secret_headers: Vec<(String, Secret)>,
+    pub body: Option<Secret<Vec<u8>>>,
+}
+
+impl RecordedCall {
+    fn copy_with_credentials(&self) -> Self {
+        Self {
+            method: self.method,
+            url: self.url.copy_secret(),
+            header_names: self.header_names.clone(),
+            non_secret_headers: self
+                .non_secret_headers
+                .iter()
+                .map(|(name, value)| (name.clone(), value.copy_secret()))
+                .collect(),
+            body: self.body.as_ref().map(Secret::copy_secret),
+        }
+    }
 }
 
 /// Deterministic in-memory transport double for 100% offline sink unit testing.
@@ -120,7 +135,7 @@ impl RecordedTransport {
     }
 
     pub fn calls(&self) -> Vec<RecordedCall> {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).iter().map(RecordedCall::copy_with_credentials).collect()
     }
 }
 
@@ -145,16 +160,16 @@ impl NotificationTransport for RecordedTransport {
         let header_names = request.headers.iter().map(|(name, _)| (*name).to_string()).collect();
         let non_secret_headers = request
             .headers
-            .iter()
+            .into_iter()
             .filter(|(name, _)| !name.eq_ignore_ascii_case("authorization"))
-            .map(|(name, value)| ((*name).to_string(), value.as_str().to_string()))
+            .map(|(name, value)| (name.to_string(), value))
             .collect();
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).push(RecordedCall {
             method: request.method,
-            url: request.url.to_string(),
+            url: request.url,
             header_names,
             non_secret_headers,
-            body: request.body.map(<[u8]>::to_vec),
+            body: request.body,
         });
         let reply = self
             .replies

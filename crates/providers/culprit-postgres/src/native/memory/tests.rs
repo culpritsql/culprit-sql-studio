@@ -185,7 +185,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
         user: Some("postgres".into()),
-        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap()),
+        password: Some(std::env::var("CULPRIT_PREVIEW_PG_PASSWORD").unwrap().into()),
         options: [("sslmode".into(), "disable".into())].into(),
         ..Default::default()
     };
@@ -220,7 +220,7 @@ async fn live_native_shared_allocations_exclude_backend_memory_and_keep_permissi
     );
     let mut limited = specification;
     limited.user = Some(std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap());
-    limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap());
+    limited.password = Some(std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap().into());
     let limited = crate::PostgresProvider::new(&limited).unwrap();
     let mut reader = ReadSession::new(limited.connector.clone(), CollectionBudget::default());
     let result = read(&mut reader, metadata.version, &metadata.started_at, MAX_ALLOCATIONS).await;

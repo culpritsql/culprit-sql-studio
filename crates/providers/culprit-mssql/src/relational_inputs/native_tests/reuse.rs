@@ -135,14 +135,14 @@ fn populate(procedure: &str, rows: usize, shape: InputShape) -> String {
 
 async fn actors(fixture: &OwnedSourceFixture, database: &str) -> (MsClient, Arc<Pool>) {
     let mut application = crate::test_support::connect(
-        &config(fixture.port, database, fixture.password(), "tvp-causal-actor"),
+        &config(fixture.port, database, fixture.password().expose_secret(), "tvp-causal-actor"),
         SessionKind::User,
     )
     .await
     .unwrap();
     verify_owned_source(&mut application).await.unwrap();
     batch(&mut application, "ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP=1").await;
-    let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password(), "culprit"), None));
+    let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
     (application, pool)
 }
 

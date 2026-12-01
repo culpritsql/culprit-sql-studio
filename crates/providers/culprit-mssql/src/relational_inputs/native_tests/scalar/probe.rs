@@ -152,7 +152,7 @@ impl Probe {
     ) -> Self {
         owned_case::require_active(&cancellation).unwrap();
         let mut application = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password(), application_name),
+            &config(fixture.port, database, fixture.password().expose_secret(), application_name),
             SessionKind::User,
         )
         .await
@@ -223,7 +223,8 @@ impl Probe {
                 std::panic::resume_unwind(original);
             }
         };
-        let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password(), "culprit"), None));
+        let pool =
+            Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
         Self {
             application,
             pool,

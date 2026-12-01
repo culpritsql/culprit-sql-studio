@@ -1,6 +1,8 @@
 pub mod actual;
 pub mod changes;
 pub mod cloud;
+mod secret;
+pub use secret::Secret;
 pub mod connection;
 pub mod connection_security;
 pub mod deadlock;

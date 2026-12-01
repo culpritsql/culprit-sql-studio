@@ -36,7 +36,7 @@ impl<'a> Probe<'a> {
     ) -> Self {
         active(cancellation);
         let mut application = crate::test_support::connect(
-            &config(fixture.port, database, fixture.password(), "psp-healthy-actor"),
+            &config(fixture.port, database, fixture.password().expose_secret(), "psp-healthy-actor"),
             SessionKind::User,
         )
         .await
@@ -62,7 +62,8 @@ impl<'a> Probe<'a> {
             id: crate::read::signed_integer(&native, "id").unwrap(),
             generation: crate::read::text(&native, "generation").unwrap(),
         };
-        let pool = Arc::new(Pool::new(config(fixture.port, database, fixture.password(), "culprit"), None));
+        let pool =
+            Arc::new(Pool::new(config(fixture.port, database, fixture.password().expose_secret(), "culprit"), None));
         Self { application, pool, object, database_id, actor, cancellation, executions: 0 }
     }
     pub async fn record(

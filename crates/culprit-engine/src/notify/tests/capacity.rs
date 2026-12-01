@@ -72,7 +72,7 @@ fn sent_events(transport: &RecordedTransport) -> Vec<serde_json::Value> {
         .calls()
         .into_iter()
         .map(|call| {
-            let mut payload: serde_json::Value = serde_json::from_slice(&call.body.unwrap()).unwrap();
+            let mut payload: serde_json::Value = serde_json::from_slice(call.body.unwrap().expose_secret()).unwrap();
             payload["event"].take()
         })
         .collect()

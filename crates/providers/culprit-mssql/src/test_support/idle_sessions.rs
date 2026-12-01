@@ -56,7 +56,7 @@ impl IdleSessions {
     }
     async fn retain_actors(&mut self, fixture: &OwnedSourceFixture) -> Result<()> {
         for _ in 0..IDLE_SESSIONS {
-            let config = config(fixture.port, "master", fixture.password(), &self.application);
+            let config = config(fixture.port, "master", fixture.password().expose_secret(), &self.application);
             let client = tokio::time::timeout(SETUP_TIMEOUT, connect(&config, SessionKind::User))
                 .await
                 .map_err(|_| CollectionStop::TimedOut.error())??;
@@ -141,7 +141,12 @@ fn identity(row: &Rec) -> Result<(String, String)> {
 }
 pub(crate) fn observer(fixture: &OwnedSourceFixture) -> ReadSession {
     let pool = std::sync::Arc::new(crate::conn::Pool::new(
-        config(fixture.port, &fixture.database, fixture.password(), "culprit-context-population-observer"),
+        config(
+            fixture.port,
+            &fixture.database,
+            fixture.password().expose_secret(),
+            "culprit-context-population-observer",
+        ),
         None,
     ));
     ReadSession::new(

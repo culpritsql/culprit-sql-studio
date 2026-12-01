@@ -14,6 +14,7 @@ from boundary_rust import (
     ATTR, BRACES, BRACKETS, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources, after_balanced, comma_separated,
     containing_block, import_paths, manifest_site, mask_tokens, module_surface, path_parts, production_source, without_doc_attributes,
 )
+from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 
@@ -1213,6 +1214,7 @@ def architecture_ceilings(root, rust=None):
         yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
+    yield from secret_access_ceilings(root, rust, location)
 
 
 def verify_ceilings(root, report=False, rust=None):
@@ -1225,6 +1227,8 @@ def verify_ceilings(root, report=False, rust=None):
                 print(f"  {site}")
         if len(sites) > ceiling:
             errors.append(summary if report else summary + "\n  " + "\n  ".join(sites))
+            if rule in ACCESS_METHODS and GRAPH_LIMIT not in errors:
+                errors.append(GRAPH_LIMIT)
     if errors:
         raise RuntimeError("\n".join(errors))
 
@@ -1267,6 +1271,7 @@ def verify_declared_source_descriptors(root, rust):
 
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
+    verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
     verify_ceilings(root, rust=rust)

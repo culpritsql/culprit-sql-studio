@@ -16,7 +16,7 @@ impl SourceFactory for Factory<'_> {
 async fn owned_numa_node_factory_retains_both_native_populations_through_sealed_outbox_without_pressure_or_database_attribution()
  {
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
-    let member = provider(fixture.port, &fixture.database, fixture.password());
+    let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
     let mut preparation = crate::read::ReadSession::application(member.pool.clone());
     let observed = crate::instance::read(&mut preparation).await;
     let preparation_reads = preparation.queries();

@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
+use culprit_core::Secret;
 use culprit_core::{Error, ErrorCode, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
@@ -11,7 +12,6 @@ use culprit_read::cancellation::CollectionCancellation;
 use ring::hmac;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 pub const SIGNATURE_HEADER: &str = "X-Culprit-Signature-256";
 
@@ -86,17 +86,17 @@ impl NotificationSink for WebhookSink {
             "event": event,
         });
         let body = serde_json::to_vec(&envelope).map_err(|_| Error::internal(t!("notify.delivery.encode_failed")))?;
-        let signature = Self::sign_sha256_hex(secret.password.as_bytes(), &body);
+        let signature = Self::sign_sha256_hex(secret.password.expose_secret().as_bytes(), &body);
         let response = transport
             .send_http(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
-                    url: &endpoint,
+                    url: endpoint.into(),
                     headers: vec![
-                        ("Content-Type", Zeroizing::new("application/json".into())),
-                        (SIGNATURE_HEADER, Zeroizing::new(signature)),
+                        ("Content-Type", "application/json".into()),
+                        (SIGNATURE_HEADER, Secret::new(signature)),
                     ],
-                    body: Some(&body),
+                    body: Some(Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -137,7 +137,7 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential { username: "hmac".into(), password: Zeroizing::new("signing-key-xyz".into()) })
+            Ok(PasswordCredential { username: "hmac".into(), password: "signing-key-xyz".into() })
         }
     }
 
@@ -185,7 +185,7 @@ mod tests {
         let transport = RecordedTransport::default();
         sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         let call = &transport.calls()[0];
-        let body = call.body.as_deref().unwrap();
+        let body = call.body.as_ref().unwrap().expose_secret();
         let envelope: Value = serde_json::from_slice(body).unwrap();
         assert_eq!(envelope["schema"], "culprit.alert.v1");
         assert_eq!(
@@ -193,6 +193,10 @@ mod tests {
             r#"shop\'s \"orders\" in \\staging [link](https://example.org) *bold* <!channel>"#
         );
         let expected_sig = WebhookSink::sign_sha256_hex(b"signing-key-xyz", body);
-        assert!(call.non_secret_headers.contains(&(SIGNATURE_HEADER.to_string(), expected_sig)));
+        assert!(
+            call.non_secret_headers
+                .iter()
+                .any(|(key, value)| key == SIGNATURE_HEADER && value.expose_secret() == expected_sig)
+        );
     }
 }

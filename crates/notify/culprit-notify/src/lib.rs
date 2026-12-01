@@ -1,6 +1,7 @@
 //! Pure alert deduplication state machine and pluggable outbound notification sink contracts.
 //! This crate owns zero network clients, cloud SDKs, database drivers, or warehouse write adapters.
 
+use culprit_core::Secret;
 pub mod evaluator;
 mod event;
 pub mod store;
@@ -141,10 +142,10 @@ pub fn deterministic_dedup_key(category: AlertCategory, parts: &[&str]) -> Strin
 
 /// Validate a canonical HTTPS origin paired with a secret webhook path or full HTTPS URL from `SecretStore` /
 /// `CredentialResolver`, ensuring the secret target never redirects requests to a different host.
-pub fn resolve_secret_endpoint(configured_origin: &str, secret_target: &str) -> Result<String> {
+pub fn resolve_secret_endpoint(configured_origin: &str, secret_target: &Secret) -> Result<Secret> {
     let canonical =
         https_origin(configured_origin).ok_or_else(|| Error::invalid(t!("notify.config.invalid_origin")))?;
-    let target = secret_target.trim();
+    let target = secret_target.expose_secret().trim();
     if target.is_empty() || target.len() > 2048 || target.chars().any(char::is_control) {
         return Err(Error::new(ErrorCode::AuthFailed, t!("notify.delivery.invalid_secret_target")));
     }
@@ -152,7 +153,7 @@ pub fn resolve_secret_endpoint(configured_origin: &str, secret_target: &str) -> 
         if target.starts_with("//") || target.contains("..") {
             return Err(Error::new(ErrorCode::AuthFailed, t!("notify.delivery.invalid_secret_target")));
         }
-        return Ok(format!("{canonical}{target}"));
+        return Ok(format!("{canonical}{target}").into());
     }
     let Some(rest) = target.strip_prefix("https://") else {
         return Err(Error::new(ErrorCode::AuthFailed, t!("notify.delivery.invalid_secret_target")));
@@ -165,7 +166,7 @@ pub fn resolve_secret_endpoint(configured_origin: &str, secret_target: &str) -> 
     if target_origin != canonical || path.starts_with("//") || path.contains("..") {
         return Err(Error::new(ErrorCode::AuthFailed, t!("notify.delivery.invalid_secret_target")));
     }
-    Ok(format!("{canonical}{path}"))
+    Ok(format!("{canonical}{path}").into())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

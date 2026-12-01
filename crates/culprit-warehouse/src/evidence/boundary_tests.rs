@@ -17,11 +17,10 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use zeroize::Zeroizing;
 struct NoToken;
 #[async_trait::async_trait]
 impl BearerTokenProvider for NoToken {
-    async fn bearer_token(&self, _: &str) -> Result<Zeroizing<String>> {
+    async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
         panic!("the fake read stores never acquire a token")
     }
 }

@@ -7,7 +7,7 @@ use crate::{
     workload::collect_workload,
 };
 use culprit_core::{
-    Capability, ConnectionSpec, Coverage, Engine, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
+    Capability, Coverage, Engine, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
     WorkloadKind,
 };
 use std::time::Instant;
@@ -17,7 +17,7 @@ const PS_GRANT: &str = "GRANT SELECT ON performance_schema.* TO";
 /// Collect a full snapshot. Each collector that fails becomes a note; only an unreachable server is an error.
 pub async fn snapshot(
     connector: &std::sync::Arc<Connector>,
-    spec: &ConnectionSpec,
+    environment: Environment,
     connection: &str,
     options: &SnapshotOptions,
 ) -> Result<Snapshot> {
@@ -144,7 +144,7 @@ pub async fn snapshot(
         format: SNAPSHOT_FORMAT,
         id: probe.now.replace(['-', ':'], ""),
         connection: connection.to_string(),
-        environment: spec.environment,
+        environment,
         taken_at: probe.now.clone(),
         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
         server,

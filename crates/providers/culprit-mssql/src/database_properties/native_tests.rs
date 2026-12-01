@@ -42,7 +42,7 @@ async fn run(fixture: &OwnedSourceFixture, directory: &Path, cancellation: &Coll
         Box::pin(crate::test_support::measured_read(
             fixture.pool.clone(),
             fixture.port,
-            fixture.password(),
+            fixture.password().expose_secret(),
             &fixture.database,
             CollectionBudget {
                 max_queries: 1,

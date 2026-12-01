@@ -64,7 +64,7 @@ impl Fixture {
             if self.client.is_some() {
                 return Ok(());
             }
-            let options = control_config(self.owner.port, &self.owner.database, self.owner.password());
+            let options = control_config(self.owner.port, &self.owner.database, self.owner.password().expose_secret());
             self.control_connect_attempts += 1;
             let client = self
                 .control

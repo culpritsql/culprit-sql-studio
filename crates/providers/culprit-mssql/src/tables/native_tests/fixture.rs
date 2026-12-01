@@ -79,7 +79,7 @@ impl<'a> Fixture<'a> {
                 || self.temporal.claimed && self.temporal_names().iter().any(|name| name == table))
     }
     pub(super) fn config(&self) -> Config {
-        config(self.owned.port, &self.owned.database, self.owned.password(), "culprit-full-text-source")
+        config(self.owned.port, &self.owned.database, self.owned.password().expose_secret(), "culprit-full-text-source")
     }
     pub(super) async fn initialize(&mut self, indexed: bool) -> Result<()> {
         let plain = self.name("plain");
