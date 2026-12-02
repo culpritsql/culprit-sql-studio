@@ -1136,13 +1136,21 @@ MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#
 # Serialized field names may use snake_case, kebab-case or camelCase.
 ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
 RETURN_TYPE = re.compile(r"\s*->\s*(.+?)(?=\bwhere\b|[;{])", re.DOTALL)
-TRAIT_METHOD = re.compile(r"\bfn\s+(\w+)\s*(?:<[^;{]*?>\s*)?\(")
-NATIVE_SPEC_TYPE = re.compile(
-    r"Snapshot|QueryStat|Native\w*Identity|SharedResourceIdentity|ActivityKey|CollectionTarget|"
-    r"TableStat|IndexStat|MssqlTableExt|MssqlIndexExt|ExistingIndexChange|MssqlCurrentTypeSchema|"
-    r"NativeCounterSet|NativeCounterSample|StatementCounterSample|PerformanceCounterProfile|"
-    r"EditorCatalogQueries|ExistingIndexAdvice|NativeSettingsFormat|NativeRuntimePopulationCatalog"
-)
+TRAIT_METHOD = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?:<[^;{]*?>\s*)?\(")
+SPEC_RESULT_TRAITS = {("engines",): "EngineSpec", ("engines", "native"): "NativeEngineSpec"}
+PRIMITIVE_TYPES = set("bool char str f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize".split())
+PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Result": "result", "Box": "boxed"}
+# Reviewed spellings from the 118 portable signatures. New spellings need an explicit review.
+# Keep source spellings here so moving a type while retaining its re-export does not change the list.
+PORTABLE_SPEC_TYPES = {
+    "Ability", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
+    "ConstraintValidation", "CounterResetBasis", "Dialect", "EngineAbilities", "EvidencePresentation", "Fix",
+    "IndexWriteAccounting", "LockHistory", "OnlineIndexDdlKind", "PartitionTail", "ProductSpec", "QueryFamilyGrouping",
+    "Refusal", "ReplicaLagKind", "SequenceAllocationAdvice", "ServerInfo", "SessionAction", "SessionIdFormat",
+    "SettingChange", "SqlSyntax", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage",
+    "WaitReportPeriod", "WaitSampling", "crate::ConnectionSecuritySpec", "crate::FileKind", "crate::IndexState",
+    "crate::MeasurementScope", "crate::Result", "crate::SignalScope", "crate::WaitScope", "crate::i18n::Message",
+}
 
 
 def serde_member_names(body, syntax):
@@ -1201,16 +1209,68 @@ def trait_methods(module, trait):
 
 
 def portable_spec_signature_sites(root, module, trait, names):
-    for method, body, end, result in trait_methods(module, trait):
-        signature_end = result.end() if result else end
-        for token in PATH.finditer(body, method.end(), signature_end):
+    close = after_balanced(module.syntax, trait.end(), BRACES, "{") - 1
+    body = module.syntax[trait.end():close]
+    surface = module_surface(body)
+
+    def site(offset, description):
+        return location(module.path.relative_to(root), module.body, trait.end() + offset, description)
+
+    for associated in re.finditer(r"\btype\s+(\w+)", surface):
+        yield site(associated.start(), f"associated type {associated[1]} is forbidden")
+
+    for method in re.finditer(r"\bfn\s+(?:r#)?(\w+)\s*", surface):
+        if surface[method.end():].startswith("<"):
+            yield site(method.start(), f"{method[1]} uses a method-level generic parameter")
+            continue
+        if not surface[method.end():].startswith("("):
+            yield site(method.start(), f"{method[1]} has an unsupported signature")
+            continue
+        params_close = after_balanced(body, method.end() + 1, PARENTHESES, "(")
+        end = item_end(body, params_close)
+        tail = body[params_close:end].partition("{")[0].removesuffix(";")
+        types = [tail]
+        for _, param in comma_separated(body[method.end() + 1:params_close - 1]):
+            if not param.strip() or re.fullmatch(r"\s*(?:&\s*(?:'\w+\s*)?)?(?:mut\s+)?self\s*", param):
+                continue
+            if argument := re.match(r"\s*(?:mut\s+)?\w+\s*:\s*", param):
+                types.append(param[argument.end():])
+            else:
+                yield site(method.start(), f"{method[1]} has an unsupported parameter")
+        signature = re.sub(r"'\w+", " ", " ".join(types))
+        if re.search(r"\bimpl\b", signature):
+            yield site(method.start(), f"{method[1]} uses impl Trait")
+            continue
+        if re.search(r"\bwhere\b", tail):
+            yield site(method.start(), f"{method[1]} uses a where clause")
+            continue
+        if re.search(r"\w\s*!", signature):
+            yield site(method.start(), f"{method[1]} uses a type macro")
+            continue
+        for token in PATH.finditer(signature):
             parts = path_parts(token[0])
+            spelling = "::".join(parts)
+            if spelling in PRIMITIVE_TYPES | {"mut", "dyn", "fn"} or spelling.isdecimal():
+                continue
             identity = names.resolve(module.name, parts)
-            if NATIVE_SPEC_TYPE.fullmatch(parts[-1]) or (identity and NATIVE_SPEC_TYPE.fullmatch(identity[-1])):
-                yield location(
-                    module.path.relative_to(root), module.body, trait.end() + token.start(),
-                    f"{method[1]} uses {token[0]}",
-                )
+            if names.items.get(identity) == "type":
+                yield site(method.start(), f"{method[1]} uses type alias {spelling}")
+            elif (namespace := PORTABLE_STD_TYPES.get(parts[-1])) and (
+                spelling in PORTABLE_STD_TYPES and identity is None
+                or identity in {("<external>", owner, namespace, parts[-1]) for owner in ("std", "core", "alloc")}
+            ):
+                continue
+            elif spelling not in PORTABLE_SPEC_TYPES or not identity or identity[-1] != parts[-1]:
+                yield site(method.start(), f"{method[1]} uses {spelling}, outside the portable type allow-list")
+
+
+def verify_portable_spec_signatures(root, module, names):
+    trait = re.search(r"\btrait\s+EngineSpec\b[^{]*\{", module.surface)
+    if not trait:
+        raise RuntimeError("expected EngineSpec in Core's engines/mod.rs")
+    sites = list(portable_spec_signature_sites(root, module, trait, names))
+    if sites:
+        raise RuntimeError("disallowed portable spec signature:\n  " + "\n  ".join(sites))
 
 
 def spec_and_field_sites(root, rust, crate_modules, sources):
@@ -1229,19 +1289,19 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
                     variants.setdefault(item, {})[marker] = f"{identity[-1]}::{member}"
     parameters = {}
     returned = []
-    traits, native_signatures = [], []
+    portable_traits = []
     for package, module in crate_modules:
         parameters.update(((package, identity), params) for identity, params in generic_type_parameters(module))
         model = module.name
         path = module.path.relative_to(root)
         source_root = Path("crates") / package / "src"
         portable = not engine_owned(path.relative_to(source_root)) and not ENGINE_DIRS.intersection(model)
-        if model == ("engines",):
-            for trait in re.finditer(r"\btrait\s+EngineSpec\b[^{]*\{", module.surface):
-                traits.append((path, module.offset + trait.start()))
+        if trait_name := SPEC_RESULT_TRAITS.get(model):
+            for trait in re.finditer(rf"\btrait\s+{trait_name}\b[^{{]*\{{", module.surface):
                 returned.extend((package, model, result[1], ())
                                 for _, _, _, result in trait_methods(module, trait) if result)
-                native_signatures.extend(portable_spec_signature_sites(root, module, trait, sources[package]))
+                if trait_name == "EngineSpec":
+                    portable_traits.append((path, module.offset + trait.start()))
         for alias in re.finditer(r"\btype\s+([A-Z]\w*)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.surface):
             edges.setdefault((package, (*model, alias[1])), []).append(alias[2])
         # Type edges and member declarations require syntax. For each declared member, also test
@@ -1256,8 +1316,11 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
             elif portable and not ENGINE_NAME.match(name):
                 if member := next((n for n in member_names if ENGINE_FIELD.match(n)), None):
                     fields[marker] = f"{name}.{member}"
-    if len(traits) > 1 or (rust.strict and (not traits or not returned)):
-        raise RuntimeError(f"expected one production engines::EngineSpec with explicit result types, found {traits}")
+    portable_returns = any(model == ("engines",) for _, model, _, _ in returned)
+    if len(portable_traits) > 1 or (rust.strict and (not portable_traits or not portable_returns)):
+        raise RuntimeError(
+            f"expected one production engines::EngineSpec with explicit result types, found {portable_traits}"
+        )
     visited, exposed = set(), {}
     while returned:
         package, module, types, params = returned.pop()
@@ -1281,7 +1344,7 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
     def locations(sites):
         return [location(path, rust.read(root/path).code, offset, description)
                 for (path, offset), description in sorted(sites.items())]
-    return locations(exposed), locations(fields), native_signatures
+    return locations(exposed), locations(fields)
 
 
 PRELUDE_TYPES = {"Box", "Vec", "Option", "String", "Result", "Self"}
@@ -1306,18 +1369,34 @@ def core_model_ceilings(root, rust):
     sources = {"culprit-core": core, "culprit-model": model}
     helpers = [site for package, group in modules.items()
                for site in native_helper_sites(root, rust, package, group, sources)]
-    variants, fields, native_signatures = spec_and_field_sites(
+    variants, fields = spec_and_field_sites(
         root, rust, ((package, module) for package, group in modules.items() for module in group), sources,
     )
     yield "engine helper call", "culprit-core", CORE_HELPER_CALL_CEILING, helpers
     yield "engine-prefixed portable field", "culprit-core", PORTABLE_FIELD_CEILING, fields
     yield "engine-named spec result variant", "EngineSpec", SPEC_VARIANT_CEILING, variants
-    yield "native type in portable spec signature", "EngineSpec", 0, native_signatures
 
 
-def verify_native_spec_selector(root, rust, native_path, engine_path):
+def spec_selector_arms(syntax, selector, subject, arm_pattern, engines, label):
+    end = after_balanced(syntax, selector.end(), BRACES, "{") - 1
+    dispatch = re.fullmatch(rf"\s*match\s+{subject}\s*\{{(.*)\}}\s*", syntax[selector.end():end], re.DOTALL)
+    arms = [arm.strip() for _, arm in comma_separated(dispatch[1]) if arm.strip()] if dispatch else []
+    pairs = [arm.groups() for text in arms if (arm := re.fullmatch(arm_pattern, text))]
+    selected = {engine: f"{module}::{owner}" for engine, module, owner in pairs}
+    if selected.keys() != engines or len(selected) != len(pairs) or len(pairs) != len(arms):
+        raise RuntimeError(f"{label} must match every declared Engine exactly once with no fallback arm")
+    return selected, end + 1
+
+
+def verify_matching_spec_owners(portable, native):
+    for engine, owner in portable.items():
+        if native[engine] != owner:
+            raise RuntimeError(f"Engine::{engine}: Engine::spec selects {owner}, native_spec selects {native[engine]}")
+
+
+def verify_native_spec_selector(root, rust, native_module, portable_module, engine_path):
+    native_path = native_module.path
     declarations = []
-    rust.load_crate(root / "crates/culprit-core")
     desktop = root / "app/src-tauri"
     if (desktop / "Cargo.toml").is_file():
         rust.load_crate(desktop)
@@ -1331,55 +1410,132 @@ def verify_native_spec_selector(root, rust, native_path, engine_path):
             declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
                                 for decl in re.finditer(r"\bfn\s+(?:r#)?native_spec\s*\(", syntax))
 
-    syntax = mask_tokens(rust.read(native_path).code, literals=True)
     selector = re.search(
         r"\bpub\s+fn\s+native_spec\s*\(\s*engine\s*:\s*Engine\s*\)\s*->"
         r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
-        module_surface(syntax),
+        native_module.surface,
     )
     if not selector or len(declarations) != 1 or not declarations[0].startswith(f"{native_path.relative_to(root)}:"):
         raise RuntimeError(f"expected a single native_spec selector in Core's engines/native.rs, found {declarations}")
-    end = after_balanced(syntax, selector.end(), BRACES, "{") - 1
-    dispatch = re.fullmatch(r"\s*match\s+engine\s*\{(.*)\}\s*", syntax[selector.end():end], re.DOTALL)
-    arms = [arm.strip() for _, arm in comma_separated(dispatch[1]) if arm.strip()] if dispatch else []
-    variants = [arm[1] for text in arms if (arm := re.fullmatch(
-        r"Engine\s*::\s*(\w+)\s*=>\s*&super\s*::\s*\w+\s*::\s*\w+", text,
-    ))]
     engines = engine_variants(engine_path.read_text())
-    if set(variants) != engines or len(variants) != len(arms) or len(arms) != len(engines):
-        raise RuntimeError("native_spec must match every declared Engine exactly once with no fallback arm")
-    return native_path, selector.start(), end + 1
+    native, end = spec_selector_arms(
+        native_module.syntax, selector, "engine",
+        r"Engine\s*::\s*(\w+)\s*=>\s*&\s*super\s*::\s*(\w+)\s*::\s*(\w+)", engines, "native_spec",
+    )
+    portable_selectors = []
+    for impl in re.finditer(r"\bimpl\s+Engine\s*\{", portable_module.surface):
+        close = after_balanced(portable_module.syntax, impl.end(), BRACES, "{") - 1
+        body = portable_module.syntax[impl.end():close]
+        portable_selectors.extend((body, match) for match in re.finditer(
+            r"\bpub\s+fn\s+spec\s*\(\s*self\s*\)\s*->\s*&\s*'static\s+dyn\s+EngineSpec\s*\{",
+            module_surface(body),
+        ))
+    if len(portable_selectors) != 1:
+        raise RuntimeError("expected one Engine::spec selector in Core's engines/mod.rs")
+    body, portable_selector = portable_selectors[0]
+    portable, _ = spec_selector_arms(
+        body, portable_selector, "self",
+        r"Engine\s*::\s*(\w+)\s*=>\s*&\s*(\w+)\s*::\s*(\w+)", engines, "Engine::spec",
+    )
+    verify_matching_spec_owners(portable, native)
+    return native_path, selector.start(), end
 
 
-def verify_portable_spec_dispatch(root, rust, source, native_path):
-    modules = [module for path, _ in rust.under(source) for module in rust.modules[path]]
-    names = RustNames(modules, source.parent / "Cargo.toml")
-    native_module = next((module for module in modules
-                          if module.path == native_path and module.name == ("engines", "native")), None)
-    native = native_module and re.search(r"\btrait\s+NativeEngineSpec\b[^{]*\{", native_module.surface)
-    if not native:
-        raise RuntimeError("expected NativeEngineSpec in Core's engines/native.rs")
-    native_methods = {method[1] for method, _, _, _ in trait_methods(native_module, native)}
-    native_call = re.compile(rf"(?:\.|::)\s*(?:{alternatives(native_methods)})\s*\(")
+NATIVE_TRAIT = ("engines", "native", "NativeEngineSpec")
+NATIVE_SELECTOR = ("engines", "native", "native_spec")
+
+
+def names_native_spec(names, module, parts, items):
+    return any(parts[-1] == item[-1] for item in items) or names.resolve(module.name, parts) in items
+
+
+def verify_unique_native_spec_result(root, rust, modules, names, selector):
+    path, start, end = selector
     for module in modules:
-        for item in re.finditer(r"\b(?:trait\s+EngineSpec\b|impl\s+EngineSpec\s+for\b)[^{]*\{", module.surface):
-            end = after_balanced(module.syntax, item.end(), BRACES, "{") - 1
-            for method in TRAIT_METHOD.finditer(module_surface(module.syntax[item.end():end])):
-                if method[1] in native_methods:
-                    raise RuntimeError(f"{module.path.relative_to(root)}: {method[1]} appears on both spec facets")
-            hit = native_call.search(module.syntax, item.end(), end)
-            if not hit:
-                for token in PATH.finditer(module.syntax, item.end(), end):
-                    parts = path_parts(token[0])
-                    identity = names.resolve(module.name, parts)
-                    if parts[-1] in {"native_spec", "NativeEngineSpec"} or (
-                        identity and identity[-1] in {"native_spec", "NativeEngineSpec"}
-                    ):
-                        hit = token
-                        break
-            if hit:
-                site = location(module.path.relative_to(root), module.body, hit.start(), hit[0])
-                raise RuntimeError(f"portable EngineSpec reaches the native spec at {site}")
+        def native_object(types):
+            return re.search(r"\bdyn\b", types) and any(
+                names_native_spec(names, module, path_parts(token[0]), (NATIVE_TRAIT,)) for token in PATH.finditer(types)
+            )
+
+        # Refuse aliases to a native trait object so the single-selector rule needs no alias traversal.
+        for alias in re.finditer(r"\btype\s+(\w+)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.syntax):
+            if native_object(alias[2]):
+                offset = module.offset + alias.start()
+                raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
+                                            "only native_spec may return a native spec trait object (type alias)"))
+        for function in TRAIT_METHOD.finditer(module.syntax):
+            offset = module.offset + function.start()
+            if module.path == path and start <= offset < end:
+                continue
+            params_end = after_balanced(module.syntax, function.end(), PARENTHESES, "(")
+            if (result := RETURN_TYPE.match(module.syntax, params_end)) and native_object(result[1]):
+                raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
+                                            f"only native_spec may return a native spec trait object ({function[1]})"))
+
+
+def verify_portable_spec_header(module, trait, names):
+    header = trait[1].strip()
+    if not header:
+        return
+    if header.startswith(":") and all(
+        bound in {"Send", "Sync", "'static"} and names.resolve(module.name, (bound,)) is None
+        for bound in (part.strip() for part in header[1:].split("+"))
+    ):
+        return
+    raise RuntimeError(f"portable EngineSpec has a forbidden supertrait or trait header: {header}")
+
+
+def verify_portable_spec_dispatch(root, rust, modules, names, portable_module, native_module):
+    portable = re.search(r"\btrait\s+EngineSpec\b([^{]*)\{", portable_module.surface)
+    native = re.search(r"\btrait\s+NativeEngineSpec\b[^{]*\{", native_module.surface)
+    if not portable or not native:
+        raise RuntimeError("expected EngineSpec and NativeEngineSpec declarations in Core's engines")
+    verify_portable_spec_header(portable_module, portable, names)
+    native_methods = {method[1] for method, _, _, _ in trait_methods(native_module, native)}
+    for method, _, _, _ in trait_methods(portable_module, portable):
+        if method[1] in native_methods:
+            raise RuntimeError(f"{portable_module.path.relative_to(root)}: {method[1]} appears on both spec facets")
+    native_call = re.compile(rf"(?:\.|::)\s*(?:{alternatives(native_methods)})\b{CALL_ARGUMENTS}")
+    trait_impl = re.compile(rf"\bimpl\s*(?:<[^{{;]*?>\s*)?({PATH.pattern})\s+for\b[^{{]*\{{")
+    native_impls = {}
+    portable_files = set()
+    for module in modules:
+        for block in trait_impl.finditer(module.surface):
+            identity = names.resolve(module.name, path_parts(block[1]))
+            if identity == ("engines", "EngineSpec"):
+                portable_files.add(module.path)
+            elif identity == NATIVE_TRAIT:
+                close = after_balanced(module.syntax, block.end(), BRACES, "{")
+                native_impls.setdefault(module, []).append((block.start(), close))
+
+    # This walk sees declarations and calls in the same file, including its inline modules. It does
+    # not follow a helper in another file or expand macros. The stage 2c crate boundary closes that gap.
+    for module in modules:
+        items = (NATIVE_TRAIT, NATIVE_SELECTOR)
+        if module.path in portable_files:
+            allowed = native_impls.get(module, [])
+            imports = []
+            native_body = " ".join(module.syntax[start:end] for start, end in allowed)
+            for use in USE.finditer(module.surface):
+                end = module.syntax.index(";", use.end()) + 1
+                bindings = [alias for parts, alias in import_paths(module.syntax[use.end():end - 1])
+                            if names_native_spec(names, module, parts, items)]
+                if all(re.search(rf"\b{re.escape(alias)}\b", native_body) for alias in bindings):
+                    imports.append((use.start(), end))
+            code = blank_ranges(module.syntax, sorted(allowed + imports))
+            offset = 0
+        elif module is portable_module:
+            offset = portable.end()
+            code = module.syntax[offset:after_balanced(module.syntax, offset, BRACES, "{") - 1]
+        else:
+            continue
+        hit = native_call.search(code) or next(
+            (token for token in PATH.finditer(code) if names_native_spec(names, module, path_parts(token[0]), items)), None,
+        )
+        if hit:
+            site = location(module.path.relative_to(root), rust.read(module.path).code,
+                            module.offset + offset + hit.start(), hit[0])
+            raise RuntimeError(f"portable EngineSpec reaches the native spec at {site}")
 
 
 def verify_native_spec_boundary(root, rust=None):
@@ -1390,8 +1546,18 @@ def verify_native_spec_boundary(root, rust=None):
         if rust.strict:
             raise RuntimeError("expected Core's engines/native.rs")
         return
-    selector = verify_native_spec_selector(root, rust, native, source / "model/mod.rs")
-    verify_portable_spec_dispatch(root, rust, source, native)
+    modules = [module for path, _ in rust.under(source.parent) for module in rust.modules[path]]
+    names = RustNames(modules, source.parent / "Cargo.toml")
+    portable_module = next((module for module in modules if module.name == ("engines",)
+                            and module.path == source / "engines/mod.rs"), None)
+    native_module = next((module for module in modules if module.name == ("engines", "native")
+                          and module.path == native), None)
+    if not portable_module or not native_module:
+        raise RuntimeError("expected Core's engines/mod.rs and engines/native.rs in the module walk")
+    verify_portable_spec_signatures(root, portable_module, names)
+    selector = verify_native_spec_selector(root, rust, native_module, portable_module, source / "model/mod.rs")
+    verify_unique_native_spec_result(root, rust, modules, names, selector)
+    verify_portable_spec_dispatch(root, rust, modules, names, portable_module, native_module)
     return selector
 
 
@@ -1495,6 +1661,8 @@ def verify_ceilings(root, report=False, rust=None):
             print(summary)
             for site in sites:
                 print(f"  {site}")
+        elif rust and rust.strict and rule == "engine-named spec result variant":
+            print(summary)
         if len(sites) > ceiling:
             errors.append(summary if report else summary + "\n  " + "\n  ".join(sites))
             if rule in ACCESS_METHODS and GRAPH_LIMIT not in errors:
@@ -1990,8 +2158,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
-    verify_ceilings(root, rust=rust)
     native_selector = verify_native_spec_boundary(root, rust)
+    verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
     for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics", "crates/culprit-checks/src/views/dashboard"):

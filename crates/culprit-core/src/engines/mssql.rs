@@ -19,23 +19,6 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-#[cfg(feature = "telemetry")]
-impl Mssql {
-    fn shared_resources_assessed(&self, snapshot: &crate::Snapshot) -> bool {
-        let answers =
-            |source: &str| self.snapshot_opt_in_sources(crate::SnapshotOptIn::SharedResources).contains(&source);
-        snapshot
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.instance_resources.as_deref())
-            .is_some_and(|read| answers(&read.source.source) && read.is_valid())
-            || crate::facts::mssql::memory_clerks(snapshot).is_some_and(|read| {
-                read.description.target.engine() == snapshot.server.engine
-                    && read.memory_clerk_source().is_ok_and(|coverage| answers(&coverage.source))
-            })
-    }
-}
-
 impl NativeEngineSpec for Mssql {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
@@ -71,7 +54,18 @@ impl NativeEngineSpec for Mssql {
             TaskSpace => mssql::task_space(snapshot).is_some(),
             MemoryFailures => mssql::memory_failures(snapshot).is_some(),
             NativeFailures => mssql::extended_events(snapshot).is_some() || mssql::agent_jobs(snapshot).is_some(),
-            SharedResources => self.shared_resources_assessed(snapshot),
+            SharedResources => {
+                let answers = |source: &str| self.snapshot_opt_in_sources(SharedResources).contains(&source);
+                snapshot
+                    .pressure
+                    .as_ref()
+                    .and_then(|pressure| pressure.instance_resources.as_deref())
+                    .is_some_and(|read| answers(&read.source.source) && read.is_valid())
+                    || mssql::memory_clerks(snapshot).is_some_and(|read| {
+                        read.description.target.engine() == snapshot.server.engine
+                            && read.memory_clerk_source().is_ok_and(|coverage| answers(&coverage.source))
+                    })
+            }
             SessionMemory => false,
         }
     }

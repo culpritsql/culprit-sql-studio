@@ -768,6 +768,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
+    def verify_portable_signatures(self):
+        crate = self.root / "crates/culprit-core"
+        rust = BOUNDARIES.RustSources(self.root)
+        modules = [module for path, _ in rust.under(crate / "src") for module in rust.modules[path]]
+        engines = next(module for module in modules if module.name == ("engines",))
+        names = BOUNDARIES.RustNames(modules, crate / "Cargo.toml")
+        BOUNDARIES.verify_portable_spec_signatures(self.root, engines, names)
+
     def test_secret_access_ceilings_count_production_sites_once_per_crate_and_method(self):
         from boundary_secrets import ACCESS_CEILINGS, GRAPH_LIMIT
         crate = "crates/culprit-new/"
@@ -1048,23 +1056,28 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_portable_spec_accepts_narrow_inputs_and_checks_only_the_portable_trait(self):
         core = "crates/culprit-core/src/"
-        self.write(core + "lib.rs", "pub mod engines; pub struct Snapshot;")
+        self.write(core + "lib.rs", """
+            pub mod engines;
+            pub use engines::{SignalScope, WaitScope};
+            pub mod i18n { pub struct Message; }
+            pub struct Snapshot;
+        """)
         self.write(core + "engines/mod.rs", '''
             struct WaitReportPeriod<'a> { uptime: &'a Option<f64> }
-            enum WaitScope { Recorded }
-            enum SignalScope { Sampled }
-            struct Message;
+            pub enum WaitScope { Recorded }
+            pub enum SignalScope { Sampled }
             pub trait EngineSpec {
                 fn wait_report_scope_and_source(&self, period: WaitReportPeriod<'_>, attributed: bool)
-                    -> (WaitScope, String);
-                fn scoped_signal_label(&self, key: &str, scope: SignalScope) -> Option<Message>;
+                    -> (crate::WaitScope, String);
+                fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message>;
                 fn live_session_id(&self, id: &str, generation: &str) -> String;
+                fn nested(&self, value: std::option::Option<Vec<(&str, &[crate::WaitScope])>>);
             }
             pub trait NativeEngineSpec {
                 fn wait_report_notes(&self, snapshot: &crate::Snapshot) -> Vec<String>;
             }
         ''')
-        self.assertEqual(self.measured("EngineSpec", "native type in portable spec signature"), [])
+        self.verify_portable_signatures()
 
     def test_portable_spec_rejects_qualified_native_types_and_import_aliases(self):
         core = "crates/culprit-core/src/"
@@ -1083,9 +1096,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.write(core + "engines/mod.rs",
                            "use crate::telemetry::NativeActivityIdentity as Actor; "
                            "pub trait EngineSpec { " + signature + " }")
-                with self.assertRaisesRegex(RuntimeError, r"(?s)native type in portable spec signature.*"
+                with self.assertRaisesRegex(RuntimeError, r"(?s)disallowed portable spec signature.*"
                                             + forbidden):
-                    BOUNDARIES.verify_ceilings(self.root)
+                    self.verify_portable_signatures()
 
     def test_review_spec_type_identity_imports_and_payload_edges(self):
         core = "crates/culprit-core/src/"
@@ -1461,12 +1474,42 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             pub enum Engine { First, Second }
             impl Engine { const ALL: [Self; 2] = [Self::First, Self::Second]; }
             pub struct Snapshot;
+            pub enum WaitMechanism { Waiting }
         """)
         self.portable = self.src / "engines/mod.rs"
-        self.write(self.portable, "mod native; pub trait EngineSpec { fn policy(&self) -> bool; }")
+        self.write(self.portable, """
+            use crate::model::Engine;
+            mod first;
+            mod second;
+            mod native;
+            pub use native::{NativeEngineSpec, native_spec};
+            pub trait EngineSpec: Send + Sync { fn policy(&self) -> bool { true } }
+            impl Engine {
+                pub fn spec(self) -> &'static dyn EngineSpec {
+                    match self {
+                        Engine::First => &first::First,
+                        Engine::Second => &second::Second,
+                    }
+                }
+            }
+        """)
+        for owner in ("First", "Second"):
+            self.write(self.src / f"engines/{owner.lower()}.rs", f"""
+                use super::*;
+                pub(super) struct {owner};
+                impl EngineSpec for {owner} {{}}
+                impl NativeEngineSpec for {owner} {{}}
+            """)
+        self.first = self.src / "engines/first.rs"
         self.native = self.src / "engines/native.rs"
         self.write(self.native, """
-            pub trait NativeEngineSpec { fn read(&self); }
+            use super::Engine;
+            pub enum Dashboard { Neutral }
+            pub trait NativeEngineSpec {
+                fn read(&self) -> bool { true }
+                fn dashboard(&self) -> Dashboard { Dashboard::Neutral }
+                fn wait_mechanism(&self) -> Option<crate::model::WaitMechanism> { None }
+            }
             pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
                 match engine {
                     Engine::First => &super::first::First,
@@ -1479,6 +1522,15 @@ class NativeSpecBoundaryTests(unittest.TestCase):
     def write(path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
+
+    def replace_in(self, path, old, new):
+        source = path.read_text()
+        self.assertIn(old, source)
+        path.write_text(source.replace(old, new))
+
+    def reject(self, message):
+        with self.assertRaisesRegex(RuntimeError, message):
+            BOUNDARIES.verify_native_spec_boundary(self.root)
 
     def test_native_selector_uses_the_declared_engine_roster_and_has_no_fallback(self):
         BOUNDARIES.verify_native_spec_boundary(self.root)
@@ -1496,21 +1548,114 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             BOUNDARIES.verify_native_spec_boundary(self.root)
 
     def test_portable_methods_cannot_reach_the_native_selector_or_a_native_method(self):
+        source = self.portable.read_text()
         for body in ("crate::engines::native::native_spec(engine);", "self.read();", "resolve(engine);"):
             with self.subTest(body=body):
                 self.portable.write_text(
-                    "mod native; use native::native_spec as resolve; pub trait EngineSpec { fn policy(&self) { "
-                    + body + " } }"
+                    "use native::native_spec as resolve; " + source.replace(
+                        "fn policy(&self) -> bool { true }",
+                        "fn policy(&self) -> bool { let engine = Engine::First; " + body + " true }",
+                    )
                 )
-                with self.assertRaisesRegex(RuntimeError, "portable EngineSpec reaches the native spec"):
-                    BOUNDARIES.verify_native_spec_boundary(self.root)
+                self.reject("portable EngineSpec reaches the native spec")
 
     def test_any_portable_method_signature_rejects_a_native_type(self):
-        self.portable.write_text(
-            "mod native; pub trait EngineSpec { fn new_policy(&self, snapshot: &crate::model::Snapshot) -> bool; }"
-        )
-        with self.assertRaisesRegex(RuntimeError, r"(?s)native type in portable spec signature.*new_policy"):
+        self.add_portable_method("fn new_policy(&self, _snapshot: &crate::model::Snapshot) -> bool { true }")
+        self.reject(r"(?s)disallowed portable spec signature.*new_policy")
+
+    def add_portable_method(self, declaration):
+        self.replace_in(self.portable, "fn policy(&self)", declaration + " fn policy(&self)")
+
+    def test_portable_signature_refuses_local_alias_parameter(self):
+        self.portable.write_text(self.portable.read_text() + "\ntype View = crate::model::Snapshot;")
+        self.add_portable_method("fn sample(&self, _: &View) {}")
+        self.reject("sample uses type alias View")
+
+    def test_portable_signature_refuses_local_alias_result(self):
+        self.portable.write_text(self.portable.read_text() + "\ntype View = crate::model::Snapshot;")
+        self.add_portable_method("fn sample(&self) -> View { crate::model::Snapshot }")
+        self.reject("sample uses type alias View")
+
+    def test_portable_signature_refuses_generic_bound(self):
+        self.add_portable_method("fn sample<T: AsRef<crate::model::Snapshot>>(&self, _: T) where Self: Sized {}")
+        self.reject("sample uses a method-level generic parameter")
+
+    def test_portable_signature_refuses_where_bound(self):
+        self.add_portable_method("fn sample(&self) where Self: Sized + AsRef<crate::model::Snapshot> {}")
+        self.reject("sample uses a where clause")
+
+    def test_portable_signature_refuses_impl_trait(self):
+        self.add_portable_method("fn sample(&self, _: impl Into<bool>) where Self: Sized {}")
+        self.reject("sample uses impl Trait")
+
+    def test_portable_signature_refuses_associated_type(self):
+        self.add_portable_method("type Input where Self: Sized; fn sample(&self, _: &Self::Input) where Self: Sized {}")
+        for owner in ("First", "Second"):
+            self.replace_in(self.src / f"engines/{owner.lower()}.rs", f"impl EngineSpec for {owner} {{}}",
+                            f"impl EngineSpec for {owner} {{ type Input = crate::model::Snapshot; }}")
+        self.reject("associated type Input is forbidden")
+
+    def test_portable_signature_refuses_nested_native_result(self):
+        self.portable.write_text("use crate::model::WaitMechanism; " + self.portable.read_text())
+        self.add_portable_method("fn sample(&self) -> Option<WaitMechanism> { None }")
+        self.reject("sample uses WaitMechanism, outside the portable type allow-list")
+
+    def test_portable_header_refuses_native_supertrait(self):
+        self.replace_in(self.portable, "Send + Sync", "Send + Sync + NativeEngineSpec")
+        self.reject("forbidden supertrait.*NativeEngineSpec")
+
+    def test_portable_region_refuses_native_call_in_qualified_impl(self):
+        self.replace_in(self.first, "impl EngineSpec for First {}",
+                        "impl crate::engines::EngineSpec for First { fn policy(&self) -> bool { self.read() } }")
+        self.reject(r"first.rs:.*\.read\(")
+
+    def test_portable_region_refuses_native_call_in_aliased_impl(self):
+        self.replace_in(self.first, "impl EngineSpec for First {}",
+                        "use crate::engines::EngineSpec as Portable; "
+                        "impl Portable for First { fn policy(&self) -> bool { self.read() } }")
+        self.reject(r"first.rs:.*\.read\(")
+
+    def test_portable_region_refuses_native_call_in_same_file_helper(self):
+        self.replace_in(self.first, "impl EngineSpec for First {}",
+                        "fn helper() -> bool { native_spec(Engine::First).read() } "
+                        "impl EngineSpec for First { fn policy(&self) -> bool { helper() } }")
+        self.reject(r"first.rs:.*(?:native_spec|\.read\()")
+
+    def test_portable_region_accepts_native_calls_in_native_impl_and_module_namesakes(self):
+        self.replace_in(self.first, "impl NativeEngineSpec for First {}",
+                        "use super::NativeEngineSpec as Native; "
+                        "use super::native_spec as select; mod read {} "
+                        "impl Native for First { fn read(&self) -> bool { select(Engine::Second).read() } }")
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+
+    def test_native_selector_rejects_swapped_owners(self):
+        self.replace_in(self.native, "Engine::First => &super::first::First,", "Engine::First => &super::second::Second,")
+        self.replace_in(self.native, "Engine::Second => &super::second::Second,", "Engine::Second => &super::first::First,")
+        self.reject("Engine::First: Engine::spec selects first::First, native_spec selects second::Second")
+
+    def test_native_selector_rejects_second_selector_under_another_name(self):
+        self.portable.write_text(self.portable.read_text() + """
+            use native::NativeEngineSpec as Native;
+            fn another_native_spec() -> &'static dyn Native { native_spec(Engine::First) }
+        """)
+        self.reject("only native_spec may return a native spec trait object.*another_native_spec")
+
+    def test_native_selector_refuses_type_alias_to_native_trait_object(self):
+        self.portable.write_text(self.portable.read_text() + """
+            type Native = dyn NativeEngineSpec;
+            fn another_native_spec() -> &'static Native { native_spec(Engine::First) }
+        """)
+        self.reject(r"only native_spec may return a native spec trait object \(type alias\)")
+
+    def test_native_result_ratchet_accepts_engine_neutral_variant(self):
+        with patch.object(BOUNDARIES, "SPEC_VARIANT_CEILING", 0):
             BOUNDARIES.verify_ceilings(self.root)
+
+    def test_native_result_ratchet_counts_native_only_variant(self):
+        self.replace_in(self.native, "Dashboard { Neutral }", "Dashboard { Neutral, ClickHouseSystemTables }")
+        with patch.object(BOUNDARIES, "SPEC_VARIANT_CEILING", 0):
+            with self.assertRaisesRegex(RuntimeError, r"(?s)1 engine-named spec result variant.*Dashboard::ClickHouseSystemTables"):
+                BOUNDARIES.verify_ceilings(self.root)
 
 
 class SecretBoundaryTests(unittest.TestCase):
