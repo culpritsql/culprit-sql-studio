@@ -80,7 +80,10 @@ async fn read_live(observed: &mut ReadSession, connector: &Connector, environmen
         let original = node.as_deref().and_then(|node| actions::original(&v, &p, node));
         let id = original
             .as_ref()
-            .map(|row| Engine::Yugabyte.spec().live_session_id(&row.key.session))
+            .map(|row| {
+                let session = &row.key.session;
+                Engine::Yugabyte.spec().live_session_id(&session.id, &session.generation)
+            })
             .unwrap_or_else(|| format!("{}/{pid}/{started}", node.as_deref().unwrap_or("unknown")));
         if let Some(node) = &node {
             backends.insert((node.clone(), pid.to_string()), id.clone());

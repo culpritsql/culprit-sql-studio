@@ -324,7 +324,7 @@ impl EngineSpec for Sqlite {
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,
-        _snapshot: &crate::Snapshot,
+        _period: WaitReportPeriod<'_>,
         _attributed: bool,
     ) -> (crate::WaitScope, String) {
         (crate::WaitScope::SinceStartup, t!("view.waits.source.sqlite"))

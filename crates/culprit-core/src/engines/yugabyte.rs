@@ -445,7 +445,7 @@ impl EngineSpec for Yugabyte {
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,
-        _snapshot: &crate::Snapshot,
+        _period: WaitReportPeriod<'_>,
         _attributed: bool,
     ) -> (crate::WaitScope, String) {
         (crate::WaitScope::Statements, t!("view.waits.source.yugabyte"))

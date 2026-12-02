@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use culprit_core::engines::WaitReportPeriod;
 use culprit_core::waits::{category_info, category_key};
 use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
 
@@ -157,7 +158,12 @@ fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
 
 fn scope_and_source(snapshot: &Snapshot) -> (WaitScope, String) {
     let attributed = app_queries(snapshot).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
-    snapshot.server.engine.spec().wait_report_scope_and_source(snapshot, attributed)
+    let period = WaitReportPeriod {
+        server: &snapshot.server,
+        workload_hours: snapshot.workload.as_ref().map(|workload| workload.measurement_hours()),
+        uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+    };
+    snapshot.server.engine.spec().wait_report_scope_and_source(period, attributed)
 }
 
 /// Each query's wait time per shared category key.

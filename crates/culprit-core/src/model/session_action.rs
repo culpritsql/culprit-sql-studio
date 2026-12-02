@@ -84,7 +84,8 @@ impl SessionActionRequest {
             return Err(SessionActionTarget::unavailable());
         }
         let engine = self.target.context.target.engine();
-        let session = engine.spec().live_session_id(&self.target.activity.session);
+        let native_session = &self.target.activity.session;
+        let session = engine.spec().live_session_id(&native_session.id, &native_session.generation);
         engine.spec().validate_session_id(&session)?;
         Ok(())
     }
@@ -108,7 +109,8 @@ impl LiveState {
         };
         request.validate()?;
         let engine = request.target.context.target.engine();
-        if engine.spec().live_session_id(&request.target.activity.session) != row.id {
+        let native_session = &request.target.activity.session;
+        if engine.spec().live_session_id(&native_session.id, &native_session.generation) != row.id {
             return Err(SessionActionTarget::changed());
         }
         Ok(request)

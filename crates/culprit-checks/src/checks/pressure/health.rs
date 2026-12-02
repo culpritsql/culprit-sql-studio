@@ -156,7 +156,7 @@ pub(crate) fn grade_on_evidence(snapshot: &mut Snapshot) {
         let measured_in = s.measurement_scope.unwrap_or_else(|| engine.spec().signal_scope(&snapshot.server, &s.key));
         if measured_in == culprit_core::MeasurementScope::Server {
             if s.measurement_scope != Some(measured_in) {
-                s.label_message = engine.spec().scoped_signal_label(s).unwrap_or_else(|| {
+                s.label_message = engine.spec().scoped_signal_label(&s.key, s.scope).unwrap_or_else(|| {
                     let label = s.label_message.clone();
                     culprit_core::message!("health.label.whole_server", label = label)
                 });

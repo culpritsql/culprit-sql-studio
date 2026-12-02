@@ -112,12 +112,21 @@ pub enum SessionIdFormat {
 
 #[cfg(feature = "telemetry")]
 impl SessionIdFormat {
-    pub fn display(self, identity: &crate::telemetry::NativeActivityIdentity) -> String {
+    pub fn display(self, id: &str, generation: &str) -> String {
         match self {
-            Self::NativeId => identity.id.clone(),
-            Self::NativeIdAndGeneration => format!("{}/{}", identity.id, identity.generation),
+            Self::NativeId => id.to_owned(),
+            Self::NativeIdAndGeneration => format!("{id}/{generation}"),
         }
     }
+}
+
+/// Recorded clocks and server metadata used to describe the waits report's period.
+#[cfg(feature = "telemetry")]
+pub struct WaitReportPeriod<'a> {
+    pub server: &'a ServerInfo,
+    /// Normalized workload window, absent when there was no workload.
+    pub workload_hours: Option<f64>,
+    pub uptime_hours: Option<f64>,
 }
 
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
@@ -343,7 +352,7 @@ pub trait EngineSpec: Send + Sync {
     fn signal_scope(&self, server: &ServerInfo, key: &str) -> crate::MeasurementScope;
     /// A native label that already names its shared scope.
     #[cfg(feature = "telemetry")]
-    fn scoped_signal_label(&self, _signal: &crate::Signal) -> Option<crate::i18n::Message> {
+    fn scoped_signal_label(&self, _key: &str, _scope: crate::SignalScope) -> Option<crate::i18n::Message> {
         None
     }
     /// Advice for the driver's session settings or reset command, after generic transactions and pings are handled.
@@ -545,7 +554,11 @@ pub trait EngineSpec: Send + Sync {
 
     /// Scope and human source description for the Waits report on this engine.
     #[cfg(feature = "telemetry")]
-    fn wait_report_scope_and_source(&self, snapshot: &crate::Snapshot, attributed: bool) -> (crate::WaitScope, String);
+    fn wait_report_scope_and_source(
+        &self,
+        period: WaitReportPeriod<'_>,
+        attributed: bool,
+    ) -> (crate::WaitScope, String);
 
     /// Engine-specific explanatory notes for the Waits report.
     #[cfg(feature = "telemetry")]
@@ -569,8 +582,8 @@ pub trait EngineSpec: Send + Sync {
     fn session_id_format(&self) -> SessionIdFormat;
 
     #[cfg(feature = "telemetry")]
-    fn live_session_id(&self, identity: &crate::telemetry::NativeActivityIdentity) -> String {
-        self.session_id_format().display(identity)
+    fn live_session_id(&self, id: &str, generation: &str) -> String {
+        self.session_id_format().display(id, generation)
     }
 
     /// Validate a Live session's engine-specific identity before resolving credentials or issuing an operation.

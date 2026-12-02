@@ -13,11 +13,18 @@ pub(super) fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFram
         session.progress_eligible = frame.map(|frame| {
             session.activity_key.as_ref().and_then(|key| frame.row(key)).is_some_and(|row| {
                 let row = row.observation;
-                frame.has_session_generation_authority(&row.key.session)
+                let native_session = &row.key.session;
+                frame.has_session_generation_authority(native_session)
                     && !row.idle
                     && row.key.request.is_some()
-                    && frame.source().target.engine().spec().live_session_id(&row.key.session) == session.id
-                    && frame.session_rows(&row.key.session).count() == 1
+                    && frame
+                        .source()
+                        .target
+                        .engine()
+                        .spec()
+                        .live_session_id(&native_session.id, &native_session.generation)
+                        == session.id
+                    && frame.session_rows(native_session).count() == 1
                     && displayed.get(&session.id) == Some(&1)
             })
         });
@@ -84,11 +91,10 @@ fn explain_current_work(progress: &mut QueryProgress) -> Result<()> {
         return Err(invalid());
     }
     let report = culprit_checks::current_request_work::explain(captured, true)?;
-    if report
-        .entries
-        .iter()
-        .any(|point| progress.engine.spec().live_session_id(&point.actor.session) != progress.session)
-    {
+    if report.entries.iter().any(|point| {
+        let session = &point.actor.session;
+        progress.engine.spec().live_session_id(&session.id, &session.generation) != progress.session
+    }) {
         return Err(invalid());
     }
     progress.request_key = if progress.running == Some(true) {
@@ -227,7 +233,8 @@ mod tests {
         else {
             panic!()
         };
-        let session = Engine::Mysql.spec().live_session_id(&point.actor.session);
+        let native_session = &point.actor.session;
+        let session = Engine::Mysql.spec().live_session_id(&native_session.id, &native_session.generation);
         let mut input = QueryProgress::unobserved(&session, Engine::Mysql, snapshot.observed_until.clone());
         input.running = Some(true);
         input.current_work = Some(Box::new(CurrentRequestWorkSnapshot {

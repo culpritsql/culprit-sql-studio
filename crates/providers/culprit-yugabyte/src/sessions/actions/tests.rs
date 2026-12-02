@@ -93,8 +93,9 @@ async fn canonical_native_key_and_request_generation_reach_only_the_local_guarde
     assert_eq!(target.activity.session.id, format!("{NODE}/42"));
     assert_eq!(target.activity.session.generation, BACKEND);
     assert_eq!(target.activity.request.as_ref().unwrap().generation, REQUEST);
+    let session = &target.activity.session;
     assert_eq!(
-        culprit_core::Engine::Yugabyte.spec().live_session_id(&target.activity.session),
+        culprit_core::Engine::Yugabyte.spec().live_session_id(&session.id, &session.generation),
         format!("{NODE}/42/{BACKEND}")
     );
     let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", true);
@@ -181,12 +182,13 @@ async fn unknown_native_role_is_not_rewritten_to_match_a_claimed_known_role() {
 #[tokio::test]
 async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_production_refusal() {
     let target = original_target().await;
+    let native_session = &target.activity.session;
     let mut session = culprit_core::Session {
         resource_usage: None,
         progress_eligible: None,
         sql_context: None,
         activity_key: None,
-        id: culprit_core::Engine::Yugabyte.spec().live_session_id(&target.activity.session),
+        id: culprit_core::Engine::Yugabyte.spec().live_session_id(&native_session.id, &native_session.generation),
         action_target: Some(target),
         user: None,
         application: None,

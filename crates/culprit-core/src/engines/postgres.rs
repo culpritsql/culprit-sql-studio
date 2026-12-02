@@ -653,13 +653,12 @@ impl EngineSpec for Postgres {
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,
-        snapshot: &crate::Snapshot,
+        period: WaitReportPeriod<'_>,
         _attributed: bool,
     ) -> (crate::WaitScope, String) {
-        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
         (
             crate::WaitScope::Statements,
-            match hours {
+            match period.workload_hours {
                 Some(hours) => {
                     t!("view.waits.source.pg_stat_statements_since_reset", window = crate::since_reset_span(hours))
                 }

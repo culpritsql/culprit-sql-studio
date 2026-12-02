@@ -1046,6 +1046,45 @@ class ArchitectureCeilingTests(unittest.TestCase):
                          if scope == "culprit-workspace" for site in sites]
                 self.assertEqual(len(sites), expected, sites)
 
+    def test_portable_spec_accepts_narrow_inputs_and_leaves_native_methods_in_scope_for_later(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "lib.rs", "pub mod engines; pub struct Snapshot;")
+        self.write(core + "engines/mod.rs", '''
+            struct WaitReportPeriod<'a> { uptime: &'a Option<f64> }
+            enum WaitScope { Recorded }
+            enum SignalScope { Sampled }
+            struct Message;
+            pub trait EngineSpec {
+                fn wait_report_scope_and_source(&self, period: WaitReportPeriod<'_>, attributed: bool)
+                    -> (WaitScope, String);
+                fn scoped_signal_label(&self, key: &str, scope: SignalScope) -> Option<Message>;
+                fn live_session_id(&self, id: &str, generation: &str) -> String;
+                fn wait_report_notes(&self, snapshot: &crate::Snapshot) -> Vec<String>;
+            }
+        ''')
+        self.assertEqual(self.measured("EngineSpec", "native type in portable spec signature"), [])
+
+    def test_portable_spec_rejects_qualified_native_types_and_import_aliases(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "lib.rs", '''
+            pub mod engines;
+            pub mod model { pub struct Snapshot; pub struct QueryStat; pub struct IndexStat; }
+            pub mod telemetry { pub struct NativeActivityIdentity; }
+        ''')
+        for signature, forbidden in (
+            ("fn wait_report_scope_and_source(&self, snapshot: &crate::model::Snapshot);", "crate::model::Snapshot"),
+            ("fn live_session_id(&self, id: &Actor);", "Actor"),
+            ("fn scoped_signal_label(&self, query: Option<&crate::model::QueryStat>);", "crate::model::QueryStat"),
+            ("fn scoped_signal_label(&self) -> Option<crate::model::IndexStat>;", "crate::model::IndexStat"),
+        ):
+            with self.subTest(signature=signature):
+                self.write(core + "engines/mod.rs",
+                           "use crate::telemetry::NativeActivityIdentity as Actor; "
+                           "pub trait EngineSpec { " + signature + " }")
+                with self.assertRaisesRegex(RuntimeError, r"(?s)native type in portable spec signature.*"
+                                            + forbidden):
+                    BOUNDARIES.verify_ceilings(self.root)
+
     def test_review_spec_type_identity_imports_and_payload_edges(self):
         core = "crates/culprit-core/src/"
         self.write(core + "lib.rs", "pub mod engines;")

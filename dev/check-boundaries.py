@@ -1136,6 +1136,12 @@ MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#
 # Serialized field names may use snake_case, kebab-case or camelCase.
 ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
 RETURN_TYPE = re.compile(r"\s*->\s*(.+?)(?=\bwhere\b|[;{])", re.DOTALL)
+TRAIT_METHOD = re.compile(r"\bfn\s+(\w+)\s*(?:<[^;{]*?>\s*)?\(")
+PORTABLE_SPEC_METHODS = {"live_session_id", "scoped_signal_label", "wait_report_scope_and_source"}
+NATIVE_SPEC_TYPE = re.compile(
+    r"Snapshot|QueryStat|Native\w*Identity|SharedResourceIdentity|ActivityKey|CollectionTarget|"
+    r"TableStat|IndexStat|MssqlTableExt|MssqlIndexExt|ExistingIndexChange|MssqlCurrentTypeSchema"
+)
 
 
 def serde_member_names(body, syntax):
@@ -1185,13 +1191,27 @@ def generic_type_parameters(module):
         yield (*module.name, decl[1]), params
 
 
-def return_types(module, trait):
+def trait_methods(module, trait):
     end = after_balanced(module.syntax, trait.end(), BRACES, "{") - 1
     body = module.syntax[trait.end():end]
-    for method in re.finditer(r"\bfn\s+\w+\s*(?:<[^;{]*?>\s*)?\(", module_surface(body)):
+    for method in TRAIT_METHOD.finditer(module_surface(body)):
         end = after_balanced(body, method.end(), PARENTHESES, "(")
-        if signature := RETURN_TYPE.match(body, end):
-            yield signature[1]
+        yield method, body, end, RETURN_TYPE.match(body, end)
+
+
+def portable_spec_signature_sites(root, module, trait, names):
+    for method, body, end, result in trait_methods(module, trait):
+        if method[1] not in PORTABLE_SPEC_METHODS:
+            continue
+        signature_end = result.end() if result else end
+        for token in PATH.finditer(body, method.end(), signature_end):
+            parts = path_parts(token[0])
+            identity = names.resolve(module.name, parts)
+            if NATIVE_SPEC_TYPE.fullmatch(parts[-1]) or (identity and NATIVE_SPEC_TYPE.fullmatch(identity[-1])):
+                yield location(
+                    module.path.relative_to(root), module.body, trait.end() + token.start(),
+                    f"{method[1]} uses {token[0]}",
+                )
 
 
 def spec_and_field_sites(root, rust, crate_modules, sources):
@@ -1210,7 +1230,7 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
                     variants.setdefault(item, {})[marker] = f"{identity[-1]}::{member}"
     parameters = {}
     returned = []
-    traits = []
+    traits, native_signatures = [], []
     for package, module in crate_modules:
         parameters.update(((package, identity), params) for identity, params in generic_type_parameters(module))
         model = module.name
@@ -1220,7 +1240,9 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
         if model == ("engines",):
             for trait in re.finditer(r"\btrait\s+EngineSpec\b[^{]*\{", module.surface):
                 traits.append((path, module.offset + trait.start()))
-                returned.extend((package, model, types, ()) for types in return_types(module, trait))
+                returned.extend((package, model, result[1], ())
+                                for _, _, _, result in trait_methods(module, trait) if result)
+                native_signatures.extend(portable_spec_signature_sites(root, module, trait, sources[package]))
         for alias in re.finditer(r"\btype\s+([A-Z]\w*)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.surface):
             edges.setdefault((package, (*model, alias[1])), []).append(alias[2])
         # Type edges and member declarations require syntax. For each declared member, also test
@@ -1260,7 +1282,7 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
     def locations(sites):
         return [location(path, rust.read(root/path).code, offset, description)
                 for (path, offset), description in sorted(sites.items())]
-    return locations(exposed), locations(fields)
+    return locations(exposed), locations(fields), native_signatures
 
 
 PRELUDE_TYPES = {"Box", "Vec", "Option", "String", "Result", "Self"}
@@ -1285,12 +1307,13 @@ def core_model_ceilings(root, rust):
     sources = {"culprit-core": core, "culprit-model": model}
     helpers = [site for package, group in modules.items()
                for site in native_helper_sites(root, rust, package, group, sources)]
-    variants, fields = spec_and_field_sites(root, rust,
-                                          ((package, module) for package, group in modules.items() for module in group),
-                                          sources)
+    variants, fields, native_signatures = spec_and_field_sites(
+        root, rust, ((package, module) for package, group in modules.items() for module in group), sources,
+    )
     yield "engine helper call", "culprit-core", CORE_HELPER_CALL_CEILING, helpers
     yield "engine-prefixed portable field", "culprit-core", PORTABLE_FIELD_CEILING, fields
     yield "engine-named spec result variant", "EngineSpec", SPEC_VARIANT_CEILING, variants
+    yield "native type in portable spec signature", "EngineSpec", 0, native_signatures
 
 
 def dependency_entries(manifest):

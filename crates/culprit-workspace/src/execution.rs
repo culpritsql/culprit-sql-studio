@@ -526,7 +526,10 @@ impl Execution<'_> {
                     .iter()
                     .flat_map(|read| &read.observations)
                     .filter(|row| !row.has_session_generation_authority())
-                    .map(|row| route.stored.engine.spec().live_session_id(&row.key.session))
+                    .map(|row| {
+                        let session = &row.key.session;
+                        route.stored.engine.spec().live_session_id(&session.id, &session.generation)
+                    })
                     .collect::<Vec<_>>();
                 live.blocking =
                     culprit_core::blocking::analyze(route.stored.engine, &live.sessions, &locks, &unqualified_owners);

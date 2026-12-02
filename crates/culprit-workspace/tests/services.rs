@@ -60,9 +60,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap();
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
     let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
-    let id = Engine::Yugabyte
-        .spec()
-        .live_session_id(&culprit_core::telemetry::NativeActivityIdentity { id: format!("{node}/{pid}"), generation });
+    let id = Engine::Yugabyte.spec().live_session_id(&format!("{node}/{pid}"), &generation);
     let ws = Workspace::open_in(&dir).with_secrets(Arc::new(Memory::default()));
     ws.add_connection(NewConnection {
         name: "native-session-test".into(),

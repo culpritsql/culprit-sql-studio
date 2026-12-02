@@ -258,9 +258,9 @@ impl EngineSpec for Mssql {
     }
 
     #[cfg(feature = "telemetry")]
-    fn scoped_signal_label(&self, signal: &crate::Signal) -> Option<crate::i18n::Message> {
-        let whole = if signal.scope == crate::SignalScope::Sampled { "instance" } else { "server" };
-        Some(match signal.key.as_str() {
+    fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message> {
+        let whole = if scope == crate::SignalScope::Sampled { "instance" } else { "server" };
+        Some(match key {
             "batch-requests" => crate::message!("provider.mssql.signal.batch_requests", whole = "server"),
             "compiles-per-batch" => crate::message!("provider.mssql.signal.plans_compiled", whole = whole),
             "recompiles-per-batch" => crate::message!("provider.mssql.signal.plans_recompiled", whole = "server"),
@@ -715,21 +715,26 @@ impl EngineSpec for Mssql {
     }
 
     #[cfg(feature = "telemetry")]
-    fn wait_report_scope_and_source(&self, snapshot: &crate::Snapshot, attributed: bool) -> (crate::WaitScope, String) {
-        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
-        let uptime = snapshot.pressure.as_ref().and_then(|p| p.uptime_hours);
+    fn wait_report_scope_and_source(
+        &self,
+        period: WaitReportPeriod<'_>,
+        attributed: bool,
+    ) -> (crate::WaitScope, String) {
         if attributed {
             let keys = [
                 key!("view.waits.source.query_store_days"),
                 key!("view.waits.source.query_store_hours"),
                 key!("view.waits.source.query_store_minutes"),
             ];
-            return (crate::WaitScope::Window, super::wait_per_unit(hours.unwrap_or_default(), keys, &[]));
+            return (
+                crate::WaitScope::Window,
+                super::wait_per_unit(period.workload_hours.unwrap_or_default(), keys, &[]),
+            );
         }
-        if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+        if period.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
             return (
                 crate::WaitScope::SinceStartup,
-                match uptime {
+                match period.uptime_hours {
                     Some(uptime) => {
                         let keys = [
                             catalog_key!("view.waits.source.database_totals_days_ago"),
@@ -744,7 +749,7 @@ impl EngineSpec for Mssql {
         }
         (
             crate::WaitScope::SinceStartup,
-            match uptime {
+            match period.uptime_hours {
                 Some(uptime) => {
                     let keys = [
                         catalog_key!("view.waits.source.server_totals_days_ago"),

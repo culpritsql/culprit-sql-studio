@@ -134,11 +134,17 @@ fn live_actor_labels_use_explicit_engine_facts_without_changing_native_activity_
     for (engine, expected) in cases {
         assert_eq!(engine.spec().session_id_format(), expected);
         assert_eq!(engine.facts().session_id_format, expected);
-        assert_eq!(engine.spec().live_session_id(&identity), expected.display(&identity));
+        assert_eq!(
+            engine.spec().live_session_id(&identity.id, &identity.generation),
+            expected.display(&identity.id, &identity.generation)
+        );
     }
     assert_eq!(identity.id, "native-node/42");
-    assert_eq!(NativeId.display(&identity), "native-node/42");
-    assert_eq!(NativeIdAndGeneration.display(&identity), "native-node/42/2026-11-15T12:00:00Z");
+    assert_eq!(NativeId.display(&identity.id, &identity.generation), "native-node/42");
+    assert_eq!(
+        NativeIdAndGeneration.display(&identity.id, &identity.generation),
+        "native-node/42/2026-11-15T12:00:00Z"
+    );
 }
 
 #[test]

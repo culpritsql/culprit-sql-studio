@@ -313,11 +313,11 @@ impl EngineSpec for Mysql {
     }
 
     #[cfg(feature = "telemetry")]
-    fn scoped_signal_label(&self, signal: &crate::Signal) -> Option<crate::i18n::Message> {
-        Some(match signal.key.as_str() {
+    fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message> {
+        Some(match key {
             "history-length" => crate::message!("provider.mysql.signal.history_length"),
             "row-lock-time" => crate::message!("provider.mysql.signal.row_lock_time"),
-            "row-lock-waits" if signal.scope == crate::SignalScope::Sampled => {
+            "row-lock-waits" if scope == crate::SignalScope::Sampled => {
                 crate::message!("provider.mysql.signal.row_lock_waits_sampled")
             }
             _ => return None,
@@ -588,21 +588,22 @@ impl EngineSpec for Mysql {
     #[cfg(feature = "telemetry")]
     fn wait_report_scope_and_source(
         &self,
-        snapshot: &crate::Snapshot,
+        period: WaitReportPeriod<'_>,
         _attributed: bool,
     ) -> (crate::WaitScope, String) {
-        let hours = snapshot.workload.as_ref().map(|w| w.measurement_hours());
-        if !snapshot.server.has(Capability::PerformanceSchema) {
+        if !period.server.has(Capability::PerformanceSchema) {
             return (
                 crate::WaitScope::Statements,
-                t!("view.waits.source.slow_log_last", window = crate::last_span(hours.unwrap_or_default())),
+                t!(
+                    "view.waits.source.slow_log_last",
+                    window = crate::last_span(period.workload_hours.unwrap_or_default())
+                ),
             );
         }
-        let name = snapshot.server.name();
-        let uptime = snapshot.pressure.as_ref().and_then(|p| p.uptime_hours);
+        let name = period.server.name();
         (
             crate::WaitScope::SinceStartup,
-            match uptime {
+            match period.uptime_hours {
                 Some(uptime) => {
                     let keys = [
                         catalog_key!("view.waits.source.performance_schema_days_ago"),
