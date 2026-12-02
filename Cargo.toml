@@ -44,13 +44,13 @@ culprit-evidence = { path = "crates/culprit-evidence" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }
-culprit-mssql = { path = "crates/providers/culprit-mssql" }
+culprit-mssql-provider = { path = "crates/providers/culprit-mssql" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
-culprit-postgres = { path = "crates/providers/culprit-postgres" }
-culprit-clickhouse = { path = "crates/providers/culprit-clickhouse" }
-culprit-yugabyte = { path = "crates/providers/culprit-yugabyte" }
-culprit-mysql = { path = "crates/providers/culprit-mysql" }
-culprit-sqlite = { path = "crates/providers/culprit-sqlite" }
+culprit-postgres-provider = { path = "crates/providers/culprit-postgres" }
+culprit-clickhouse-provider = { path = "crates/providers/culprit-clickhouse" }
+culprit-yugabyte-provider = { path = "crates/providers/culprit-yugabyte" }
+culprit-mysql-provider = { path = "crates/providers/culprit-mysql" }
+culprit-sqlite-provider = { path = "crates/providers/culprit-sqlite" }
 culprit-querylog = { path = "crates/culprit-querylog" }
 culprit-workspace = { path = "crates/culprit-workspace" }
 culprit-mcp = { path = "crates/culprit-mcp" }

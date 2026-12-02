@@ -18,7 +18,7 @@ use culprit_collector::{
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use culprit_core::limits::OperationGuard;
-use culprit_mssql::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
+use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 

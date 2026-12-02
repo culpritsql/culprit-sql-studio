@@ -17,7 +17,7 @@ use culprit_collector::{
 };
 use culprit_core::limits::OperationGuard;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_mssql::native_test_support::{
+use culprit_mssql_provider::native_test_support::{
     self, SourceEndpoint, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
 };
 use culprit_read::cancellation::CollectionCancellation;

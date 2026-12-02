@@ -38,9 +38,9 @@ class MariaDbGalera:
         return values[2]
 
     def verify(self, selected_tests=None):
-        expected = [("culprit-mysql", NATIVE_SELECTION)]
+        expected = [("culprit-mysql-provider", NATIVE_SELECTION)]
         if selected_tests and selected_tests != expected:
             raise RuntimeError("the owned Galera fixture only runs its exact native positive selector")
         uid = self.require_owned()
-        self.database.test("culprit-mysql", NATIVE_SELECTION, environment={
+        self.database.test("culprit-mysql-provider", NATIVE_SELECTION, environment={
             "CULPRIT_MARIADB_GALERA_SINGLE_NODE": "1", "CULPRIT_MARIADB_GALERA_SERVER_UID": uid})

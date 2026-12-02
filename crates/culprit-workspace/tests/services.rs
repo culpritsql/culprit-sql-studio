@@ -23,7 +23,7 @@ fn home(tag: &str) -> PathBuf {
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_native_workspace_session_progress_and_cancel() {
     use culprit_core::{ConnectionSpec, SessionAction};
-    use culprit_postgres::wire::{Connector, INTERACTIVE, query_one, tagged};
+    use culprit_postgres_provider::wire::{Connector, INTERACTIVE, query_one, tagged};
     let dir = home("native-session-routing");
     let port: u16 = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
@@ -36,7 +36,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
         ..Default::default()
     };
     spec.options.insert("sslmode".into(), "disable".into());
-    let wrong = culprit_postgres::PostgresProvider::new(&ConnectionSpec {
+    let wrong = culprit_postgres_provider::PostgresProvider::new(&ConnectionSpec {
         engine: Some(Engine::Postgres),
         ..spec.copy_with_credentials()
     })
@@ -358,17 +358,17 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
 fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_lock() {
     let groups = [
         #[cfg(feature = "postgres")]
-        (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres::sources::MISC, "config"),
+        (include_str!("../../../fixtures/postgres-demo.json"), culprit_postgres_provider::sources::MISC, "config"),
         #[cfg(feature = "mysql")]
-        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql::sources::SIGNAL_READS, "config"),
+        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::SIGNAL_READS, "config"),
         #[cfg(feature = "mysql")]
-        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql::sources::MISC, "config"),
+        (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::MISC, "config"),
         #[cfg(feature = "mssql")]
-        (include_str!("../../../fixtures/mssql-demo.json"), culprit_mssql::sources::MISC, "config"),
+        (include_str!("../../../fixtures/mssql-demo.json"), culprit_mssql_provider::sources::MISC, "config"),
         #[cfg(feature = "mssql")]
         (
             include_str!("../../../fixtures/mssql-demo.json"),
-            culprit_mssql::sources::SIGNAL_READS,
+            culprit_mssql_provider::sources::SIGNAL_READS,
             "untrusted-constraint",
         ),
     ];
@@ -527,7 +527,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
 #[test]
 fn sql_server_lists_the_native_cpu_sources() {
     let sources = culprit_workspace::registry::sources(Engine::Mssql);
-    for source in [culprit_mssql::sources::CPU_POOLS, culprit_mssql::sources::CPU_HISTORY] {
+    for source in [culprit_mssql_provider::sources::CPU_POOLS, culprit_mssql_provider::sources::CPU_HISTORY] {
         assert!(sources.contains(&source), "missing {}", source.name);
     }
 }
@@ -535,7 +535,7 @@ fn sql_server_lists_the_native_cpu_sources() {
 #[cfg(feature = "mysql")]
 #[test]
 fn mysql_lists_the_native_galera_source() {
-    assert!(culprit_workspace::registry::sources(Engine::Mysql).contains(&culprit_mysql::sources::GALERA));
+    assert!(culprit_workspace::registry::sources(Engine::Mysql).contains(&culprit_mysql_provider::sources::GALERA));
 }
 
 #[cfg(feature = "mssql")]
@@ -563,7 +563,10 @@ fn native_request_memory_and_the_unsupported_request_share_an_id_but_describe_th
 #[test]
 fn denied_clickhouse_table_statistics_name_the_native_table() {
     let mut coverage = culprit_core::Coverage::default();
-    coverage.source_failed(&culprit_clickhouse::sources::TABLES, &Error::new(ErrorCode::PermissionDenied, "denied"));
+    coverage.source_failed(
+        &culprit_clickhouse_provider::sources::TABLES,
+        &Error::new(ErrorCode::PermissionDenied, "denied"),
+    );
     let (_, missing, _) = coverage.finish();
     let [lock] = missing.as_slice() else { panic!("expected one locked capability") };
     assert_eq!(lock.capability, culprit_core::Capability::TableStats);

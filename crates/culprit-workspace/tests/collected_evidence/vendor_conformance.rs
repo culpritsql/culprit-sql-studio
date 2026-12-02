@@ -52,7 +52,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
             })
         })
         .collect::<Vec<_>>();
-    let sources = culprit_mssql::sources::ALL
+    let sources = culprit_mssql_provider::sources::ALL
         .iter()
         .map(|source| {
             json!({
@@ -83,7 +83,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
         "source_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/sources.rs"))),
         "recipe_catalog_sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../providers/culprit-mssql/src/telemetry/recipes.rs"))),
         "schema_digest":catalog.digest(), "schemas":schemas, "sources":sources,
-        "recipes":culprit_mssql::telemetry_recipes(),
+        "recipes":culprit_mssql_provider::telemetry_recipes(),
         "performance_counter_profile":{"native_object":profile.native_object, "selection":profile.selection, "fields":counters,"database_field_ids":profile.database_field_ids},
         "field_context_export_version":1,"field_context_contracts":field_context_contracts(),
         "database_property_contract_export_version":1,"database_property_contracts":database_property_contracts(),

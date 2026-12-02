@@ -2186,7 +2186,7 @@ alongside preparation, observer and cleanup costs. Run it only through the dispo
 
 ```sh
 export CULPRIT_NATIVE_COST_RECEIPT_DIR="$(mktemp -d)"
-python3 dev/smoke-providers.py mssql --test culprit-mssql \
+python3 dev/smoke-providers.py mssql --test culprit-mssql-provider \
   activity::tempdb::native_tests::qualification::owned_task_space_cost_matrix_preserves_native_work_and_settlement
 ```
 
@@ -2200,7 +2200,7 @@ shutdown and cleanup outcomes. Use a fresh receipt directory with the same runne
 
 ```sh
 export CULPRIT_NATIVE_COST_RECEIPT_DIR="$(mktemp -d)"
-python3 dev/smoke-providers.py mssql --test culprit-mssql local_source::native_tests::
+python3 dev/smoke-providers.py mssql --test culprit-mssql-provider local_source::native_tests::
 ```
 
 A fast completed query does not exercise active cancellation. That case stays explicitly unqualified unless the
@@ -2211,7 +2211,7 @@ bounded completion without unsolicited rows. The stricter writer scenario requir
 remain observable while all five writer/reader controls are checked. Select it explicitly:
 
 ```sh
-python3 -B dev/smoke-providers.py mssql --test culprit-mssql \
+python3 -B dev/smoke-providers.py mssql --test culprit-mssql-provider \
   activity::page_targets::native_tests::writers::local_native_writer_plans_keep_targeted_writes_separate_from_readers_and_other_resources
 ```
 

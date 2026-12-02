@@ -11,7 +11,7 @@ use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::{blocking::*, limits::OperationGuard};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_mysql::{
+use culprit_mysql_provider::{
     MysqlProvider,
     native_test_support::{self as owned, BlockingFixture},
 };
@@ -111,8 +111,10 @@ async fn prove(fixture: &mut BlockingFixture) -> Result<()> {
 fn request(selection: CollectionSelection) -> Result<CollectionRequest> {
     let mut request =
         CollectionRequest { subject: CollectionSubject::Database, selection, budget: CollectionBudget::default() };
-    let recipe =
-        culprit_mysql::telemetry_recipes().into_iter().find(|recipe| recipe.accepts(&request)).ok_or_else(invalid)?;
+    let recipe = culprit_mysql_provider::telemetry_recipes()
+        .into_iter()
+        .find(|recipe| recipe.accepts(&request))
+        .ok_or_else(invalid)?;
     if matches!(&request.selection, CollectionSelection::SourceRead { .. })
         && (recipe.id != "mysql.metadata-lock-context"
             || !matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))

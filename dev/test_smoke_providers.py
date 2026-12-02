@@ -189,7 +189,7 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
             )
 
     def test_unrelated_or_broad_native_selection_is_refused_before_test_dispatch(self):
-        for tests in [[("culprit-postgres", "")], [("culprit-workspace", "checks_synthesis::")],
+        for tests in [[("culprit-postgres-provider", "")], [("culprit-workspace", "checks_synthesis::")],
                       [("culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST + "extra")]]:
             database = self.database()
             with self.assertRaisesRegex(RuntimeError, "explicit native library selector"):
@@ -361,7 +361,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         self.assertEqual(calls[0].args, ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"))
         self.assertEqual(calls[0].kwargs["test_features"],
                          ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
-        self.assertEqual(calls[1].args, ("culprit-postgres", "telemetry::native_tests::standby_errors::"))
+        self.assertEqual(calls[1].args, ("culprit-postgres-provider", "telemetry::native_tests::standby_errors::"))
         self.assertEqual(calls[1].kwargs["test_features"], ())
         self.assertTrue(all(call.kwargs["library"] for call in calls))
         for call in calls:
@@ -829,13 +829,13 @@ class MssqlNativePrerequisites(unittest.TestCase):
         self.assertIs(fixture_type, smoke.Database)
         self.assertEqual(selectors, (smoke.MSSQL_DATABASE_COUNTER_TEST,))
         self.assertEqual(smoke.selected_mssql_cases(None, selectors),
-                         [("culprit-mssql", smoke.MSSQL_DATABASE_COUNTER_TEST)])
+                         [("culprit-mssql-provider", smoke.MSSQL_DATABASE_COUNTER_TEST)])
         database = self.fixture(fixture_type, "mssql-database-counters")
         database.sql = Mock()
         database.seed()
         self.assertTrue(any("CREATE TABLE dbo.smoke_rows" in call.args[0]
                             for call in database.sql.call_args_list))
-        self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, smoke.OPTIONAL_NATIVE_MODULES["culprit-mssql"])
+        self.assertIn(smoke.MSSQL_DATABASE_COUNTER_TEST, smoke.OPTIONAL_NATIVE_MODULES["culprit-mssql-provider"])
 
     def test_full_text_install_is_owned_version_matched_and_verified_after_the_existing_restart(self):
         database = self.fixture(smoke.FullTextDatabase, "mssql-fulltext")
@@ -877,17 +877,17 @@ class MssqlNativePrerequisites(unittest.TestCase):
 
     def test_dedicated_filters_preserve_every_case_and_refuse_wrong_broad_or_duplicate_requests(self):
         for _, selectors in smoke.MSSQL_DEDICATED_CASES.values():
-            expected = [("culprit-mssql", selection) for selection in selectors]
+            expected = [("culprit-mssql-provider", selection) for selection in selectors]
             self.assertEqual(smoke.selected_mssql_cases(None, selectors), expected)
             for selected in expected:
                 self.assertEqual(smoke.selected_mssql_cases([selected], selectors), [selected])
-            for wrong in [[("culprit-mssql", "native_tests::")], [("culprit-postgres", selectors[0])],
+            for wrong in [[("culprit-mssql-provider", "native_tests::")], [("culprit-postgres-provider", selectors[0])],
                           [expected[0], expected[0]]]:
                 with self.assertRaisesRegex(ValueError, "exact native library cases"):
                     smoke.selected_mssql_cases(wrong, selectors)
 
     def test_wrong_dedicated_filter_refuses_before_any_container_is_started(self):
-        with patch.object(sys, "argv", ["smoke-providers.py", "mssql-empty-catalog", "--test", "culprit-mssql", "native_tests::"]), \
+        with patch.object(sys, "argv", ["smoke-providers.py", "mssql-empty-catalog", "--test", "culprit-mssql-provider", "native_tests::"]), \
              patch.object(smoke.signal, "signal"), patch.object(smoke.Database, "start") as start:
             with self.assertRaisesRegex(ValueError, "exact native library cases"):
                 smoke.main()
@@ -897,7 +897,7 @@ class MssqlNativePrerequisites(unittest.TestCase):
         database = self.fixture(smoke.Database, "mssql")
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as tests:
-            database.test("culprit-mssql", "native_tests::")
+            database.test("culprit-mssql-provider", "native_tests::")
         skips = tests.call_args.kwargs["skip"]
         for name in [smoke.AG_WORKLOAD_TEST, smoke.MSSQL_EMPTY_CATALOG_TEST, smoke.MSSQL_DATABASE_COUNTER_TEST,
                      smoke.MSSQL_QUERY_HISTORY_TEST, smoke.MSSQL_SCALAR_GRANT_TEST, *smoke.MSSQL_FULL_TEXT_TESTS, smoke.MSSQL_SQL2016_TEST]:
@@ -921,12 +921,12 @@ class MssqlNativePrerequisites(unittest.TestCase):
         for role, database, rows in topology.members:
             self.assertEqual(database.test.call_count, 2)
             self.assertTrue(database.test.call_args_list[0].args[1].startswith("telemetry::replication::native_tests::"))
-            self.assertEqual(database.test.call_args_list[1].args, ("culprit-mssql", smoke.AG_WORKLOAD_TEST))
+            self.assertEqual(database.test.call_args_list[1].args, ("culprit-mssql-provider", smoke.AG_WORKLOAD_TEST))
             environment = database.test.call_args_list[1].kwargs["environment"]
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROLE"], role)
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS"], str(rows))
             self.assertEqual(environment["CULPRIT_MSSQL_REPLICATION_EXPECT_GROUP"], topology.name)
-        topology.verify([("culprit-mssql", smoke.AG_WORKLOAD_TEST)])
+        topology.verify([("culprit-mssql-provider", smoke.AG_WORKLOAD_TEST)])
         self.assertTrue(all(database.test.call_count == 3 for _, database, _ in topology.members))
 
 
@@ -954,7 +954,7 @@ class NativeSelection(unittest.TestCase):
             ("jobs::native_tests::", [refused_connection_control, mars_control, instance_control, schema_queue_control, "telemetry::replication::native_tests::", strict_holder, strict_writer, cache_control, phase_control]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                plain.test("culprit-mssql", selection)
+                plain.test("culprit-mssql-provider", selection)
                 self.assertEqual(run_tests.call_args.kwargs["skip"], expected + dedicated)
 
     def test_refused_connection_control_requires_its_explicit_owned_selection(self):
@@ -964,7 +964,7 @@ class NativeSelection(unittest.TestCase):
         selected = module + "owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original"
         for selection in ("", "native_tests::", "conn::native_tests::", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::", "conn::native_tests::"))
 
     def test_instance_census_requires_its_explicit_owned_namespace(self):
@@ -974,7 +974,7 @@ class NativeSelection(unittest.TestCase):
         selected = module + "owned_boxed_instance_census_preserves_native_member_idle_clients_recent_view_and_canonical_original"
         for selection in ("", "native_tests::", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
 
     def test_schema_queue_requires_its_explicit_owned_namespace(self):
@@ -984,7 +984,7 @@ class NativeSelection(unittest.TestCase):
         selected = module + "same_owned_schema_queue_excludes_the_other_object_and_ended_request"
         for selection in ("", "native_tests::", module, selected):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 self.assertEqual(module in run_tests.call_args.kwargs["skip"], selection in ("", "native_tests::"))
 
     def test_mssql_broad_selection_runs_compatibility_once_and_exact_selection_preserves_strict_qualification(self):
@@ -1003,14 +1003,14 @@ class NativeSelection(unittest.TestCase):
             (prefix + strict, [prefix + strict]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 run_tests.assert_called_once()
                 skips = run_tests.call_args.kwargs["skip"]
                 selected = [test for test in native_tests if selection in test and not any(skip in test for skip in skips)]
                 self.assertEqual(selected, expected)
         database.test = Mock()
         database.verify()
-        ordinary = [call for call in database.test.call_args_list if call.args == ("culprit-mssql", "native_tests::")]
+        ordinary = [call for call in database.test.call_args_list if call.args == ("culprit-mssql-provider", "native_tests::")]
         self.assertEqual(len(ordinary), 1, "default verification owns one broad native run")
 
     def test_mssql_broad_selection_runs_writer_sql_without_claiming_strict_writer_qualification(self):
@@ -1032,7 +1032,7 @@ class NativeSelection(unittest.TestCase):
             (regression_prefix + regression, [regression_prefix + regression]),
         ]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 run_tests.assert_called_once()
                 skips = run_tests.call_args.kwargs["skip"]
                 selected = [test for test in native_tests if selection in test and not any(skip in test for skip in skips)]
@@ -1051,7 +1051,7 @@ class NativeSelection(unittest.TestCase):
                                     (phases, [prefix + phases]), (prefix + phases, [prefix + phases]),
                                     (smoke.MSSQL_SCALAR_GRANT_TEST, [])]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mssql", selection)
+                database.test("culprit-mssql-provider", selection)
                 skips = run_tests.call_args.kwargs["skip"]
                 if selection == smoke.MSSQL_SCALAR_GRANT_TEST:
                     self.assertNotIn(smoke.MSSQL_SCALAR_GRANT_TEST, skips)
@@ -1063,7 +1063,7 @@ class NativeSelection(unittest.TestCase):
         database.test_environment = Mock(return_value={})
         for selection in ("telemetry::native_tests::", "native_tests::"):
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mysql", selection)
+                database.test("culprit-mysql-provider", selection)
                 self.assertEqual(run_tests.call_args.kwargs["skip"], [
                     "telemetry::native_tests::replication::",
                     "telemetry::native_tests::replication_movement::",
@@ -1075,7 +1075,7 @@ class NativeSelection(unittest.TestCase):
         database = smoke.Database(smoke.FIXTURES[1])
         database.test_environment = Mock(return_value={})
         with patch.object(smoke, "run_tests") as run_tests:
-            database.test("culprit-mysql", "telemetry::native_tests::replication_movement::")
+            database.test("culprit-mysql-provider", "telemetry::native_tests::replication_movement::")
         self.assertEqual(run_tests.call_args.kwargs["skip"], [
             "telemetry::native_tests::replication::", "telemetry::native_tests::group_replication::", "telemetry::native_tests::galera::",
         ])
@@ -1088,7 +1088,7 @@ class NativeSelection(unittest.TestCase):
             "telemetry::native_tests::group_replication::owned_plain_mysql_preserves_qualified_unavailable_group_sources_instead_of_healthy_empty",
         ):
             with patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mysql", selection)
+                database.test("culprit-mysql-provider", selection)
             self.assertEqual(run_tests.call_args.kwargs["skip"], [
                 "telemetry::native_tests::replication::", "telemetry::native_tests::replication_movement::", "telemetry::native_tests::galera::",
             ])
@@ -1114,7 +1114,7 @@ class NativeSelection(unittest.TestCase):
             database.test_environment = Mock(return_value={})
             for selection, admitted in cases:
                 with self.subTest(fixture=name, selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                    database.test("culprit-postgres", selection)
+                    database.test("culprit-postgres-provider", selection)
                     self.assertCountEqual(run_tests.call_args.kwargs["skip"], optional - {admitted})
 
     def test_default_verification_keeps_installed_and_absent_job_cases_on_their_own_fixtures(self):
@@ -1133,8 +1133,8 @@ class NativeSelection(unittest.TestCase):
     def test_explicit_fixture_selection_does_not_add_a_second_default_jobs_run(self):
         database = smoke.Database(next(fixture for fixture in smoke.FIXTURES if fixture.name == "timescale"))
         database.test = Mock()
-        database.verify([("culprit-postgres", "jobs::limits::")])
-        database.test.assert_called_once_with("culprit-postgres", "jobs::limits::", library=True, skip=None)
+        database.verify([("culprit-postgres-provider", "jobs::limits::")])
+        database.test.assert_called_once_with("culprit-postgres-provider", "jobs::limits::", library=True, skip=None)
 
 
     def test_mssql_query_history_runs_on_dedicated_empty_catalog_fixture_and_leaves_shared_smoke_workload_intact(self):
@@ -1146,14 +1146,14 @@ class NativeSelection(unittest.TestCase):
         database.verify()
         selections = [call.args for call in database.test.call_args_list]
         self.assertEqual(selections[0], ("culprit-workspace", "live_providers::live_registered_provider"))
-        self.assertEqual(selections.count(("culprit-mssql", "native_tests::")), 1)
-        self.assertEqual(selections.count(("culprit-mssql", history)), 0)
+        self.assertEqual(selections.count(("culprit-mssql-provider", "native_tests::")), 1)
+        self.assertEqual(selections.count(("culprit-mssql-provider", history)), 0)
         database.test.reset_mock()
-        database.verify([("culprit-mssql", history)])
-        database.test.assert_called_once_with("culprit-mssql", history, library=True, skip=None)
+        database.verify([("culprit-mssql-provider", history)])
+        database.test.assert_called_once_with("culprit-mssql-provider", history, library=True, skip=None)
         database.test.reset_mock()
-        database.verify([("culprit-mssql", "native_tests::")])
-        database.test.assert_called_once_with("culprit-mssql", "native_tests::", library=True, skip=None)
+        database.verify([("culprit-mssql-provider", "native_tests::")])
+        database.test.assert_called_once_with("culprit-mssql-provider", "native_tests::", library=True, skip=None)
 
     def test_agent_metadata_success_cannot_hide_a_failed_history_selection(self):
         database = smoke.AgentDatabase(smoke.replace(
@@ -1162,7 +1162,7 @@ class NativeSelection(unittest.TestCase):
         history = "jobs::native_tests::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader"
         database.test = Mock(side_effect=[None, RuntimeError("controlled incomplete Agent execution")])
         with self.assertRaisesRegex(RuntimeError, "incomplete Agent execution"):
-            database.verify([("culprit-mssql", metadata), ("culprit-mssql", history)])
+            database.verify([("culprit-mssql-provider", metadata), ("culprit-mssql-provider", history)])
         self.assertEqual([call.args[1] for call in database.test.call_args_list], [metadata, history])
 
 
@@ -1441,7 +1441,7 @@ class TestSelection(unittest.TestCase):
         commands = Mock()
         commands.run.return_value = (0, "test result: ok. 0 passed; 0 failed; 4 filtered out")
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any"):
-            smoke.run_tests(commands, "culprit-yugabyte", "missing-case", {})
+            smoke.run_tests(commands, "culprit-yugabyte-provider", "missing-case", {})
 
 
 class GaleraSupervisor(unittest.TestCase):
@@ -1465,7 +1465,7 @@ class GaleraSupervisor(unittest.TestCase):
         self.assertEqual(database.sql.call_count, 2)
         self.assertTrue(all(call.kwargs["timeout"] == 5 for call in database.sql.call_args_list))
         self.assertTrue(all(call.args[0].startswith("/* culprit */ SELECT VERSION(),@@hostname,") for call in database.sql.call_args_list))
-        self.assertEqual(database.test.call_args.args, ("culprit-mysql", NATIVE_SELECTION))
+        self.assertEqual(database.test.call_args.args, ("culprit-mysql-provider", NATIVE_SELECTION))
         self.assertEqual(database.test.call_args.kwargs["environment"]["CULPRIT_MARIADB_GALERA_SINGLE_NODE"], "1")
 
     def test_foreign_container_fails_before_metadata_sql_and_closes_the_same_owner(self):
@@ -1497,7 +1497,7 @@ class GaleraSupervisor(unittest.TestCase):
         database.test_environment = Mock(return_value={})
         for selection in ["telemetry::native_tests::", NATIVE_SELECTION]:
             with self.subTest(selection=selection), patch.object(smoke, "run_tests") as run_tests:
-                database.test("culprit-mysql", selection)
+                database.test("culprit-mysql-provider", selection)
                 skips = run_tests.call_args.kwargs["skip"]
                 self.assertEqual(any("telemetry::native_tests::galera::" == skip for skip in skips), selection != NATIVE_SELECTION)
 
@@ -1556,7 +1556,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
                 execute.assert_not_called()
             selected = self.database("mysql", policy)
             other = smoke.MYSQL_METADATA_CONTEXT if policy == smoke.MYSQL_AUTOMATIC_BLOCKING else smoke.MYSQL_AUTOMATIC_BLOCKING
-            for tests in [[("culprit-workspace", "unrelated_test")], [("culprit-mysql", policy.selection)],
+            for tests in [[("culprit-workspace", "unrelated_test")], [("culprit-mysql-provider", policy.selection)],
                           [("culprit-workspace", policy.selection), ("culprit-workspace", other.selection)]]:
                 with self.subTest(policy=policy.name, tests=tests), \
                      patch.object(selected, "receipt_environment") as receipts, patch.object(selected, "test") as execute:

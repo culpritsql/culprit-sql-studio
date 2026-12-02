@@ -14,7 +14,7 @@ use culprit_core::{
     CommitPipelineCounterKind, CommitPipelineIntervalMechanism, CommitPipelineIntervalScope, CommitPipelineStage,
     MeasurementScope, limits::OperationGuard,
 };
-use culprit_postgres::{
+use culprit_postgres_provider::{
     PostgresProvider,
     native_test_support::{self as owned, COMMIT_INTERVENTION_ROWS, CommitPipelineFixture},
 };

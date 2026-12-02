@@ -3,7 +3,9 @@
 
 // Plaintext fixture construction is available only in debug/test builds. Shipping features never enable this feature.
 #[cfg(all(feature = "native-test-support", not(debug_assertions)))]
-compile_error!("culprit-mssql native-test-support requires debug assertions and is unavailable in release builds");
+compile_error!(
+    "culprit-mssql-provider native-test-support requires debug assertions and is unavailable in release builds"
+);
 
 mod activity;
 mod actual;

@@ -30,9 +30,9 @@ An engine module in `culprit-core/src/local_capture_analysis/` declares each off
 | `culprit-plans` | Pure plan/deadlock parsers, comparison, presentation and explicit-clock plan exports, shared by database providers and the browser. No drivers or native I/O. |
 | `culprit-wasm` | JSON ABI for the same plan operations; the typed JavaScript package reuses generated Core declarations. |
 | `culprit-read` | Provider-independent response budgets, bounded row delivery, `StreamingCursor`/`SettledSession` lifecycles, native admission fences and snapshot/frame paging. No SQL, connections, scheduling or destination state. |
-| `culprit-pgwire` | Shared PostgreSQL wire-protocol transport, TLS/certificate loading, and recorded-statement privilege isolation (`trust`), shared by `culprit-postgres` and `culprit-yugabyte` without sibling-provider coupling. |
+| `culprit-pgwire` | Shared PostgreSQL wire-protocol transport, TLS/certificate loading, and recorded-statement privilege isolation (`trust`), shared by `culprit-postgres-provider` and `culprit-yugabyte-provider` without sibling-provider coupling. |
 | `culprit-core` | The model (`Snapshot`, `Plan`, `Finding`, `FindingFacts`, closed per-engine extensions like `MssqlTableExt` / `MssqlIndexExt`), `EngineSpec`, `Dialect`, the `Check`, interactive `Provider` and background `TelemetryProvider` traits, plan insights, `Coverage`, and `reports/` DTOs. No I/O. |
-| `culprit-mssql`, `culprit-postgres`, `culprit-yugabyte`, `culprit-mysql`, `culprit-clickhouse`, `culprit-sqlite` | Providers: the sources for one engine, and explain, live sessions, deadlocks where supported. Every built-in `Provider::run` is read-only by construction. YugabyteDB owns DocDB measurements and shares `culprit-pgwire` wire transport, not PostgreSQL heap collectors. SQLite reads a file, read-only: schema, statistics, settings and plans, no sessions or waits. |
+| `culprit-mssql-provider`, `culprit-postgres-provider`, `culprit-yugabyte-provider`, `culprit-mysql-provider`, `culprit-clickhouse-provider`, `culprit-sqlite-provider` | Providers: the sources for one engine, and explain, live sessions, deadlocks where supported. Every built-in `Provider::run` is read-only by construction. YugabyteDB owns DocDB measurements and shares `culprit-pgwire` wire transport, not PostgreSQL heap collectors. SQLite reads a file, read-only: schema, statistics, settings and plans, no sessions or waits. |
 | `culprit-querylog` | Logs an application's framework already writes (Rails, Django, EF Core, Phoenix/Ecto, JSON lines), read into a `Workload` for an engine that keeps no statement history: one module per format behind a `Format` trait, statements grouped by `culprit_core::fingerprint`. The log's own timestamps are its period (`Workload.log`), never "the last N hours". |
 | `culprit-checks` | The analysis pipeline, every check, the refine rules (driven by typed `FindingFacts` policies rather than check-ID strings), and the views built on a report. |
 | `culprit-synthesis` | Pure retained-evidence, multi-engine `CatalogContext`, and incident synthesis (`ChecksSynthesizer`, `collected_evidence`, `collected_resources`) with zero database drivers, collectors, credentials or host process dependencies. |
@@ -272,7 +272,7 @@ uses the same durable source admission and native shutdown checks as scans and c
 release uncertain database work to a replacement operation.
 
 Interactive and background consumers share provider-owned native readers for equivalent evidence. SQL Server
-activity uses `culprit-mssql::activity`: one metadata projection and decoder, with explicit visibility, database
+activity uses `culprit-mssql-provider::activity`: one metadata projection and decoder, with explicit visibility, database
 identity, detail selectors and read budgets. Live projects these facts into sessions and can request idle sessions'
 previous batches. Background activity first freezes a metadata-only baseline, including ordinary and short-lived
 observed waits, without SQL payload or optional blocker walks. Source-supplied owner references stay in the same
@@ -280,7 +280,7 @@ native row. Later SQL enrichment verifies the session and request generations, d
 and statement offsets; a previous batch never becomes a current statement. Native local datetime values remain
 opaque identity tokens, while observation times are UTC. A joined request takes precedence over a later absence
 probe: DMV reads are not atomic, and ended statements remain unavailable through the enrichment guard.
-Query Store uses `culprit-mssql::query_store`: shared native runtime/wait relations, strict decoders, definition
+Query Store uses `culprit-mssql-provider::query_store`: shared native runtime/wait relations, strict decoders, definition
 identities and complete bounded payload reads. Interactive summaries, timelines, period comparisons and plan variants
 remain database-side projections; background capture preserves native interval/outcome/replica fragments. Native
 layout detection handles optional statistics without treating timeouts as schema fallback. Both consumers keep
@@ -344,7 +344,7 @@ database-scoped deadlock ring buffer through the same native reader and
 rechecks exact event membership before completing a capture. Unknown retention remains explicit; a complete bounded
 read never proves that no earlier events were lost.
 
-SQL Server resource evidence lives in `culprit-mssql::resources`. Retained history, selected timestamp windows and
+SQL Server resource evidence lives in `culprit-mssql-provider::resources`. Retained history, selected timestamp windows and
 latest-sample reads share a native field projection and decoder, retaining units, replica role, scope, unknowns
 and fractional timestamps. The scan projects the same samples into its resource timeline and pressure summary,
 without a separate aggregate query. Its resource read has its own bounded owner and coverage, so another collector's
@@ -352,7 +352,7 @@ failure cannot erase readable resource evidence. Collection adapters own export 
 primary-replica capture policy; native reads preserve secondary replica identities. Workload admission consumes the
 same latest-sample facts and treats stale, future or unavailable pressure as unknown.
 
-`culprit-mssql::read::ReadSession` owns bounded native work, cancellation acknowledgement and transport lifetime.
+`culprit-mssql-provider::read::ReadSession` owns bounded native work, cancellation acknowledgement and transport lifetime.
 Only fully drained, confirmed quiescent statistics clients return to the provider's existing connection pool.
 Optional detail failures preserve metadata with explicit unavailability; incomplete metadata, exhausted budgets
 and unconfirmed cancellation cannot publish a fresh observation.
@@ -478,7 +478,7 @@ The package layout distinguishes independent extension roles:
 
 | Directory | Role | Examples |
 |---|---|---|
-| `crates/providers/` | Databases being analyzed | `culprit-postgres`, `culprit-mssql` |
+| `crates/providers/` | Databases being analyzed | `culprit-postgres-provider`, `culprit-mssql-provider` |
 | `crates/telemetry/` | Analytical destinations | `culprit-store-adx`, `culprit-store-clickhouse` |
 | `crates/recovery/` | Private object recovery transports | `culprit-blob-azure`, `culprit-blob-s3` |
 | `crates/culprit-cloud/` | Cloud discovery and metrics adapters | `culprit-cloud` |
@@ -686,13 +686,13 @@ rows cannot hide misattributed source coverage. Complete empty sources can estab
 declared scope; unavailable or restricted sources preserve earlier evidence. Azure primary selection is an export
 policy over native updateability facts; the shared activity reader still exposes those facts to interactive consumers.
 
-`culprit-mssql::waits` owns native cumulative wait reads and scan projections. The SQL Server `EngineSpec` classifies
+`culprit-mssql-provider::waits` owns native cumulative wait reads and scan projections. The SQL Server `EngineSpec` classifies
 native wait types for scans, live sessions, retained snapshots and warehouse incidents. A scan's category mix and
 pressure totals use one native snapshot. Export preserves nonzero idle and unknown types, exact integer
 counts/times, native scope and unknown reset evidence. Short samples subtract integers before converting for display
 and reject visible resets. Maximum wait duration is a maximum, not an additive counter or a derived interval cost.
 
-`culprit-mssql::storage_io` owns bounded file I/O facts and their application projection. Native function arguments
+`culprit-mssql-provider::storage_io` owns bounded file I/O facts and their application projection. Native function arguments
 select only the target database and optional shared tempdb, never an all-database enumeration followed by a filter.
 Left catalog joins preserve file IDs and counters when names/types are unavailable. Point exports retain exact totals,
 zero-I/O files, units, unknown reset evidence and per-source closure; display ranking cannot truncate raw completeness.
@@ -702,7 +702,7 @@ control-flow branch. Cache pages, page-server responses, simulated writes, log-s
 cannot acquire conventional storage-operation semantics from an engine name or a nonzero timer. Unknown metadata
 stays unknown. Log merging and storage grouping preserve accounting, replica, scope, reset and write operation.
 
-`culprit-mssql::activity::tempdb` owns task allocation/deallocation reading and reuses the page reader's extracted
+`culprit-mssql-provider::activity::tempdb` owns task allocation/deallocation reading and reuses the page reader's extracted
 request participant checker. Scans and `TaskSpaceSource` adapt the same capture; `FrozenSource` owns paging,
 completion and close proof. Capture-local task tuples provide no task generation or allocator evidence. Current
 SQL is checked request context only. The pure `views::task_space` explanation is reused by report preparation and
@@ -718,24 +718,24 @@ without acquiring later SQL. Task visibility is admitted separately from databas
 task access preserves coordinator facts with partial coverage. This extended native projection remains
 cost-unqualified. Durable activity-focused lookups name only their original coordinator and reject task substitutes.
 
-`culprit-mssql::performance` reads shared native counter facts once for pressure and connection churn. Typed units and
+`culprit-mssql-provider::performance` reads shared native counter facts once for pressure and connection churn. Typed units and
 counter nature come from the native counter format, not its display name. Unknown formats keep raw values and have
 no derived meaning. Global projections never combine instance rows, missing counters never become zeroes and short
 samples subtract integers before conversion. Empty native results are unavailable counters, not a clean measurement.
 
-`culprit-mssql::replication` owns bounded availability-replica and geo-link reads. Native identities, nullable roles,
+`culprit-mssql-provider::replication` owns bounded availability-replica and geo-link reads. Native identities, nullable roles,
 state/mode codes, queues and primary-only geo lag are typed facts shared by app projection and telemetry. Catalog
 metadata chooses optional columns; a failed statement never triggers a schema retry. Source coverage distinguishes
 unavailable reads, unknown direction and successful emptiness, including when independently read parts disagree.
 
-`culprit-mssql::settings` owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to `EngineSpec`; replica scope comes from the already-read native replication facts.
+`culprit-mssql-provider::settings` owns database, scoped and server configuration decoding and projects the same typed observations into app settings and current telemetry. Query Store options reuse its existing native source and the app probe's result. Configured and active values, secondary values, NULLs, scope and native/default-spec provenance stay separate. Configuration, state, measurements and unclassified future options are distinct; only comparable configuration facts can establish a configuration change. Per-source failures remain visible even when other settings succeed. Known fresh-install server defaults belong to `EngineSpec`; replica scope comes from the already-read native replication facts.
 
-`culprit-mssql::queues` owns current memory-grant and worker-task gauges. Counts use native request-level database
+`culprit-mssql-provider::queues` owns current memory-grant and worker-task gauges. Counts use native request-level database
 attribution; a session's default database cannot establish it. Unattributed members of shared queues remain coverage
 metadata and cannot become this database's queue or a healthy zero. Worker-task joins retain native request IDs to
 avoid multiplying MARS rows. App and export share units, selection thresholds, strict decoding and bounded ownership.
 
-`culprit-mssql::activity::memory` extends that same activity reader with explicit current execution grants. Scans
+`culprit-mssql-provider::activity::memory` extends that same activity reader with explicit current execution grants. Scans
 and the current-memory telemetry profile reuse its context, row decoding, generations and SQL enrichment guards.
 `ExecutionGrantObservation` separates waiting from granted reservations and preserves native optional/null columns.
 A request with unresolved generation or database ownership cannot acquire a database scope. Current SQL remains
@@ -743,22 +743,22 @@ context rather than proof of the granting statement; native Resource Governor id
 elastic-pool owner. Default scans skip this reader. Provisional results require final identity checks and confirmed
 shutdown, and snapshot sharing strips client labels without changing retained native counters.
 
-`culprit-mssql::oom_events` is the single bounded native OOM decoder for scans and explicit shared-resource
+`culprit-mssql-provider::oom_events` is the single bounded native OOM decoder for scans and explicit shared-resource
 collection. Only documented Azure SQL Database/Managed Instance products are admitted; boxed SQL Server and default
 scan profiles never query the view. Both paths require final context verification and confirmed owned shutdown.
 Native signed memory values and opaque bounded JSON are retained without forcing a guessed schema. Event time has
 no established UTC offset, cause codes are heuristic classifications, and the buffer supplies neither complete
 history nor a query/database owner. The pure view words this evidence independently from current pressure findings.
 
-`culprit-mssql::processors` reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
+`culprit-mssql-provider::processors` reads host logical processors, visible online user schedulers and their NUMA nodes through one bounded native operation. The app uses online SQL schedulers for its parallelism context. Export retains all three as separate exact server-scoped gauges; these measurements do not establish an Azure database's CPU quota or a cross-database resource identity. Unreadable topology stays unavailable, and zero visible schedulers does not become a usable zero-processor configuration.
 
-`culprit-mssql::cache_summary` owns the database-filtered plan-cache aggregate. App and export share exact entry counts
+`culprit-mssql-provider::cache_summary` owns the database-filtered plan-cache aggregate. App and export share exact entry counts
 and byte totals. Ad hoc and prepared entries with one cache lookup stay separate: parameterized reuse does not
 increment this native counter, so prepared entries cannot establish wasted cache or execution frequency. The app's
 cache advice uses only ad hoc entries. This operation scans cache metadata and has its own slow collection profile;
 it is excluded from the fast operational profile and requires source-cost qualification before fleet scheduling.
 
-`culprit-mssql::index_operations` owns one database-scoped native relation, column detection and exact decoder.
+`culprit-mssql-provider::index_operations` owns one database-scoped native relation, column detection and exact decoder.
 The scan reads it once for heap forwarding and index contention; export retains the supported native counters
 per object, index, partition and internal columnstore rowset. The application selects the counters it needs and
 sums integers before display conversion. Hidden metadata and missing partition counters make the assessment
@@ -770,7 +770,7 @@ membership, one native stream, cursor ownership, final EOF, coverage, identity v
 and protocol completion; cancellation retires the lifecycle before another read can start. Neither shared source
 knows a database engine or analytical destination.
 
-`culprit-mssql::query_store::tuning` owns automatic options, recommendations, forced-plan counters and query hints.
+`culprit-mssql-provider::query_store::tuning` owns automatic options, recommendations, forced-plan counters and query hints.
 Scans and `--collection tuning` share native layout detection and strict decoding. Each source has independent
 coverage; hidden metadata and failed reads cannot become unsupported features or empty success. Recommendation-time
 CPU statistics and exact aborted/execution counts are distinct from current runtime statistics. Native local dates
@@ -780,7 +780,7 @@ replica-specific fixes target the observed group. SQL is redacted at the export 
 display retains it. Native query/plan IDs in this profile are observation-scoped references, with no resolved
 definition or continuity claim. Per-replica plan-forcing locations require their separate native source.
 
-`culprit-mssql::version_store` reads database-attributable tempdb version-store space from aggregated metadata,
+`culprit-mssql-provider::version_store` reads database-attributable tempdb version-store space from aggregated metadata,
 preserving exact native kibibytes. Only a successful, fully known empty aggregate becomes zero. Native failures enter
 coverage; the app converts a known gauge to bytes. Tempdb allocation stays separate from ADR's persistent store.
 `version_store::persistent` owns the latter's metadata probe, ADR state and bounded native statistics. Disabled ADR
@@ -791,7 +791,7 @@ fractions without inventing a UTC offset. The app reports off-row PVS size as in
 threshold; the same reader supplies its raw export. Tempdb bytes cannot supply cleanup-size context while ADR is
 enabled or its state is unknown.
 
-`culprit-mssql::open_transactions` owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
+`culprit-mssql-provider::open_transactions` owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
 
 A provider (`culprit_core::Provider`, one per engine, chosen in `culprit-workspace/src/registry.rs`) collects a snapshot
 from its engine's sources: Query Store and the plan cache on SQL Server, `pg_stat_statements` on PostgreSQL,
@@ -887,7 +887,7 @@ parses carries them, whichever path captured it. Shared identifier quoting stays
 in `rows.rs`. The public provider traits and PostgreSQL's SQL helper exports retain their original interfaces.
 
 YugabyteDB has its own probe, catalogs, workload, native DIST plan reader and live sources. The shared `wire` boundary
-in `culprit-postgres` supplies authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
+in `culprit-postgres-provider` supplies authenticated/TLS sessions, planning ownership checks and bounded SQL execution.
 `EngineSpec::sql_syntax` shares YSQL's PostgreSQL grammar without inheriting heap, buffer-cache or vacuum measurements.
 `EngineSpec::statement_metrics` separately declares planning terminology and settings, write-row counts, per-statement
 lock timing, log terminology and missing measurements. The UI consumes these generated facts rather than identifying

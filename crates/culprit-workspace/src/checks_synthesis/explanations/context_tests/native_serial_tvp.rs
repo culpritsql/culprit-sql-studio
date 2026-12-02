@@ -10,7 +10,7 @@ use culprit_collector::{
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{limits::OperationGuard, plan_facts::RelationalInputKind};
 use culprit_evidence::original_projection::OriginalProjection;
-use culprit_mssql::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
+use culprit_mssql_provider::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 use std::{

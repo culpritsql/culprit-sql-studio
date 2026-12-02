@@ -1,4 +1,4 @@
-# culprit-postgres
+# culprit-postgres-provider
 
 ## Purpose
 

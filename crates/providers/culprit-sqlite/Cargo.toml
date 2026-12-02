@@ -1,5 +1,5 @@
 [package]
-name = "culprit-sqlite"
+name = "culprit-sqlite-provider"
 description = "SQLite provider for Culprit"
 version.workspace = true
 edition.workspace = true

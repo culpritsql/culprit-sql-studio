@@ -383,7 +383,7 @@ mod tests {
         let conn = rusqlite::Connection::open(&database).unwrap();
         conn.execute_batch("CREATE TABLE items (id INTEGER)").unwrap();
         drop(conn);
-        let provider = culprit_sqlite::SqliteProvider::new(&culprit_core::ConnectionSpec {
+        let provider = culprit_sqlite_provider::SqliteProvider::new(&culprit_core::ConnectionSpec {
             database: Some(database.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider.snapshot("test", &options).await.unwrap();
         attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false).await.unwrap();
-        let listed = culprit_sqlite::sources::QUERY_LOG;
+        let listed = culprit_sqlite_provider::sources::QUERY_LOG;
         let outcome = snapshot.source_outcome(listed.name).unwrap();
         assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
         let lock = snapshot.server.missing.iter().find(|lock| lock.capability == Capability::QueryLog).unwrap();

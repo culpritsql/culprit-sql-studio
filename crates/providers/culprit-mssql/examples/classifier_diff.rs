@@ -6,10 +6,10 @@
 //! Development aid: run against a throwaway server only.
 //!
 //! CULPRIT_MSSQL_ADO="Server=127.0.0.1,14333;Database=culprit_demo;User Id=sa;Password=…;TrustServerCertificate=true" \
-//!   cargo run -p culprit-mssql --example classifier_diff -- [batches] [seed]
+//!   cargo run -p culprit-mssql-provider --example classifier_diff -- [batches] [seed]
 
 use culprit_core::{Engine, Provider, sql};
-use culprit_mssql::{MssqlProvider, parse_ado};
+use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 /// Reads the classifier must keep accepting.
 const READS: &[&str] = &[

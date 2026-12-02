@@ -1,6 +1,6 @@
 //! Real PG18 physical recovery, normal default enrollment, selected source and canonical Gold publication.
 use super::*;
-use culprit_postgres::native_test_support::ReadableSecondaryFixture;
+use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
 
 const QUESTION: SourceReadQuestion = SourceReadQuestion::ReadableSecondaryRecovery;
 #[tokio::test]

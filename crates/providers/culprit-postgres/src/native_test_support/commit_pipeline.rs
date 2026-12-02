@@ -1,4 +1,4 @@
-//! Disposable PostgreSQL 18 comparable commit-batching workload helper; keeps `tokio_postgres` inside `culprit-postgres`.
+//! Disposable PostgreSQL 18 comparable commit-batching workload helper; keeps `tokio_postgres` inside `culprit-postgres-provider`.
 use super::{owner, specification};
 use crate::{connect::Connector, rows::quote_ident};
 use culprit_core::{ConnectionSpec, telemetry::*};

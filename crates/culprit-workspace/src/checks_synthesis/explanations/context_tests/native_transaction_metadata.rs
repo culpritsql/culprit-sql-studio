@@ -21,7 +21,7 @@ use culprit_collector::{
 use culprit_core::Provider;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::PostgresQuestion;
-use culprit_postgres::{
+use culprit_postgres_provider::{
     PostgresProvider,
     native_test_support::{
         self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,

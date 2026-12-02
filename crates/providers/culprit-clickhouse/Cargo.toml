@@ -1,5 +1,5 @@
 [package]
-name = "culprit-clickhouse"
+name = "culprit-clickhouse-provider"
 description = "Read-only ClickHouse database source and incident evidence"
 version.workspace = true
 edition.workspace = true

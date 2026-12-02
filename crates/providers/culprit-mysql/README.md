@@ -1,4 +1,4 @@
-# culprit-mysql
+# culprit-mysql-provider
 
 ## Purpose
 

@@ -17,17 +17,17 @@ use std::sync::Arc;
 pub fn sources(engine: Engine) -> &'static [Source] {
     match engine {
         #[cfg(feature = "mssql")]
-        Engine::Mssql => culprit_mssql::sources::ALL,
+        Engine::Mssql => culprit_mssql_provider::sources::ALL,
         #[cfg(feature = "postgres")]
-        Engine::Postgres => culprit_postgres::sources::ALL,
+        Engine::Postgres => culprit_postgres_provider::sources::ALL,
         #[cfg(feature = "clickhouse")]
-        Engine::Clickhouse => culprit_clickhouse::sources::ALL,
+        Engine::Clickhouse => culprit_clickhouse_provider::sources::ALL,
         #[cfg(feature = "yugabyte")]
-        Engine::Yugabyte => culprit_yugabyte::sources::ALL,
+        Engine::Yugabyte => culprit_yugabyte_provider::sources::ALL,
         #[cfg(feature = "mysql")]
-        Engine::Mysql => culprit_mysql::sources::ALL,
+        Engine::Mysql => culprit_mysql_provider::sources::ALL,
         #[cfg(feature = "sqlite")]
-        Engine::Sqlite => culprit_sqlite::sources::ALL,
+        Engine::Sqlite => culprit_sqlite_provider::sources::ALL,
         #[cfg(not(all(
             feature = "mssql",
             feature = "postgres",
@@ -60,10 +60,10 @@ pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
         #[cfg(feature = "yugabyte")]
         Engine::Yugabyte => ProviderRegistration::new(
             Arc::new(|spec, context| {
-                Ok(Box::new(culprit_yugabyte::YugabyteProvider::new(spec)?.with_read_context(context)?))
+                Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new(spec)?.with_read_context(context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
-            culprit_yugabyte::telemetry_recipes(),
+            culprit_yugabyte_provider::telemetry_recipes(),
         ),
         #[cfg(feature = "mysql")]
         Engine::Mysql => mysql_registration(),
@@ -72,10 +72,10 @@ pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
         #[cfg(feature = "sqlite")]
         Engine::Sqlite => ProviderRegistration::new(
             Arc::new(|spec, context| {
-                Ok(Box::new(culprit_sqlite::SqliteProvider::new(spec)?.with_read_context(context)?))
+                Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new(spec)?.with_read_context(context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
-            culprit_sqlite::telemetry_recipes(),
+            culprit_sqlite_provider::telemetry_recipes(),
         ),
         #[cfg(not(all(
             feature = "mssql",
@@ -95,17 +95,17 @@ pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
 #[cfg(feature = "clickhouse")]
 fn clickhouse_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| Ok(Box::new(culprit_clickhouse::ClickHouseProvider::new(spec, context)?))),
+        Arc::new(|spec, context| Ok(Box::new(culprit_clickhouse_provider::ClickHouseProvider::new(spec, context)?))),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_clickhouse::telemetry_recipes(),
+        culprit_clickhouse_provider::telemetry_recipes(),
     )?
     .with_builtin_safety(
-        culprit_clickhouse::component_version(),
-        Arc::new(culprit_clickhouse::verify_builtin_safety),
+        culprit_clickhouse_provider::component_version(),
+        Arc::new(culprit_clickhouse_provider::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_clickhouse::telemetry_profile_selectors(),
+        culprit_clickhouse_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
@@ -113,14 +113,19 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
 #[cfg(feature = "mysql")]
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| Ok(Box::new(culprit_mysql::MysqlProvider::new(spec)?.with_read_context(context)?))),
+        Arc::new(|spec, context| {
+            Ok(Box::new(culprit_mysql_provider::MysqlProvider::new(spec)?.with_read_context(context)?))
+        }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mysql::telemetry_recipes(),
+        culprit_mysql_provider::telemetry_recipes(),
     )?
-    .with_builtin_safety(culprit_mysql::component_version(), Arc::new(culprit_mysql::verify_builtin_safety))?;
+    .with_builtin_safety(
+        culprit_mysql_provider::component_version(),
+        Arc::new(culprit_mysql_provider::verify_builtin_safety),
+    )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_mysql::telemetry_profile_selectors(),
+        culprit_mysql_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_safety(request, profile)),
     )?;
     Ok(registration)
@@ -130,18 +135,18 @@ fn mysql_registration() -> Result<ProviderRegistration> {
 fn postgres_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_postgres::PostgresProvider::new(spec)?.with_read_context(context)?))
+            Ok(Box::new(culprit_postgres_provider::PostgresProvider::new(spec)?.with_read_context(context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres::telemetry_recipes(),
+        culprit_postgres_provider::telemetry_recipes(),
     )?;
     let registration = registration.with_builtin_safety(
-        culprit_postgres::component_version(),
-        Arc::new(culprit_postgres::verify_builtin_safety),
+        culprit_postgres_provider::component_version(),
+        Arc::new(culprit_postgres_provider::verify_builtin_safety),
     )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_postgres::telemetry_profile_selectors(),
+        culprit_postgres_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
@@ -151,7 +156,7 @@ fn postgres_registration() -> Result<ProviderRegistration> {
 fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistration> {
     #[cfg(feature = "collector")]
     let registration = registration.with_profile_source(
-        culprit_mssql::telemetry_profile_selectors(),
+        culprit_mssql_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )?;
     Ok(registration)
@@ -160,15 +165,22 @@ fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistra
 #[cfg(feature = "mssql")]
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
-        Arc::new(|spec, context| Ok(Box::new(culprit_mssql::MssqlProvider::new(spec)?.with_read_context(context)?))),
+        Arc::new(|spec, context| {
+            Ok(Box::new(culprit_mssql_provider::MssqlProvider::new(spec)?.with_read_context(context)?))
+        }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mssql::telemetry_recipes(),
+        culprit_mssql_provider::telemetry_recipes(),
     )?
-    .with_builtin_safety(culprit_mssql::component_version(), Arc::new(culprit_mssql::verify_builtin_safety))?;
+    .with_builtin_safety(
+        culprit_mssql_provider::component_version(),
+        Arc::new(culprit_mssql_provider::verify_builtin_safety),
+    )?;
     #[cfg(feature = "collector")]
     let registration = registration.with_native_qualification_issuer(
-        Arc::new(|spec, request| culprit_mssql::MssqlProvider::new(spec)?.qualification_source(request)),
-        Arc::new(|evidence| culprit_mssql::assess_recipe_qualification(evidence.manifest, evidence.captured.source())),
+        Arc::new(|spec, request| culprit_mssql_provider::MssqlProvider::new(spec)?.qualification_source(request)),
+        Arc::new(|evidence| {
+            culprit_mssql_provider::assess_recipe_qualification(evidence.manifest, evidence.captured.source())
+        }),
     );
     profile_intake(registration)
 }
@@ -187,7 +199,7 @@ mod tests {
                     assert!(culprit_core::telemetry::recipe_catalog_is_valid(registration.telemetry_recipes()));
                     #[cfg(feature = "mssql")]
                     if engine == Engine::Mssql {
-                        assert_eq!(registration.telemetry_recipes(), culprit_mssql::telemetry_recipes());
+                        assert_eq!(registration.telemetry_recipes(), culprit_mssql_provider::telemetry_recipes());
                         assert!(!registration.telemetry_recipes().is_empty());
                     }
                     assert!(
@@ -209,17 +221,17 @@ mod tests {
         type Catalog = fn() -> Vec<culprit_core::telemetry::RecipeDescriptor>;
         let catalogs: &[(Engine, Catalog)] = &[
             #[cfg(feature = "clickhouse")]
-            (Engine::Clickhouse, culprit_clickhouse::telemetry_recipes),
+            (Engine::Clickhouse, culprit_clickhouse_provider::telemetry_recipes),
             #[cfg(feature = "mssql")]
-            (Engine::Mssql, culprit_mssql::telemetry_recipes),
+            (Engine::Mssql, culprit_mssql_provider::telemetry_recipes),
             #[cfg(feature = "postgres")]
-            (Engine::Postgres, culprit_postgres::telemetry_recipes),
+            (Engine::Postgres, culprit_postgres_provider::telemetry_recipes),
             #[cfg(feature = "yugabyte")]
-            (Engine::Yugabyte, culprit_yugabyte::telemetry_recipes),
+            (Engine::Yugabyte, culprit_yugabyte_provider::telemetry_recipes),
             #[cfg(feature = "mysql")]
-            (Engine::Mysql, culprit_mysql::telemetry_recipes),
+            (Engine::Mysql, culprit_mysql_provider::telemetry_recipes),
             #[cfg(feature = "sqlite")]
-            (Engine::Sqlite, culprit_sqlite::telemetry_recipes),
+            (Engine::Sqlite, culprit_sqlite_provider::telemetry_recipes),
         ];
         for &(engine, catalog) in catalogs {
             assert_eq!(registration(engine).unwrap().telemetry_recipes(), catalog(), "{engine:?}");
@@ -236,13 +248,13 @@ mod tests {
             };
             let profiles = match engine {
                 #[cfg(feature = "clickhouse")]
-                Engine::Clickhouse => culprit_clickhouse::telemetry_profile_selectors(),
+                Engine::Clickhouse => culprit_clickhouse_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "postgres")]
-                Engine::Postgres => culprit_postgres::telemetry_profile_selectors(),
+                Engine::Postgres => culprit_postgres_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mssql")]
-                Engine::Mssql => culprit_mssql::telemetry_profile_selectors(),
+                Engine::Mssql => culprit_mssql_provider::telemetry_profile_selectors(),
                 #[cfg(feature = "mysql")]
-                Engine::Mysql => culprit_mysql::telemetry_profile_selectors(),
+                Engine::Mysql => culprit_mysql_provider::telemetry_profile_selectors(),
                 _ => vec![],
             };
             for recipe in registration.telemetry_recipes() {
@@ -428,7 +440,7 @@ mod mysql_safety_tests {
         .unwrap();
         assert!(profile.qualification().is_none());
         registration.validate_profile(&request, &profile).unwrap();
-        let provider = culprit_mysql::MysqlProvider::new(&ConnectionSpec {
+        let provider = culprit_mysql_provider::MysqlProvider::new(&ConnectionSpec {
             engine: Some(Engine::Mysql),
             host: "fixture.invalid".into(),
             database: Some("shop".into()),

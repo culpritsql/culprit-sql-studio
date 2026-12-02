@@ -1,5 +1,5 @@
 [package]
-name = "culprit-postgres"
+name = "culprit-postgres-provider"
 description = "Postgres provider for Culprit"
 version.workspace = true
 edition.workspace = true

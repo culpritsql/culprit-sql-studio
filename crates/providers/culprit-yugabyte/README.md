@@ -1,4 +1,4 @@
-# culprit-yugabyte
+# culprit-yugabyte-provider
 
 ## Purpose
 
@@ -14,7 +14,7 @@ Read YugabyteDB YSQL and DocDB diagnostics for Culprit.
 ## How it fits
 
 The provider implements the shared `culprit-core::Provider` interface. It reuses PostgreSQL wire transport and
-SQL execution from `culprit-postgres::wire`; YugabyteDB modules own storage meaning, node scope and native
+SQL execution from `culprit-postgres-provider::wire`; YugabyteDB modules own storage meaning, node scope and native
 feature selection. The engine supplies credentials, and Checks analyzes the returned facts without database I/O.
 
 ## Main entry points

@@ -12,7 +12,7 @@ use culprit_core::{
     blocking::{OutputBlockingDependency, OutputBlockingEvidence, OutputBlockingStatus},
     limits::OperationGuard,
 };
-use culprit_postgres::{
+use culprit_postgres_provider::{
     PostgresProvider,
     native_test_support::{self as owned, OutputConsumerFixture},
 };

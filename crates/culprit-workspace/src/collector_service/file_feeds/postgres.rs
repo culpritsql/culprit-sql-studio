@@ -27,7 +27,7 @@ pub(super) fn decode(
         Observation, ObservationBody,
         facts::{EngineFact, PostgresFact},
     };
-    use culprit_postgres::structured_logs;
+    use culprit_postgres_provider::structured_logs;
     let started = chrono::DateTime::parse_from_rfc3339(epoch).map_err(|_| invalid())?;
     let parse = |limits| {
         if eof {

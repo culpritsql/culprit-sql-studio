@@ -630,10 +630,13 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres::telemetry_recipes(),
+        culprit_postgres_provider::telemetry_recipes(),
     )
     .unwrap()
-    .with_builtin_safety(culprit_postgres::component_version(), Arc::new(culprit_postgres::verify_builtin_safety))
+    .with_builtin_safety(
+        culprit_postgres_provider::component_version(),
+        Arc::new(culprit_postgres_provider::verify_builtin_safety),
+    )
     .unwrap()
     .with_profile_source(
         vec![RecipeSelector::Collection(TelemetryCollection::Activity)],
@@ -769,13 +772,16 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_mssql::telemetry_recipes(),
+        culprit_mssql_provider::telemetry_recipes(),
     )
     .unwrap()
-    .with_builtin_safety(culprit_mssql::component_version(), Arc::new(culprit_mssql::verify_builtin_safety))
+    .with_builtin_safety(
+        culprit_mssql_provider::component_version(),
+        Arc::new(culprit_mssql_provider::verify_builtin_safety),
+    )
     .unwrap()
     .with_profile_source(
-        culprit_mssql::telemetry_profile_selectors(),
+        culprit_mssql_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
@@ -859,13 +865,16 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
             panic!("metadata-only enrollment cannot open a provider")
         }),
         ProviderConstructionPolicy::DeferredNativeWork,
-        culprit_postgres::telemetry_recipes(),
+        culprit_postgres_provider::telemetry_recipes(),
     )
     .unwrap()
-    .with_builtin_safety(culprit_postgres::component_version(), Arc::new(culprit_postgres::verify_builtin_safety))
+    .with_builtin_safety(
+        culprit_postgres_provider::component_version(),
+        Arc::new(culprit_postgres_provider::verify_builtin_safety),
+    )
     .unwrap()
     .with_profile_source(
-        culprit_postgres::telemetry_profile_selectors(),
+        culprit_postgres_provider::telemetry_profile_selectors(),
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();

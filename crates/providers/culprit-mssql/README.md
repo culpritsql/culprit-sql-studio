@@ -1,4 +1,4 @@
-# culprit-mssql
+# culprit-mssql-provider
 
 ## Purpose
 

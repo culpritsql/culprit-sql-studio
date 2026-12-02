@@ -185,16 +185,16 @@ class DependencyBoundaryTests(unittest.TestCase):
             for name in ["culprit-first", "culprit-new"]:
                 manifest = root / "crates/providers" / name / "Cargo.toml"
                 manifest.parent.mkdir(parents=True)
-                manifest.write_text(f'[package]\nname = "{name}"\n')
-            self.assertEqual(BOUNDARIES.source_packages(root), {"culprit-first", "culprit-new"})
+                manifest.write_text(f'[package]\nname = "{name}-provider"\n')
+            self.assertEqual(BOUNDARIES.source_packages(root), {"culprit-first-provider", "culprit-new-provider"})
         rules = BOUNDARIES.default_rules()
-        self.assertIn("culprit-clickhouse", BOUNDARIES.SOURCES)
+        self.assertIn("culprit-clickhouse-provider", BOUNDARIES.SOURCES)
         for consumer in ("culprit-core", "culprit-checks", "culprit-collector", "culprit-evidence", "culprit-pgwire", *BOUNDARIES.STORES):
             self.assertLessEqual(BOUNDARIES.SOURCES, rules[consumer], consumer)
         for package in BOUNDARIES.SOURCES:
             self.assertNotIn(package, rules[package])
             self.assertLessEqual(BOUNDARIES.SOURCES - {package}, rules[package], package)
-            if package not in {"culprit-postgres", "culprit-yugabyte"}:
+            if package not in {"culprit-postgres-provider", "culprit-yugabyte-provider"}:
                 self.assertIn("culprit-pgwire", rules[package], package)
 
     def test_resolved_queries_separate_defaults_explicit_features_and_read_only_adapters(self):
@@ -260,7 +260,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_collector_and_builtin_auth_leaks_in_reader_compositions_are_rejected(self):
         for features, forbidden in BOUNDARIES.engine_compositions()[2:]:
-            for leak in ["culprit-collector", "culprit-postgres", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"]:
+            for leak in ["culprit-collector", "culprit-postgres-provider", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"]:
                 with self.subTest(features=features, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
                         BOUNDARIES.verify("culprit-workspace", features, forbidden)
@@ -1063,8 +1063,8 @@ class SecretBoundaryTests(unittest.TestCase):
 
         for crate, owner, field in [
             ("culprit-pgwire", "Connector", "config: tokio_postgres::Config"),
-            ("culprit-mssql", "Pool", "config: tiberius::Config"),
-            ("culprit-mysql", "Connector", "base: mysql_async::OptsBuilder"),
+            ("culprit-mssql-provider", "Pool", "config: tiberius::Config"),
+            ("culprit-mysql-provider", "Connector", "base: mysql_async::OptsBuilder"),
         ]:
             directory = self.root / "crates" / crate
             (directory / "src").mkdir(parents=True)

@@ -1,13 +1,13 @@
 //! Exercises the provider's interactive calls against `CULPRIT_MSSQL_ADO`. Development aid.
 //!
-//! cargo run -p culprit-mssql --example dev -- probe
-//! cargo run -p culprit-mssql --example dev -- run "SELECT TOP 5 name FROM sys.tables"
-//! cargo run -p culprit-mssql --example dev -- explain "SELECT …"
-//! cargo run -p culprit-mssql --example dev -- analyze "SELECT …"
-//! cargo run -p culprit-mssql --example dev -- live
+//! cargo run -p culprit-mssql-provider --example dev -- probe
+//! cargo run -p culprit-mssql-provider --example dev -- run "SELECT TOP 5 name FROM sys.tables"
+//! cargo run -p culprit-mssql-provider --example dev -- explain "SELECT …"
+//! cargo run -p culprit-mssql-provider --example dev -- analyze "SELECT …"
+//! cargo run -p culprit-mssql-provider --example dev -- live
 
 use culprit_core::{ExplainMode, Provider};
-use culprit_mssql::{MssqlProvider, parse_ado};
+use culprit_mssql_provider::{MssqlProvider, parse_ado};
 
 #[tokio::main]
 async fn main() {

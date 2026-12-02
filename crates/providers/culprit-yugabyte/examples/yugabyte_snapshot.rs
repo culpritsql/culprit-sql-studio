@@ -1,6 +1,6 @@
 //! Disposable dev/yugabyte verification; the provider itself never reads process environment credentials.
 use culprit_core::{ConnectionSpec, Engine, Environment, ExplainMode, Provider, SnapshotOptions};
-use culprit_yugabyte::YugabyteProvider;
+use culprit_yugabyte_provider::YugabyteProvider;
 
 #[tokio::main]
 async fn main() {

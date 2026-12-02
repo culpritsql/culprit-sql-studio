@@ -2,7 +2,7 @@
 #[cfg(feature = "postgres")]
 use super::*;
 #[cfg(feature = "postgres")]
-use culprit_postgres::structured_logs::{self, LogFormat, ParsedLogBatch};
+use culprit_postgres_provider::structured_logs::{self, LogFormat, ParsedLogBatch};
 
 #[cfg(feature = "postgres")]
 pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits, complete: bool) -> DecodedLog {

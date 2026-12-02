@@ -464,9 +464,9 @@ Every tool call is appended to a private `audit.jsonl`, with the SQL text for `e
 crates/
   culprit-core       model (Snapshot, Plan, Finding), Check/Provider traits, plan insights, Coverage — no I/O
   culprit-checks     the analysis pipeline (prepare → detect → refine → rank), every check, the refine rules
-  culprit-mssql      Provider for SQL Server (tiberius): probe, snapshot, explain, live
-  culprit-postgres   Provider for Postgres (tokio-postgres): same contract
-  culprit-mysql      Provider for MySQL and MariaDB: same contract
+  culprit-mssql-provider      Provider for SQL Server (tiberius): probe, snapshot, explain, live
+  culprit-postgres-provider   Provider for Postgres (tokio-postgres): same contract
+  culprit-mysql-provider      Provider for MySQL and MariaDB: same contract
   culprit-workspace  connection store (TOML + OS keychain), connection-string parsing,
                      provider registry, scan orchestration, snapshot storage,
                      agent access, approval queue, audit log

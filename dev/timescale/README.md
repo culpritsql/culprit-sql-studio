@@ -12,7 +12,7 @@ docker exec -i culprit-timescale-provider psql -U postgres -d culprit_timescale 
 docker exec -i culprit-timescale-provider psql -U postgres -d culprit_timescale -X < dev/timescale/workload.sql
 CULPRIT_PG_URL='postgres://postgres:culprit@127.0.0.1:55435/culprit_timescale?sslmode=disable' \
   CULPRIT_CONNECTION=timescale-demo \
-  cargo run --locked -p culprit-postgres --example postgres_snapshot -- snapshot
+  cargo run --locked -p culprit-postgres-provider --example postgres_snapshot -- snapshot
 ```
 
 Wait for `docker exec culprit-timescale-provider pg_isready -U postgres` to succeed before seeding. The workload resets this demo's statement counters; run it only on the disposable database.

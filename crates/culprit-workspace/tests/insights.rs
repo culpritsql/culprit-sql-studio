@@ -16,7 +16,7 @@ fn load_from(dir: &str, name: &str) -> culprit_core::Plan {
     parse_plan(&std::fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("{name}: {}", e.message))
 }
 
-/// What the app adds to a PostgreSQL estimate from `pg_class.reltuples` (culprit-postgres `tables::fill`): the table's
+/// What the app adds to a PostgreSQL estimate from `pg_class.reltuples` (culprit-postgres-provider `tables::fill`): the table's
 /// size on every scan of it, and the rows a sequential scan reads.
 fn with_table_size(mut plan: culprit_core::Plan, table: &str, rows: f64) -> culprit_core::Plan {
     fn apply(n: &mut culprit_core::PlanNode, table: &str, rows: f64) {

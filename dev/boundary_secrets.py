@@ -35,17 +35,17 @@ ACCESS_CEILINGS = {
     "culprit-blob-azure": (4, 1),
     "culprit-blob-s3": (8, 1),
     "culprit-cli": (1, 1),
-    "culprit-clickhouse": (2, 0),
+    "culprit-clickhouse-provider": (2, 0),
     "culprit-core": (0, 2),
     "culprit-workspace": (19, 5),
-    "culprit-mssql": (11, 0),
-    "culprit-mysql": (5, 0),
+    "culprit-mssql-provider": (11, 0),
+    "culprit-mysql-provider": (5, 0),
     "culprit-notify": (1, 3),
     "culprit-notify-github": (2, 0),
     "culprit-notify-pagerduty": (1, 0),
     "culprit-notify-webhook": (1, 0),
     "culprit-pgwire": (3, 0),
-    "culprit-postgres": (3, 0),
+    "culprit-postgres-provider": (3, 0),
     "culprit-store-adx": (8, 0),
     "culprit-store-clickhouse": (3, 0),
 }
@@ -56,8 +56,8 @@ INPUTS = {
     ("culprit-workspace", "NewConnection", "input"): "Secret",
     # These three configurations keep a driver-owned password between dials.
     ("culprit-pgwire", "Connector", "config"): ("tokio_postgres", "Config"),
-    ("culprit-mssql", "Pool", "config"): ("tiberius", "Config"),
-    ("culprit-mysql", "Connector", "base"): ("mysql_async", "OptsBuilder"),
+    ("culprit-mssql-provider", "Pool", "config"): ("tiberius", "Config"),
+    ("culprit-mysql-provider", "Connector", "base"): ("mysql_async", "OptsBuilder"),
 }
 RECORD = re.compile(r"\b(enum|struct|union)\s+(\w+)\s*(?:<[^;{]*?>\s*)?(?:where\b[^{;]*\s*)?([({])")
 STATIC = re.compile(r"\bstatic\s+(?:mut\s+)?(\w+)\s*:\s*([^={}]+)=")

@@ -863,9 +863,12 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
 
     let catalog = LogicalCatalog::new().unwrap();
     let recipes: BTreeMap<String, RecipeDescriptor> =
-        culprit_mssql::telemetry_recipes().into_iter().map(|recipe| (recipe.id.clone(), recipe)).collect();
-    let declared_sources: BTreeSet<&str> =
-        culprit_mssql::sources::ALL.iter().map(|source| source.name).chain([COLLECTOR_CONNECTION_SOURCE]).collect();
+        culprit_mssql_provider::telemetry_recipes().into_iter().map(|recipe| (recipe.id.clone(), recipe)).collect();
+    let declared_sources: BTreeSet<&str> = culprit_mssql_provider::sources::ALL
+        .iter()
+        .map(|source| source.name)
+        .chain([COLLECTOR_CONNECTION_SOURCE])
+        .collect();
 
     for spec in WATCHER_59 {
         let recipe =
@@ -1042,7 +1045,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
     // Hub PostgreSQL native vs externally measured host/cloud boundaries & explicit Cosmos deferral (Plan §1.4, §12).
     #[cfg(feature = "postgres")]
     {
-        let pg_sources: BTreeSet<&str> = culprit_postgres::sources::ALL.iter().map(|s| s.name).collect();
+        let pg_sources: BTreeSet<&str> = culprit_postgres_provider::sources::ALL.iter().map(|s| s.name).collect();
         for required_native in [
             culprit_core::source_id::SESSIONS,
             culprit_core::source_id::DATABASE_STATS,
@@ -1061,7 +1064,8 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
                 "database-only PG provider must not pretend to measure external host/cloud metric {external_only}"
             );
         }
-        let pg_recipes: BTreeSet<String> = culprit_postgres::telemetry_recipes().into_iter().map(|r| r.id).collect();
+        let pg_recipes: BTreeSet<String> =
+            culprit_postgres_provider::telemetry_recipes().into_iter().map(|r| r.id).collect();
         for required_recipe in [
             "postgres.activity",
             "postgres.statement-counters",

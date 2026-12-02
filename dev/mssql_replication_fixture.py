@@ -422,9 +422,9 @@ THEN N'ready' ELSE N'pending' END"""
         self.wait_until_ready()
         directories = self.receipt_directories()
         tests = selected_tests or [
-            ("culprit-mssql", "telemetry::replication::native_tests::"
+            ("culprit-mssql-provider", "telemetry::replication::native_tests::"
              "owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement"),
-            ("culprit-mssql", AG_WORKLOAD_TEST),
+            ("culprit-mssql-provider", AG_WORKLOAD_TEST),
         ]
         for role, database, rows in self.members:
             environment = {"CULPRIT_MSSQL_REPLICATION_EXPECT_EXPANDED_AG": "1",

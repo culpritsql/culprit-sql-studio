@@ -1,5 +1,5 @@
 [package]
-name = "culprit-yugabyte"
+name = "culprit-yugabyte-provider"
 description = "Native YugabyteDB YSQL/DocDB provider for Culprit"
 version.workspace = true
 edition.workspace = true

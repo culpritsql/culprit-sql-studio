@@ -14,7 +14,7 @@ use culprit_collector::{
 };
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{blocking::OutputBlockingStatus, limits::OperationGuard};
-use culprit_mssql::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
+use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::json;
 

@@ -4,7 +4,7 @@ use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_collector::{fleet::FleetJournal, outbox::DiagnosticInput};
 use culprit_core::{AuthKind, Engine, Environment};
-use culprit_mysql::native_test_support::{self as owned, BlockingFixture};
+use culprit_mysql_provider::native_test_support::{self as owned, BlockingFixture};
 use std::{path::Path, sync::Arc, time::Duration};
 
 const CONNECTION: &str = "owned-builtin-mysql";
@@ -285,7 +285,7 @@ fn verify_original(
         CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
-            budget: culprit_mysql::telemetry_recipes()
+            budget: culprit_mysql_provider::telemetry_recipes()
                 .into_iter()
                 .find(|recipe| recipe.id == "mysql.blocking")
                 .unwrap()

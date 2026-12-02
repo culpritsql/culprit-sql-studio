@@ -556,7 +556,7 @@ def verify(image, provider_test, cli):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="clickhouse/clickhouse-server:26.8")
-    parser.add_argument("--provider-test", help="Path to the compiled culprit-clickhouse library test binary")
+    parser.add_argument("--provider-test", help="Path to the compiled culprit-clickhouse-provider library test binary")
     parser.add_argument("--cli", help="Verify connection, scan and sealed outbox capture with this CLI binary")
     args = parser.parse_args()
     verify(args.image, args.provider_test, args.cli)

@@ -26,7 +26,7 @@ dotnet build --no-restore --output bin
 From the repository root, point `CULPRIT_CENSUS_MARS_ACTOR_DLL` at the built `MarsActor.dll` and `CULPRIT_NATIVE_COST_RECEIPT_DIR` at a fresh private directory, then select:
 
 ```sh
-python3 dev/smoke-providers.py mssql --test culprit-mssql activity::native_tests::census::idle_connections::owned_census_idle_connections_measure_small_medium_and_require_real_mars_and_foreign_request_witnesses
+python3 dev/smoke-providers.py mssql --test culprit-mssql-provider activity::native_tests::census::idle_connections::owned_census_idle_connections_measure_small_medium_and_require_real_mars_and_foreign_request_witnesses
 ```
 
 The existing supervisor creates and removes the disposable database/container. It supplies the ownership nonce and credentials through the environment. The helper accepts only that nonce-owned loopback target. It emits bounded readiness/completion metadata without credentials.

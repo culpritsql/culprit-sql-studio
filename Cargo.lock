@@ -1107,7 +1107,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-clickhouse"
+name = "culprit-clickhouse-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
@@ -1198,7 +1198,7 @@ dependencies = [
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
- "culprit-mssql",
+ "culprit-mssql-provider",
  "culprit-plans",
  "culprit-read",
  "culprit-workspace",
@@ -1210,7 +1210,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-mssql"
+name = "culprit-mssql-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
@@ -1233,7 +1233,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-mysql"
+name = "culprit-mysql-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
@@ -1369,7 +1369,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-postgres"
+name = "culprit-postgres-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
@@ -1411,7 +1411,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-sqlite"
+name = "culprit-sqlite-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
@@ -1525,13 +1525,13 @@ dependencies = [
  "culprit-blob-azure",
  "culprit-blob-s3",
  "culprit-checks",
- "culprit-clickhouse",
+ "culprit-clickhouse-provider",
  "culprit-cloud",
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
- "culprit-mssql",
- "culprit-mysql",
+ "culprit-mssql-provider",
+ "culprit-mysql-provider",
  "culprit-notify",
  "culprit-notify-github",
  "culprit-notify-pagerduty",
@@ -1539,15 +1539,15 @@ dependencies = [
  "culprit-notify-teams",
  "culprit-notify-webhook",
  "culprit-plans",
- "culprit-postgres",
+ "culprit-postgres-provider",
  "culprit-querylog",
  "culprit-read",
- "culprit-sqlite",
+ "culprit-sqlite-provider",
  "culprit-store-adx",
  "culprit-store-clickhouse",
  "culprit-synthesis",
  "culprit-warehouse",
- "culprit-yugabyte",
+ "culprit-yugabyte-provider",
  "dirs",
  "keyring",
  "libc",
@@ -1568,7 +1568,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "culprit-yugabyte"
+name = "culprit-yugabyte-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",

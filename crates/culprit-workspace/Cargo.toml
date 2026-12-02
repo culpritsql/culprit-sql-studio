@@ -17,12 +17,12 @@ default = ["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse", "au
 # Built-in authentication and cloud composition; embedders can supply the existing interfaces independently.
 auth-aws = ["dep:culprit-auth-aws", "culprit-warehouse?/auth-aws"]
 auth-azure = ["dep:culprit-auth-azure", "dep:ureq", "culprit-warehouse?/auth-azure"]
-mssql = ["dep:culprit-mssql"]
-postgres = ["dep:culprit-postgres"]
-yugabyte = ["dep:culprit-yugabyte"]
-mysql = ["dep:culprit-mysql"]
-sqlite = ["dep:culprit-sqlite"]
-clickhouse = ["dep:culprit-clickhouse"]
+mssql = ["dep:culprit-mssql-provider"]
+postgres = ["dep:culprit-postgres-provider"]
+yugabyte = ["dep:culprit-yugabyte-provider"]
+mysql = ["dep:culprit-mysql-provider"]
+sqlite = ["dep:culprit-sqlite-provider"]
+clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector", "evidence", "dep:libc", "dep:winapi-util"]
 evidence = ["dep:culprit-evidence", "dep:culprit-synthesis", "dep:culprit-warehouse"]
 warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse/warehouse-adx"]
@@ -30,9 +30,9 @@ warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-war
 evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-warehouse/evidence-azure"]
 evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-warehouse/evidence-s3"]
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
-postgres-native-tests = ["collector", "postgres", "culprit-postgres/native-test-support"]
-mysql-native-tests = ["collector", "mysql", "culprit-mysql/native-test-support"]
-mssql-native-tests = ["collector", "mssql", "culprit-mssql/native-test-support"]
+postgres-native-tests = ["collector", "postgres", "culprit-postgres-provider/native-test-support"]
+mysql-native-tests = ["collector", "mysql", "culprit-mysql-provider/native-test-support"]
+mssql-native-tests = ["collector", "mssql", "culprit-mssql-provider/native-test-support"]
 store-adx = ["collector", "warehouse-adx", "culprit-store-adx/write", "dep:culprit-blob-azure", "culprit-blob-azure/write"]
 store-clickhouse = ["collector", "warehouse-clickhouse", "culprit-store-clickhouse/write"]
 recovery-azure = ["collector", "evidence-azure", "culprit-blob-azure/write"]
@@ -68,12 +68,12 @@ culprit-blob-azure = { workspace = true, optional = true, default-features = fal
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
 culprit-checks.workspace = true
-culprit-mssql = { workspace = true, optional = true }
-culprit-postgres = { workspace = true, optional = true }
-culprit-clickhouse = { workspace = true, optional = true }
-culprit-yugabyte = { workspace = true, optional = true }
-culprit-mysql = { workspace = true, optional = true }
-culprit-sqlite = { workspace = true, optional = true }
+culprit-mssql-provider = { workspace = true, optional = true }
+culprit-postgres-provider = { workspace = true, optional = true }
+culprit-clickhouse-provider = { workspace = true, optional = true }
+culprit-yugabyte-provider = { workspace = true, optional = true }
+culprit-mysql-provider = { workspace = true, optional = true }
+culprit-sqlite-provider = { workspace = true, optional = true }
 culprit-notify = { workspace = true, optional = true }
 culprit-notify-slack = { workspace = true, optional = true }
 culprit-notify-teams = { workspace = true, optional = true }

@@ -11,7 +11,7 @@ PostgreSQL/Timescale marker, not a production identity.
 
 ```sh
 python3 dev/smoke-providers.py postgres \
-  --test culprit-postgres telemetry::native_tests::maintenance_waits::
+  --test culprit-postgres-provider telemetry::native_tests::maintenance_waits::
 ```
 
 The exact ignored selectors are:

@@ -17,7 +17,7 @@ use culprit_collector::{
 };
 use culprit_core::limits::OperationGuard;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_mssql::native_test_support::{
+use culprit_mssql_provider::native_test_support::{
     self, PARALLEL_APPLICATION, PARALLEL_MATCHING_ROWS, ParallelOperatorFixture, SourceEndpoint,
 };
 use culprit_read::cancellation::CollectionCancellation;

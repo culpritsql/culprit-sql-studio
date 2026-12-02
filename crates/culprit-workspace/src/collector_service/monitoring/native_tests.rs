@@ -3,7 +3,7 @@ use super::*;
 use crate::{NewConnection, secrets::Memory};
 use culprit_collector::{fleet::FleetJournal, outbox::DiagnosticInput};
 use culprit_core::{AuthKind, Engine, Environment};
-use culprit_postgres::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
+use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";

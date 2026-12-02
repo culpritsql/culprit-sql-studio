@@ -1,5 +1,5 @@
 [package]
-name = "culprit-mssql"
+name = "culprit-mssql-provider"
 description = "SQL Server provider for Culprit"
 version.workspace = true
 edition.workspace = true

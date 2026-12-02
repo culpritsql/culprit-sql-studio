@@ -125,7 +125,7 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_NONCE": self.nonce,
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
-        for crate, selection in selected_tests or [("culprit-postgres", "telemetry::native_tests::replication::")]:
+        for crate, selection in selected_tests or [("culprit-postgres-provider", "telemetry::native_tests::replication::")]:
             self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
 
 
@@ -152,7 +152,7 @@ class PostgresReadableRecovery(PostgresReplication):
         }
         tests = selected_tests or [
             ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"),
-            ("culprit-postgres", "telemetry::native_tests::standby_errors::"),
+            ("culprit-postgres-provider", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
             self.primary.test(crate, selection, library=True, environment=environment,
@@ -247,5 +247,5 @@ class MySqlReplication:
             "CULPRIT_MYSQL_REPLICATION_PERFORMANCE_SCHEMA":
                 "off" if "--performance-schema=OFF" in self.database.options else "on",
         }
-        for crate, selection in selected_tests or [("culprit-mysql", "telemetry::native_tests::replication::")]:
+        for crate, selection in selected_tests or [("culprit-mysql-provider", "telemetry::native_tests::replication::")]:
             self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

@@ -58,8 +58,8 @@ Timescale cases through the owned fixture supervisor:
 
 ```sh
 python3 dev/smoke-providers.py timescale \
-  --test culprit-postgres telemetry::native_tests::jobs::compatibility:: \
-  --test culprit-postgres telemetry::native_tests::jobs::limits::
+  --test culprit-postgres-provider telemetry::native_tests::jobs::compatibility:: \
+  --test culprit-postgres-provider telemetry::native_tests::jobs::limits::
 ```
 
 - `telemetry::native_tests::jobs::compatibility::` — three installed-view, native-state/failure, limited-visibility and non-invoking configuration-check cases.
@@ -75,12 +75,12 @@ against absent job views. Do not include that case in the installed Timescale se
 
 ```sh
 python3 dev/smoke-providers.py postgres \
-  --test culprit-postgres telemetry::native_tests::jobs::absent::
+  --test culprit-postgres-provider telemetry::native_tests::jobs::absent::
 ```
 
 The exact new positive selector is:
 
 ```sh
 python3 dev/smoke-providers.py timescale \
-  --test culprit-postgres telemetry::native_tests::jobs::compatibility::configured_validation_function_is_recorded_without_invocation_during_collection
+  --test culprit-postgres-provider telemetry::native_tests::jobs::compatibility::configured_validation_function_is_recorded_without_invocation_during_collection
 ```

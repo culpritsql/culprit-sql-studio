@@ -30,7 +30,7 @@ def source_packages(root):
 
 SOURCES = source_packages(ROOT)
 PGWIRE_SHARED = {"culprit-pgwire"}
-PGWIRE_CONSUMERS = {"culprit-postgres", "culprit-yugabyte"}
+PGWIRE_CONSUMERS = {"culprit-postgres-provider", "culprit-yugabyte-provider"}
 STORES = {"culprit-store-adx", "culprit-store-clickhouse"}
 AUTHENTICATION = {"culprit-auth-azure", "culprit-auth-aws"}
 RECOVERY = {"culprit-blob-azure", "culprit-blob-s3"}
