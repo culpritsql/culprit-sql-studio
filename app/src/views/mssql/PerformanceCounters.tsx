@@ -1,9 +1,9 @@
-import type { PerformanceCounterReport } from "../gen/PerformanceCounterReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { CounterRatios } from "./CounterRatios";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import { CounterRatios } from "../../components/CounterRatios";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
+import type { PerformanceCounterReport } from "../../gen/PerformanceCounterReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 /** Native semantics and exact formatting belong to the shared Rust view. */
 export function PerformanceCounters({ report }: { report: PerformanceCounterReport }) {

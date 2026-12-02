@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { InstanceResources } from "../components/InstanceResources";
+import { InstanceResources } from "../views/mssql/InstanceResources";
 import { HealthTab } from "../components/Health";
 import { instanceResourceCase, instanceResourceHealthReport } from "../test/instance-resources";
 import { t } from "./i18n";

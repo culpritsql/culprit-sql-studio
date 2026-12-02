@@ -5,6 +5,7 @@ import type { ActivityHistory } from "../gen/ActivityHistory";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
+import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
 import type { EngineFact } from "../gen/EngineFact";
 import type { Finding } from "../gen/Finding";
@@ -14,6 +15,7 @@ import type { JobExecutionTime } from "../gen/JobExecutionTime";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
+import type { Pressure } from "../gen/Pressure";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
@@ -66,6 +68,8 @@ export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGran
 
 export type TableSignalProps = { report: Report; table: TableStat };
 export type FindingEvidenceProps = { report: Report; finding: Finding };
+export type HealthEvidenceSection = { hasEvidence: boolean; content: ReactNode };
+export type InstanceHealthProps = { report: Report; pressure: Pressure | null; hasResourceOriginals: boolean };
 
 type QueryCosts = Pick<QueryStat, "costs">;
 
@@ -79,8 +83,11 @@ export type NativeEngineViews = {
   hasInstanceResourceOriginals?: (snapshot: Snapshot) => boolean;
   hasHealthEvidence?: (report: Report) => boolean;
   hasHealthReadIssue?: (report: Report) => boolean;
+  configuredLogRateHealth?: (report: Report) => HealthEvidenceSection;
+  instanceHealth?: (props: InstanceHealthProps) => HealthEvidenceSection;
   HealthLeadPanel?: ComponentType<{ snapshot: Snapshot }>;
   HealthPanels?: ComponentType<{ report: Report }>;
+  CountedDeadlockDetails?: ComponentType<{ report: DeadlockReport }>;
   ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
   ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;
   QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;

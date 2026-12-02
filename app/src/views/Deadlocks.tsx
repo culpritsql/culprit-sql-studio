@@ -17,6 +17,7 @@ import { currentReport, setState, toast, useStore } from "../lib/store";
 import { keys } from "../lib/keys";
 import { dateLocale, digits } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
+import { engineUi } from "./engine-registry";
 
 function patternLabel(pattern: DeadlockPattern): string {
   switch (pattern) {
@@ -149,6 +150,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   const findingTitle = (id: string | null) => (id ? report?.findings.find((f) => f.id === id)?.title ?? null : null);
   const databaseScope = load.status === "ready" && databaseDeadlockGraphCount(load.report) !== null;
   const counted = load.status === "ready" && databaseScope ? load.report.counted : null;
+  const CountedDetails = engineUi(engine)?.views.CountedDeadlockDetails;
 
   return (
     <div
@@ -214,20 +216,12 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
                     : t("ui.deadlocks.counted", { n: counted })}
                 </span>
               </div>
-              <p>
-                {withElements(t("ui.deadlocks.postgres_counter", { from: slot(0), to: slot(1) }), [
-                  <code key="from">deadlock detected</code>,
-                  <code key="to">STATEMENT</code>,
-                ])}
-              </p>
-              {load.status === "ready" && load.report.lock_waits_logged === false && (
-                <p className="muted">{t("ui.deadlocks.log_lock_waits_tip")}</p>
-              )}
+              {load.status === "ready" && CountedDetails && <CountedDetails report={load.report} />}
             </>
           ) : (
             <>
               <CircleCheck size={22} className="dl-ok" />
-              {/* A counter (PostgreSQL) covers the time since statistics were reset, not the range. */}
+              {/* A counter covers the time since statistics were reset, not the selected range. */}
               <h3>
                 {counted != null
                   ? load.status === "ready" && load.report.counted_since

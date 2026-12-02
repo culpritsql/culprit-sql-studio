@@ -6,7 +6,6 @@ import { FullTextPopulations } from "../../components/FullTextPopulations";
 import { HyperscaleLogComponents } from "../../components/HyperscaleLogComponents";
 import { IndexConfigurations } from "../../components/IndexConfigurations";
 import { IndexedViews } from "../../components/IndexedViews";
-import { InstanceResources } from "../../components/InstanceResources";
 import { ManagedInstanceResources } from "../../components/ManagedInstanceResources";
 import { MemoryClerks } from "../../components/MemoryClerks";
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
@@ -45,6 +44,7 @@ import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
 import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
 import { CompilerAdmission } from "./CompilerAdmission";
+import { configuredLogRateHealth } from "./ConfiguredLogRates";
 import { FindingEvidence } from "./FindingEvidence";
 import {
   agentJobs,
@@ -68,6 +68,8 @@ import {
   tempdbMetadataMemory as tempdbMetadataReadOf,
 } from "./facts";
 import { IndexConfiguration } from "./IndexConfiguration";
+import { instanceHealth } from "./InstanceHealth";
+import { InstanceResources } from "./InstanceResources";
 import { QueryCompilation } from "./QueryCompilation";
 import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "./RetainedMemoryFailures";
 import { StorageConfiguration } from "./StorageConfiguration";
@@ -287,6 +289,8 @@ function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
 }
 
 export const mssqlViews: NativeEngineViews = {
+  configuredLogRateHealth,
+  instanceHealth,
   StatementGrantPanel: CachedGrantStatement,
   FindingEvidence,
   SchemaTableFacts: TableSignalFacts,

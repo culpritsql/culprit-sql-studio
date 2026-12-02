@@ -1,0 +1,42 @@
+import { CounterRatios } from "../../components/CounterRatios";
+import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
+import { SOURCE_IDS } from "../../lib/health-sources";
+import { t } from "../../lib/i18n";
+import type { HealthEvidenceSection, InstanceHealthProps } from "../engine-registry";
+import { InstanceResources } from "./InstanceResources";
+import { PerformanceCounters } from "./PerformanceCounters";
+
+export function instanceHealth({ report, pressure, hasResourceOriginals }: InstanceHealthProps): HealthEvidenceSection {
+  const sources = report.snapshot.sources ?? [];
+  const performanceCounters = report.performance_counters ?? [];
+  const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");
+  const performanceRecorded = sources.some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
+  const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources, performanceRecorded);
+  const counterRatios = report.counter_ratios;
+  const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
+  const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
+  const instanceResources = report.instance_resources;
+  const instanceResourceRead = pressure?.instance_resources;
+  const instanceResourceRecorded = hasResourceOriginals
+    || sources.some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);
+  const instanceResourceIssue = observationReadIssue(SOURCE_IDS.INSTANCE_RESOURCES, sources, Boolean(instanceResourceRead))
+    ?? observationReadIssue(SOURCE_IDS.SCHEDULERS, sources);
+
+  return {
+    hasEvidence: [
+      performanceCounters.length > 0, performanceRecorded, performanceIssue, counterRatios, counterRatioRead, counterRatioIssue,
+      instanceResources, instanceResourceRead, instanceResourceRecorded, instanceResourceIssue,
+    ].some(Boolean),
+    content: <>
+      {performanceCounters.map((counters) => <PerformanceCounters key={`performance-counters:${report.snapshot.id}:${counters.population}`} report={counters} />)}
+      {!hasSharedPerformanceCounters && performanceIssue && <ObservationSourceIssue source={performanceIssue} title={t("view.performance_counters.title")} />}
+      {!hasSharedPerformanceCounters && performanceRecorded && !performanceIssue && <ObservationExplanationIssue title={t("view.performance_counters.title")} reason={t("view.performance_counters.invalid")} />}
+      {!performanceCounters.some((counters) => counters.ratios) && counterRatios && <CounterRatios key={`counter-ratios:${report.snapshot.id}`} report={counterRatios} />}
+      {!hasSharedPerformanceCounters && !counterRatios && counterRatioIssue && <ObservationSourceIssue source={counterRatioIssue} title={t("view.counter_ratios.title")} />}
+      {!hasSharedPerformanceCounters && !counterRatios && counterRatioRead && !counterRatioIssue && <ObservationExplanationIssue title={t("view.counter_ratios.title")} reason={t("view.counter_ratios.invalid")} />}
+      {instanceResources && <InstanceResources key={`instance-resources:${report.snapshot.id}`} report={instanceResources} />}
+      {!instanceResources && instanceResourceIssue && <ObservationSourceIssue source={instanceResourceIssue} title={t("view.instance_resources.title")} />}
+      {!instanceResources && (instanceResourceRead || instanceResourceRecorded) && !instanceResourceIssue && <ObservationExplanationIssue title={t("view.instance_resources.title")} reason={t("view.instance_resources.invalid")} />}
+    </>,
+  };
+}

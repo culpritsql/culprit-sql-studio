@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HealthTab } from "../components/Health";
-import { PerformanceCounters } from "../components/PerformanceCounters";
+import { PerformanceCounters } from "../views/mssql/PerformanceCounters";
 import { commonPerformanceCounterReport, performanceCounterHealthReport, performanceCounterReport, EXACT_PERFORMANCE_COUNTER } from "../test/performance-counters";
 import spanish from "../../../locales/es.json" with { type: "json" };
 import french from "../../../locales/fr.json" with { type: "json" };

@@ -15,6 +15,7 @@ import { tx } from "../lib/message-parts";
 import { statementWork as statementWorkOf } from "../lib/observations";
 import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
 import {
+  engineUi,
   extractNativeCleanupReads,
   extractNativeFailures,
   extractNativeJobs,
@@ -28,16 +29,12 @@ import {
 } from "../views/engine-registry";
 import { Replication, StorageLatency } from "./BeyondTime";
 import { CleanupEvidence } from "./CleanupEvidence";
-import { ConfiguredLogRates } from "./ConfiguredLogRates";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
-import { CounterRatios } from "./CounterRatios";
 import { IncidentHistoryImport } from "./IncidentHistory";
-import { InstanceResources } from "./InstanceResources";
 import { Jobs } from "./Jobs";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth } from "./OperationalHealth";
-import { PerformanceCounters } from "./PerformanceCounters";
 import { ProviderAcquisition } from "./ProviderAcquisition";
 import { healthPanelFor } from "./ProviderEvidencePanels";
 import { NativeFailureSourceIssue, RetainedNativeFailures, nativeFailureReadIssue } from "./RetainedNativeFailures";
@@ -132,23 +129,7 @@ export function HealthTab({
   const waitCounters = report.wait_counters;
   const waitCounterRead = pressure?.wait_counters;
   const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, sources);
-  const performanceCounters = report.performance_counters ?? [];
-  const hasSharedPerformanceCounters = performanceCounters.some((counters) => counters.population === "shared-server");
-  const performanceRecorded = sources.some((source) => source.source === SOURCE_IDS.PERFORMANCE_COUNTERS);
-  const performanceIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources, performanceRecorded);
-  const counterRatios = report.counter_ratios;
-  const counterRatioRead = pressure?.resource_counters?.some((sample) => sample.ratios.length > 0) ?? false;
-  const counterRatioIssue = observationReadIssue(SOURCE_IDS.PERFORMANCE_COUNTERS, sources);
-  const instanceResources = report.instance_resources;
-  const instanceResourceRead = pressure?.instance_resources;
-  const instanceResourceRecorded = hasNativeInstanceResourceOriginals(report.snapshot)
-    || sources.some((source) => source.source === SOURCE_IDS.INSTANCE_RESOURCES || source.source === SOURCE_IDS.SCHEDULERS);
-  const instanceResourceIssue = observationReadIssue(SOURCE_IDS.INSTANCE_RESOURCES, sources, Boolean(instanceResourceRead))
-    ?? observationReadIssue(SOURCE_IDS.SCHEDULERS, sources);
   const sourceAcquisitions = report.source_acquisitions ?? [];
-  const configuredLogRates = report.configured_log_rates;
-  const configuredLogRateRead = report.snapshot.pressure?.configured_log_rates;
-  const configuredLogRateIssue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, sources);
   const connectionOutcomes = report.connection_outcomes;
   const connectionOutcomesRead = report.snapshot.pressure?.connection_outcomes;
   const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, sources);
@@ -158,8 +139,12 @@ export function HealthTab({
   const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
   const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, sources)).filter((source) => source !== undefined);
   const cleanupUnexplained = !cleanup && (cleanupReads.length > 0 || retention !== null);
-  const targetEngine = engine ?? report.snapshot.server?.engine;
+  const reportEngine = report.snapshot.server?.engine;
+  const targetEngine = engine ?? reportEngine;
   const HealthPanel = healthPanelFor(targetEngine);
+  const views = reportEngine === undefined ? undefined : engineUi(reportEngine)?.views;
+  const configuredLogRateEvidence = views?.configuredLogRateHealth?.(report);
+  const instanceEvidence = views?.instanceHealth?.({ report, pressure, hasResourceOriginals: hasNativeInstanceResourceOriginals(report.snapshot) });
   const hasDetailedEvidence = [
     HealthPanel,
     report.provider_acquisition,
@@ -170,15 +155,8 @@ export function HealthTab({
     statementWork,
     waitCounters,
     waitCounterRead,
-    performanceCounters.length > 0,
-    performanceRecorded,
-    counterRatios,
-    counterRatioRead,
-    instanceResources,
-    instanceResourceRead,
-    instanceResourceRecorded,
-    configuredLogRates,
-    configuredLogRateRead,
+    configuredLogRateEvidence?.hasEvidence,
+    instanceEvidence?.hasEvidence,
     connectionOutcomes,
     connectionOutcomesRead,
     jobs,
@@ -193,10 +171,6 @@ export function HealthTab({
     requestIssue,
     sessionIssue,
     waitCounterIssue,
-    performanceIssue,
-    counterRatioIssue,
-    instanceResourceIssue,
-    configuredLogRateIssue,
     connectionOutcomesIssue,
     hasNativeHealthReadIssue(report),
   ].some(Boolean) || cleanupIssues.length > 0;
@@ -257,21 +231,11 @@ export function HealthTab({
       {jobsHeader && !(jobs && jobsReport) && jobsIssues.length === 0 && <ObservationExplanationIssue title={jobsHeader.title} reason={t("view.jobs.invalid")} />}
       {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
       {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
-      {configuredLogRates && <ConfiguredLogRates key={`configured-log-rates:${report.snapshot.id}`} report={configuredLogRates} />}
-      {!configuredLogRates && configuredLogRateIssue && <ObservationSourceIssue source={configuredLogRateIssue} title={t("view.configured_log_rates.title")} />}
-      {!configuredLogRates && configuredLogRateRead && !configuredLogRateIssue && <ObservationExplanationIssue title={t("view.configured_log_rates.title")} reason={t("view.configured_log_rates.invalid")} />}
+      {configuredLogRateEvidence?.content}
       {waitCounters && <WaitCounters key={`wait-counters:${report.snapshot.id}`} report={waitCounters} />}
       {!waitCounters && waitCounterIssue && <ObservationSourceIssue source={waitCounterIssue} title={t("view.wait_counters.title")} />}
       {!waitCounters && waitCounterRead && !waitCounterIssue && <ObservationExplanationIssue title={t("view.wait_counters.title")} reason={t("view.wait_counters.invalid")} />}
-      {performanceCounters.map((counters) => <PerformanceCounters key={`performance-counters:${report.snapshot.id}:${counters.population}`} report={counters} />)}
-      {!hasSharedPerformanceCounters && performanceIssue && <ObservationSourceIssue source={performanceIssue} title={t("view.performance_counters.title")} />}
-      {!hasSharedPerformanceCounters && performanceRecorded && !performanceIssue && <ObservationExplanationIssue title={t("view.performance_counters.title")} reason={t("view.performance_counters.invalid")} />}
-      {!performanceCounters.some((counters) => counters.ratios) && counterRatios && <CounterRatios key={`counter-ratios:${report.snapshot.id}`} report={counterRatios} />}
-      {!hasSharedPerformanceCounters && !counterRatios && counterRatioIssue && <ObservationSourceIssue source={counterRatioIssue} title={t("view.counter_ratios.title")} />}
-      {!hasSharedPerformanceCounters && !counterRatios && counterRatioRead && !counterRatioIssue && <ObservationExplanationIssue title={t("view.counter_ratios.title")} reason={t("view.counter_ratios.invalid")} />}
-      {instanceResources && <InstanceResources key={`instance-resources:${report.snapshot.id}`} report={instanceResources} />}
-      {!instanceResources && instanceResourceIssue && <ObservationSourceIssue source={instanceResourceIssue} title={t("view.instance_resources.title")} />}
-      {!instanceResources && (instanceResourceRead || instanceResourceRecorded) && !instanceResourceIssue && <ObservationExplanationIssue title={t("view.instance_resources.title")} reason={t("view.instance_resources.invalid")} />}
+      {instanceEvidence?.content}
       <NativeHealthPanels report={report} />
       {connectionOutcomes && <ConnectionOutcomes key={`connection-outcomes:${report.snapshot.id}`} report={connectionOutcomes} />}
       {!connectionOutcomes && connectionOutcomesIssue && <ObservationSourceIssue source={connectionOutcomesIssue} title={t("view.connection_outcomes.title")} />}

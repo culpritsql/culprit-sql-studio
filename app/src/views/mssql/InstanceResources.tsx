@@ -1,13 +1,13 @@
-import type { InstanceResourceGroup } from "../gen/InstanceResourceGroup";
-import type { InstanceResourceReport } from "../gen/InstanceResourceReport";
-import type { NumaNodeEntry } from "../gen/NumaNodeEntry";
-import type { NumaNodeReport } from "../gen/NumaNodeReport";
-import type { SchedulerEntry } from "../gen/SchedulerEntry";
-import type { SchedulerField } from "../gen/SchedulerField";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
+import type { InstanceResourceGroup } from "../../gen/InstanceResourceGroup";
+import type { InstanceResourceReport } from "../../gen/InstanceResourceReport";
+import type { NumaNodeEntry } from "../../gen/NumaNodeEntry";
+import type { NumaNodeReport } from "../../gen/NumaNodeReport";
+import type { SchedulerEntry } from "../../gen/SchedulerEntry";
+import type { SchedulerField } from "../../gen/SchedulerField";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
 
 const MAX_SCHEDULER_ENTRIES = 256;
 // The one native descriptor contains 30 fields, including the separately rendered scheduler ID.

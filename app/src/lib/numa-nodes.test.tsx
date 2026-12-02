@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { numaNodeReport as original } from "../test/numa-nodes";
-import { InstanceResources } from "../components/InstanceResources";
+import { InstanceResources } from "../views/mssql/InstanceResources";
 import { HealthTab } from "../components/Health";
 import { pageServerReadHealthReport } from "../test/page-server-reads";
 import { t } from "./i18n";

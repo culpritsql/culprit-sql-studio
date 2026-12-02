@@ -46,7 +46,7 @@ export function OperationalHealth({ report }: { report: Report }) {
   const spaces = spacesOf(s);
   const counterRows = counters(s);
   const allSequences = sequencesOf(s);
-  const issues = (report.findings ?? []).filter((f) => ["storage-capacity", "sequence-capacity", "multixact-age", "operational-errors", "cluster-health", "sqlite-wal"].includes(f.check));
+  const issues = (report.findings ?? []).filter((f) => f.facts?.signal_slot === "operational-health");
   const flagged = new Set(issues.map((f) => f.subject.name));
   const sequences = [...allSequences].sort((a, b) => Number(flagged.has(b.name)) - Number(flagged.has(a.name))).slice(0, 100);
   return <section className="operational-health">
