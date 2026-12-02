@@ -9,8 +9,8 @@ use culprit_core::{
     AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, Snapshot,
     SnapshotOptions,
 };
-use culprit_engine::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
 use culprit_mcp::{CulpritMcp, Options};
+use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 
 fn report() -> Report {
@@ -94,13 +94,13 @@ fn fixture(tag: &str) -> Fixture {
     fixture_with_factory(tag, None)
 }
 
-fn fixture_with_factory(tag: &str, factory: Option<culprit_engine::ProviderFactory>) -> Fixture {
+fn fixture_with_factory(tag: &str, factory: Option<culprit_workspace::ProviderFactory>) -> Fixture {
     fixture_configured(tag, factory, |ws| ws)
 }
 
 fn fixture_configured(
     tag: &str,
-    factory: Option<culprit_engine::ProviderFactory>,
+    factory: Option<culprit_workspace::ProviderFactory>,
     configure: impl FnOnce(Workspace) -> Workspace,
 ) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
@@ -108,9 +108,9 @@ fn fixture_configured(
     let replay = Arc::new(report());
     let ws = Workspace::open_in(&dir).with_provider(
         Engine::Mssql,
-        culprit_engine::ProviderRegistration::new(
+        culprit_workspace::ProviderRegistration::new(
             factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),

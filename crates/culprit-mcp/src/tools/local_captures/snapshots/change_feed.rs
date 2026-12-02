@@ -1,5 +1,5 @@
 use culprit_core::ChangeFeedReport;
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &ChangeFeedReport) -> Value {
     let mut value = super::change_capture::value(

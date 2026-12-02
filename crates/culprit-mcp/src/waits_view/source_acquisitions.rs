@@ -12,7 +12,7 @@ pub(crate) fn value(report: &HistoricalSourceOverhead) -> Value {
     }
 }
 pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) {
-    let mut original = culprit_engine::source_overhead::explain_snapshot(&report.snapshot);
+    let mut original = culprit_workspace::source_overhead::explain_snapshot(&report.snapshot);
     if original.is_empty() && !report.source_acquisitions.is_empty() {
         original.push(HistoricalSourceOverhead::Unavailable {
             reason: culprit_core::t!("view.source_overhead.invalid_saved"),

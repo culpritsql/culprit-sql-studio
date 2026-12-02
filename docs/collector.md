@@ -342,7 +342,7 @@ are returned. Recovery objects and bytes are reported alongside warehouse querie
 The existing caller deadline and cancellation own these read-only bodies; no source connection or archive writer
 is opened.
 
-With the engine's `collector` feature, `culprit_engine::collected_evidence::analyze(&capture, population)` feeds one
+With Workspace's `collector` feature, `culprit_workspace::collected_evidence::analyze(&capture, population)` feeds one
 verified query-history capture through the existing pure checks. `None` returns independent analyses for every
 source-declared execution group; `Some(&NativeIdentity)` selects one exact captured group. It returns
 `CollectedQueryAnalysis`: one original authenticated evidence `context`, the `requested_population`, and separate
@@ -1375,7 +1375,7 @@ part of the general operational profile. Managed Instance supports the instance 
 support this native DMV. The pool route requires an eligible writable member and rechecks its physical route and
 pool membership. Native event time has no established UTC offset and is never fabricated from capture time.
 Rows go through the existing `OperationalSamples` schema in both ADX and ClickHouse. Authenticated SDK readback
-(`culprit_engine::collected_resources::memory_failures`) reuses the scan's pure explanations and retains native
+(`culprit_workspace::collected_resources::memory_failures`) reuses the scan's pure explanations and retains native
 rows once, their source qualification and warehouse read gaps. It creates no database snapshot or query owner.
 See [the SQL Server source limits](providers/mssql.md#retained-out-of-memory-observations) before scheduling it.
 
@@ -1960,7 +1960,7 @@ an exhausted source. Unconfirmed source work is never evicted to free space.
 
 Inspect recorded client work for one local attempt with
 `culprit collect outbox overhead /path/to/outbox <observation-id>` (`--json` returns the same typed report).
-The SDK exposes `culprit_engine::inspect_source_overhead(directory, observation_id)`. This read-only path uses
+The SDK exposes `culprit_workspace::inspect_source_overhead(directory, observation_id)`. This read-only path uses
 only the bounded manifest and local journal, so it works while the collector retains its owner lock. It does not
 load result streams, discover credentials, contact the database or verify archive publication. Failed descriptions
 can have no engine identity; unfinished query totals remain unknown. The report withholds SQL previews and retains

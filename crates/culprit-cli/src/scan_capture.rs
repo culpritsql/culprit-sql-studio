@@ -6,11 +6,11 @@ use culprit_core::{
     limits::OperationGuard,
     telemetry::{CollectionStop, DeliveryProblem},
 };
-use culprit_engine::{
+use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
     Workspace,
 };
-use culprit_read::cancellation::CollectionCancellation;
 use std::{future::Future, path::PathBuf, pin::Pin};
 
 type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_core::ProviderCall<Box<Report>>>> + 'a>>;

@@ -183,14 +183,14 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory}), redirect_stdout(io.StringIO()):
             database.verify()
             database.test.assert_called_once_with(
-                "culprit-engine", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
+                "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
                 test_features=("postgres-native-tests",),
                 environment={"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory},
             )
 
     def test_unrelated_or_broad_native_selection_is_refused_before_test_dispatch(self):
-        for tests in [[("culprit-postgres", "")], [("culprit-engine", "checks_synthesis::")],
-                      [("culprit-engine", smoke.POSTGRES_OUTPUT_CONSUMER_TEST + "extra")]]:
+        for tests in [[("culprit-postgres", "")], [("culprit-workspace", "checks_synthesis::")],
+                      [("culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST + "extra")]]:
             database = self.database()
             with self.assertRaisesRegex(RuntimeError, "explicit native library selector"):
                 database.verify(tests)
@@ -211,7 +211,7 @@ class PostgresOutputConsumerAcceptance(unittest.TestCase):
         commands = Mock()
         commands.run.return_value = (0, "test result: ok. 0 passed; 0 failed; 1 filtered out\n")
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "did not execute any live tests"):
-            smoke.run_tests(commands, "culprit-engine", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, {},
+            smoke.run_tests(commands, "culprit-workspace", smoke.POSTGRES_OUTPUT_CONSUMER_TEST, {},
                             test_features=("postgres-native-tests",))
         args = commands.run.call_args.args[0]
         self.assertIn("--lib", args)
@@ -358,7 +358,7 @@ class ReadableSecondaryOwnership(unittest.TestCase):
         topology.verify()
         calls = primary.test.call_args_list
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0].args, ("culprit-engine", "collector_service::monitoring::native_tests::readable_secondary::"))
+        self.assertEqual(calls[0].args, ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"))
         self.assertEqual(calls[0].kwargs["test_features"],
                          ("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure"))
         self.assertEqual(calls[1].args, ("culprit-postgres", "telemetry::native_tests::standby_errors::"))
@@ -1145,7 +1145,7 @@ class NativeSelection(unittest.TestCase):
         self.assertEqual(smoke.MSSQL_DEDICATED_CASES["mssql-query-history"], (smoke.EmptyCatalogDatabase, (history,)))
         database.verify()
         selections = [call.args for call in database.test.call_args_list]
-        self.assertEqual(selections[0], ("culprit-engine", "live_providers::live_registered_provider"))
+        self.assertEqual(selections[0], ("culprit-workspace", "live_providers::live_registered_provider"))
         self.assertEqual(selections.count(("culprit-mssql", "native_tests::")), 1)
         self.assertEqual(selections.count(("culprit-mssql", history)), 0)
         database.test.reset_mock()
@@ -1516,14 +1516,14 @@ class MySqlNativeAcceptance(unittest.TestCase):
                 with patch.object(database, "receipt_environment", return_value={"receipt": "owned"}), \
                      patch.object(database, "test") as execute:
                     database.verify()
-                execute.assert_called_once_with("culprit-engine", policy.selection, library=True,
+                execute.assert_called_once_with("culprit-workspace", policy.selection, library=True,
                                                 test_features=policy.test_features, environment={"receipt": "owned"})
         self.assertEqual(set(smoke.MYSQL_ACCEPTANCE_CASES), {
             "mysql-automatic-blocking", "mariadb-automatic-blocking", "mysql-metadata-context", "mariadb-metadata-context",
             "mysql-automatic-recovery", "mariadb-automatic-recovery",
             "mysql-settings", "mariadb-settings", "mysql-settings-healthy", "mariadb-settings-healthy",
         })
-        self.assertNotIn("mysql-native-tests", smoke.NATIVE_TEST_FEATURES["culprit-engine"])
+        self.assertNotIn("mysql-native-tests", smoke.NATIVE_TEST_FEATURES["culprit-workspace"])
         self.assertEqual(smoke.MYSQL_METADATA_CONTEXT.test_features, ("mysql-native-tests",))
 
     def test_both_policies_reach_the_real_command_builder_with_the_engine_library_and_exact_features(self):
@@ -1537,7 +1537,7 @@ class MySqlNativeAcceptance(unittest.TestCase):
                 database.verify()
             call = database.commands.run.call_args
             command = call.args[0]
-            self.assertEqual(command[:5], ["cargo", "test", "--locked", "-p", "culprit-engine"])
+            self.assertEqual(command[:5], ["cargo", "test", "--locked", "-p", "culprit-workspace"])
             self.assertIn("--lib", command)
             self.assertNotIn("--test", command)
             self.assertEqual(command[command.index("--features") + 1].split(","),
@@ -1556,8 +1556,8 @@ class MySqlNativeAcceptance(unittest.TestCase):
                 execute.assert_not_called()
             selected = self.database("mysql", policy)
             other = smoke.MYSQL_METADATA_CONTEXT if policy == smoke.MYSQL_AUTOMATIC_BLOCKING else smoke.MYSQL_AUTOMATIC_BLOCKING
-            for tests in [[("culprit-engine", "unrelated_test")], [("culprit-mysql", policy.selection)],
-                          [("culprit-engine", policy.selection), ("culprit-engine", other.selection)]]:
+            for tests in [[("culprit-workspace", "unrelated_test")], [("culprit-mysql", policy.selection)],
+                          [("culprit-workspace", policy.selection), ("culprit-workspace", other.selection)]]:
                 with self.subTest(policy=policy.name, tests=tests), \
                      patch.object(selected, "receipt_environment") as receipts, patch.object(selected, "test") as execute:
                     with self.assertRaisesRegex(RuntimeError, "explicit library selector"):

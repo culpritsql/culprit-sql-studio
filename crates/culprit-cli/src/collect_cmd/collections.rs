@@ -76,7 +76,7 @@ mod tests {
     };
     #[test]
     fn collection_discovery_and_selection_follow_the_registered_recipe() {
-        let registration = culprit_engine::registry::registration(Engine::Mssql).unwrap();
+        let registration = culprit_workspace::registry::registration(Engine::Mssql).unwrap();
         let recipes = registration.telemetry_recipes();
         let choices = SnapshotNames::from_recipes(recipes).unwrap();
         let expected = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages));
@@ -85,13 +85,13 @@ mod tests {
             assert_eq!(choices.resolve(name).unwrap(), expected);
         }
         assert!(choices.resolve("mssql.focused-page-wait").is_err());
-        let other = culprit_engine::registry::registration(Engine::Mysql).unwrap();
+        let other = culprit_workspace::registry::registration(Engine::Mysql).unwrap();
         assert!(SnapshotNames::from_recipes(other.telemetry_recipes()).unwrap().resolve("suspect-pages").is_err());
     }
 
     #[test]
     fn ambiguous_short_names_require_the_qualified_name_regardless_of_recipe_order() {
-        let registration = culprit_engine::registry::registration(Engine::Mssql).unwrap();
+        let registration = culprit_workspace::registry::registration(Engine::Mssql).unwrap();
         let recipes = registration.telemetry_recipes();
         let find = |name| recipes.iter().find(|recipe| recipe.id == name).unwrap().clone();
         let snapshot = find("mssql.suspect-pages");

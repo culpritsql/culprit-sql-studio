@@ -1,6 +1,6 @@
 //! Compact local evidence keeps original scope/counts while withholding private capture/source proof internals.
 use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_engine::LocalMemoryClerks;
+use culprit_workspace::LocalMemoryClerks;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;

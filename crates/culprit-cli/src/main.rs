@@ -39,7 +39,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use culprit_auth::SignInEvent;
 use culprit_core::{Error, Report, Severity, SnapshotOptions, t};
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use output::{Format, Out};
 
 #[derive(Parser)]
@@ -88,8 +88,8 @@ struct ChangesArgs {
 }
 
 impl ChangesArgs {
-    fn request(&self) -> culprit_engine::changes::ChangeRequest {
-        culprit_engine::changes::ChangeRequest {
+    fn request(&self) -> culprit_workspace::changes::ChangeRequest {
+        culprit_workspace::changes::ChangeRequest {
             workload_population: self.workload_population.clone(),
             since: self.since.clone(),
             recent_hours: self.recent,
@@ -643,7 +643,7 @@ fn dispatch<'a>(command: Command, ws: Workspace, out: &'a Out) -> CommandTask<'a
             Ok(0)
         }),
         Command::Sources => Box::pin(async move {
-            out.sources(&culprit_core::Engine::ALL.map(|e| (e, culprit_engine::registry::sources(e))));
+            out.sources(&culprit_core::Engine::ALL.map(|e| (e, culprit_workspace::registry::sources(e))));
             Ok(0)
         }),
         Command::Drift { a, b } => Box::pin(async move { commands::drift(&ws, a, b, out) }),

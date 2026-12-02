@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use culprit_core::{AuthKind, Engine, Plan, PlanKind, Snapshot};
-use culprit_engine::{NewConnection, Workspace, reports};
+use culprit_workspace::{NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 
 use super::{execute, home};
@@ -46,9 +46,9 @@ fn gather_with_untimed_scan() -> Plan {
 
 fn cases() -> Vec<Case> {
     let capture = |native| culprit_plans::parse_plan(native).unwrap();
-    let grant = capture(include_str!("../../../culprit-engine/tests/insights/mssql-grant.sqlplan"));
-    let parallel = capture(include_str!("../../../culprit-engine/tests/insights/mssql-parallel.sqlplan"));
-    let spill = capture(include_str!("../../../culprit-engine/tests/insights/mssql-sort-spill.sqlplan"));
+    let grant = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-grant.sqlplan"));
+    let parallel = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-parallel.sqlplan"));
+    let spill = capture(include_str!("../../../culprit-workspace/tests/insights/mssql-sort-spill.sqlplan"));
     let disagree = pg_sort(400, 100, 75);
     let mut half_timed = disagree.clone();
     half_timed.root.act_time_ms = None;
@@ -152,7 +152,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
 #[test]
 fn cli_plan_text_labels_the_measured_winner_and_share() {
     let h = home("measured-operator-text");
-    let captured = super::repo().join("crates/culprit-engine/tests/insights/mssql-grant.sqlplan");
+    let captured = super::repo().join("crates/culprit-workspace/tests/insights/mssql-grant.sqlplan");
     let output = execute(&h.0, &["--format", "text", "plan", "show", captured.to_str().unwrap()], None);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();

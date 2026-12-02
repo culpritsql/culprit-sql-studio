@@ -55,7 +55,7 @@ fn observed_fixture_with_finalization(tag: &str, unconfirmed: bool, fail: bool) 
     let replay = Arc::new(report());
     let failure = Arc::new(std::sync::Mutex::new(None));
     let fail_finalization = failure.clone();
-    let factory: culprit_engine::ProviderFactory = Arc::new(move |_, context| {
+    let factory: culprit_workspace::ProviderFactory = Arc::new(move |_, context| {
         context.complete_reader_coverage();
         Ok(Box::new(ObservedReplay {
             inner: Replay { report: replay.clone() },

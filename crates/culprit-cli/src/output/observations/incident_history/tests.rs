@@ -17,8 +17,8 @@ fn report() -> IncidentHistoryReport {
             bytes
         })
         .collect::<Vec<_>>();
-    let guard = OperationGuard::new(culprit_engine::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
-    culprit_engine::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap()
+    let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    culprit_workspace::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap()
 }
 #[test]
 fn selected_history_text_has_qualified_phases_clocks_evidence_and_a_bounded_escaped_population() {
@@ -46,8 +46,8 @@ fn canonical_tempdb_answer_text_keeps_observed_context_unresolved_causes_and_ind
         serde_json::to_writer(&mut bytes, &ExportedRecord::new(&source, &capture, row).unwrap()).unwrap();
         bytes.push(b'\n');
     }
-    let guard = OperationGuard::new(culprit_engine::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
-    let report = culprit_engine::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
+    let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    let report = culprit_workspace::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
     let text = incident_history(&report);
     assert!(text.contains(&t!("view.tempdb_question.user", state = "observed")));
     assert!(text.contains(&t!("view.tempdb_question.spill")));
@@ -71,8 +71,8 @@ fn actual_artifact_intake_and_terminal_history_keep_original_compilation_context
         serde_json::to_writer(&mut bytes, &ExportedRecord::new(&source, &capture, record).unwrap()).unwrap();
         bytes.push(b'\n');
     }
-    let guard = OperationGuard::new(culprit_engine::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
-    let report = culprit_engine::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
+    let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT).unwrap();
+    let report = culprit_workspace::incident_history::import_reader(bytes.as_slice(), &guard.handle()).unwrap();
     let text = incident_history(&report);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.incident_history.compilation.independent")));

@@ -1,7 +1,7 @@
 //! Desktop approvals capability; native work remains with the existing Workspace owner.
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::Result;
-use culprit_engine::{AgentAccess, ApprovalRequest, ConnectionInfo};
+use culprit_workspace::{AgentAccess, ApprovalRequest, ConnectionInfo};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use tauri::State;

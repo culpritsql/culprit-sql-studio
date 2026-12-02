@@ -106,12 +106,12 @@ impl Out {
         }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
-            && let Some(note) = culprit_engine::export::shares_note(plan, None)
+            && let Some(note) = culprit_workspace::export::shares_note(plan, None)
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
         self.plan_insights(&found, plan);
-        if let Some(schema) = culprit_engine::plan_type_schema(plan) {
+        if let Some(schema) = culprit_workspace::plan_type_schema(plan) {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);
             for limitation in schema.limitations {
@@ -412,7 +412,7 @@ impl Out {
         println!("{}", self.paint(DIM, &format!("{tail} · {}", format::duration(rs.elapsed_ms))));
     }
 
-    pub fn catalog(&self, catalog: &culprit_engine::catalog::Catalog) {
+    pub fn catalog(&self, catalog: &culprit_workspace::catalog::Catalog) {
         if self.format == Format::Json {
             return self.json(&json!(catalog));
         }
@@ -431,7 +431,7 @@ impl Out {
         }
     }
 
-    pub fn saved_queries(&self, queries: &[culprit_engine::saved::SavedQuery]) {
+    pub fn saved_queries(&self, queries: &[culprit_workspace::saved::SavedQuery]) {
         if self.format == Format::Json {
             return self.json(&json!({ "queries": queries }));
         }
@@ -447,7 +447,7 @@ impl Out {
         }
     }
 
-    pub fn saved_query(&self, query: &culprit_engine::saved::SavedQuery) {
+    pub fn saved_query(&self, query: &culprit_workspace::saved::SavedQuery) {
         if self.format == Format::Json {
             return self.json(&json!(query));
         }

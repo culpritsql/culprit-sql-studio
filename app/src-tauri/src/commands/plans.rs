@@ -2,8 +2,8 @@
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, Result};
-use culprit_engine::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_plans::PlanDiff;
+use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 
 #[tauri::command]
 pub(crate) async fn explain(
@@ -62,7 +62,7 @@ pub(crate) async fn query_progress(
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
 pub(crate) async fn parse_plan(text: String) -> Result<Plan> {
-    culprit_engine::run_blocking(move || culprit_plans::parse_plan(&text)).await
+    culprit_workspace::run_blocking(move || culprit_plans::parse_plan(&text)).await
 }
 /// `connection`, when the plans came from one, lets scenarios name stale statistics from its latest scan.
 #[tauri::command]
@@ -84,7 +84,7 @@ pub(crate) async fn export_plan(
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    culprit_engine::run_blocking(move || culprit_engine::export_plan(&plan, &title, format, &options)).await
+    culprit_workspace::run_blocking(move || culprit_workspace::export_plan(&plan, &title, format, &options)).await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +102,7 @@ pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Resul
     let ExportDiffRequest { a, b, name_a, name_b, format, options, connection } = request;
     blocking_workspace(ws.inner().clone(), move |ws| {
         let diff = ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref());
-        culprit_engine::export_diff(&a, &b, &diff, &name_a, &name_b, format, &options)
+        culprit_workspace::export_diff(&a, &b, &diff, &name_a, &name_b, format, &options)
     })
     .await
 }

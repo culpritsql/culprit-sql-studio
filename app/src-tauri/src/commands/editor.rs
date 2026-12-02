@@ -24,7 +24,7 @@ pub(crate) async fn run_sql(
 }
 
 pub(super) async fn run_read_or_statement(
-    ws: &culprit_engine::Workspace,
+    ws: &culprit_workspace::Workspace,
     name: &str,
     sql: &str,
     limit: usize,
@@ -77,18 +77,18 @@ pub(crate) async fn lint_sql(ws: Ws<'_>, name: String, sql: String) -> Result<Ve
     blocking_workspace(ws.inner().clone(), move |ws| ws.lint_sql_for_connection(&name, &sql)).await
 }
 #[tauri::command]
-pub(crate) async fn catalog(ws: Ws<'_>, name: String) -> Result<culprit_engine::catalog::Catalog> {
+pub(crate) async fn catalog(ws: Ws<'_>, name: String) -> Result<culprit_workspace::catalog::Catalog> {
     ws.catalog(&name).await
 }
 #[tauri::command]
-pub(crate) async fn saved_queries(ws: Ws<'_>) -> Result<Vec<culprit_engine::saved::SavedQuery>> {
+pub(crate) async fn saved_queries(ws: Ws<'_>) -> Result<Vec<culprit_workspace::saved::SavedQuery>> {
     blocking_workspace(ws.inner().clone(), move |ws| ws.saved_queries()).await
 }
 #[tauri::command]
 pub(crate) async fn save_query(
     ws: Ws<'_>,
-    query: culprit_engine::saved::SaveQuery,
-) -> Result<culprit_engine::saved::SavedQuery> {
+    query: culprit_workspace::saved::SaveQuery,
+) -> Result<culprit_workspace::saved::SavedQuery> {
     blocking_workspace(ws.inner().clone(), move |ws| ws.save_query(query)).await
 }
 #[tauri::command]

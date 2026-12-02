@@ -13,7 +13,7 @@ Host the React interface as a native desktop application with Tauri.
 
 ## How it fits
 
-The interface lives in `app/src`. This Rust package bridges it to `culprit-engine` and operating-system services; shared collection and analysis stay in the backend crates.
+The interface lives in `app/src`. This Rust package bridges it to `culprit-workspace` and operating-system services; shared collection and analysis stay in the backend crates.
 
 ## Main entry points
 

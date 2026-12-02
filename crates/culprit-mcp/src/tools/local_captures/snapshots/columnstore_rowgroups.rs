@@ -1,6 +1,6 @@
 //! The selected target and canonical metrics are historical capture data, without native source proof payloads.
 use culprit_core::ColumnstoreRowgroupReport;
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &ColumnstoreRowgroupReport) -> Value {
     let entries = report

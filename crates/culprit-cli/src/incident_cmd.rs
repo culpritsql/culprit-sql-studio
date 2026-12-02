@@ -5,10 +5,10 @@ use crate::{
 };
 use clap::Args;
 use culprit_core::{Result, t, telemetry::DeliveryProblem};
-use culprit_engine::evidence::EvidenceConfig;
-use culprit_engine::evidence::EvidenceRuntime;
-use culprit_engine::evidence::IncidentRequest;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::evidence::EvidenceConfig;
+use culprit_workspace::evidence::EvidenceRuntime;
+use culprit_workspace::evidence::IncidentRequest;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]

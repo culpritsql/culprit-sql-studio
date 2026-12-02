@@ -1,16 +1,16 @@
 //! Desktop workspace capability; native work remains with the existing Workspace owner.
 use culprit_core::Result;
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use std::sync::Arc;
 
-pub(crate) type Ws<'a> = tauri::State<'a, std::sync::Arc<culprit_engine::Workspace>>;
+pub(crate) type Ws<'a> = tauri::State<'a, std::sync::Arc<culprit_workspace::Workspace>>;
 /// Store updates can wait for file locks; report reads decode and replay large artifacts. Keep both off UI/runtime threads.
 pub(crate) async fn blocking_workspace<T: Send + 'static>(
     ws: Arc<Workspace>,
     update: impl FnOnce(&Workspace) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let language = culprit_core::i18n::current();
-    culprit_engine::run_blocking(move || culprit_core::i18n::scope(&language.code, || update(&ws))).await
+    culprit_workspace::run_blocking(move || culprit_core::i18n::scope(&language.code, || update(&ws))).await
 }
 #[cfg(test)]
 mod workspace_write_tests {
@@ -34,7 +34,7 @@ mod workspace_write_tests {
         let (started, waiting) = tokio::sync::oneshot::channel();
         let write = tokio::spawn(blocking_workspace(ws.clone(), move |ws| {
             let _ = started.send(());
-            ws.save_query(culprit_engine::saved::SaveQuery {
+            ws.save_query(culprit_workspace::saved::SaveQuery {
                 name: "health".into(),
                 sql: "SELECT 1".into(),
                 ..Default::default()

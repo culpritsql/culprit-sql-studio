@@ -2,7 +2,7 @@
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{Drift, Error, Report, Result, SnapshotOptions, Verification};
-use culprit_engine::export::{ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
 fn for_ui(mut report: Report) -> Report {
@@ -60,7 +60,7 @@ pub(crate) async fn scan(
 }
 
 pub(super) async fn scan_report(
-    ws: &culprit_engine::Workspace,
+    ws: &culprit_workspace::Workspace,
     name: &str,
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
@@ -72,7 +72,7 @@ pub(super) async fn scan_report(
     let reject = DesktopError::for_call(asked_for);
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).map_err(reject)?;
     let result = ws.scan_with_log(name, &options, None, observation.operation().map_err(reject)?).await;
-    let attempt = culprit_engine::project_scan_attempt(observation.finish_call(result));
+    let attempt = culprit_workspace::project_scan_attempt(observation.finish_call(result));
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => {
             culprit_core::ObservedScanAttempt::Complete { report: Box::new(for_ui(*report)) }
@@ -110,7 +110,7 @@ pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_i
                 report.findings.iter().find(|f| f.id == finding_id).ok_or_else(|| {
                     Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id))
                 })?;
-            Ok(culprit_engine::agent_brief(&report, finding))
+            Ok(culprit_workspace::agent_brief(&report, finding))
         })
     })
     .await
@@ -164,7 +164,7 @@ pub(crate) async fn dashboard(
             Error::not_found(culprit_core::message!("engine.no_saved_report", name = &name))
                 .with_hint(culprit_core::message!("engine.scan_first", name = &name))
         })?;
-        let mut dashboard = culprit_engine::dashboard_report(&report);
+        let mut dashboard = culprit_workspace::dashboard_report(&report);
         dashboard.connection = name;
         Ok(dashboard)
     })
@@ -176,7 +176,7 @@ mod report_projection_tests {
     fn ui_renders_population_messages_without_changing_native_selection_or_catalog_context() {
         use culprit_core::{RuntimePopulation, RuntimePopulationCatalog, telemetry::NativeIdentity};
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
-        let mut report = culprit_engine::reading::open(&path).unwrap();
+        let mut report = culprit_workspace::reading::open(&path).unwrap();
         let identity = NativeIdentity::new("17").qualified("native-context", "9007199254740993");
         let label = culprit_core::message!(
             "provider.mssql.query_store.population_group",
@@ -217,7 +217,7 @@ mod report_projection_tests {
     #[test]
     fn ui_omits_replay_copies_and_native_text_while_keeping_provenance_and_views() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.json");
-        let mut report = culprit_engine::reading::open(&path).unwrap();
+        let mut report = culprit_workspace::reading::open(&path).unwrap();
         let collected = report.analysis_input().clone();
         report.evidence.as_mut().unwrap().collected = Some(Box::new(collected));
         let provenance = serde_json::to_value(&report.provenance).unwrap();

@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) fn captured(analysis: culprit_engine::MssqlCapturedAnalysis) -> Result<Value> {
-    use culprit_engine::MssqlCapturedAnalysis;
+pub(super) fn captured(analysis: culprit_workspace::MssqlCapturedAnalysis) -> Result<Value> {
+    use culprit_workspace::MssqlCapturedAnalysis;
     Ok(match analysis {
         MssqlCapturedAnalysis::ManagedInstanceResources(analysis) => managed_instance_resources::captured(&analysis),
         MssqlCapturedAnalysis::PageServerReads(analysis) => crate::waits_view::page_server_reads::captured(&analysis)?,

@@ -4,7 +4,7 @@ use culprit_core::{
     blocking::{BlockNode, BlockingChain},
     telemetry::*,
 };
-use culprit_engine::{LocalActivityRead, LocalBlockingAnalysis};
+use culprit_workspace::{LocalActivityRead, LocalBlockingAnalysis};
 
 const ENTRY_LIMIT: usize = 5;
 const NODE_LIMIT: usize = 5;

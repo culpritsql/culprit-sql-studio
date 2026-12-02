@@ -8,8 +8,8 @@ use culprit_core::{
     PublishedResourceCursor, PublishedResourceRequest, PublishedResourceWindow, Result, WarehouseWindowView, t,
     telemetry::DeliveryProblem,
 };
-use culprit_engine::evidence::{EvidenceConfig, EvidenceRuntime, IncidentRequest, NamedWindowQuery};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime, IncidentRequest, NamedWindowQuery};
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]

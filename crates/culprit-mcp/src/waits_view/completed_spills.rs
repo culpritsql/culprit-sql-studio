@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    let Ok(Some(view)) = culprit_engine::explain_completed_spills(&report.snapshot) else {
+    let Ok(Some(view)) = culprit_workspace::explain_completed_spills(&report.snapshot) else {
         unavailable(response, report);
         return;
     };

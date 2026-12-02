@@ -57,7 +57,7 @@ NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_c
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO |
-                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-engine", "culprit-checks"})
+                      {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
 
@@ -97,8 +97,8 @@ def verify_read_features(package, features=None):
 
 
 def default_rules():
-    lower_than_synthesis = {"culprit-engine", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = {"culprit-engine", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
+    lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
+    archive_host_forbidden = {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": {"culprit-collector"} | NOTIFICATIONS,
@@ -109,7 +109,7 @@ def default_rules():
             FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
             DATABASE_DRIVERS | {"reqwest", "hyper", "object_store", "azure_core", "aws-config", "aws-sdk-s3",
                                 "ssh2", "openssh", "libssh2-sys", "keyring", "process-wrap", "ureq",
-                                "culprit-auth", "culprit-warehouse", "culprit-engine"}
+                                "culprit-auth", "culprit-warehouse", "culprit-workspace"}
         ),
     }
     for package in SOURCES:
@@ -144,7 +144,7 @@ def engine_compositions():
 
 
 def read_adapter_rules():
-    forbidden = {"culprit-collector", "culprit-engine"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    forbidden = {"culprit-collector", "culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
@@ -632,11 +632,11 @@ CHECK_ID_CEILINGS = {
     # (.check comparisons, other check-ID and plan-rule operations)
     "culprit-checks": (2, 24),
     "culprit-synthesis": (1, 6),
-    "culprit-engine": (0, 0),
+    "culprit-workspace": (0, 0),
 }
 ENGINE_REFERENCE_CEILINGS = {
     "culprit-plans/src/insights": 172,
-    "culprit-engine": 72,
+    "culprit-workspace": 72,
     "culprit-synthesis": 29,
     "culprit-warehouse": 0,
     "culprit-collector": 7,
@@ -888,7 +888,7 @@ def check_id_ceilings(root, rust):
 
 def engine_reference_sites(root, directory, rust):
     # References in files reached only through include! are outside the module walk.
-    registry = root / "crates/culprit-engine/src/registry.rs"
+    registry = root / "crates/culprit-workspace/src/registry.rs"
     for path, body in rust.under(directory):
         if path != registry:
             syntax = mask_tokens(body, literals=True)
@@ -1463,7 +1463,7 @@ NATIVE_TEXT_ALIAS = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*([^;]+);")
 NATIVE_FIELD_WRITE = re.compile(r"\.\s*(?:message|hint)\s*=(?!=|>)")
 NATIVE_DIRECT_STRINGIFICATION = re.compile(r"\s*\w+\s*\.\s*to_string\s*\(\s*\)\s*")
 NATIVE_ERROR_MODULE = "crates/culprit-core/src/error.rs"
-NATIVE_AGENT_ADMISSION = "crates/culprit-engine/src/agent.rs"
+NATIVE_AGENT_ADMISSION = "crates/culprit-workspace/src/agent.rs"
 # A declaration is included in each Core count. Other entries count call sites only.
 NATIVE_DETAIL_SITES = {
     "attach_native_detail": {
@@ -1624,7 +1624,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
     # 4. Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
     for zero_engine_file in (
-        "crates/culprit-engine/src/execution.rs",
+        "crates/culprit-workspace/src/execution.rs",
         "crates/culprit-synthesis/src/collected_evidence/catalogs/selection.rs",
     ):
         target = root / zero_engine_file
@@ -1681,7 +1681,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     native_alias = re.compile(rf"\btype\s+\w+\s*=\s*(?:\w+::)*{engine_name}{catalog_name}\b")
     native_fact = re.compile(rf"\b{engine_name}(Fact)\b")
     for crate in ("culprit-core", "culprit-checks", "culprit-evidence", "culprit-collector",
-                  "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-engine"):
+                  "culprit-synthesis", "culprit-warehouse", "culprit-cli", "culprit-mcp", "culprit-workspace"):
         source = root / "crates" / crate / "src"
         # Core and Checks also enforce their own model and check-registration constraints below.
         patterns = [native_variant, native_alias]
@@ -1792,7 +1792,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalCaptureReadPlan",
          {"IncidentHistory", "SourceOverhead", "ResourceSamples", "Replication", "Activity", "QueryRuntime",
           "QueryWaits", "Snapshot", "Blocking"}),
-        ("crates/culprit-engine/src/local_captures.rs", "LocalCapturedAnalysis",
+        ("crates/culprit-workspace/src/local_captures.rs", "LocalCapturedAnalysis",
          {"IncidentHistory", "SourceOverhead", "QueryWaitFragments", "RuntimeFragments", "Replication",
           "Snapshot", "Blocking", "SessionCensus"} | ENGINE_VARIANTS),
         ("crates/culprit-core/src/local_capture_analysis.rs", "LocalSnapshotReport",
@@ -1895,9 +1895,9 @@ def main():
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)
     for features, forbidden in engine_compositions():
-        verify("culprit-engine", features, forbidden)
+        verify("culprit-workspace", features, forbidden)
         if features.startswith("warehouse-"):
-            verify_read_features("culprit-engine", features)
+            verify_read_features("culprit-workspace", features)
     for package, forbidden in sorted(read_adapter_rules().items()):
         verify(package, "", forbidden)
         verify_read_features(package, "")
@@ -1906,7 +1906,7 @@ def main():
     verify(
         "culprit-archive-web",
         "",
-        {"culprit-engine", "culprit-collector", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
+        {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "process-wrap", "dirs", "toml"}
         | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
     )
     verify_read_features("culprit-archive-web", "")

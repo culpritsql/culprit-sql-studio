@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use clap::{Args, Subcommand, ValueEnum};
 use culprit_core::{Error, Result};
-use culprit_engine::{AgentAccess, AuditOutcome, Workspace};
+use culprit_workspace::{AgentAccess, AuditOutcome, Workspace};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -141,15 +141,15 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
     let options = culprit_mcp::Options { tool_mode, connections: args.connections, ..Default::default() };
     let mut server = culprit_mcp::CulpritMcp::new(Arc::new(ws), options);
     if let Some(directory) = args.evidence_outbox {
-        let reader = culprit_engine::OutboxCaptureReader::directory(
+        let reader = culprit_workspace::OutboxCaptureReader::directory(
             directory,
             culprit_collector::outbox::CompletedCaptureBudget::default(),
         )?;
         server = server.with_local_captures(Arc::new(reader));
     }
     if let Some(path) = args.warehouse_evidence {
-        let config = culprit_engine::evidence::EvidenceConfig::from_file(&path)?;
-        let reader = Arc::new(culprit_engine::evidence::EvidenceRuntime::default().evidence(&config)?);
+        let config = culprit_workspace::evidence::EvidenceConfig::from_file(&path)?;
+        let reader = Arc::new(culprit_workspace::evidence::EvidenceRuntime::default().evidence(&config)?);
         server = server
             .with_warehouse(Arc::new(culprit_mcp::WarehouseDelegation::read_only(reader.clone()).with_fleet(reader)));
     }

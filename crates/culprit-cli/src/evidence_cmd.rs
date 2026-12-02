@@ -9,15 +9,15 @@ use culprit_core::{
     NativeRuntimePopulationCatalog, Result, format, t,
     telemetry::{DeliveryProblem, NativeIdentity, SourceObservation, valid_digest},
 };
-use culprit_engine::evidence::EvidenceConfig;
-use culprit_engine::evidence::EvidenceRequest;
-use culprit_engine::evidence::EvidenceRuntime;
-use culprit_engine::evidence::EvidenceService;
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::evidence::EvidenceConfig;
+use culprit_workspace::evidence::EvidenceRequest;
+use culprit_workspace::evidence::EvidenceRuntime;
+use culprit_workspace::evidence::EvidenceService;
 use serde::Serialize;
 use std::{io::Write, path::PathBuf};
 mod selection;
@@ -387,235 +387,235 @@ pub(crate) async fn run(command: EvidenceCommand, out: &Out) -> Result<u8> {
         })?,
         Some(Analysis::SourceOverhead) => return Err(DeliveryProblem::InvalidContract.error()),
         Some(Analysis::IncidentHistory) => {
-            let analysis = culprit_engine::collected_resources::incident_history(&capture)?;
+            let analysis = culprit_workspace::collected_resources::incident_history(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::incident_history(&analysis.report))?;
         }
         Some(Analysis::Queries) => {
             let catalog = capture.source().query_history().and_then(|history| history.population_catalog.as_ref());
             let population = resolve_population(catalog, plan.population.as_ref())?;
-            let analysis = culprit_engine::collected_evidence::analyze(&capture, population.as_ref())?;
+            let analysis = culprit_workspace::collected_evidence::analyze(&capture, population.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::queries(&analysis))?;
         }
         Some(Analysis::MemoryFailures) => {
-            let analysis = culprit_engine::collected_resources::memory_failures(&capture)?;
+            let analysis = culprit_workspace::collected_resources::memory_failures(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::retained(&analysis.report))?;
         }
         Some(Analysis::Blocking) => {
-            let analysis = culprit_engine::collected_resources::blocking(&capture)?;
+            let analysis = culprit_workspace::collected_resources::blocking(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::blocking(&analysis.report))?;
         }
         Some(Analysis::NativeFailures) => {
-            let analysis = culprit_engine::collected_resources::native_failures(&capture)?;
+            let analysis = culprit_workspace::collected_resources::native_failures(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::retained(&analysis.report))?;
         }
         Some(Analysis::RequestMemory) => {
-            let analysis = culprit_engine::collected_resources::request_memory(&capture)?;
+            let analysis = culprit_workspace::collected_resources::request_memory(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::participants(&analysis.report))?;
         }
         Some(Analysis::SessionMemory) => {
-            let analysis = culprit_engine::collected_resources::session_memory(&capture)?;
+            let analysis = culprit_workspace::collected_resources::session_memory(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::participants(&analysis.report))?;
         }
         Some(Analysis::PageWaits) => {
-            let analysis = culprit_engine::collected_resources::page_waits(&capture, activity.as_ref())?;
+            let analysis = culprit_workspace::collected_resources::page_waits(&capture, activity.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::page_waits(&analysis.report))?;
         }
         Some(Analysis::PageWaitWriters) => {
-            let analysis = culprit_engine::collected_resources::page_wait_writers(&capture)?;
+            let analysis = culprit_workspace::collected_resources::page_wait_writers(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::page_wait_writers(&analysis.report))?;
         }
         Some(Analysis::PageTaskHolders) => {
-            let analysis = culprit_engine::collected_resources::page_task_holders(&capture)?;
+            let analysis = culprit_workspace::collected_resources::page_task_holders(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::page_task_holders(&analysis.report))?;
         }
         Some(Analysis::TaskSpace) => {
-            let analysis = culprit_engine::collected_resources::task_space(&capture)?;
+            let analysis = culprit_workspace::collected_resources::task_space(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::task_space(&analysis.report))?;
         }
         Some(Analysis::StatementWork) => {
-            let analysis = culprit_engine::collected_resources::statement_work(&capture)?;
+            let analysis = culprit_workspace::collected_resources::statement_work(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::statement_work(&analysis.report))?;
         }
         Some(Analysis::CompletedSpills) => {
-            let analysis = culprit_engine::collected_resources::completed_spills(&capture, definitions.as_ref())?;
+            let analysis = culprit_workspace::collected_resources::completed_spills(&capture, definitions.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::completed_spills(&analysis.report))?;
         }
         Some(Analysis::RuntimeFragments) => {
-            let report = culprit_engine::collected_resources::query_runtime_fragments(&capture)?;
+            let report = culprit_workspace::collected_resources::query_runtime_fragments(&capture)?;
             emit(out, &report, common.max_output_bytes, || observations::runtime_fragments(&report))?;
         }
         Some(Analysis::QueryWaitFragments) => {
-            let report = culprit_engine::collected_resources::query_wait_fragments(&capture)?;
+            let report = culprit_workspace::collected_resources::query_wait_fragments(&capture)?;
             emit(out, &report, common.max_output_bytes, || observations::query_wait_fragments(&report))?;
         }
         Some(Analysis::PageServerReads) => {
-            let analysis = culprit_engine::collected_resources::page_server_reads(&capture, definitions.as_ref())?;
+            let analysis = culprit_workspace::collected_resources::page_server_reads(&capture, definitions.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::collected_page_server_reads(&analysis))?;
         }
         Some(Analysis::StatementGrants) => {
-            let analysis = culprit_engine::collected_resources::statement_grants(&capture)?;
+            let analysis = culprit_workspace::collected_resources::statement_grants(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::statement_grants(&analysis.report))?;
         }
         Some(Analysis::CacheEntryMemory) => {
-            let analysis = culprit_engine::collected_resources::cache_entry_memory(&capture, baseline.as_ref())?;
+            let analysis = culprit_workspace::collected_resources::cache_entry_memory(&capture, baseline.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::cache_entry_memory(&analysis.report))?;
         }
         Some(Analysis::RuntimeDistributions) => {
-            let analysis = culprit_engine::collected_resources::runtime_distributions(&capture)?;
+            let analysis = culprit_workspace::collected_resources::runtime_distributions(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::runtime_distributions(&analysis.report))?;
         }
         Some(Analysis::CachedPlans) => {
-            let analysis = culprit_engine::collected_resources::cached_plans(&capture)?;
+            let analysis = culprit_workspace::collected_resources::cached_plans(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::cached_plans(&analysis.report))?;
         }
         Some(Analysis::Compilation) => {
             let analysis =
-                culprit_engine::collected_resources::compilation(&capture, baseline.as_ref(), definitions.as_ref())?;
+                culprit_workspace::collected_resources::compilation(&capture, baseline.as_ref(), definitions.as_ref())?;
             emit(out, &analysis, common.max_output_bytes, || observations::collected_compilation(&analysis))?;
         }
         Some(Analysis::CompilerAdmission) => {
-            let analysis = culprit_engine::collected_resources::compiler_admission(&capture)?;
+            let analysis = culprit_workspace::collected_resources::compiler_admission(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::compiler_admission(&analysis.report))?;
         }
         Some(Analysis::Maintenance) => {
-            let analysis = culprit_engine::collected_resources::maintenance(&capture)?;
+            let analysis = culprit_workspace::collected_resources::maintenance(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::maintenance(&analysis.report))?;
         }
         Some(Analysis::MaintenanceProgress) => {
-            let analysis = culprit_engine::collected_resources::maintenance_progress(&capture)?;
+            let analysis = culprit_workspace::collected_resources::maintenance_progress(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::maintenance_progress(&analysis.report))?;
         }
         Some(Analysis::MaintenanceBlocking) => {
             let blocking = blocking.as_ref().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-            let analysis = culprit_engine::collected_resources::maintenance_blocking(&capture, blocking)?;
+            let analysis = culprit_workspace::collected_resources::maintenance_blocking(&capture, blocking)?;
             emit(out, &analysis, common.max_output_bytes, || observations::maintenance_blocking(&analysis.report))?;
         }
         Some(Analysis::CurrentRequestWork) => {
-            let analysis = culprit_engine::collected_resources::current_request_work(&capture)?;
+            let analysis = culprit_workspace::collected_resources::current_request_work(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::current_request_work(&analysis.report))?;
         }
         Some(Analysis::Jobs) => {
-            let analysis = culprit_engine::collected_resources::jobs(&capture)?;
+            let analysis = culprit_workspace::collected_resources::jobs(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::jobs(&analysis.report))?;
         }
         Some(Analysis::Replication) => {
-            let analysis = culprit_engine::collected_resources::replication(&capture)?;
+            let analysis = culprit_workspace::collected_resources::replication(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::replication(&analysis.report))?;
         }
         Some(Analysis::WaitCounters) => {
-            let analysis = culprit_engine::collected_resources::wait_counters(&capture)?;
+            let analysis = culprit_workspace::collected_resources::wait_counters(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::wait_counters(&analysis.report))?;
         }
         Some(Analysis::SessionCensus) => {
-            let analysis = culprit_engine::collected_resources::session_census(&capture)?;
+            let analysis = culprit_workspace::collected_resources::session_census(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::session_census(&analysis.report))?;
         }
         Some(Analysis::Storage) => {
-            let analysis = culprit_engine::collected_resources::storage(&capture)?;
+            let analysis = culprit_workspace::collected_resources::storage(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::storage(&analysis.report))?;
         }
         Some(Analysis::ManagedInstanceResources) => {
-            let analysis = culprit_engine::collected_resources::managed_instance_resources(&capture)?;
+            let analysis = culprit_workspace::collected_resources::managed_instance_resources(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || {
                 observations::managed_instance_resources(&analysis.report)
             })?;
         }
         Some(Analysis::InstanceResources) => {
-            let analysis = culprit_engine::collected_resources::instance_resources(&capture)?;
+            let analysis = culprit_workspace::collected_resources::instance_resources(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::instance_resources(&analysis.report))?;
         }
         Some(Analysis::IndexedViews) => {
-            let analysis = culprit_engine::collected_resources::indexed_views(&capture)?;
+            let analysis = culprit_workspace::collected_resources::indexed_views(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::indexed_views(&analysis.report))?;
         }
         Some(Analysis::IndexConfiguration) => {
-            let analysis = culprit_engine::collected_resources::index_configuration(&capture)?;
+            let analysis = culprit_workspace::collected_resources::index_configuration(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::index_configuration(&analysis.report))?;
         }
         Some(Analysis::TableTemporal) => {
-            let analysis = culprit_engine::collected_resources::table_temporal(&capture)?;
+            let analysis = culprit_workspace::collected_resources::table_temporal(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::table_temporal(&analysis.report))?;
         }
         Some(Analysis::TableFullText) => {
-            let analysis = culprit_engine::collected_resources::table_full_text(&capture)?;
+            let analysis = culprit_workspace::collected_resources::table_full_text(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::table_full_text(&analysis.report))?;
         }
         Some(Analysis::DatabaseProperties) => {
-            let analysis = culprit_engine::collected_resources::database_properties(&capture)?;
+            let analysis = culprit_workspace::collected_resources::database_properties(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::database_properties(&analysis.report))?;
         }
         Some(Analysis::MemoryClerks) => {
-            let analysis = culprit_engine::collected_resources::memory_clerks(&capture)?;
+            let analysis = culprit_workspace::collected_resources::memory_clerks(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::memory_clerks(&analysis.report))?;
         }
         Some(Analysis::GroupReplication) => {
-            let analysis = culprit_engine::collected_resources::group_replication(&capture)?;
+            let analysis = culprit_workspace::collected_resources::group_replication(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::group_replication(&analysis.report))?;
         }
         Some(Analysis::PoolSettings) => {
-            let analysis = culprit_engine::collected_resources::pool_settings(&capture)?;
+            let analysis = culprit_workspace::collected_resources::pool_settings(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::pool_settings(&analysis.report))?;
         }
         Some(Analysis::Galera) => {
-            let analysis = culprit_engine::collected_resources::galera(&capture)?;
+            let analysis = culprit_workspace::collected_resources::galera(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::galera(&analysis.report))?;
         }
         Some(Analysis::TableMemory) => {
-            let analysis = culprit_engine::collected_resources::table_memory(&capture)?;
+            let analysis = culprit_workspace::collected_resources::table_memory(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::table_memory(&analysis.report))?;
         }
         Some(Analysis::ColumnstoreRowgroups) => {
-            let analysis = culprit_engine::collected_resources::columnstore_rowgroups(&capture)?;
+            let analysis = culprit_workspace::collected_resources::columnstore_rowgroups(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::columnstore_rowgroups(&analysis.report))?;
         }
         Some(Analysis::FullTextPopulations) => {
-            let analysis = culprit_engine::collected_resources::full_text_populations(&capture)?;
+            let analysis = culprit_workspace::collected_resources::full_text_populations(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::full_text_populations(&analysis.report))?;
         }
         Some(Analysis::BackupHistory) => {
-            let analysis = culprit_engine::collected_resources::backup_history(&capture)?;
+            let analysis = culprit_workspace::collected_resources::backup_history(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::backup_history(&analysis.report))?;
         }
         Some(Analysis::ChangeFeed) => {
-            let analysis = culprit_engine::collected_resources::change_feed(&capture)?;
+            let analysis = culprit_workspace::collected_resources::change_feed(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::change_feed(&analysis.report))?;
         }
         Some(Analysis::Cdc) => {
-            let analysis = culprit_engine::collected_resources::cdc(&capture)?;
+            let analysis = culprit_workspace::collected_resources::cdc(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::cdc(&analysis.report))?;
         }
         Some(Analysis::TempdbMetadataMemory) => {
-            let analysis = culprit_engine::collected_resources::tempdb_metadata_memory(&capture)?;
+            let analysis = culprit_workspace::collected_resources::tempdb_metadata_memory(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::tempdb_metadata_memory(&analysis.report))?;
         }
         Some(Analysis::PerformanceCounters) => {
-            let analysis = culprit_engine::collected_resources::performance_counters(&capture)?;
+            let analysis = culprit_workspace::collected_resources::performance_counters(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::performance_counters(&analysis.report))?;
         }
         Some(Analysis::CounterRatios) => {
-            let analysis = culprit_engine::collected_resources::counter_ratios(&capture)?;
+            let analysis = culprit_workspace::collected_resources::counter_ratios(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::counter_ratios(&analysis.report))?;
         }
         Some(Analysis::HyperscaleLogComponents) => {
-            let analysis = culprit_engine::collected_resources::hyperscale_log_components(&capture)?;
+            let analysis = culprit_workspace::collected_resources::hyperscale_log_components(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || {
                 observations::hyperscale_log_components(&analysis.report)
             })?;
         }
         Some(Analysis::ConfiguredLogRates) => {
-            let analysis = culprit_engine::collected_resources::configured_log_rates(&capture)?;
+            let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::configured_log_rates(&analysis.report))?;
         }
         Some(Analysis::ConnectionOutcomes) => {
-            let analysis = culprit_engine::collected_resources::connection_outcomes(&capture)?;
+            let analysis = culprit_workspace::collected_resources::connection_outcomes(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::connection_outcomes(&analysis.report))?;
         }
         Some(Analysis::Tuning) => {
-            let analysis = culprit_engine::collected_resources::tuning(&capture)?;
+            let analysis = culprit_workspace::collected_resources::tuning(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::tuning(&analysis.report))?;
         }
         Some(Analysis::Cleanup) => {
-            let analysis = culprit_engine::collected_resources::cleanup(&capture)?;
+            let analysis = culprit_workspace::collected_resources::cleanup(&capture)?;
             emit(out, &analysis, common.max_output_bytes, || observations::cleanup(&analysis.report))?;
         }
     }
@@ -635,7 +635,7 @@ async fn source_overhead(common: &CommonArgs, out: &Out) -> Result<u8> {
     };
     let metadata = crate::collection_shutdown::run(&cancellation, reading).await?;
     let complete = metadata.is_read_complete();
-    let analysis = culprit_engine::collected_resources::source_overhead(&metadata)?;
+    let analysis = culprit_workspace::collected_resources::source_overhead(&metadata)?;
     emit(out, &analysis, common.max_output_bytes, || observations::collected_source_overhead(&analysis))?;
     if !complete && out.format() == Format::Text {
         println!("{}", t!("evidence.cli.read_incomplete"));

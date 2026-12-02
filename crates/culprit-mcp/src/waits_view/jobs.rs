@@ -6,7 +6,7 @@ use culprit_core::{
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    let Ok(Some(view)) = culprit_engine::explain_jobs(&report.snapshot) else {
+    let Ok(Some(view)) = culprit_workspace::explain_jobs(&report.snapshot) else {
         let sources = report
             .snapshot
             .sources

@@ -1,6 +1,6 @@
 //! The already-qualified report supplies values; presentation neither joins raw rows nor exports native proof.
 use culprit_core::{TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport};
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &TempdbMetadataMemoryReport) -> Value {

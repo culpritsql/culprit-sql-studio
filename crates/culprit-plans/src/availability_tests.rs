@@ -10,12 +10,12 @@ fn portable_plan() -> String {
 fn every_native_format_parses_without_database_provider_features() {
     let portable = portable_plan();
     let inputs = [
-        (PlanFormat::ShowplanXml, include_str!("../../culprit-engine/tests/plans/mssql-seek.sqlplan")),
-        (PlanFormat::PostgresJson, include_str!("../../culprit-engine/tests/plans/pg-index.json")),
+        (PlanFormat::ShowplanXml, include_str!("../../culprit-workspace/tests/plans/mssql-seek.sqlplan")),
+        (PlanFormat::PostgresJson, include_str!("../../culprit-workspace/tests/plans/pg-index.json")),
         (PlanFormat::YugabyteJson, include_str!("../../providers/culprit-yugabyte/tests/data/loops.json")),
-        (PlanFormat::PostgresText, include_str!("../../culprit-engine/tests/plans/pg-analyze.txt")),
-        (PlanFormat::MysqlJson, include_str!("../../culprit-engine/tests/plans/mysql-v2.json")),
-        (PlanFormat::MysqlTree, include_str!("../../culprit-engine/tests/plans/mysql-tree-g.txt")),
+        (PlanFormat::PostgresText, include_str!("../../culprit-workspace/tests/plans/pg-analyze.txt")),
+        (PlanFormat::MysqlJson, include_str!("../../culprit-workspace/tests/plans/mysql-v2.json")),
+        (PlanFormat::MysqlTree, include_str!("../../culprit-workspace/tests/plans/mysql-tree-g.txt")),
         (PlanFormat::SqliteText, "QUERY PLAN\n|--SCAN o\n`--USE TEMP B-TREE FOR ORDER BY\n"),
         (PlanFormat::Culprit, portable.as_str()),
     ];

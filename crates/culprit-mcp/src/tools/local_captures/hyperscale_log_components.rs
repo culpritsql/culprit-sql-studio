@@ -1,6 +1,6 @@
 //! Compact interpretation of the verified original; no native provider or raw proof is exposed.
 use culprit_core::Result;
-use culprit_engine::LocalHyperscaleLogComponents;
+use culprit_workspace::LocalHyperscaleLogComponents;
 use serde_json::{Value, json};
 
 const ENTRY_LIMIT: usize = 5;

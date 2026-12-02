@@ -8,7 +8,7 @@ use culprit_core::{
     Error, FileIo, Pressure, Replica, ReplicaRole, Result, Signal, SignalScope, SignalStatus, SignalUnit, Snapshot,
     WaitSample, WaitsReport, format, t,
 };
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -82,7 +82,7 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
 
 fn print_snapshot(name: &str, report: &culprit_core::Report, out: &Out) {
     let snapshot = &report.snapshot;
-    let waits = culprit_engine::explain_waits(snapshot);
+    let waits = culprit_workspace::explain_waits(snapshot);
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });

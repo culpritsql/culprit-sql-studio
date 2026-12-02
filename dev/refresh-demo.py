@@ -54,17 +54,17 @@ def main():
             waits["reports"][connection] = projected
     # Preserve the captured sidecar's existing order and one-space indentation.
     waits_path.write_text(json.dumps(waits, indent=1, ensure_ascii=False) + "\n")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "insights_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "share_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "dashboard_live_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "plan_view_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "replication_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "storage_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "session_census_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "instance_resources_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "change_capture_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "incident_history_sample")
-    run("cargo", "run", "--locked", "-p", "culprit-engine", "--example", "memory_participants_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "insights_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "share_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "dashboard_live_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "plan_view_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "replication_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "storage_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "session_census_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "instance_resources_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "change_capture_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "incident_history_sample")
+    run("cargo", "run", "--locked", "-p", "culprit-workspace", "--example", "memory_participants_sample")
 
 
 if __name__ == "__main__":

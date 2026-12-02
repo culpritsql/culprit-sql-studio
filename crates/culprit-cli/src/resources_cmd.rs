@@ -8,9 +8,9 @@ use culprit_core::{
     PublishedResourceCoverage, PublishedResourceCursor, PublishedResourceRequest, PublishedResourceTime,
     PublishedResourceWindow, PublishedResources, Result, format, t, telemetry::DeliveryProblem,
 };
-use culprit_engine::evidence::{EvidenceConfig, EvidenceRuntime};
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime};
 use std::{io::Write, path::PathBuf};
 
 #[derive(Args)]

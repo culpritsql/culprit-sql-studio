@@ -1,6 +1,6 @@
 //! Historical native values are distinct from the original acquisition's GUID/epoch and receipt proofs.
 use culprit_core::{BackupHistoryReport, telemetry::MssqlBackupRecord};
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &BackupHistoryReport) -> Value {
     let entries = report

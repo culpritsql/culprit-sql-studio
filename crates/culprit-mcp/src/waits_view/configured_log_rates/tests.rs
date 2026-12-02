@@ -32,7 +32,8 @@ fn report() -> Report {
                 instance_bytes_per_second: None,
             })),
         }));
-    report.configured_log_rates = culprit_engine::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new);
+    report.configured_log_rates =
+        culprit_workspace::explain_configured_log_rates(&report.snapshot).unwrap().map(Box::new);
     report
 }
 

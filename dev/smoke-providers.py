@@ -114,7 +114,7 @@ POSTGRES_OUTPUT_CONSUMER_TEST = ("checks_synthesis::explanations::context_tests:
                                  "owned_client_write_retains_a_relation_lock_and_exact_collateral_victim_through_canonical_gold_and_retirement")
 
 NATIVE_TEST_FEATURES = {
-    "culprit-engine": "collector",
+    "culprit-workspace": "collector",
     "culprit-postgres": "native-test-support",
 }
 
@@ -129,7 +129,7 @@ class MySqlAcceptancePolicy:
     expected_slow_query_log: str | None = None
 
     def accepts(self, crate, selection):
-        return crate == "culprit-engine" and selection.startswith(self.selection)
+        return crate == "culprit-workspace" and selection.startswith(self.selection)
 
 
 MYSQL_AUTOMATIC_BLOCKING = MySqlAcceptancePolicy(
@@ -566,15 +566,15 @@ SELECT 1;"""
     def verify(self, selected_tests=None):
         if selected_tests:
             for crate, selection in selected_tests:
-                self.test(crate, selection, library=crate != "culprit-engine",
+                self.test(crate, selection, library=crate != "culprit-workspace",
                           skip="cluster_tests::" if crate == "culprit-yugabyte" else None)
             return
         fixture = self.fixture
-        self.test("culprit-engine", "live_providers::live_registered_provider", library=False)
+        self.test("culprit-workspace", "live_providers::live_registered_provider", library=False)
         if fixture.name != "mysql-5.7":
-            self.test("culprit-engine", "live_providers::live_measured_plan_", library=False)
+            self.test("culprit-workspace", "live_providers::live_measured_plan_", library=False)
         if fixture.engine == "postgres":
-            self.test("culprit-engine", "live_providers::native_telemetry_", library=False)
+            self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-postgres", "read::native_tests::")
             self.test("culprit-postgres", "telemetry::native_tests::")
             self.test("culprit-postgres", "native::memory::tests::live_")
@@ -589,7 +589,7 @@ SELECT 1;"""
                 if fixture.name == "postgres":
                     self.test("culprit-postgres", "telemetry::native_tests::jobs::absent::")
         elif fixture.engine == "mysql":
-            self.test("culprit-engine", "live_providers::native_telemetry_", library=False)
+            self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-mysql", "telemetry::native_tests::")
             self.test("culprit-mysql", "read::native_tests::")
             self.test("culprit-mysql", "preview::tests::live_")
@@ -599,11 +599,11 @@ SELECT 1;"""
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql", "native_tests::")
         else:
-            self.test("culprit-engine", "live_providers::native_telemetry_", library=False)
+            self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             self.test("culprit-yugabyte", "telemetry::native_tests::")
             self.test("culprit-yugabyte", "tests::live_", skip="cluster_tests::")
             self.test("culprit-yugabyte", "wire_tests::live_ysql_")
-            self.test("culprit-engine", "services::live_native_", library=False)
+            self.test("culprit-workspace", "services::live_native_", library=False)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):
         status, owner = self.commands.run(["docker", "inspect", "--format",
@@ -633,8 +633,8 @@ class PostgresOutputConsumerDatabase(Database):
     def verify(self, selected_tests=None):
         if self.fixture.name != "postgres" or self.fixture.image != "postgres:18.6":
             raise RuntimeError("output-consumer acceptance requires the existing PostgreSQL18 fixture")
-        tests = selected_tests or [("culprit-engine", POSTGRES_OUTPUT_CONSUMER_TEST)]
-        if tests != [("culprit-engine", POSTGRES_OUTPUT_CONSUMER_TEST)]:
+        tests = selected_tests or [("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST)]
+        if tests != [("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST)]:
             raise RuntimeError("output-consumer fixture accepts only its explicit native library selector")
         directory = os.environ.get("CULPRIT_NATIVE_SAFETY_RECEIPT_DIR")
         if directory is None:
@@ -643,7 +643,7 @@ class PostgresOutputConsumerDatabase(Database):
             raise RuntimeError("native receipt directory must not be empty")
         Path(directory).mkdir(parents=True, exist_ok=True)
         print(self.commands.sanitized(f"  Native output-consumer receipts: {directory}"), flush=True)
-        self.test("culprit-engine", POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
+        self.test("culprit-workspace", POSTGRES_OUTPUT_CONSUMER_TEST, library=True,
                   test_features=("postgres-native-tests",),
                   environment={"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
 
@@ -689,7 +689,7 @@ class MySqlAcceptanceDatabase(Database):
     def verify(self, selected_tests=None):
         if self.fixture.name not in ("mysql", "mariadb-11.8"):
             raise RuntimeError("native safety acceptance requires exactly MySQL8.4 or MariaDB11.8")
-        tests = selected_tests or [("culprit-engine", self.policy.selection)]
+        tests = selected_tests or [("culprit-workspace", self.policy.selection)]
         if any(not self.policy.accepts(crate, selection) for crate, selection in tests):
             raise RuntimeError("native fixture accepts only its explicit library selector")
         environment = self.receipt_environment()
@@ -907,7 +907,7 @@ PidFile /run/culprit-sshd.pid
                        "CULPRIT_SSH_LIVE_CONFIG": str(self.files / "config"),
                        "CULPRIT_SSH_LIVE_CA": str(self.files / "ca.pem"),
                        "CULPRIT_SSH_LIVE_PG_PORT": str(self.fixture.port)}
-        tests = selected_tests or [("culprit-engine", "ssh::tests::real_openssh_")]
+        tests = selected_tests or [("culprit-workspace", "ssh::tests::real_openssh_")]
         for crate, selection in tests:
             run_tests(self.commands, crate, selection, environment, library=True)
 
@@ -981,7 +981,7 @@ class YugabyteCluster:
 
     def verify(self, selected_tests=None):
         for crate, selection in selected_tests or [("culprit-yugabyte", "cluster_tests::")]:
-            run_tests(self.commands, crate, selection, self.environment, library=crate != "culprit-engine")
+            run_tests(self.commands, crate, selection, self.environment, library=crate != "culprit-workspace")
 
     def close(self):
         try:
@@ -1059,7 +1059,7 @@ def main():
         with tempfile.TemporaryDirectory() as directory:
             with Database(replace(fixture, options=postgres_log_rotation.OPTIONS)) as database:
                 postgres_log_rotation.capture(database, Path(directory))
-            for crate, selection in args.test or [("culprit-engine", postgres_log_rotation.TEST)]:
+            for crate, selection in args.test or [("culprit-workspace", postgres_log_rotation.TEST)]:
                 run_tests(database.commands, crate, selection, {"CULPRIT_POSTGRES_ROTATED_LOGS": directory},
                           test_features=("store-clickhouse",))
         count += 1

@@ -3,7 +3,7 @@ use culprit_core::{Report, telemetry::CONFIGURED_LOG_RATES_SOURCE};
 use serde_json::{Value, json};
 
 pub(super) fn attach(response: &mut Value, report: &Report) {
-    match culprit_engine::explain_configured_log_rates(&report.snapshot) {
+    match culprit_workspace::explain_configured_log_rates(&report.snapshot) {
         Ok(Some(rates)) => {
             response["configured_log_rates"] = json!({
                 "title":rates.title,"summary":rates.summary,"source_state":rates.source_state,

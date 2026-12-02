@@ -2,7 +2,7 @@
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
-use culprit_engine::{ConnectionInfo, DiscoveredDatabase};
+use culprit_workspace::{ConnectionInfo, DiscoveredDatabase};
 use tauri::State;
 
 #[derive(Default)]
@@ -30,7 +30,7 @@ pub(crate) async fn discover_azure(
     requests: State<'_, DiscoveryRequests>,
     terms: Vec<String>,
     request_id: String,
-) -> Result<culprit_engine::DiscoveryResult> {
+) -> Result<culprit_workspace::DiscoveryResult> {
     requests.0.run(window.label(), &request_id, ws.discover_azure(&terms)).await
 }
 #[tauri::command]
@@ -41,7 +41,7 @@ pub(crate) async fn discover_aws(
     terms: Vec<String>,
     regions: Vec<String>,
     request_id: String,
-) -> Result<culprit_engine::DiscoveryResult> {
+) -> Result<culprit_workspace::DiscoveryResult> {
     requests.0.run(window.label(), &request_id, ws.discover_aws(&regions, &terms)).await
 }
 #[tauri::command]

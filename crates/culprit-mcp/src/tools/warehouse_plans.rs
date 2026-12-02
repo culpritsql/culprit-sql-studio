@@ -239,7 +239,7 @@ mod tests {
         WarehouseDefinitionArtifact, WarehouseFleetFreshness, WarehouseFleetReport, WarehouseFleetRow,
         WindowNativeClock, telemetry::DefinitionPayload,
     };
-    use culprit_engine::{
+    use culprit_workspace::{
         WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
         WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
     };

@@ -1,7 +1,7 @@
 use super::*;
-use culprit_engine::LocalCaptureAnalysisKind;
 use culprit_evidence::analytical::test_support::GrantOutputCase;
 use culprit_evidence::analytical::test_support::grant_output_evidence;
+use culprit_workspace::LocalCaptureAnalysisKind;
 use serde_json::Value;
 
 #[tokio::test]

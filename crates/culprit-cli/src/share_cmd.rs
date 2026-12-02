@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use clap::Args;
 use culprit_core::{Error, Result, VerifyStatus, t};
-use culprit_engine::Workspace;
-use culprit_engine::export::{self, ExportFile, ExportFormat, ExportOptions};
+use culprit_workspace::Workspace;
+use culprit_workspace::export::{self, ExportFile, ExportFormat, ExportOptions};
 
 use crate::output::{Format, Out};
 

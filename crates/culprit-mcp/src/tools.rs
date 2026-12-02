@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use culprit_core::{Category, Error, ErrorCode, Report, Result, Severity, SnapshotOptions, sql};
-use culprit_engine::{
+use culprit_workspace::{
     AgentAccess, ApprovalOutcome, ConnectionInfo,
     agent::{AgentRead, AgentReadFailure},
 };
@@ -839,7 +839,7 @@ impl CulpritMcp {
             }),
             "what_changed" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
-                    let request = culprit_engine::changes::ChangeRequest {
+                    let request = culprit_workspace::changes::ChangeRequest {
                         workload_population: a.workload_population.map(culprit_core::telemetry::NativeIdentity::new),
                         since: a.since,
                         recent_hours: a.recent_hours,
@@ -855,7 +855,7 @@ impl CulpritMcp {
             }),
             "events" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
-                    let request = culprit_engine::EventsRequest {
+                    let request = culprit_workspace::EventsRequest {
                         start: a.since,
                         end: a.until,
                         hours: a.hours,
@@ -869,7 +869,7 @@ impl CulpritMcp {
             }),
             "cloud_metrics" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
-                    let request = culprit_engine::EventsRequest {
+                    let request = culprit_workspace::EventsRequest {
                         hours: a.hours.or((a.since.is_none()).then_some(24.0)),
                         start: a.since,
                         end: a.until,
@@ -912,7 +912,7 @@ impl CulpritMcp {
                     return Ok(crate::waits_view::sample(&sample));
                 }
                 let server = self.clone();
-                culprit_engine::run_blocking(move || {
+                culprit_workspace::run_blocking(move || {
                     receipt.admit().map_err(ToolFailure::into_error)?;
                     server.allowed(&a.connection)?;
                     let report = server.report_for(&a.connection, window, a.report_id.as_deref())?;
@@ -935,7 +935,7 @@ impl CulpritMcp {
                 let server = self.clone();
                 let client = client.to_owned();
                 let tool = other.to_owned();
-                culprit_engine::run_blocking(move || Ok(server.dispatch_saved(&client, &tool, input))).await?
+                culprit_workspace::run_blocking(move || Ok(server.dispatch_saved(&client, &tool, input))).await?
             }),
         }
     }
@@ -998,7 +998,7 @@ impl CulpritMcp {
             }
             "mark" => {
                 let a = input.checked(|a: MarkArgs| {
-                    validate_argument(culprit_engine::marks::validate(&a.text, a.at.as_deref()))?;
+                    validate_argument(culprit_workspace::marks::validate(&a.text, a.at.as_deref()))?;
                     Ok(a)
                 })?;
                 self.allowed(&a.connection)?;
@@ -1032,11 +1032,11 @@ impl CulpritMcp {
                 let a: ExportFindingArgs = input.decode()?;
                 self.allowed(&a.connection)?;
                 let options =
-                    culprit_engine::export::ExportOptions { redact: a.redact.unwrap_or(true), notes: Vec::new() };
+                    culprit_workspace::export::ExportOptions { redact: a.redact.unwrap_or(true), notes: Vec::new() };
                 let file = self.ws.export_finding(
                     &a.connection,
                     &a.finding_id,
-                    culprit_engine::export::ExportFormat::Markdown,
+                    culprit_workspace::export::ExportFormat::Markdown,
                     &options,
                 )?;
                 Ok(json!({ "markdown": file.contents, "redacted": options.redact }))
@@ -1045,20 +1045,20 @@ impl CulpritMcp {
                 let a: SqlArgs = input.decode()?;
                 self.allowed(&a.connection)?;
                 let report = self.report(&a.connection)?;
-                let findings = culprit_engine::lint_sql(&report.snapshot, &a.sql);
+                let findings = culprit_workspace::lint_sql(&report.snapshot, &a.sql);
                 Ok(view::lint_sql(&report, &findings))
             }
             "drift" => {
                 let a = input.checked(|a: DriftArgs| {
-                    validate_argument(culprit_engine::store::validate_name(&a.a))?;
-                    validate_argument(culprit_engine::store::validate_name(&a.b))?;
+                    validate_argument(culprit_workspace::store::validate_name(&a.a))?;
+                    validate_argument(culprit_workspace::store::validate_name(&a.b))?;
                     Ok(a)
                 })?;
                 self.allowed(&a.a)?;
                 self.allowed(&a.b)?;
                 let ra = self.report(&a.a)?;
                 let rb = self.report(&a.b)?;
-                let d = culprit_engine::drift_reports(&ra, &rb)?;
+                let d = culprit_workspace::drift_reports(&ra, &rb)?;
                 Ok(response::value(&d)?)
             }
             other => Err(unknown_tool(other).into()),

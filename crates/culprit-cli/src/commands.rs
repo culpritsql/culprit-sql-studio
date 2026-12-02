@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use culprit_core::{Error, ExplainMode, Result, Severity, t};
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 
 use crate::output::Out;
 use crate::{
@@ -14,7 +14,7 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
     let info = ws.connection(connection)?;
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
     let result = ws.probe(connection, observation.operation()?).await;
-    let attempt = culprit_engine::project_probe_attempt(observation.finish_call(result));
+    let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {
@@ -33,7 +33,7 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
     let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
     let attempt = observation.finish_call(result);
-    let current = culprit_engine::explain_provider_acquisition(attempt.acquisition());
+    let current = culprit_workspace::explain_provider_acquisition(attempt.acquisition());
     let report = match attempt.into_result() {
         Ok(report) => report,
         Err(error) => {
@@ -91,7 +91,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
                     .map_err(|e| culprit_core::Error::invalid(format!("{}: {e}", path.display())))?,
                 (None, None) => return Err(culprit_core::Error::invalid(t!("cli.saved.pass_sql"))),
             };
-            let query = culprit_engine::saved::SaveQuery { name, sql, connection, description, previous_name: None };
+            let query = culprit_workspace::saved::SaveQuery { name, sql, connection, description, previous_name: None };
             out.saved_query(&ws.save_query(query)?);
         }
         SavedCommand::Rm { name } => {
@@ -122,7 +122,7 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
                     r
                 }),
             };
-            culprit_engine::drift_reports(&side(&a, fa)?, &side(&b, fb)?)?
+            culprit_workspace::drift_reports(&side(&a, fa)?, &side(&b, fb)?)?
         }
     };
     out.drift(&drift);
@@ -136,7 +136,7 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
     let advice = match report_file(&connection) {
-        Some(path) => culprit_engine::index_advice(&ws.analyze_file(&path)?),
+        Some(path) => culprit_workspace::index_advice(&ws.analyze_file(&path)?),
         None => ws.index_advice(&connection)?,
     };
     out.index_advice(&advice);

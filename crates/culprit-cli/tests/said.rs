@@ -20,7 +20,7 @@ fn fixture(name: &str) -> String {
 }
 
 fn plan(name: &str) -> String {
-    repo().join("crates/culprit-engine/tests/plans").join(name).display().to_string()
+    repo().join("crates/culprit-workspace/tests/plans").join(name).display().to_string()
 }
 
 /// "scanned 27 days ago" depends on today: what's left is the words around it.
@@ -248,7 +248,7 @@ fn audit_displays_hypothetical_statements_in_request_order() {
         "with_indexes": ["CREATE INDEX by_total ON shop.orders (total)", "CREATE INDEX by_status ON shop.orders (status)"],
     });
     let entry = serde_json::from_value(row).unwrap();
-    culprit_engine::Workspace::open_in(&h.0).audit(&entry).unwrap();
+    culprit_workspace::Workspace::open_in(&h.0).audit(&entry).unwrap();
     let output = run(&h.0, &["--format", "text", "audit"], None);
     assert!(output.contains("SELECT total FROM shop.orders\n    CREATE INDEX by_total ON shop.orders (total)\n    CREATE INDEX by_status ON shop.orders (status)"));
 }

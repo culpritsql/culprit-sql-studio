@@ -16,12 +16,12 @@ fn fits(value: &impl Serialize) -> Result<bool> {
     }
 }
 pub(super) fn presentation_error(problem: DeliveryProblem) -> culprit_core::Error {
-    culprit_engine::RequestOperation::presentation_failed();
+    culprit_workspace::RequestOperation::presentation_failed();
     problem.error()
 }
 
 pub(super) fn admits(value: &impl Serialize) -> Result<bool> {
-    fits(value).inspect_err(|_| culprit_engine::RequestOperation::presentation_failed())
+    fits(value).inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())
 }
 
 pub(super) fn bounded<T: Serialize>(value: T) -> Result<T> {
@@ -35,7 +35,7 @@ pub(crate) fn reference(identity: impl Serialize) -> Result<String> {
 }
 
 pub(crate) fn value(data: impl Serialize) -> Result<Value> {
-    wire_value(data).inspect_err(|_| culprit_engine::RequestOperation::presentation_failed())
+    wire_value(data).inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())
 }
 
 pub(crate) fn wire_value(data: impl Serialize) -> Result<Value> {
@@ -54,6 +54,6 @@ pub(crate) fn tool_result(body: &Value, failed: bool) -> Result<CallToolResult> 
 }
 
 pub(super) fn bounded_tool_result(value: Value) -> Result<Value> {
-    tool_result(&value, false).inspect_err(|_| culprit_engine::RequestOperation::presentation_failed())?;
+    tool_result(&value, false).inspect_err(|_| culprit_workspace::RequestOperation::presentation_failed())?;
     Ok(value)
 }

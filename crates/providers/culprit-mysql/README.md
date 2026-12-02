@@ -13,7 +13,7 @@ Read MySQL and MariaDB diagnostics and native plans for Culprit.
 
 ## How it fits
 
-`culprit-engine` supplies resolved connection inputs. This provider produces `culprit-core` facts for the pure
+`culprit-workspace` supplies resolved connection inputs. This provider produces `culprit-core` facts for the pure
 `culprit-checks` pipeline. Native feature and permission gaps remain explicit; a declared telemetry route does
 not establish its availability or production cost on a particular server.
 

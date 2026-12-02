@@ -8,7 +8,7 @@ use culprit_core::{
     PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector,
     PublishedResourceTime, PublishedResources, collected_analysis::CollectedEvidenceMetrics, telemetry::*,
 };
-use culprit_engine::{
+use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, WarehouseIncidentReader,
     WarehouseIncidentTask, WarehouseResourcesTask, Workspace,
 };
@@ -23,7 +23,7 @@ use std::{
 use tokio::sync::{Notify, oneshot};
 
 struct Secrets(AtomicUsize);
-impl culprit_engine::secrets::SecretStore for Secrets {
+impl culprit_workspace::secrets::SecretStore for Secrets {
     fn get(&self, _: &str) -> Result<Option<Secret>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(Some("private-source-password".into()))
@@ -237,7 +237,7 @@ impl WarehouseIncidentReader for Reader {
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseWindowTask<'a> {
+    ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
 
@@ -260,7 +260,7 @@ impl WarehouseIncidentReader for Reader {
         &'a self,
         _: &'a culprit_core::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn incident<'a>(
@@ -437,7 +437,7 @@ impl WarehouseIncidentReader for Awaited {
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseWindowTask<'a> {
+    ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
 
@@ -452,7 +452,7 @@ impl WarehouseIncidentReader for Awaited {
         &'a self,
         _: &'a culprit_core::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn incident<'a>(
@@ -516,7 +516,7 @@ async fn a_late_archive_failure_preserves_first_error_after_cancellation_and_is_
     reader.release.notify_one();
     let result = work.await.unwrap();
     assert_eq!(body(&result)["error"]["detail"]["delivery"], "integrity");
-    assert_eq!(host.server.ws.audit_log(1).unwrap()[0].outcome, culprit_engine::AuditOutcome::Error);
+    assert_eq!(host.server.ws.audit_log(1).unwrap()[0].outcome, culprit_workspace::AuditOutcome::Error);
     host.assert_source_free();
 }
 struct DelayedResult {
@@ -529,7 +529,7 @@ impl WarehouseIncidentReader for DelayedResult {
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseWindowTask<'a> {
+    ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
 
@@ -544,7 +544,7 @@ impl WarehouseIncidentReader for DelayedResult {
         &'a self,
         _: &'a culprit_core::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn incident<'a>(
@@ -626,9 +626,14 @@ async fn forged_native_tools_are_denied_before_provider_observation_even_for_ena
         assert!(body(&result).get("provider_acquisition").is_none());
     }
     assert!(
-        host.server.ws.audit_log(10).unwrap().iter().all(|entry| entry.outcome == culprit_engine::AuditOutcome::Denied
-            && entry.connection.is_none()
-            && entry.sql.is_none())
+        host.server
+            .ws
+            .audit_log(10)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.outcome == culprit_workspace::AuditOutcome::Denied
+                && entry.connection.is_none()
+                && entry.sql.is_none())
     );
     host.assert_source_free();
 }
@@ -702,7 +707,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
             &'a self,
             _: &'a culprit_core::WarehouseWindowQuery,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseWindowTask<'a> {
+        ) -> culprit_workspace::WarehouseWindowTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
 
@@ -717,7 +722,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
             &'a self,
             _: &'a culprit_core::WarehouseArtifactQuery,
             _: &'a CollectionCancellation,
-        ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+        ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
             Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
         }
         fn incident<'a>(
@@ -799,7 +804,7 @@ impl WarehouseIncidentReader for DelayedResources {
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseWindowTask<'a> {
+    ) -> culprit_workspace::WarehouseWindowTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
 
@@ -818,7 +823,7 @@ impl WarehouseIncidentReader for DelayedResources {
         &'a self,
         _: &'a culprit_core::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn incident<'a>(

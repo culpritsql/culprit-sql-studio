@@ -56,7 +56,7 @@ fn report_with_rows(rows: usize) -> Box<Report> {
 #[test]
 fn compact_output_rewords_current_raw_facts_and_keeps_exact_counts_coverage_and_a_real_entry_limit() {
     let mut data = report_with_rows(ENTRY_LIMIT + 3);
-    let mut stale = culprit_engine::explain_connection_outcomes(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_workspace::explain_connection_outcomes(&data.snapshot).unwrap().unwrap();
     stale.title = "stale-language-canary".into();
     stale.entries[0].metrics[0].display_value = Some("wrong-rounded-value".into());
     data.connection_outcomes = Some(Box::new(stale));
@@ -144,7 +144,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     std::fs::create_dir(&directory).unwrap();
     let directory = TestDirectory(directory);
     let mut original = report_with_rows(1);
-    let stale = culprit_engine::explain_connection_outcomes(&original.snapshot).unwrap().unwrap();
+    let stale = culprit_workspace::explain_connection_outcomes(&original.snapshot).unwrap().unwrap();
     original.snapshot.pressure.as_mut().unwrap().connection_outcomes.as_mut().unwrap().observations[0]
         .counters
         .identity
@@ -155,7 +155,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     assert!(shared.source_problem(&[culprit_core::source_id::SESSIONS]).is_some());
     let path = directory.0.join("shared-snapshot.json");
     std::fs::write(&path, serde_json::to_vec(&shared).unwrap()).unwrap();
-    let workspace = culprit_engine::Workspace::open_in(directory.0.join("workspace"));
+    let workspace = culprit_workspace::Workspace::open_in(directory.0.join("workspace"));
     let mut reanalyzed = workspace.analyze_file(&path).unwrap();
     assert!(reanalyzed.connection_outcomes.is_none());
     assert_eq!(

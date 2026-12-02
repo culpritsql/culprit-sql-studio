@@ -2,13 +2,13 @@
 use super::workspace::{Ws, blocking_workspace};
 use crate::screenshot;
 use culprit_core::{Error, Result};
-use culprit_engine::ConnectionInfo;
+use culprit_workspace::ConnectionInfo;
 use tauri::AppHandle;
 
 #[tauri::command]
 pub(crate) async fn save_file(name: String, contents: String) -> Result<String> {
-    culprit_engine::run_blocking(move || {
-        culprit_engine::files::save_to_downloads(&name, &contents).map(|path| path.display().to_string())
+    culprit_workspace::run_blocking(move || {
+        culprit_workspace::files::save_to_downloads(&name, &contents).map(|path| path.display().to_string())
     })
     .await
 }
@@ -27,7 +27,7 @@ pub(crate) async fn choose_database_file(app: AppHandle) -> Result<Option<String
     app.dialog()
         .file()
         .set_title(culprit_core::t!("desktop.files.choose_sqlite"))
-        .add_filter(culprit_core::t!("desktop.files.sqlite_filter"), &culprit_engine::DATABASE_FILE_EXTENSIONS)
+        .add_filter(culprit_core::t!("desktop.files.sqlite_filter"), &culprit_workspace::DATABASE_FILE_EXTENSIONS)
         .pick_file(move |picked| {
             let _ = sender.send(picked);
         });
@@ -35,7 +35,7 @@ pub(crate) async fn choose_database_file(app: AppHandle) -> Result<Option<String
     let path = picked
         .into_path()
         .map_err(|e| Error::invalid(culprit_core::t!("desktop.files.unreadable", error = e.to_string())))?;
-    Ok(Some(culprit_engine::database_file_input(&path)))
+    Ok(Some(culprit_workspace::database_file_input(&path)))
 }
 #[tauri::command]
 pub(crate) async fn choose_ca_certificate(app: AppHandle) -> Result<Option<String>> {
@@ -72,7 +72,7 @@ pub(crate) async fn choose_ssh_identity(app: AppHandle) -> Result<Option<String>
 pub(crate) async fn choose_query_log(app: AppHandle, ws: Ws<'_>, name: String) -> Result<Option<ConnectionInfo>> {
     use tauri_plugin_dialog::DialogExt;
     // Start where the log is, or beside the database file.
-    let start = culprit_engine::Workspace::query_log_folder(&ws.connection(&name)?);
+    let start = culprit_workspace::Workspace::query_log_folder(&ws.connection(&name)?);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let mut dialog = app
         .dialog()

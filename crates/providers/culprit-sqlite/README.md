@@ -13,7 +13,7 @@ Read a SQLite database file's schema, settings and plans for Culprit.
 
 ## How it fits
 
-`culprit-engine` supplies the file path. This provider returns `culprit-core` models for the pure Checks pipeline.
+`culprit-workspace` supplies the file path. This provider returns `culprit-core` models for the pure Checks pipeline.
 It uses `culprit-read` for common capture and paging contracts and `rusqlite` for owned file access. It does not
 discover credentials or connect to a database server.
 

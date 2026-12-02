@@ -56,7 +56,7 @@ class Workspace:
             merged[alias] = spec
         return merged
     def closure(self, selected):
-        states = {"culprit-engine": set(selected)}
+        states = {"culprit-workspace": set(selected)}
         changed = True
         while changed:
             changed = False
@@ -135,7 +135,7 @@ class BoundaryControls(unittest.TestCase):
             altered_synth.assert_reader(("evidence",))
     def test_an_accidental_read_adapter_default_is_detected(self):
         altered = copy.deepcopy(self.workspace)
-        altered.packages["culprit-engine"]["dependencies"]["culprit-store-adx"]["default-features"] = True
+        altered.packages["culprit-workspace"]["dependencies"]["culprit-store-adx"]["default-features"] = True
         with self.assertRaises(AssertionError):
             altered.assert_reader(("warehouse-adx", "evidence-azure"))
     def test_dev_collector_usage_cannot_widen_the_normal_graph(self):

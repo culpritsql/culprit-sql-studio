@@ -4,7 +4,7 @@ use culprit_core::{
     Result,
     telemetry::{CollectionTarget, DeliveryProblem, GrantStatementRelationship, digest},
 };
-use culprit_engine::{LocalSnapshotAnalysis, LocalSnapshotReport};
+use culprit_workspace::{LocalSnapshotAnalysis, LocalSnapshotReport};
 use serde_json::{Value, json};
 
 mod backup_history;

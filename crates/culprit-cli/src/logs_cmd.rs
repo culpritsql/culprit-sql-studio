@@ -64,7 +64,8 @@ impl LogsArgs {
 pub(crate) async fn run(args: LogsArgs, out: &Out) -> Result<u8> {
     let limits = args.limits(out.format())?;
     let output_limit = args.max_output_bytes;
-    let analysis = culprit_engine::native_logs::open_selected_file(args.file, args.input_format.into(), limits).await?;
+    let analysis =
+        culprit_workspace::native_logs::open_selected_file(args.file, args.input_format.into(), limits).await?;
     if out.format() == Format::Json {
         let bytes = bounded_output::json(&analysis, output_limit)?;
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;

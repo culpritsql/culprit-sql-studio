@@ -148,7 +148,7 @@ impl CallArguments {
         let decoded = decode(&self.value, invalid_arguments)?;
         let name = self.value.get("connection").and_then(Value::as_str);
         if let Some(name) = name {
-            validate_argument(culprit_engine::store::validate_name(name))?;
+            validate_argument(culprit_workspace::store::validate_name(name))?;
         }
         let value = check(decoded)?;
         let receipt = PendingReceipt { connection: name.map(str::to_owned), audit: self.audit };

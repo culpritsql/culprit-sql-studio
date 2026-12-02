@@ -16,7 +16,7 @@ fn compact_configuration_keeps_canonical_fields_and_limits_but_withholds_origina
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.tables[0].mssql_mut().temporal_configuration = Some(native.temporal_configuration.clone());
-    let mut report = culprit_engine::explain_table_temporal(&snapshot, &snapshot.tables[0]).unwrap().unwrap();
+    let mut report = culprit_workspace::explain_table_temporal(&snapshot, &snapshot.tables[0]).unwrap().unwrap();
     report.entries[0].observation_key = Some("PRIVATE-TEMPORAL-ROW-RECEIPT".into());
     report.entries = vec![report.entries[0].clone(); 9];
     report.native_rows = Some(9);

@@ -155,7 +155,7 @@ mod tests {
         s.tables[0].rows = Some(500_000.0);
         let table = s.tables[0].name.clone();
         let sql = format!("-- migration header\nSELECT 1;\nCREATE INDEX idx_blocking ON {table} (created_at);\n");
-        let findings = culprit_engine::lint_sql(&s, &sql);
+        let findings = culprit_workspace::lint_sql(&s, &sql);
         let refs: Vec<&Finding> = findings.iter().collect();
         let sarif = findings_sarif(&refs, Some(&sql), Some("migrations/0042_add_idx.sql"));
         assert_eq!(sarif["version"], "2.1.0");
@@ -176,7 +176,7 @@ mod tests {
 
         // Multi-file batches preserve each file's URI and line number independently.
         let sql2 = format!("-- second file\nCREATE INDEX idx_blocking_two ON {table} (created_at);\n");
-        let findings2 = culprit_engine::lint_sql(&s, &sql2);
+        let findings2 = culprit_workspace::lint_sql(&s, &sql2);
         let batches = [
             (Some("migrations/0001_first.sql"), Some(sql.as_str()), findings.as_slice()),
             (Some("migrations/0002_second.sql"), Some(sql2.as_str()), findings2.as_slice()),

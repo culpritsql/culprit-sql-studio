@@ -3,7 +3,7 @@ use super::super::incidents::tests::{Host, body, report, zero_work};
 use super::*;
 use culprit_core::telemetry::digest;
 use culprit_core::*;
-use culprit_engine::{WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask};
+use culprit_workspace::{WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask};
 use rmcp::ServerHandler;
 use std::sync::{
     Arc, Mutex,
@@ -72,7 +72,7 @@ impl WarehouseIncidentReader for Reader {
         &'a self,
         _: &'a culprit_core::WarehouseArtifactQuery,
         _: &'a CollectionCancellation,
-    ) -> culprit_engine::WarehouseArtifactsTask<'a> {
+    ) -> culprit_workspace::WarehouseArtifactsTask<'a> {
         Box::pin(async { Err(DeliveryProblem::UnsupportedSchema.error()) })
     }
     fn incident<'a>(

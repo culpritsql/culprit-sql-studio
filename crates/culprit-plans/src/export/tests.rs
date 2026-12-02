@@ -67,7 +67,7 @@ fn redaction_is_on_unless_asked() {
 
 #[test]
 fn a_plan_file_never_puts_markup_into_an_html_page() {
-    let text = include_str!("../../../culprit-engine/tests/plans/mariadb-index.json");
+    let text = include_str!("../../../culprit-workspace/tests/plans/mariadb-index.json");
     let mut plan = crate::parse_plan(text).unwrap();
     assert_eq!(plan_engine_label(&plan), "MariaDB");
     // A plan opened from a saved JSON file can carry any properties.
@@ -86,7 +86,7 @@ fn a_plan_file_never_puts_markup_into_an_html_page() {
 
 #[test]
 fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_touching_native_text() {
-    let plan = crate::parse_plan(include_str!("../../../culprit-engine/tests/plans/pg-index.json")).unwrap();
+    let plan = crate::parse_plan(include_str!("../../../culprit-workspace/tests/plans/pg-index.json")).unwrap();
     let options = ExportOptions::default();
     let difference = crate::plan_diff_named(&plan, "Before", &plan, "After");
     let comparison =
@@ -108,7 +108,7 @@ fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_to
 
 #[test]
 fn an_explicit_footer_clock_is_text_in_html_and_markdown() {
-    let plan = crate::parse_plan(include_str!("../../../culprit-engine/tests/plans/pg-index.json")).unwrap();
+    let plan = crate::parse_plan(include_str!("../../../culprit-workspace/tests/plans/pg-index.json")).unwrap();
     let supplied_time = "<script>alert(1)</script> & caller label";
     for output in [
         plan_html(&plan, "Plan", &ExportOptions::default(), supplied_time),

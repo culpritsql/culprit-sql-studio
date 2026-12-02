@@ -126,7 +126,7 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
             "CULPRIT_PG_REPLICATION_PASSWORD": self.primary.password,
         }
         for crate, selection in selected_tests or [("culprit-postgres", "telemetry::native_tests::replication::")]:
-            self.primary.test(crate, selection, library=crate != "culprit-engine", environment=environment)
+            self.primary.test(crate, selection, library=crate != "culprit-workspace", environment=environment)
 
 
 class PostgresReadableRecovery(PostgresReplication):
@@ -151,13 +151,13 @@ class PostgresReadableRecovery(PostgresReplication):
             "CULPRIT_PREVIEW_PG_PASSWORD": self.primary.password,
         }
         tests = selected_tests or [
-            ("culprit-engine", "collector_service::monitoring::native_tests::readable_secondary::"),
+            ("culprit-workspace", "collector_service::monitoring::native_tests::readable_secondary::"),
             ("culprit-postgres", "telemetry::native_tests::standby_errors::"),
         ]
         for crate, selection in tests:
             self.primary.test(crate, selection, library=True, environment=environment,
                               test_features=("postgres-native-tests", "store-adx", "recovery-azure", "auth-azure")
-                              if crate == "culprit-engine" else ())
+                              if crate == "culprit-workspace" else ())
 
 
 class MySqlReplication:
@@ -248,4 +248,4 @@ class MySqlReplication:
                 "off" if "--performance-schema=OFF" in self.database.options else "on",
         }
         for crate, selection in selected_tests or [("culprit-mysql", "telemetry::native_tests::replication::")]:
-            self.database.test(crate, selection, library=crate != "culprit-engine", environment=environment)
+            self.database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

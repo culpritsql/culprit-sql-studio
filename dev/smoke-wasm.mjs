@@ -13,7 +13,7 @@ const screenshotDir = screenshotFlagIndex >= 0 ? path.resolve(process.argv[scree
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageRoot = path.join(root, "packages/culprit-wasm");
-const fixtureRoot = path.join(root, "crates/culprit-engine/tests/plans");
+const fixtureRoot = path.join(root, "crates/culprit-workspace/tests/plans");
 const cases = [
   ["mssql-actual.sqlplan", "mssql"],
   ["pg-seqscan.json", "postgres"],

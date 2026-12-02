@@ -1,7 +1,7 @@
 //! One row joins the effect owner's receipt with the disposition of the response.
 use crate::tools::AuditFields;
 use culprit_core::{Error, t};
-use culprit_engine::{AuditEntry, AuditOutcome, EffectReceipt, RequestOperation, RequestSettlement, Workspace};
+use culprit_workspace::{AuditEntry, AuditOutcome, EffectReceipt, RequestOperation, RequestSettlement, Workspace};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::mpsc::UnboundedReceiver;

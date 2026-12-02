@@ -2,7 +2,7 @@
 //! the person intended when they selected a reusable numeric session ID.
 use crate::{LiveArgs, output::Out};
 use culprit_core::{Error, LiveState, Result, SessionAction, SessionActionRequest, SessionActionTarget, t};
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use std::{io::Read, path::Path};
 
 const MAX_OBSERVATION_BYTES: u64 = 16 * 1024 * 1024;

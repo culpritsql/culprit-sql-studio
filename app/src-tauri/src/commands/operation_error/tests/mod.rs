@@ -2,7 +2,7 @@ use super::*;
 use crate::commands::{activity::read_live, editor::run_read_or_statement, reports::scan_report};
 use culprit_core::error::{DatabaseCode, DatabaseFailure};
 use culprit_core::{AuthKind, Engine, ErrorCode, ProviderAcquisitionReport};
-use culprit_engine::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
 
@@ -95,7 +95,7 @@ fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     assert_eq!(tauri::ipc::InvokeError::from(DesktopError::for_call(Some(true))(error)).0, expected);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = culprit_engine::reading::open(&path).unwrap();
+    let report = culprit_workspace::reading::open(&path).unwrap();
     let probe = ObservedProbeAttempt {
         outcome: ProbeOutcome::Connected { server: report.snapshot.server.clone() },
         acquisition: ProviderAcquisitionReport::Unavailable { reason: "sample".into() },

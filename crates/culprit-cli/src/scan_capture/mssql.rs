@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-use culprit_engine::MssqlCapturedAnalysis;
+use culprit_workspace::MssqlCapturedAnalysis;
 
 #[derive(Args, Default)]
 pub(super) struct CapturedArgs {

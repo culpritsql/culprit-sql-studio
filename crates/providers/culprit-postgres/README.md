@@ -13,7 +13,7 @@ Read PostgreSQL diagnostics and native plans for Culprit.
 
 ## How it fits
 
-`culprit-engine` supplies connection settings and resolved credentials. This provider returns `culprit-core`
+`culprit-workspace` supplies connection settings and resolved credentials. This provider returns `culprit-core`
 models; `culprit-checks` analyzes them without a connection. YugabyteDB reuses the public wire interface while
 owning its own storage and source semantics.
 

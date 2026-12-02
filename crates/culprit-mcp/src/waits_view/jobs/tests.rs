@@ -133,7 +133,7 @@ fn report() -> Box<Report> {
         state: SourceState::Collected,
         reason: None,
     });
-    report.jobs = culprit_engine::explain_jobs(&report.snapshot).unwrap().map(Box::new);
+    report.jobs = culprit_workspace::explain_jobs(&report.snapshot).unwrap().map(Box::new);
     report
 }
 #[test]

@@ -8,7 +8,7 @@ use culprit_core::{
     BlockNode, Category, Changes, Engine, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result,
     ResultSet, Session, Severity, Workload, format, redact::redact_sql,
 };
-use culprit_engine::AgentAccess;
+use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
 use crate::tools::TopBy;
@@ -174,7 +174,7 @@ pub fn finding(report: &Report, f: &Finding) -> Value {
         "category": f.category,
         "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
         "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()),
-        "brief": culprit_engine::agent_brief(report, f),
+        "brief": culprit_workspace::agent_brief(report, f),
     })
 }
 
@@ -323,7 +323,7 @@ fn node_label(node: &PlanNode) -> String {
 
 /// The plan as an indented tree, one operator per line: cost share, operator, rows, predicates and warnings.
 pub fn plan_tree(plan: &Plan) -> String {
-    culprit_engine::export::format_plan_tree(plan)
+    culprit_workspace::export::format_plan_tree(plan)
 }
 
 /// Insights for a plan, computed if the plan doesn't carry them yet.
@@ -573,7 +573,7 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
         .iter()
         .filter(|i| mine(&i.schema, &i.table))
         .map(|i| -> Result<Value> {
-            let configuration = culprit_engine::explain_index_configuration(s, i)?
+            let configuration = culprit_workspace::explain_index_configuration(s, i)?
                 .as_ref()
                 .map(crate::waits_view::index_configuration::value);
             let used_by = usage.get(&bare(&i.name)).cloned().unwrap_or_default();
@@ -652,14 +652,14 @@ pub fn table(report: &Report, wanted: &str) -> Result<Value> {
     if let Some(enrollment) = table_catalog::change_data_capture(s, t) {
         out["change_data_capture"] = enrollment;
     }
-    if let Some(configuration) = culprit_engine::explain_heap_configuration(s, t)? {
+    if let Some(configuration) = culprit_workspace::explain_heap_configuration(s, t)? {
         out["heap_configuration"] = crate::waits_view::index_configuration::value(&configuration);
     }
-    if let Some(temporal) = culprit_engine::explain_table_temporal(s, t)? {
+    if let Some(temporal) = culprit_workspace::explain_table_temporal(s, t)? {
         out["temporal_configuration"] = json!({"fields":temporal.entries[0].fields,"qualification":temporal.qualification,
             "source_state":temporal.source_state,"source_reason":temporal.source_reason,"limitations":temporal.limitations});
     }
-    if let Some(full_text) = culprit_engine::explain_table_full_text(s, t)? {
+    if let Some(full_text) = culprit_workspace::explain_table_full_text(s, t)? {
         let entry = &full_text.entries[0];
         out["full_text"] = json!({"summary":entry.summary,"metrics":entry.metrics,"qualification":entry.qualification,"verify":entry.verify,
             "source_state":full_text.source_state,"source_reason":full_text.source_reason,"limitations":full_text.limitations});
@@ -801,7 +801,7 @@ fn event(e: &culprit_core::ChangeEvent) -> Value {
     v
 }
 
-pub fn events(log: &culprit_engine::EventLog) -> Value {
+pub fn events(log: &culprit_workspace::EventLog) -> Value {
     json!({
         "connection": log.connection,
         "start": log.start,

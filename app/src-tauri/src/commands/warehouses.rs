@@ -95,7 +95,7 @@ pub(crate) async fn warehouse_fleet(
                             &connection,
                             &request,
                             token,
-                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                            culprit_workspace::evidence::EvidenceReadPermit::from(permit),
                         )
                         .await
                     }
@@ -152,7 +152,7 @@ pub(crate) async fn warehouse_window(
                             &connection,
                             &request,
                             token,
-                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                            culprit_workspace::evidence::EvidenceReadPermit::from(permit),
                         )
                         .await
                     }
@@ -185,7 +185,7 @@ pub(crate) async fn warehouse_artifacts(
                             &connection,
                             &request,
                             token,
-                            culprit_engine::evidence::EvidenceReadPermit::from(permit),
+                            culprit_workspace::evidence::EvidenceReadPermit::from(permit),
                         )
                         .await
                     }

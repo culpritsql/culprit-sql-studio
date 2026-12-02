@@ -198,12 +198,12 @@ class DependencyBoundaryTests(unittest.TestCase):
                 self.assertIn("culprit-pgwire", rules[package], package)
 
     def test_resolved_queries_separate_defaults_explicit_features_and_read_only_adapters(self):
-        reply = subprocess.CompletedProcess([], 0, stdout="culprit-engine v0.5.6\nculprit-read v0.5.6\n")
+        reply = subprocess.CompletedProcess([], 0, stdout="culprit-workspace v0.5.6\nculprit-read v0.5.6\n")
         with patch.object(BOUNDARIES.subprocess, "run", return_value=reply) as run:
-            self.assertEqual(BOUNDARIES.dependencies("culprit-engine"), {"culprit-read"})
+            self.assertEqual(BOUNDARIES.dependencies("culprit-workspace"), {"culprit-read"})
             default = run.call_args.args[0]
             self.assertNotIn("--no-default-features", default)
-            BOUNDARIES.dependencies("culprit-engine", "warehouse-adx,evidence-azure")
+            BOUNDARIES.dependencies("culprit-workspace", "warehouse-adx,evidence-azure")
             selected = run.call_args.args[0]
             self.assertIn("--no-default-features", selected)
             self.assertEqual(selected[selected.index("--features") + 1], "warehouse-adx,evidence-azure")
@@ -219,13 +219,13 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_neutral_owner_forbids_source_destination_and_credential_discovery_dependencies(self):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION |
-                         BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-engine", "tempfile", "rusqlite"}) <= forbidden)
+                         BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-workspace", "tempfile", "rusqlite"}) <= forbidden)
         for core_pkg in ("culprit-core", "culprit-read"):
             self.assertIn("roxmltree", BOUNDARIES.default_rules()[core_pkg], core_pkg)
         synth_forbidden = BOUNDARIES.default_rules()["culprit-synthesis"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.PGWIRE_SHARED | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | BOUNDARIES.NOTIFICATIONS | BOUNDARIES.DATABASE_DRIVERS |
-                         {"culprit-auth", "culprit-engine", "keyring", "process-wrap", "ureq", "tempfile", "rusqlite"}) <= synth_forbidden)
+                         {"culprit-auth", "culprit-workspace", "keyring", "process-wrap", "ureq", "tempfile", "rusqlite"}) <= synth_forbidden)
 
     def test_desktop_can_read_archives_while_ingestion_and_mcp_dependencies_stay_separate(self):
         rules = BOUNDARIES.default_rules()
@@ -263,7 +263,7 @@ class DependencyBoundaryTests(unittest.TestCase):
             for leak in ["culprit-collector", "culprit-postgres", "culprit-auth-aws", "culprit-auth-azure", "tempfile", "rusqlite"]:
                 with self.subTest(features=features, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
-                        BOUNDARIES.verify("culprit-engine", features, forbidden)
+                        BOUNDARIES.verify("culprit-workspace", features, forbidden)
 
     def test_unrelated_store_and_recovery_dependencies_are_rejected_in_each_reader_composition(self):
         for features, leaks in [("warehouse-adx,evidence-azure", ["culprit-store-clickhouse", "culprit-blob-s3"]),
@@ -272,7 +272,7 @@ class DependencyBoundaryTests(unittest.TestCase):
             for leak in leaks:
                 with self.subTest(features=features, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
-                        BOUNDARIES.verify("culprit-engine", features, forbidden)
+                        BOUNDARIES.verify("culprit-workspace", features, forbidden)
 
     def test_every_read_only_adapter_excludes_collector_and_other_adapters(self):
         for package, forbidden in BOUNDARIES.read_adapter_rules().items():
@@ -301,7 +301,7 @@ class DependencyBoundaryTests(unittest.TestCase):
             self.assertIn((package, ""), calls)
         self.assertIn(("culprit-evidence", None), calls)
         for features, _ in BOUNDARIES.engine_compositions():
-            self.assertIn(("culprit-engine", features), calls)
+            self.assertIn(("culprit-workspace", features), calls)
         english.assert_any_call(None)
         english.assert_any_call("", BOUNDARIES.WASM_TARGET)
         build_selection.assert_called_once()
@@ -310,7 +310,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                                     cwd=BOUNDARIES.ROOT, check=True)
 
     def test_warehouse_reader_rejects_an_ingestion_feature_in_the_evidence_only_composition(self):
-        manifest = Path("crates/culprit-engine/Cargo.toml")
+        manifest = Path("crates/culprit-workspace/Cargo.toml")
         with tempfile.TemporaryDirectory() as temporary:
             overlay = Path(temporary)
             altered = overlay / manifest
@@ -336,7 +336,7 @@ class DependencyBoundaryTests(unittest.TestCase):
 
     def test_portable_owners_refuse_native_drivers_and_unknown_workspace_dependencies(self):
         for package, allowed in BOUNDARIES.PORTABLE_OWNERS.items():
-            for leak in ["tiberius", "tokio-postgres", "libsqlite3-sys", "culprit-read", "culprit-engine",
+            for leak in ["tiberius", "tokio-postgres", "libsqlite3-sys", "culprit-read", "culprit-workspace",
                          "culprit-collector", "culprit-auth", "culprit-cloud", "culprit-new-native-adapter"]:
                 with self.subTest(package=package, leak=leak), patch.object(BOUNDARIES, "dependencies", return_value={leak}):
                     with self.assertRaisesRegex(RuntimeError, leak):
@@ -354,7 +354,7 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_actual_builder_selects_only_the_final_wasm_crate_and_refuses_workspace_drift(self):
         BOUNDARIES.verify_wasm_build_selection()
         actual = (BOUNDARIES.ROOT / "dev/build-wasm.py").read_text()
-        for previous, replacement in [('"culprit-wasm"', '"culprit-engine"'),
+        for previous, replacement in [('"culprit-wasm"', '"culprit-workspace"'),
                                       ('"--lib"', '"--workspace"'),
                                       ('"--no-default-features"', '"--all-features"')]:
             with self.subTest(replacement=replacement), tempfile.TemporaryDirectory() as temporary:
@@ -507,7 +507,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
 
     def test_round6_retired_name_in_included_rust_file(self):
-        source = "crates/culprit-engine/src/"
+        source = "crates/culprit-workspace/src/"
         self.write(source + "lib.rs", 'include!("round_four_wire.rs");')
         self.write(source + "round_four_wire.rs",
                    'pub fn round_four_wire(name: &str) -> bool { name == "JobsSnapshot" }')
@@ -555,11 +555,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
         declaration = 'fn heap_table_info() -> CheckInfo { CheckInfo { id: "heap-table".into() } }\n'
-        self.write("crates/culprit-engine/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
+        self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
         for opening, closing in (("{", "}"), ("[", "];"), ("(", ");")):
             with self.subTest(delimiter=opening):
                 self.write(owner, declaration + f"check! {opening}HeapTableCheck: heap_table_info, decide = d{closing}")
-                with self.assertRaisesRegex(RuntimeError, "culprit-engine: 1 other check-ID"):
+                with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
                     BOUNDARIES.verify_ceilings(self.root)
         for unsupported in ("check! {unrecognized}", "check! [@unknown]", "check! invalid"):
             with self.subTest(unsupported=unsupported):
@@ -620,7 +620,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_round3_existing_rules_read_names_in_every_literal_context(self):
         component = "app/src/components/ThirdReview.ts"
-        rust = "crates/culprit-engine/src/shared.rs"
+        rust = "crates/culprit-workspace/src/shared.rs"
         for path, code, message in (
             (rust, '#[cfg_attr(not(test), serde(rename = "JobsSnapshot"))] struct Record;', "JobsSnapshot is retired"),
             (rust, 'fn using(v: &serde_json::Value) { v.get("JobsSnapshot"); }', "JobsSnapshot is retired"),
@@ -747,9 +747,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
         ]
         for expression, expected in cases:
             with self.subTest(expression=expression):
-                self.write("crates/culprit-engine/src/consumer.rs", constants + " fn run() {" + expression + ";}")
+                self.write("crates/culprit-workspace/src/consumer.rs", constants + " fn run() {" + expression + ";}")
                 sites = [site for _, scope, _, sites in BOUNDARIES.architecture_ceilings(self.root)
-                         if scope == "culprit-engine" for site in sites]
+                         if scope == "culprit-workspace" for site in sites]
                 self.assertEqual(len(sites), expected, sites)
 
     def test_review_spec_type_identity_imports_and_payload_edges(self):
@@ -895,7 +895,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         operations = ('finding.check == "health"', 'finding.check != "health"', 'match finding.check.as_str() { "health" => true, _ => false }', 'finding.id == "health:shop"',
                       'finding.id.starts_with("health:")', 'id.strip_prefix(\n"health:")', 'format!(r#"health:{}"#, name)',
                       'item.rule == "scan-filter"', 'item.rule == "example.Mode"')
-        for crate in ("culprit-checks", "culprit-synthesis", "culprit-engine"):
+        for crate in ("culprit-checks", "culprit-synthesis", "culprit-workspace"):
             self.assertIn(crate, BOUNDARIES.CHECK_ID_CEILINGS)
             with patch.object(BOUNDARIES, "CHECK_ID_CEILINGS", {crate: (0, 0)}):
                 for operation in operations:
@@ -910,12 +910,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 BOUNDARIES.verify_ceilings(self.root)
 
     def test_engine_reference_ceiling_for_each_crate_and_only_the_engine_registry_is_exempt(self):
-        scopes = ("culprit-plans/src/insights", "culprit-engine", "culprit-synthesis", "culprit-warehouse",
+        scopes = ("culprit-plans/src/insights", "culprit-workspace", "culprit-synthesis", "culprit-warehouse",
                   "culprit-collector", "culprit-evidence", "authentication/culprit-auth",
                   "authentication/culprit-auth-aws", "authentication/culprit-auth-azure", "culprit-cloud",
                   "culprit-cli", "culprit-mcp", "authentication/culprit-auth-new")
         self.write("crates/authentication/culprit-auth-new/Cargo.toml", '[package]\nname = "culprit-auth-new"')
-        self.write("crates/culprit-engine/src/registry.rs", "Engine::Mssql\n" * 200)
+        self.write("crates/culprit-workspace/src/registry.rs", "Engine::Mssql\n" * 200)
         for scope in scopes:
             with self.subTest(scope=scope):
                 ceiling = BOUNDARIES.ENGINE_REFERENCE_CEILINGS.get(scope, 0)
@@ -1032,12 +1032,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
             example.engine_variants("impl Engine { const ALL: [Self; 2] = [Self::Mysql, also!()]; }")
 
     def test_report_lists_all_measurements_including_zero_and_later_rules_after_an_overrun(self):
-        self.write("crates/culprit-engine/src/shared.rs", 'x.check == "example"')
+        self.write("crates/culprit-workspace/src/shared.rs", 'x.check == "example"')
         output = StringIO()
-        with patch.dict(BOUNDARIES.CHECK_ID_CEILINGS, {"culprit-engine": (0, 0)}), \
+        with patch.dict(BOUNDARIES.CHECK_ID_CEILINGS, {"culprit-workspace": (0, 0)}), \
                 redirect_stdout(output), self.assertRaisesRegex(RuntimeError, "check-ID comparison"):
             BOUNDARIES.verify_ceilings(self.root, report=True)
-        self.assertIn("culprit-engine: 1 check-ID comparison", output.getvalue())
+        self.assertIn("culprit-workspace: 1 check-ID comparison", output.getvalue())
         self.assertIn("src/shared.rs:1", output.getvalue())
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
 
@@ -1056,9 +1056,9 @@ class SecretBoundaryTests(unittest.TestCase):
         self.wire = self.src / "wire.rs"
         with (self.src / "lib.rs").open("a") as source:
             source.write(" pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
-        engine = self.root / "crates/culprit-engine"
+        engine = self.root / "crates/culprit-workspace"
         (engine / "src").mkdir(parents=True)
-        (engine / "Cargo.toml").write_text('[package]\nname="culprit-engine"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')
+        (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')
         (engine / "src/lib.rs").write_text("struct NewConnection { input: culprit_core::Secret, password: Option<culprit_core::Secret> }")
 
         for crate, owner, field in [
@@ -1123,7 +1123,7 @@ class SecretBoundaryTests(unittest.TestCase):
         self.wire.write_text("pub struct Inner(crate::Secret);")
         with (self.src / "lib.rs").open("a") as source:
             source.write(" pub use holder::Inner as Exported;")
-        examples = self.root / "crates/culprit-engine/examples"
+        examples = self.root / "crates/culprit-workspace/examples"
         examples.mkdir()
         (examples / "first.rs").write_text("use culprit_core::Exported as Imported; struct Local(Imported);")
         other = examples / "other.rs"
@@ -1260,7 +1260,7 @@ class SecretBoundaryTests(unittest.TestCase):
 
     def test_connection_inputs_cannot_revert_to_plain_text(self):
         self.wire.write_text("")
-        engine = self.root / "crates/culprit-engine/src/lib.rs"
+        engine = self.root / "crates/culprit-workspace/src/lib.rs"
         engine.write_text("struct NewConnection { input: String, password: Option<culprit_core::Secret> }")
         with self.assertRaisesRegex(RuntimeError, "NewConnection: missing production Secret fields.*input"):
             self.verify()
@@ -1272,7 +1272,7 @@ class SecretBoundaryTests(unittest.TestCase):
         owner = self.src / "secret.rs"
         original = owner.read_text()
         self.wire.write_text("")
-        consumer = self.root / "crates/culprit-engine/src/lib.rs"
+        consumer = self.root / "crates/culprit-workspace/src/lib.rs"
         with (consumer.parent.parent / "Cargo.toml").open("a") as manifest:
             manifest.write('serde="1"\n')
         connection = consumer.read_text()
@@ -1498,7 +1498,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_url_before_forbidden_code_does_not_hide_the_violation(self):
         examples = (
-            ("crates/culprit-engine/src/execution.rs",
+            ("crates/culprit-workspace/src/execution.rs",
              'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
             ("app/src/views/Live.tsx",
              "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
@@ -1514,7 +1514,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
         for crate in ("culprit-evidence", "culprit-collector", "culprit-synthesis", "culprit-warehouse",
-                      "culprit-cli", "culprit-engine", "culprit-mcp"):
+                      "culprit-cli", "culprit-workspace", "culprit-mcp"):
             with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / "crates" / crate / "src"
@@ -1563,7 +1563,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_hosts_delegate_native_datasets_and_analysis_menus(self):
-        for crate in ("core", "checks", "collector", "evidence", "warehouse", "synthesis", "cli", "mcp", "engine"):
+        for crate in ("core", "checks", "collector", "evidence", "warehouse", "synthesis", "cli", "mcp", "workspace"):
             with self.subTest(crate=crate), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 source = root / "crates" / f"culprit-{crate}" / "src"
@@ -1641,7 +1641,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             archive_ts.unlink()
 
-            exec_rs = root / "crates/culprit-engine/src/execution.rs"
+            exec_rs = root / "crates/culprit-workspace/src/execution.rs"
             exec_rs.parent.mkdir(parents=True)
             exec_rs.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
             with self.assertRaisesRegex(RuntimeError, "Engine:: branch forbidden"):

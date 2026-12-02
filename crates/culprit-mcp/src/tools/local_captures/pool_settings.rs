@@ -1,6 +1,6 @@
 //! Exact native-name references resolve only against the authenticated original Settings read.
 use culprit_core::Result;
-use culprit_engine::LocalPoolSettings;
+use culprit_workspace::LocalPoolSettings;
 use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalPoolSettings) -> Result<Value> {
     let mut report = crate::waits_view::pool_settings::value(analysis.report());

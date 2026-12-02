@@ -70,7 +70,7 @@ pub(crate) fn window(report: &WarehouseWindowReport) -> Result<String> {
             }
         }
     }
-    for (index, choice) in culprit_engine::evidence::window_artifact_choices(report).iter().enumerate() {
+    for (index, choice) in culprit_workspace::evidence::window_artifact_choices(report).iter().enumerate() {
         paragraphs.push(t!(
             "artifact.cli.choice",
             index = format::digits((index + 1).to_string()),

@@ -7,7 +7,7 @@ use culprit_core::{
         DeliveryProblem, DiagnosticEvidenceRef, FocusSourceState, FocusedRequestBinding, NativeRecordIdentity,
     },
 };
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 
 /// This is one observed request's context, never an allocator, business service or source-code ownership claim.

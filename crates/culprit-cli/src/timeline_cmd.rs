@@ -5,7 +5,7 @@
 use clap::Args;
 use culprit_core::changes::short_time;
 use culprit_core::{ChangeEvent, CloudSignals, CloudUnit, Error, EventKind, EventSource, Result, format, t};
-use culprit_engine::{EventLog, EventsRequest, Workspace};
+use culprit_workspace::{EventLog, EventsRequest, Workspace};
 use serde_json::json;
 
 use crate::output::{Format, Out};

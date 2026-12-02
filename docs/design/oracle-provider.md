@@ -35,7 +35,7 @@ to the PDB (a snapshot describes one database).
 
 ## Fitting the architecture
 
-- **A provider crate**, `crates/culprit-oracle`, behind the `oracle` cargo feature in `culprit-engine/src/registry.rs`,
+- **A provider crate**, `crates/culprit-oracle`, behind the `oracle` cargo feature in `culprit-workspace/src/registry.rs`,
   implementing `culprit_core::Provider`. Each source keeps its account in a `Coverage`: a missing privilege
   (`SELECT_CATALOG_ROLE`) is a missing capability with its GRANT, never a failed scan.
 - **`Engine::Oracle`** in core, with its file in `crates/culprit-core/src/engines/` (`oracle.rs`: its `EngineSpec` and `Dialect`): quoting, `CREATE INDEX …

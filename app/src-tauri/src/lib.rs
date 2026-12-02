@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use tauri::Manager;
 use tauri::webview::PageLoadEvent;
 

@@ -5,12 +5,12 @@ use crate::{
 };
 use clap::Args;
 use culprit_core::{ComponentVersion, Result, t, telemetry::DeliveryProblem};
-use culprit_engine::evidence::{EvidenceConfig, EvidenceRuntime};
 use culprit_evidence::analytical::{
     evidence::EvidenceReadBudget,
     query_helpers::{QueryHelperAssets, QueryHelperPolicy},
 };
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime};
 use std::{io::Write, path::PathBuf};
 #[derive(Args)]
 pub(crate) struct QueryAssetsArgs {

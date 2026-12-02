@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
 use culprit_core::{AuthKind, Engine, Environment, Error, Secret};
-use culprit_engine::{ImportSource, NewConnection, Workspace};
+use culprit_workspace::{ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
 use crate::{agents, ssh};
@@ -128,7 +128,7 @@ impl AddArgs {
     }
 
     pub(crate) fn argv_password_warning(&self, engine: Option<Engine>) -> Option<String> {
-        culprit_engine::connstr::has_password(self.url_text(), engine)
+        culprit_workspace::connstr::has_password(self.url_text(), engine)
             .then(|| culprit_core::t!("cli.password_in_url_warning"))
     }
 }
@@ -169,7 +169,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         ConnCommand::Test { name } => {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
             let result = ws.probe(&name, observation.operation()?).await;
-            let attempt = culprit_engine::project_probe_attempt(observation.finish_call(result));
+            let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
             out.observed_probe(&attempt);
             attempt.require_connected()?;
             Ok(0)
@@ -279,7 +279,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
                     .with_hint(culprit_core::t!("engine.connection.replace_hint")));
             }
-            culprit_engine::connstr::parse_as(args.url_text(), engine)?;
+            culprit_workspace::connstr::parse_as(args.url_text(), engine)?;
             let password = if args.password_stdin {
                 let mut buf = String::new();
                 std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
@@ -316,7 +316,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 out.progress(&culprit_core::t!("cli.testing", name = &args.name));
                 let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
                 let result = ws.test_connection(&new, observation.operation()?).await;
-                let attempt = culprit_engine::project_probe_attempt(observation.finish_call(result));
+                let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
                 if let Err(error) = attempt.require_connected() {
                     out.observed_probe(&attempt);
                     return Err(error);
@@ -356,7 +356,7 @@ fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> 
 
 #[cfg(test)]
 mod tests {
-    use culprit_engine::connstr::has_password;
+    use culprit_workspace::connstr::has_password;
 
     #[test]
     fn cleanup_warning_survives_a_failed_follow_up() {
@@ -402,7 +402,7 @@ mod tests {
             ("per-host address", "jdbc:mysql://address=(host=db.invalid)(password=example-password)/shop"),
             ("parenthesized list", "jdbc:mysql://(host=db.invalid,PwD = example-password)/shop"),
         ] {
-            assert!(culprit_engine::connstr::parse(input).is_err(), "{form}");
+            assert!(culprit_workspace::connstr::parse(input).is_err(), "{form}");
             assert!(has_password(input, None), "{form}");
         }
     }

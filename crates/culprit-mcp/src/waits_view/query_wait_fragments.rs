@@ -20,10 +20,10 @@ pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) -> Res
     super::attach_fragments(
         response,
         "query_wait_fragments",
-        culprit_engine::query_wait_fragments::explain_snapshot(&report.snapshot),
+        culprit_workspace::query_wait_fragments::explain_snapshot(&report.snapshot),
         report.query_wait_fragments.is_some(),
         || {
-            culprit_engine::query_wait_fragments::unavailable(&culprit_core::message!(
+            culprit_workspace::query_wait_fragments::unavailable(&culprit_core::message!(
                 "view.query_wait_fragments.invalid"
             ))
         },

@@ -1,6 +1,6 @@
 //! Bounded historical context; no native ownership/proof payload or current catalog enrichment.
 use culprit_core::FullTextPopulationReport;
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &FullTextPopulationReport) -> Value {

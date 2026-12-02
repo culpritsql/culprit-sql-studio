@@ -4,8 +4,8 @@ use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
 use culprit_core::Secret;
-use culprit_engine::SshConfig;
-use culprit_engine::{
+use culprit_workspace::SshConfig;
+use culprit_workspace::{
     ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSource, NewConnection, ParsedConnection,
 };
 use tauri::State;
@@ -28,9 +28,9 @@ pub(crate) fn parse_connection(
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
     if ssh.unwrap_or(false) {
-        culprit_engine::parse_connection_with_ssh(input.expose_secret(), engine)
+        culprit_workspace::parse_connection_with_ssh(input.expose_secret(), engine)
     } else {
-        culprit_engine::parse_connection(input.expose_secret(), engine)
+        culprit_workspace::parse_connection(input.expose_secret(), engine)
     }
 }
 #[tauri::command]
@@ -46,7 +46,7 @@ pub(crate) async fn test_connection(
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
     let operation = observation.operation().map_err(reject)?;
     let result = tests.0.run(window.label(), &request_id, ws.test_connection(&input, operation)).await;
-    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
+    Ok(DesktopAttempt::probe(culprit_workspace::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_connection_test(
@@ -78,7 +78,7 @@ pub(crate) async fn test_ssh(
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
     let operation = observation.operation().map_err(reject)?;
     let result = tests.0.run(window.label(), &request_id, ws.test_ssh(&name, ssh, operation)).await;
-    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
+    Ok(DesktopAttempt::probe(culprit_workspace::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) async fn set_ssh(ws: Ws<'_>, name: String, ssh: Option<SshConfig>) -> Result<ConnectionInfo> {
@@ -119,7 +119,7 @@ pub(crate) async fn test_connection_settings(
     let operation = observation.operation().map_err(reject)?;
     let result =
         tests.0.run(window.label(), &request_id, ws.test_connection_settings(&name, &settings, operation)).await;
-    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
+    Ok(DesktopAttempt::probe(culprit_workspace::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) async fn rename_connection(ws: Ws<'_>, old: String, new: String) -> Result<ConnectionInfo> {

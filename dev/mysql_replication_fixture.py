@@ -138,4 +138,4 @@ class MySqlMovingReplication:
     def verify(self, selected_tests=None):
         environment = self.environment()
         for crate, selection in selected_tests or [("culprit-mysql", "telemetry::native_tests::replication_movement::")]:
-            self.source.test(crate, selection, library=crate != "culprit-engine", environment=environment)
+            self.source.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

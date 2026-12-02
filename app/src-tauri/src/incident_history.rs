@@ -55,14 +55,14 @@ pub(crate) async fn open_incident_history(
             let path = picked
                 .into_path()
                 .map_err(|_| Error::invalid(culprit_core::t!("view.incident_history.import.unreadable")))?;
-            let guard = OperationGuard::new(culprit_engine::incident_history::HISTORY_IMPORT_TIMEOUT)?;
+            let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT)?;
             let operation = guard.handle();
             let language = culprit_core::i18n::current();
-            let work = culprit_engine::run_blocking(move || {
+            let work = culprit_workspace::run_blocking(move || {
                 let _permit = permit;
                 operation.check()?;
                 culprit_core::i18n::scope(&language.code, || {
-                    culprit_engine::incident_history::import_file(&path, &operation)
+                    culprit_workspace::incident_history::import_file(&path, &operation)
                 })
             });
             tokio::pin!(work);

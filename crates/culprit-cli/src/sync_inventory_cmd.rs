@@ -7,7 +7,7 @@ use crate::{
 use clap::{Args, ValueEnum};
 use culprit_collector::fleet::onboarding::OnboardingOptions;
 use culprit_core::{Error, Result, format, t};
-use culprit_engine::{
+use culprit_workspace::{
     DiscoveryResult, Workspace,
     inventory_onboarding::{
         HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, plan_discovered_inventory,
@@ -143,7 +143,7 @@ pub(crate) async fn run(args: SyncInventoryArgs, out: &Out) -> Result<u8> {
                 let mut owners = discovery
                     .items
                     .iter()
-                    .filter(|d| d.cloud == culprit_engine::Cloud::Aws)
+                    .filter(|d| d.cloud == culprit_workspace::Cloud::Aws)
                     .map(|d| d.subscription.as_str())
                     .filter(|acct| acct.len() == 12 && acct.bytes().all(|b| b.is_ascii_digit()))
                     .collect::<Vec<_>>();

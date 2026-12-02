@@ -14,7 +14,7 @@ async fn cancellation_waits_for_the_same_admitted_cpu_owner_before_reusing_its_p
         settle_import(Some(permit), &token, move |operation| {
             started.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(2)).unwrap();
-            culprit_engine::native_logs::analyze_bytes_with(
+            culprit_workspace::native_logs::analyze_bytes_with(
                 b"<events/>",
                 NativeLogFormat::MssqlExtendedEventsXml,
                 Default::default(),
@@ -43,7 +43,7 @@ async fn caller_drop_cannot_release_a_slot_while_the_actual_blocking_worker_is_s
         settle_import(Some(permit), &CollectionCancellation::default(), move |operation| {
             started.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(2)).unwrap();
-            culprit_engine::native_logs::analyze_bytes_with(
+            culprit_workspace::native_logs::analyze_bytes_with(
                 b"<events/>",
                 NativeLogFormat::MssqlExtendedEventsXml,
                 Default::default(),
@@ -74,7 +74,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     std::fs::write(&path, xml).unwrap();
     let selected = path.clone();
     let result = settle_import(None, &CollectionCancellation::default(), move |operation| {
-        culprit_engine::native_logs::analyze_file_with(
+        culprit_workspace::native_logs::analyze_file_with(
             &selected,
             NativeLogFormat::MssqlExtendedEventsXml,
             Default::default(),
@@ -85,7 +85,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     std::fs::remove_file(&path).unwrap();
     let result = result.unwrap();
     let expected =
-        culprit_engine::native_logs::analyze_bytes(xml, NativeLogFormat::MssqlExtendedEventsXml, Default::default())
+        culprit_workspace::native_logs::analyze_bytes(xml, NativeLogFormat::MssqlExtendedEventsXml, Default::default())
             .unwrap();
     assert_eq!(result.input, expected.input);
     assert_eq!(result.report, expected.report);
@@ -99,7 +99,7 @@ async fn selected_path_uses_the_canonical_engine_reader_and_bounds_without_retur
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();
     let result = settle_import(None, &cancellation, move |operation| {
-        culprit_engine::native_logs::analyze_file_with(
+        culprit_workspace::native_logs::analyze_file_with(
             &path,
             NativeLogFormat::MssqlExtendedEventsXml,
             Default::default(),
@@ -131,7 +131,7 @@ async fn selected_xel_path_dispatches_binary_decoder_without_cross_fallback_or_r
     let format = format_for_path(&path).unwrap();
     let selected = path.clone();
     let result = settle_import(None, &CollectionCancellation::default(), move |operation| {
-        culprit_engine::native_logs::analyze_file_with(&selected, format, Default::default(), operation)
+        culprit_workspace::native_logs::analyze_file_with(&selected, format, Default::default(), operation)
     })
     .await;
     std::fs::remove_file(&path).unwrap();

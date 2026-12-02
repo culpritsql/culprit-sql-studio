@@ -43,14 +43,14 @@ Verify session progress and cancellation through Workspace, which serves the des
 own sleeping backend and its full node/PID/start identity:
 
 ```sh
-CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-engine --test all services::live_native_workspace_session_progress_and_cancel -- --ignored
+CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-workspace --test all services::live_native_workspace_session_progress_and_cancel -- --ignored
 ```
 
 Verify native QPM history with two engine-selected plans for a synthetic statement:
 
 ```sh
 CULPRIT_YSQL_TEST_PORT=55434 cargo test --locked -p culprit-yugabyte --lib live_qpm_history_retains_independent_periods_and_redacted_plans -- --ignored
-cargo test --locked -p culprit-engine --test all plugin::retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements
+cargo test --locked -p culprit-workspace --test all plugin::retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements
 ```
 
 The live case verifies independent cache periods, signed plan IDs, redacted cached JSON, current-versus-retained

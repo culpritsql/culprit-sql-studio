@@ -89,7 +89,7 @@ fn attach_fragments<T>(
 
 pub fn report(report: &Report) -> culprit_core::Result<Value> {
     let snapshot = &report.snapshot;
-    let waits = culprit_engine::explain_waits(snapshot);
+    let waits = culprit_workspace::explain_waits(snapshot);
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
@@ -167,7 +167,7 @@ pub fn report(report: &Report) -> culprit_core::Result<Value> {
     configured_log_rates::attach(&mut response, report);
     instance_resources::attach(&mut response, report);
     if let Some(native) = snapshot.pressure.as_ref().and_then(|pressure| pressure.replication.as_deref()) {
-        match culprit_engine::explain_replication(native, true, REPLICATION_ENTRIES) {
+        match culprit_workspace::explain_replication(native, true, REPLICATION_ENTRIES) {
             Ok(evidence) => {
                 let (from, until) = evidence.context.bounds();
                 response["replication_evidence"] = json!({

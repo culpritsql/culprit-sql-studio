@@ -3,7 +3,7 @@
 
 use clap::Args;
 use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileKey, TileStatus};
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 use serde_json::json;
 
 use crate::output::{Format, Out, age};
@@ -40,7 +40,7 @@ pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::C
 }
 
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
-    Ok(culprit_engine::dashboard_report(&ws.analyze_file(path)?))
+    Ok(culprit_workspace::dashboard_report(&ws.analyze_file(path)?))
 }
 
 async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Result<Dashboard> {
@@ -53,7 +53,7 @@ async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Res
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
             let result = ws.scan(&args.connection, &options, observation.operation()?).await;
             let attempt = observation.finish_call(result);
-            let current = culprit_engine::explain_provider_acquisition(attempt.acquisition());
+            let current = culprit_workspace::explain_provider_acquisition(attempt.acquisition());
             match attempt.into_result() {
                 Ok(_) => out.current_acquisition(&current),
                 Err(error) => {

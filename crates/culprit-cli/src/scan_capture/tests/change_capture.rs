@@ -68,7 +68,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
             Engine::Mssql,
             ProviderRegistration::new(
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),
-                culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 vec![],
             )
             .unwrap(),

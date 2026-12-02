@@ -5,8 +5,8 @@ use culprit_core::{
     Result,
     telemetry::{CollectionBudget, CollectionRequest, CollectionStatus},
 };
-use culprit_engine::Workspace;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::Workspace;
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
@@ -388,7 +388,7 @@ fn test_recipes() -> &'static [culprit_core::telemetry::RecipeDescriptor] {
     RECIPES.get_or_init(|| {
         culprit_core::Engine::ALL
             .iter()
-            .filter_map(|engine| culprit_engine::registry::registration(*engine).ok())
+            .filter_map(|engine| culprit_workspace::registry::registration(*engine).ok())
             .flat_map(|registration| registration.telemetry_recipes().to_vec())
             .collect()
     })

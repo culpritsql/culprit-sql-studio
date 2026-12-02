@@ -67,7 +67,7 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap(),

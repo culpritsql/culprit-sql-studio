@@ -3,7 +3,7 @@ use super::incidents::tests::{Host, body, report};
 use super::*;
 use crate::CompletedTool;
 use culprit_core::telemetry::DeliveryProblem;
-use culprit_engine::{AuditOutcome, NewConnection};
+use culprit_workspace::{AuditOutcome, NewConnection};
 use rmcp::model::{CallToolResult, JsonObject};
 
 pub(super) const BROKEN_TOOL: &str = "test_broken_statement";
@@ -129,11 +129,14 @@ async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_public
 #[tokio::test]
 async fn cancellation_before_dispatch_and_refused_worker_admission_audit_only_the_call() {
     struct UnavailableWorker;
-    impl culprit_engine::LocalCaptureReader for UnavailableWorker {
+    impl culprit_workspace::LocalCaptureReader for UnavailableWorker {
         fn timeout(&self) -> Duration {
             Duration::MAX // OperationGuard refuses an unrepresentable admission deadline.
         }
-        fn analyze<'a>(&'a self, _: culprit_engine::LocalCaptureRequest<'a>) -> culprit_engine::LocalCaptureTask<'a> {
+        fn analyze<'a>(
+            &'a self,
+            _: culprit_workspace::LocalCaptureRequest<'a>,
+        ) -> culprit_workspace::LocalCaptureTask<'a> {
             panic!("a refused worker cannot receive a request")
         }
     }
@@ -304,16 +307,16 @@ struct TwoWorkerReads {
     next: tokio::sync::Notify,
 }
 
-impl culprit_engine::LocalCaptureReader for TwoWorkerReads {
+impl culprit_workspace::LocalCaptureReader for TwoWorkerReads {
     fn timeout(&self) -> Duration {
         Duration::from_secs(900)
     }
-    fn analyze<'a>(&'a self, _: culprit_engine::LocalCaptureRequest<'a>) -> culprit_engine::LocalCaptureTask<'a> {
+    fn analyze<'a>(&'a self, _: culprit_workspace::LocalCaptureRequest<'a>) -> culprit_workspace::LocalCaptureTask<'a> {
         Box::pin(async move {
-            culprit_engine::run_blocking(|| Ok(())).await?;
+            culprit_workspace::run_blocking(|| Ok(())).await?;
             self.first_complete.notify_one();
             self.next.notified().await;
-            culprit_engine::run_blocking(|| Err(DeliveryProblem::Integrity.error())).await
+            culprit_workspace::run_blocking(|| Err(DeliveryProblem::Integrity.error())).await
         })
     }
 }
@@ -332,7 +335,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     for _ in 0..2 {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_engine::run_blocking(move || {
+        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
             entered.send(()).unwrap();
             let _ = wait.recv();
             Ok(())

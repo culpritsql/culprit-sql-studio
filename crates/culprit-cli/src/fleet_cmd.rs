@@ -7,8 +7,8 @@ use culprit_collector::fleet::FleetJournal;
 use culprit_collector::fleet::FleetRunner;
 use culprit_collector::outbox::Outbox;
 use culprit_core::{Error, Result, telemetry::*};
-use culprit_engine::Workspace;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::Workspace;
 use std::{
     io::Write,
     path::{Path, PathBuf},

@@ -90,9 +90,9 @@ impl CulpritMcp {
         check_local_operation(&operation)?;
         let after = operation.clone();
         let language = culprit_core::i18n::current();
-        let analysis = culprit_engine::run_blocking(move || {
+        let analysis = culprit_workspace::run_blocking(move || {
             culprit_core::i18n::scope(&language.code, || {
-                culprit_engine::native_logs::analyze_bytes_with(&bytes, format, limits, &operation)
+                culprit_workspace::native_logs::analyze_bytes_with(&bytes, format, limits, &operation)
             })
         })
         .await?;

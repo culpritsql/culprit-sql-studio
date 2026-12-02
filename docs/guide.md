@@ -481,7 +481,7 @@ Applications embedding the Rust libraries can read explicitly selected ADX or Cl
 recovery-proof access. It reconstructs resource samples, inline operational facts, interval query runtime/waits and
 query/plan definitions after exact verification. Native identities, units, outcomes and references stay intact;
 truncated SQL/plans, missing rows and recovery-only details remain explicit gaps. It does not open the source database,
-choose the latest capture or combine epochs. With the engine's `collector` feature, the separate offline consumer
+choose the latest capture or combine epochs. With Workspace's `collector` feature, the separate offline consumer
 can analyze one verified query-history capture through the existing checks. Its result retains native evidence and
 limitations; it provides neither a current database-health report nor a desktop warehouse connection. Missing
 runtime rows prevent invented workload shares, and missing current fix prerequisites withhold executable SQL.
@@ -589,7 +589,7 @@ crates/recovery/                   Azure Blob and S3 conditional object recovery
 crates/culprit-cloud               pluggable cloud discovery and metrics
 crates/culprit-collector           capture, outbox, fleet scheduling and verified analytical delivery
 crates/culprit-read                bounded native reads and shared source admission
-crates/culprit-engine              connection store, credential composition, scans, reports, agent approvals and audit log
+crates/culprit-workspace              connection store, credential composition, scans, reports, agent approvals and audit log
 crates/culprit-mcp                 the MCP server for coding agents and `culprit agent init`
 crates/culprit-cli                 the `culprit` binary
 app/                               React UI and the Tauri shell

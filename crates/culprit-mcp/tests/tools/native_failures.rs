@@ -2,7 +2,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use culprit_core::{ConnectionSpec, Coverage, Secret, Source};
-use culprit_engine::secrets::{Memory, SecretStore};
+use culprit_workspace::secrets::{Memory, SecretStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -98,7 +98,7 @@ fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
         assert_eq!(spec.host, "127.0.0.1");
         Box::new(culprit_mssql::native_test_support::loopback_statement_provider(spec.port.unwrap()))
     } else {
-        culprit_engine::registry::provider(spec)?
+        culprit_workspace::registry::provider(spec)?
     };
     Ok(Box::new(NativeFailure { native }))
 }
@@ -108,9 +108,9 @@ fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std
     std::fs::create_dir_all(&dir).unwrap();
     let ws = Workspace::open_in(&dir).with_provider(
         engine,
-        culprit_engine::ProviderRegistration::new(
+        culprit_workspace::ProviderRegistration::new(
             Arc::new(|spec, _| provider(spec)),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
@@ -263,9 +263,9 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
         let ws = Arc::new(
             Workspace::open_in(&dir).with_secrets(secrets.clone()).with_provider(
                 Engine::Postgres,
-                culprit_engine::ProviderRegistration::new(
+                culprit_workspace::ProviderRegistration::new(
                     never_open,
-                    culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                     Vec::new(),
                 )
                 .unwrap(),

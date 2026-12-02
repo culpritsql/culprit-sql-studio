@@ -1,11 +1,11 @@
 use super::*;
 use culprit_collector::analytical::test_support::local_snapshot_evidence_cases;
-use culprit_engine::LocalCaptureAnalysisKind;
 use culprit_evidence::analytical::test_support::DatabasePropertiesCase;
 use culprit_evidence::analytical::test_support::PerformanceCounterCase;
 use culprit_evidence::analytical::test_support::compilation_definition_evidence_cases;
 use culprit_evidence::analytical::test_support::database_properties_evidence;
 use culprit_evidence::analytical::test_support::performance_counter_evidence;
+use culprit_workspace::LocalCaptureAnalysisKind;
 
 #[tokio::test]
 async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new_reads_or_reset_claims() {

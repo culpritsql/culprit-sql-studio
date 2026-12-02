@@ -37,7 +37,7 @@ ACCESS_CEILINGS = {
     "culprit-cli": (1, 1),
     "culprit-clickhouse": (2, 0),
     "culprit-core": (0, 2),
-    "culprit-engine": (19, 5),
+    "culprit-workspace": (19, 5),
     "culprit-mssql": (11, 0),
     "culprit-mysql": (5, 0),
     "culprit-notify": (1, 3),
@@ -52,8 +52,8 @@ ACCESS_CEILINGS = {
 INPUTS = {
     ("culprit-core", "ConnectionSpec", "password"): "Secret",
     ("culprit-core", "ConnectionSpec", "token"): "Secret",
-    ("culprit-engine", "NewConnection", "password"): "Secret",
-    ("culprit-engine", "NewConnection", "input"): "Secret",
+    ("culprit-workspace", "NewConnection", "password"): "Secret",
+    ("culprit-workspace", "NewConnection", "input"): "Secret",
     # These three configurations keep a driver-owned password between dials.
     ("culprit-pgwire", "Connector", "config"): ("tokio_postgres", "Config"),
     ("culprit-mssql", "Pool", "config"): ("tiberius", "Config"),

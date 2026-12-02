@@ -221,7 +221,7 @@ fn empty_unavailable_and_missing_counter_reads_never_become_a_healthy_zero() {
 #[test]
 fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_reports() {
     let mut foreign = data(1);
-    foreign.completed_spills = culprit_engine::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new);
+    foreign.completed_spills = culprit_workspace::explain_completed_spills(&foreign.snapshot).unwrap().map(Box::new);
     let CollectionTarget::Database(database) =
         &mut culprit_core::facts::mssql::cached_runtime_mut(&mut foreign.snapshot).unwrap().description.target
     else {
@@ -233,7 +233,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     read.observations[1] = read.observations[0].clone();
     let mut derived_only = data(1);
     derived_only.completed_spills =
-        culprit_engine::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new);
+        culprit_workspace::explain_completed_spills(&derived_only.snapshot).unwrap().map(Box::new);
     culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
@@ -246,7 +246,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
 #[test]
 fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_view() {
     let mut data = data(1);
-    let mut stale = culprit_engine::explain_completed_spills(&data.snapshot).unwrap().unwrap();
+    let mut stale = culprit_workspace::explain_completed_spills(&data.snapshot).unwrap().unwrap();
     stale.summary = "stale-derived-summary-canary".into();
     stale.entries[0].metrics[0].text = Some("42".into());
     data.completed_spills = Some(Box::new(stale));
@@ -284,7 +284,7 @@ fn captured_and_native_positions_stay_distinct_and_neither_exposes_sql_or_native
         ExportedRecord::new(source, &capture, TelemetryRecord::Operational(read.observations[0].clone())).unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(source, &digest(b"original-manifest"), &record, 0).unwrap();
     receipt.validate_canonical_record(source, &record.record).unwrap();
-    let mut entry = culprit_engine::explain_completed_spills(&data.snapshot).unwrap().unwrap().entries.remove(0);
+    let mut entry = culprit_workspace::explain_completed_spills(&data.snapshot).unwrap().unwrap().entries.remove(0);
     let native = point(&entry).unwrap();
     entry.observation = CompletedSpillReference::Captured { reference: Box::new(receipt.clone()) };
     entry.statement_preview = Some("SELECT private_spill_sql_canary".into());

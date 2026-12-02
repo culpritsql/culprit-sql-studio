@@ -4,7 +4,7 @@ use culprit_core::{
     limits::OperationHandle,
     telemetry::{CollectionStop, DeliveryProblem},
 };
-use culprit_engine::{LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis};
+use culprit_workspace::{LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis};
 
 mod blocking;
 mod context;

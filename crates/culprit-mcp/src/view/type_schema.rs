@@ -11,7 +11,7 @@ const MAX_INDEXES: usize = 4;
 const MAX_INDEX_COLUMNS: usize = 8;
 
 pub(super) fn value(plan: &Plan) -> Option<Value> {
-    let words = culprit_engine::plan_type_schema(plan)?;
+    let words = culprit_workspace::plan_type_schema(plan)?;
     let schema = plan.facts().current_type_schema.as_deref()?;
     let available = schema.status == MssqlCurrentTypeSchemaStatus::Available;
     Some(json!({

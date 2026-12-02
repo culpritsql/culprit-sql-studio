@@ -28,7 +28,7 @@ fn source_free_tool_accepts_only_supplied_xml_and_is_available_in_evidence_only_
 async fn evidence_only_intake_uses_the_engine_report_artifact_clocks_and_single_audit_without_database_lookup() {
     let host = Host::new();
     let text = format!("<events>{}{}</events>", xml("2020-01-01T12:00:00Z"), xml("2020-01-01T13:00:00"));
-    let expected = culprit_engine::native_logs::analyze_bytes(
+    let expected = culprit_workspace::native_logs::analyze_bytes(
         text.as_bytes(),
         NativeLogFormat::MssqlExtendedEventsXml,
         Default::default(),
@@ -128,7 +128,7 @@ async fn binary_xel_mcp_tool_decodes_base64_payload_in_evidence_only_mode_withou
     assert_eq!(tool.annotations.as_ref().unwrap().read_only_hint, Some(true));
     assert_eq!(tool.annotations.as_ref().unwrap().open_world_hint, Some(false));
 
-    let expected = culprit_engine::native_logs::analyze_bytes(
+    let expected = culprit_workspace::native_logs::analyze_bytes(
         SAMPLE_XEL,
         NativeLogFormat::MssqlExtendedEventsXel,
         Default::default(),

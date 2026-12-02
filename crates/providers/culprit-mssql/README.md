@@ -13,7 +13,7 @@ Read SQL Server and Azure SQL evidence for Culprit. The provider turns native fa
 
 ## How it fits
 
-- `culprit-engine` selects the provider and supplies connection settings and resolved credentials.
+- `culprit-workspace` selects the provider and supplies connection settings and resolved credentials.
 - `culprit-core` defines the models and provider contracts; `culprit-read` supplies shared reader lifecycle support.
 - `culprit-checks` analyzes snapshots without opening database connections. The collector uses the provider's declared telemetry recipes.
 - A bounded query is not proof of acceptable production cost. Recipe cost qualification and source availability remain separate requirements.

@@ -10,7 +10,7 @@ pub(crate) async fn live(ws: Ws<'_>, name: String, asked_for: Option<bool>) -> D
 }
 
 pub(super) async fn read_live(
-    ws: &culprit_engine::Workspace,
+    ws: &culprit_workspace::Workspace,
     name: &str,
     asked_for: Option<bool>,
 ) -> DesktopResult<LiveState> {
@@ -68,5 +68,5 @@ pub(crate) async fn deadlocks(
 /// Deadlocks in pasted or dropped text: SQL Server .xdl XML, InnoDB status, Postgres log lines. No connection needed.
 #[tauri::command]
 pub(crate) async fn parse_deadlock(text: String) -> Result<Vec<culprit_core::Deadlock>> {
-    culprit_engine::run_blocking(move || culprit_plans::parse_deadlocks(&text)).await
+    culprit_workspace::run_blocking(move || culprit_plans::parse_deadlocks(&text)).await
 }

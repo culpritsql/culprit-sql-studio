@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{AuthKind, Engine, ErrorDetail};
-use culprit_engine::{AgentAccess, LocalCaptureReader, LocalCaptureTask, NewConnection, Workspace};
+use culprit_workspace::{AgentAccess, LocalCaptureReader, LocalCaptureTask, NewConnection, Workspace};
 use rmcp::ServerHandler;
 use std::{
     path::PathBuf,

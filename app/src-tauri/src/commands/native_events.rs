@@ -60,7 +60,7 @@ pub(crate) async fn open_native_events(
             let path = picked.into_path().map_err(|_| unreadable())?;
             let format = format_for_path(&path)?;
             settle_import(permit, &cancellation, move |operation| {
-                culprit_engine::native_logs::analyze_file_with(&path, format, NativeLogLimits::default(), operation)
+                culprit_workspace::native_logs::analyze_file_with(&path, format, NativeLogLimits::default(), operation)
             })
             .await
             .map(Some)
@@ -74,10 +74,10 @@ async fn settle_import(
     cancellation: &CollectionCancellation,
     read: impl FnOnce(&OperationHandle) -> Result<NativeLogAnalysis> + Send + 'static,
 ) -> Result<NativeLogAnalysis> {
-    let guard = OperationGuard::new(culprit_engine::native_logs::LOG_IMPORT_TIMEOUT)?;
+    let guard = OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT)?;
     let operation = guard.handle();
     let language = culprit_core::i18n::current();
-    let work = culprit_engine::run_blocking(move || {
+    let work = culprit_workspace::run_blocking(move || {
         let _permit = permit;
         operation.check()?;
         culprit_core::i18n::scope(&language.code, || read(&operation))

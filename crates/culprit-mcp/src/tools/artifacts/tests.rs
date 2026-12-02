@@ -2,7 +2,7 @@
 use super::super::incidents::tests::{Host, body, report, zero_work};
 use super::*;
 use culprit_core::{telemetry::*, *};
-use culprit_engine::{
+use culprit_workspace::{
     WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
 use rmcp::ServerHandler;

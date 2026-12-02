@@ -2,12 +2,12 @@ use super::*;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_core::limits::OperationGuard;
-use culprit_engine::{
+use culprit_evidence::analytical::test_support::PoolSettingsCase;
+use culprit_evidence::analytical::test_support::pool_settings_evidence;
+use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalPoolSettings,
     OutboxCaptureReader,
 };
-use culprit_evidence::analytical::test_support::PoolSettingsCase;
-use culprit_evidence::analytical::test_support::pool_settings_evidence;
 async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     let (source, rows) = pool_settings_evidence(case);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
@@ -27,7 +27,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
         .await
         .unwrap();
     assert_eq!(fixture.manifest.source_queries, 0);
-    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::PoolSettings(result)) = result else {
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::PoolSettings(result)) = result else {
         panic!()
     };
     result

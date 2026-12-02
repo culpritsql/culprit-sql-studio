@@ -33,7 +33,7 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
         let mut report = scan(case);
         let name = format!("{}.{}", report.snapshot.tables[0].schema, report.snapshot.tables[0].name);
         let expected =
-            culprit_engine::explain_table_temporal(&report.snapshot, &report.snapshot.tables[0]).unwrap().unwrap();
+            culprit_workspace::explain_table_temporal(&report.snapshot, &report.snapshot.tables[0]).unwrap().unwrap();
         let output = super::table(&report, &name).unwrap();
         assert_eq!(output["temporal_configuration"]["fields"], json!(expected.entries[0].fields));
         assert_eq!(output["temporal_configuration"]["qualification"], expected.qualification);

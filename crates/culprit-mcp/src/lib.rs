@@ -15,13 +15,13 @@ mod view;
 mod waits_view;
 
 use audit::RequestAudit;
-use culprit_engine::agent::AgentReadFailure;
+use culprit_workspace::agent::AgentReadFailure;
 use std::sync::Arc;
 use std::time::Duration;
 
 use culprit_core::limits::{OperationGuard, OperationHandle};
-use culprit_engine::{LocalCaptureReader, RequestOperation, Workspace};
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::{LocalCaptureReader, RequestOperation, Workspace};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -63,7 +63,7 @@ impl Default for Options {
         Options {
             tool_mode: ToolMode::Standard,
             connections: Vec::new(),
-            approval_timeout: culprit_engine::agent::APPROVAL_TIMEOUT,
+            approval_timeout: culprit_workspace::agent::APPROVAL_TIMEOUT,
         }
     }
 }
@@ -294,7 +294,7 @@ impl CulpritMcp {
 
     fn local_operation(&self, tool: &str) -> culprit_core::Result<Option<OperationGuard>> {
         if tools::is_native_events_tool(tool) {
-            return OperationGuard::new(culprit_engine::native_logs::LOG_IMPORT_TIMEOUT).map(Some);
+            return OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT).map(Some);
         }
         if tool == tools::LOCAL_CAPTURE_TOOL
             && let Some(reader) = &self.local_captures
@@ -388,7 +388,7 @@ fn complete_tool(
                 tools::ToolOutput::Value(_) => Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()),
             });
             let attempt = observation.finish_call(call);
-            let acquisition = Some(culprit_engine::explain_provider_acquisition(attempt.acquisition()));
+            let acquisition = Some(culprit_workspace::explain_provider_acquisition(attempt.acquisition()));
             let original_failure = attempt.original_failure().cloned();
             CompletedTool {
                 result: attempt.into_result().map_err(AgentReadFailure::Ordinary),

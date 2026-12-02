@@ -29,7 +29,7 @@ impl culprit_core::Check for PausedAnalysis {
     }
 }
 
-async fn audit_row(ws: &Workspace) -> culprit_engine::AuditEntry {
+async fn audit_row(ws: &Workspace) -> culprit_workspace::AuditEntry {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let rows = ws.audit_log(2).unwrap();
@@ -50,7 +50,7 @@ async fn drain_workers() {
     for _ in 0..2 {
         let (entered, ready) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel::<()>();
-        let task = tokio::spawn(culprit_engine::run_blocking(move || {
+        let task = tokio::spawn(culprit_workspace::run_blocking(move || {
             let _ = entered.send(());
             let _ = wait.recv_timeout(Duration::from_secs(5));
             Ok(())
@@ -114,7 +114,7 @@ async fn dropped_scan_and_verify_audit_the_actual_report_commit() {
     }
 }
 
-async fn pending(ws: &Workspace) -> culprit_engine::agent::ApprovalRequest {
+async fn pending(ws: &Workspace) -> culprit_workspace::agent::ApprovalRequest {
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
             if let Some(request) = ws.pending_approvals().unwrap().pop() {
@@ -185,7 +185,7 @@ impl Provider for PausedRead {
     }
 }
 
-fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_engine::ProviderFactory {
+fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_workspace::ProviderFactory {
     let entered = entered.clone();
     let release = release.clone();
     let source = Arc::new(report());
@@ -195,7 +195,7 @@ fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_
             entered: entered.clone(),
             release: release.clone(),
         }) as Box<dyn Provider>)
-    }) as culprit_engine::ProviderFactory
+    }) as culprit_workspace::ProviderFactory
 }
 
 #[tokio::test]
@@ -396,7 +396,7 @@ async fn round_four_oversized_saved_reports_record_success() {
     let mut replay = report();
     replay.snapshot.server.product = "oversized-product".repeat(8192);
     let source = Arc::new(replay);
-    let factory: culprit_engine::ProviderFactory =
+    let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(Replay { report: source.clone() })));
     let f = fixture_with_factory("oversized-effects", Some(factory));
     let server = server(&f, Options::default());

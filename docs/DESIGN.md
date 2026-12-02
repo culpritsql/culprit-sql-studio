@@ -467,14 +467,14 @@ crates/
   culprit-mssql      Provider for SQL Server (tiberius): probe, snapshot, explain, live
   culprit-postgres   Provider for Postgres (tokio-postgres): same contract
   culprit-mysql      Provider for MySQL and MariaDB: same contract
-  culprit-engine     connection store (TOML + OS keychain), connection-string parsing,
+  culprit-workspace  connection store (TOML + OS keychain), connection-string parsing,
                      provider registry, scan orchestration, snapshot storage,
                      agent access, approval queue, audit log
   culprit-mcp        MCP server for coding agents (rmcp, stdio) and `culprit agent init`
   culprit-cli        `culprit` binary
 app/
   src/               React UI
-  src-tauri/         Tauri shell; commands call culprit-engine
+  src-tauri/         Tauri shell; commands call culprit-workspace
 ```
 
 `docs/ARCHITECTURE.md` is the map of the code: the stages, where each lives, the evidence rules that keep a finding from being a false flag, and how to add a provider, a source, a check or a rule.

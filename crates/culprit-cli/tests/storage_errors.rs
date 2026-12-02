@@ -125,7 +125,7 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     .unwrap();
     let mut state = DeduplicationState::default();
     let events = AlertEvaluator::new(Default::default()).unwrap().evaluate(&input, &mut state).unwrap();
-    let notifier = culprit_engine::notify::builtin_notifier();
+    let notifier = culprit_workspace::notify::builtin_notifier();
     notifier.enqueue_events(&events, std::slice::from_ref(&route), stamp, &mut state).unwrap();
     let transport = RecordedTransport::with_replies([Err(error)]);
     let batch = notifier

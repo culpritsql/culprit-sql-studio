@@ -10,9 +10,9 @@ use culprit_core::{
     AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
-use culprit_engine::{LocalCaptureTask, NewConnection, ProviderRegistration};
 use culprit_evidence::analytical::test_support::MemoryClerkCase;
 use culprit_evidence::analytical::test_support::memory_clerk_evidence;
+use culprit_workspace::{LocalCaptureTask, NewConnection, ProviderRegistration};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -138,7 +138,7 @@ fn workspace_with_incarnation(
                 }
                 Ok(Box::new(ScanProvider(calls.clone(), pending.clone(), incarnation)) as Box<dyn Provider>)
             }),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap(),
@@ -197,7 +197,7 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             vec![],
         )
         .unwrap(),
@@ -297,7 +297,7 @@ impl LocalCaptureReader for CompletedReader {
     }
 }
 
-async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> culprit_engine::LocalMemoryClerks {
+async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> culprit_workspace::LocalMemoryClerks {
     let reader =
         OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
             .unwrap();
@@ -310,7 +310,8 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> culpr
     )
     .await
     .unwrap();
-    let LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured else {
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured
+    else {
         panic!("requested clerk original")
     };
     captured
@@ -324,7 +325,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(
+        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(
             original(&workspace, &fixture).await,
         )))),
         cancellation_on_completion: cancellation.clone(),
@@ -376,7 +377,7 @@ async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_origin
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_engine::MssqlCapturedAnalysis::MemoryClerks(
+        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(
             original(&workspace, &fixture).await,
         )))),
         cancellation_on_completion: CollectionCancellation::default(),

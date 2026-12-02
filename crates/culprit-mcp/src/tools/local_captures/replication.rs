@@ -1,6 +1,6 @@
 //! Compact original topology/state interpretation, with authenticated references and no raw source proof.
 use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_engine::LocalReplication;
+use culprit_workspace::LocalReplication;
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn captured(analysis: &LocalReplication) -> Result<Value> {

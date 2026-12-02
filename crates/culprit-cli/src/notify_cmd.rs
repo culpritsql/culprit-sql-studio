@@ -3,9 +3,9 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_core::{Error, Result, format, t};
-use culprit_engine::notify::{NotifierConfig, NotifyRunOptions};
 use culprit_notify::AlertBatchInput;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::notify::{NotifierConfig, NotifyRunOptions};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -187,7 +187,7 @@ mod tests {
         }
 
         let transport = RecordedTransport::default();
-        let notifier = culprit_engine::notify::builtin_notifier();
+        let notifier = culprit_workspace::notify::builtin_notifier();
         let cancellation = CollectionCancellation::default();
         let evaluate =
             |dry_run| cfg.evaluate_with_credentials(&batch, dry_run, &notifier, &FixedCred, &transport, &cancellation);
@@ -301,7 +301,7 @@ mod tests {
             .into();
         let keys: Vec<_> = batch.incidents.iter().map(IncidentAlertInput::dedup_key).collect();
         assert_ne!(keys[0], keys[1]);
-        let notifier = culprit_engine::notify::builtin_notifier();
+        let notifier = culprit_workspace::notify::builtin_notifier();
         let transport = RecordedTransport::default();
         let cancel = CollectionCancellation::default();
         for transition in [culprit_notify::AlertTransition::Triggered, culprit_notify::AlertTransition::Resolved] {
@@ -341,7 +341,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let notifier = culprit_engine::notify::builtin_notifier();
+        let notifier = culprit_workspace::notify::builtin_notifier();
         let cancellation = CollectionCancellation::default();
         let evaluate = async |transport: &RecordedTransport| {
             cfg.evaluate_with_credentials(batch, false, &notifier, credentials, transport, &cancellation).await

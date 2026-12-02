@@ -24,7 +24,7 @@ culprit-auth-azure.workspace = true
 culprit-core.workspace = true
 culprit-collector.workspace = true
 culprit-notify.workspace = true
-culprit-engine = { workspace = true, features = ["store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }
+culprit-workspace = { workspace = true, features = ["store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }
 culprit-store-adx = { workspace = true, features = ["write"] }
 culprit-store-clickhouse = { workspace = true, features = ["write"] }
 culprit-mcp.workspace = true

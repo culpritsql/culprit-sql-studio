@@ -17,8 +17,8 @@ use clap::Parser;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
 use culprit_core::{AuthKind, Engine, SourceState, telemetry::*};
-use culprit_engine::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
+use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
@@ -48,7 +48,7 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
                 native_calls.fetch_add(1, Ordering::SeqCst);
                 Err(Error::internal("offline analysis must not construct a native provider"))
             }),
-            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
         .unwrap(),
@@ -71,7 +71,7 @@ async fn call(server: &culprit_mcp::CulpritMcp, id: &str) -> (bool, serde_json::
     analyze(
         server,
         id,
-        culprit_engine::LocalCaptureAnalysisKind::Mssql(
+        culprit_workspace::LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PageServerReads,
         ),
     )
@@ -80,7 +80,7 @@ async fn call(server: &culprit_mcp::CulpritMcp, id: &str) -> (bool, serde_json::
 async fn analyze(
     server: &culprit_mcp::CulpritMcp,
     id: &str,
-    analysis: culprit_engine::LocalCaptureAnalysisKind,
+    analysis: culprit_workspace::LocalCaptureAnalysisKind,
 ) -> (bool, serde_json::Value) {
     let result = server
         .handle(
@@ -234,7 +234,7 @@ fn clerk_originals(groups: usize, state: SourceState) -> (CollectionDescription,
 
 #[tokio::test]
 async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_coverage_and_bounded_private_output() {
-    use culprit_engine::LocalCaptureAnalysisKind;
+    use culprit_workspace::LocalCaptureAnalysisKind;
     for (groups, state) in [(2, SourceState::Collected), (7, SourceState::Partial), (0, SourceState::Unavailable)] {
         let (source, rows) = clerk_originals(groups, state);
         let native = NativeReadContext::from_snapshot(&source).unwrap();

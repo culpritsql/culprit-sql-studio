@@ -9,11 +9,11 @@ use culprit_core::{
     Error, PublishedResourceWindow, Result, Severity, WarehouseFleetFilter, WarehouseFleetRequest,
     WarehouseWindowQuery, WarehouseWindowView, format, redact, t,
 };
-use culprit_engine::{
+use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::{
     WarehouseFleetReader, WarehouseIncidentReader, Workspace,
     evidence::{EvidenceConfig, EvidenceRuntime},
 };
-use culprit_read::cancellation::CollectionCancellation;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -165,7 +165,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> WarehouseTriag
 
     let mut lint_findings = Vec::new();
     for candidate in &sql_candidates {
-        lint_findings.extend(culprit_engine::lint_sql(snapshot, candidate));
+        lint_findings.extend(culprit_workspace::lint_sql(snapshot, candidate));
     }
     let blocking_titles: Vec<String> =
         lint_findings.iter().filter(|f| f.severity >= fail_on).map(|f| f.title.clone()).collect();

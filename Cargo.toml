@@ -52,7 +52,7 @@ culprit-yugabyte = { path = "crates/providers/culprit-yugabyte" }
 culprit-mysql = { path = "crates/providers/culprit-mysql" }
 culprit-sqlite = { path = "crates/providers/culprit-sqlite" }
 culprit-querylog = { path = "crates/culprit-querylog" }
-culprit-engine = { path = "crates/culprit-engine" }
+culprit-workspace = { path = "crates/culprit-workspace" }
 culprit-mcp = { path = "crates/culprit-mcp" }
 culprit-notify = { path = "crates/notify/culprit-notify" }
 culprit-notify-slack = { path = "crates/notify/culprit-notify-slack" }

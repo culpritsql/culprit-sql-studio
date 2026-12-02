@@ -15,7 +15,7 @@ const screenshotDir = screenshotFlagIndex >= 0 ? path.resolve(process.argv[scree
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const viewerPkgRoot = path.join(root, "packages/culprit-plan-viewer/pkg");
 const wasmPkgRoot = path.join(root, "packages/culprit-wasm/pkg");
-const fixtureRoot = path.join(root, "crates/culprit-engine/tests/plans");
+const fixtureRoot = path.join(root, "crates/culprit-workspace/tests/plans");
 
 const mssqlXml = await readFile(path.join(fixtureRoot, "mssql-actual.sqlplan"), "utf8");
 const pgBeforeJson = await readFile(path.join(fixtureRoot, "pg-seqscan.json"), "utf8");

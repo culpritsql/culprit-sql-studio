@@ -1,6 +1,6 @@
 //! A bounded historical projection only; raw endpoints, native actor keys and live actions are withheld.
 use super::*;
-use culprit_engine::LocalIncidentHistory;
+use culprit_workspace::LocalIncidentHistory;
 const ENTRY_LIMIT: usize = 5;
 pub(super) fn captured(analysis: &LocalIncidentHistory) -> Result<Value> {
     let mut result = value(analysis.report(), analysis.bytes_read())?;

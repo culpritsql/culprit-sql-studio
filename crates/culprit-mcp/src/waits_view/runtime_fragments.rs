@@ -15,10 +15,10 @@ pub(super) fn attach(response: &mut Value, report: &culprit_core::Report) -> Res
     super::attach_fragments(
         response,
         "runtime_fragments",
-        culprit_engine::query_runtime_fragments::explain_snapshot(&report.snapshot),
+        culprit_workspace::query_runtime_fragments::explain_snapshot(&report.snapshot),
         report.runtime_fragments.is_some(),
         || {
-            culprit_engine::query_runtime_fragments::unavailable(&culprit_core::message!(
+            culprit_workspace::query_runtime_fragments::unavailable(&culprit_core::message!(
                 "view.runtime_fragments.invalid"
             ))
         },

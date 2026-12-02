@@ -87,7 +87,7 @@ fn disclosure_fixture(tag: &str, gate: Option<Arc<ReadGate>>) -> Fixture {
     query.plans[0].compiled = Some(COMPILED.into());
     let saved = Arc::new(saved);
     let replay = saved.clone();
-    let factory: culprit_engine::ProviderFactory =
+    let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
     let f = fixture_with_factory(tag, Some(factory));
     reports::save(&f.ws.connection_reports_dir(CONNECTION), &saved).unwrap();
@@ -394,7 +394,7 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             Options::default(),
             LivePause::Shutdown,
             |ws| {
-                let store = culprit_engine::store::Store::new(ws.paths());
+                let store = culprit_workspace::store::Store::new(ws.paths());
                 let mut other = store.get("replay-hidden").unwrap();
                 other.id = ws.connection_id(CONNECTION).unwrap();
                 other.agent = Some(AgentAccess::Query);
@@ -444,7 +444,7 @@ const HYPOTHETICAL_INDEXES: [&str; 2] =
 
 #[tokio::test]
 async fn audit_keeps_hypothetical_statements_and_primary_sql_for_approved_and_denied_calls() {
-    let denied: culprit_engine::ProviderFactory =
+    let denied: culprit_workspace::ProviderFactory =
         Arc::new(|_, _| Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "replay denied")));
     for (tag, factory, outcome) in
         [("index-allowed", None, AuditOutcome::Ok), ("index-denied", Some(denied), AuditOutcome::Denied)]
@@ -505,6 +505,6 @@ async fn audit_omits_indexes_for_ordinary_explains_and_empty_lists() {
 #[test]
 fn audit_row_without_hypothetical_indexes_keeps_its_original_bytes() {
     let encoded = r#"{"ts":"2026-10-11T12:00:00Z","client":"client","tool":"explain","connection":"shop","outcome":"ok","duration_ms":1.0,"sql":"SELECT 1"}"#;
-    let row: culprit_engine::AuditEntry = serde_json::from_str(encoded).unwrap();
+    let row: culprit_workspace::AuditEntry = serde_json::from_str(encoded).unwrap();
     assert_eq!(serde_json::to_string(&row).unwrap(), encoded);
 }

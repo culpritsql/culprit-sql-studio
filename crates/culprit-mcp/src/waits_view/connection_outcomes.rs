@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 8;
 
 pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
-    match culprit_engine::explain_connection_outcomes(&report.snapshot) {
+    match culprit_workspace::explain_connection_outcomes(&report.snapshot) {
         Ok(None) => {
             if let Some(reason) = report.snapshot.source_problem(&[culprit_core::source_id::SESSIONS]) {
                 response["connection_outcomes_unavailable"] = json!(reason);

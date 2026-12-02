@@ -433,4 +433,4 @@ THEN N'ready' ELSE N'pending' END"""
                            "CULPRIT_MSSQL_REPLICATION_EXPECT_ROWS": str(rows),
                            "CULPRIT_NATIVE_COST_RECEIPT_DIR": str(directories[role])}
             for crate, selection in tests:
-                database.test(crate, selection, library=crate != "culprit-engine", environment=environment)
+                database.test(crate, selection, library=crate != "culprit-workspace", environment=environment)

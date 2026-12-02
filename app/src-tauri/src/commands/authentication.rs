@@ -18,7 +18,7 @@ pub(crate) fn cancel_sign_in(ws: Ws) {
 pub(crate) async fn open_sign_in_page(sign_in: State<'_, SignIn>) -> Result<()> {
     let pending = Arc::clone(&sign_in.0);
     let lang = culprit_core::i18n::current().code.clone();
-    culprit_engine::run_blocking(move || culprit_core::i18n::scope(&lang, || sign_in_page::open_pending(&pending)))
+    culprit_workspace::run_blocking(move || culprit_core::i18n::scope(&lang, || sign_in_page::open_pending(&pending)))
         .await
 }
 pub(crate) fn on_sign_in(handle: &AppHandle, event: SignInEvent) {

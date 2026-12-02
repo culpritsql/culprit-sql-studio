@@ -1,6 +1,6 @@
 //! Compact original log-capture context omits raw owners, LSNs, receipts and native private error text.
 use culprit_core::{ChangeCaptureEntry, SourceState};
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 const DISPLAY_FIELDS: usize = 8;
 pub(super) fn value(

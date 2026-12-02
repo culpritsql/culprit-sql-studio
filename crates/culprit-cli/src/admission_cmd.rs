@@ -1,7 +1,7 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_core::Result;
-use culprit_engine::Workspace;
+use culprit_workspace::Workspace;
 
 #[derive(Subcommand)]
 pub(crate) enum AdmissionCommand {

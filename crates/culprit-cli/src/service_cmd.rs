@@ -3,10 +3,10 @@ use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_core::{Error, Result, telemetry::*};
-use culprit_engine::collector_service;
-use culprit_engine::collector_service::SourceMode;
-use culprit_engine::collector_service::config::CollectorConfig;
 use culprit_read::cancellation::CollectionCancellation;
+use culprit_workspace::collector_service;
+use culprit_workspace::collector_service::SourceMode;
+use culprit_workspace::collector_service::config::CollectorConfig;
 use std::{
     collections::BTreeMap,
     io::Write,

@@ -15,7 +15,7 @@ use culprit_core::{
     error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
     format, t,
 };
-use culprit_engine::{ConnectionInfo, DiscoveryResult, ImportCandidate};
+use culprit_workspace::{ConnectionInfo, DiscoveryResult, ImportCandidate};
 use serde_json::{Value, json};
 
 use crate::TopBy;
@@ -504,7 +504,7 @@ impl Out {
         let path = dir.join(format!("{}.json", report.snapshot.id));
         if self.format == Format::Json {
             if full {
-                return self.json(&json!(culprit_engine::reports::display(report)));
+                return self.json(&json!(culprit_workspace::reports::display(report)));
             }
             return self.json(&compact_report(report, &path));
         }
@@ -610,7 +610,7 @@ impl Out {
 
     pub fn analyzed(&self, report: &Report) {
         if self.format == Format::Json {
-            return self.json(&json!(culprit_engine::reports::display(report)));
+            return self.json(&json!(culprit_workspace::reports::display(report)));
         }
         self.findings(report, Severity::Low);
     }
@@ -733,7 +733,7 @@ impl Out {
     }
 
     pub fn show(&self, report: &Report, finding: &Finding) {
-        let brief = culprit_engine::agent_brief(report, finding);
+        let brief = culprit_workspace::agent_brief(report, finding);
         if self.format == Format::Json {
             let queries: Vec<Value> = finding
                 .queries

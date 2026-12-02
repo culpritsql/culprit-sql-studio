@@ -1,6 +1,6 @@
 //! Public row links come only from the authenticated original WaitCounterSamples stream.
 use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_engine::LocalWaitCounters;
+use culprit_workspace::LocalWaitCounters;
 use serde_json::{Value, json};
 pub(super) fn captured(analysis: &LocalWaitCounters) -> Result<Value> {
     let mut report = crate::waits_view::wait_counters::value(analysis.report());

@@ -25,7 +25,7 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
     let summary = operation
         .source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::Quiescent, Ok(()))
         .unwrap();
-    culprit_engine::explain_provider_acquisition(&summary)
+    culprit_workspace::explain_provider_acquisition(&summary)
 }
 #[test]
 fn current_text_retains_original_accounting_and_bounds_without_capture_or_sql_payloads() {

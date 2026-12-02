@@ -36,13 +36,13 @@ An engine module in `culprit-core/src/local_capture_analysis/` declares each off
 | `culprit-querylog` | Logs an application's framework already writes (Rails, Django, EF Core, Phoenix/Ecto, JSON lines), read into a `Workload` for an engine that keeps no statement history: one module per format behind a `Format` trait, statements grouped by `culprit_core::fingerprint`. The log's own timestamps are its period (`Workload.log`), never "the last N hours". |
 | `culprit-checks` | The analysis pipeline, every check, the refine rules (driven by typed `FindingFacts` policies rather than check-ID strings), and the views built on a report. |
 | `culprit-synthesis` | Pure retained-evidence, multi-engine `CatalogContext`, and incident synthesis (`ChecksSynthesizer`, `collected_evidence`, `collected_resources`) with zero database drivers, collectors, credentials or host process dependencies. |
-| `culprit-engine` | Connections and secret storage, adapter composition, scans, saved reports and history. |
+| `culprit-workspace` | Connections and secret storage, adapter composition, scans, saved reports and history. |
 | `culprit-evidence` | Canonical warehouse schemas, projection and native-record decoding, immutable recovery/receipt proofs and bounded source-free evidence reads. No Collector, Outbox, scheduler or source database dependency. |
 | `culprit-collector` | Source-independent capture, local outbox, fleet scheduling, recovery mutations, analytical preparation and service lifecycles. It consumes the shared evidence contracts and verifier. |
 | `culprit-cloud` | Pluggable discovery and metrics with injected authentication, commands, HTTP and cache storage. |
 | `culprit-cli`, `culprit-mcp`, `culprit-archive-web`, `app/` | Surfaces: the same report and archives, worded for a terminal, a coding agent, a fail-closed read-only archive viewer, or a desktop window. |
 
-Built-in database providers and built-in authentication adapters have independent Cargo features. The engine's
+Built-in database providers and built-in authentication adapters have independent Cargo features. Workspace's
 shipped defaults include `auth-aws` and `auth-azure`; a build without them keeps the authentication and cloud
 injection contracts and registers no corresponding built-in adapter. Disabled native profile kinds are refused
 when configuration is decoded. An unresolved bundled RDS certificate marker also refuses before credential or
@@ -371,7 +371,7 @@ Authentication has independent interfaces in `crates/authentication/culprit-auth
 and Microsoft Entra device-code/CLI authentication live in `culprit-auth-azure`; AWS CLI and IAM database tokens live
 in `culprit-auth-aws`. Both token providers implement one typed request containing engine, host, port, username and
 optional region, and return the token with any resolved principal. Connection consumers do not parse cloud tokens or
-choose IAM signing inputs. These crates receive secret-store and command-runner interfaces. The engine owns keychain access,
+choose IAM signing inputs. These crates receive secret-store and command-runner interfaces. Workspace owns keychain access,
 password environment references, executable discovery and cancellation of owned process trees. Native database and
 telemetry adapters receive resolved credentials or token-provider interfaces, never a concrete Azure/AWS credential.
 The unattended source path never falls back to interactive sign-in. Azure credentials retain bounded per-audience
@@ -391,10 +391,10 @@ reading passwords. Delivery-only startup does not resolve the source profile.
 `source_credentials` binds each saved connection to a profile. `Workspace::with_connection_tokens` supports the
 same independent ownership for embedders. Authentication lifecycle dispatch uses `DatabaseAuthentication`; Entra
 sign-in, cancellation and sign-out stay in the native Azure adapter. AWS profiles own IAM signing and expiring
-access-key exports. The engine supplies bounded native command execution and secret storage.
+access-key exports. Workspace supplies bounded native command execution and secret storage.
 
 `culprit-cloud` defines independent `DiscoveryProvider` and `MetricsProvider` roles. Its Azure and AWS adapters receive
-command, bearer and HTTP interfaces. The engine supplies those transports and a private filesystem `MetricsCache`,
+command, bearer and HTTP interfaces. Workspace supplies those transports and a private filesystem `MetricsCache`,
 then registers the adapters. Workspace can replace discovery, metrics and authentication providers independently.
 Native resource metadata is opaque outside its metrics provider; cached metadata is bound to that provider's ID and
 the connection identity. Pure assessment remains in core, and no cloud adapter acquires database connections.
@@ -451,7 +451,7 @@ exact observed cohort, including a verified empty cohort when the request ended.
 The selected `ProviderRegistration` binds one native factory to its source-owned telemetry recipe catalog.
 `Workspace::with_provider(engine, registration)` replaces both together; an empty runtime catalog is undeclared
 support and never inherits built-in recipes. `Workspace::telemetry_recipes(connection)` reads saved engine metadata
-only: it does not construct a provider, resolve credentials, attach SSH or issue native reads. The engine registry
+only: it does not construct a provider, resolve credentials, attach SSH or issue native reads. The Workspace registry
 selects built-in registrations behind their Cargo features. Every built-in provider's public static catalog comes
 from the same registrations that dispatch its native readers; shared-resource discovery also uses those registrations
 where supported.
@@ -485,7 +485,7 @@ The package layout distinguishes independent extension roles:
 | `crates/authentication/` | Credential interfaces and native authentication | `culprit-auth`, `culprit-auth-azure`, `culprit-auth-aws` |
 
 A future ClickHouse database provider can be `crates/providers/culprit-clickhouse` independently of the telemetry
-store. The engine's `evidence` feature owns query-only warehouse assembly. The explicit read-only compositions
+store. Workspace's `evidence` feature owns query-only warehouse assembly. The explicit read-only compositions
 `warehouse-adx,evidence-azure` and `warehouse-clickhouse,evidence-s3`, with default features disabled, include no
 Collector, source provider or built-in authentication adapter. Hosts inject named credential interfaces separately.
 The `collector`, `store-adx`, `store-clickhouse`, `recovery-azure` and `recovery-s3` features enable the independent
@@ -500,12 +500,12 @@ test/dev dependencies are not runtime dependency proofs.
 flowchart LR
     DB[Database providers] --> READ[Shared native reads and admission]
     DB --> CORE[Snapshots and telemetry facts]
-    ENGINE[Engine composition] --> AUTH[Credential interfaces]
+    WORKSPACE[Workspace composition] --> AUTH[Credential interfaces]
     AZURE[Azure and Entra authentication] --> AUTH
     AWS[AWS authentication] --> AUTH
-    ENGINE --> DB
-    ENGINE --> COLLECT[Collector capture, recovery and delivery]
-    ENGINE --> EVIDENCE[Evidence contracts and verification]
+    WORKSPACE --> DB
+    WORKSPACE --> COLLECT[Collector capture, recovery and delivery]
+    WORKSPACE --> EVIDENCE[Evidence contracts and verification]
     COLLECT --> EVIDENCE
     ADX[ADX store adapter] --> EVIDENCE
     CH[ClickHouse store adapter] --> EVIDENCE
@@ -516,11 +516,11 @@ flowchart LR
     BLOB -- write feature --> COLLECT
     S3 -- write feature --> COLLECT
     CLOUD[Cloud discovery and metrics adapters] --> AUTH
-    ENGINE --> ADX
-    ENGINE --> CH
-    ENGINE --> BLOB
-    ENGINE --> S3
-    ENGINE --> CLOUD
+    WORKSPACE --> ADX
+    WORKSPACE --> CH
+    WORKSPACE --> BLOB
+    WORKSPACE --> S3
+    WORKSPACE --> CLOUD
 ```
 
 `culprit-evidence` owns logical analytical schemas, envelopes, payload recovery pointers, canonical digests,
@@ -538,7 +538,7 @@ before exposing typed records. Both stores share that reader; source coverage re
 retrieval. Incomplete SQL/plan previews and precision absent from a store remain explicit recovery requirements
 by default. An explicit recovery-payload budget allows the same reader to verify complete native batches from
 the matching recovery store and reconstruct those gaps. Object and cumulative whole-batch byte limits are separate
-from warehouse and proof budgets; the engine owns one deadline and cancellation for the entire read. Missing
+from warehouse and proof budgets; Workspace owns one deadline and cancellation for the entire read. Missing
 publication, warehouse rows or projection proofs remain gaps. Native unavailable values remain unavailable.
 Read metrics retain native recovery objects and bytes in both raw captures and derived analysis contexts.
 Object definitions use that same reader, payload inventory and native-version verification as operational facts.
@@ -548,7 +548,7 @@ selection live in the plan dispatcher, including plain PostgreSQL-shaped Yugabyt
 archive analysis share strict native statement selection and original module binding. Derived plans retain insights
 without duplicate SQL/XML or executable changes that require current schema, indexes and settings.
 
-`culprit_engine::evidence::EvidenceRuntime::evidence` composes a query-only `EvidenceService` from independent warehouse and recovery
+`culprit_workspace::evidence::EvidenceRuntime::evidence` composes a query-only `EvidenceService` from independent warehouse and recovery
 credentials. Its configuration has no source connection, fleet inventory, staging target or writer policy. Reading
 a committed range neither acquires collector ownership nor changes remote history. Cancellation and the read
 deadline bound the caller's wait; native transports retain their own request lifecycle, and a dropped caller does
@@ -560,7 +560,7 @@ session because its incomplete metrics cannot authorize a retry. Focused page an
 original Activity capture through this route; maintenance and page waits share one frame validator and exact receipt
 builder, with no source-database dependency or reconstructed session ownership.
 
-The optional engine `collected_evidence` consumer adapts one authenticated query-history capture to the existing
+The optional Workspace `collected_evidence` consumer adapts one authenticated query-history capture to the existing
 pure pipeline. It joins exact native references within that capture, weights interval statistics by execution
 counts, and withholds workload shares when runtime membership or totals are incomplete. Its public result retains
 native inputs, limitations and archived-telemetry provenance rather than exposing the internal snapshot adapter as
@@ -793,7 +793,7 @@ enabled or its state is unknown.
 
 `culprit-mssql::open_transactions` owns the current transaction horizon for the app and operational export. One bounded metadata read selects the oldest transaction with logged work or an explicit snapshot in this database, plus the oldest candidate whose instance-wide row-version membership cannot be attributed here. Unattributed candidates remain raw evidence and make source coverage partial; they never become a healthy zero or an attributed cleanup warning. Native session/transaction generations retain local datetime ticks, exact counters and LSNs; transaction age and time since XSN assignment remain separate. Clock anomalies leave age unknown. The export retains other Culprit sessions for overhead investigation; the app selects application sessions. This is a current statistic, not a transaction-event history, and disappearing from its selected maximum does not establish transaction completion. Version-store bytes describe the database; logged work alone does not establish log growth under ADR.
 
-A provider (`culprit_core::Provider`, one per engine, chosen in `culprit-engine/src/registry.rs`) collects a snapshot
+A provider (`culprit_core::Provider`, one per engine, chosen in `culprit-workspace/src/registry.rs`) collects a snapshot
 from its engine's sources: Query Store and the plan cache on SQL Server, `pg_stat_statements` on PostgreSQL,
 `performance_schema` digests or the slow log on MySQL and MariaDB, and on every engine the catalog, index and table
 usage views, waits, settings and pressure counters.
@@ -851,7 +851,7 @@ Rules every source follows:
 - **Date the counters.** Usage counters count from the latest moment they may have started: the server's start, a
   statistics reset, a database restored since (SQL Server's `create_date`), one that reopens with AUTO_CLOSE, MariaDB's
   userstat turned on. The collector dates what it can see (`IndexStat::counters_since`) and the scans add what they saw
-  (`culprit-engine/src/history.rs::date_new_indexes`); absence waits a week from then.
+  (`culprit-workspace/src/history.rs::date_new_indexes`); absence waits a week from then.
 
 ### Provider collection boundaries
 
@@ -988,7 +988,7 @@ the browser demo answers as the engine does without a copy of its own. A new eng
 indexes, columns, foreign keys, statistics, waits, settings, pressure signals, and what the scan could and couldn't read
 (`server.capabilities`, `server.missing`, `notes`). Engine-specific data rides in optional fields, so a check that
 applies to every engine is written once. Types the UI shows derive `ts_rs::TS`; `cargo test -p culprit-core -p
-culprit-engine` regenerates `app/src/gen`.
+culprit-workspace` regenerates `app/src/gen`.
 
 A saved scan is read with this version's checks. Whenever one is loaded (`culprit analyze`, the latest report the app,
 CLI, MCP and exports show, the index advisor, the digest), the saved-report service (`reporting.rs`) runs the pipeline
@@ -1042,7 +1042,7 @@ fixture. Run each measured mode separately so preparation does not inflate its p
 
 ```sh
 culprit_profile_dir=$(mktemp -d "${TMPDIR:-/tmp}/culprit-profile.XXXXXX")
-cargo run --locked -p culprit-engine --example profile_reports -- prepare "$culprit_profile_dir" 1000
+cargo run --locked -p culprit-workspace --example profile_reports -- prepare "$culprit_profile_dir" 1000
 target/debug/examples/profile_reports load "$culprit_profile_dir" 3
 target/debug/examples/profile_reports snapshot "$culprit_profile_dir" 3
 target/debug/examples/profile_reports replay "$culprit_profile_dir" 3
@@ -1052,8 +1052,8 @@ The modes print workload size and mean wall time as JSON. On macOS, prefix an in
 `/usr/bin/time -l` for peak resident memory. Compare the same file, build profile and iteration count; these local
 debug measurements describe the code path and are not release latency guarantees.
 
-`culprit_engine::run_blocking` owns one bounded pool of two workers shared by desktop commands, MCP tools and asynchronous
-engine services. Report context, scan history/analysis/persistence, period comparisons, plan parsing, exports and
+`culprit_workspace::run_blocking` owns one bounded pool of two workers shared by desktop commands, MCP tools and asynchronous
+Workspace services. Report context, scan history/analysis/persistence, period comparisons, plan parsing, exports and
 disk-backed commands use this pool. Queue acquisition has a deadline; cancelled queued calls start no work.
 Database futures stay asynchronous; live period statistics, switch-plan reads and recorded changes share an observation
 deadline after authentication. Plan context readers release retained evidence before awaiting the database;
@@ -1374,7 +1374,7 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
 - **A source**: declare it in the provider's `src/sources.rs` (and its `ALL` list), read it through `Coverage::read`
   (SQL Server: `sources::read`, for its driver's errors), fill the snapshot's fields (`None` for what the engine
   doesn't keep), and follow the source rules above.
-- **A provider**: implement `culprit_core::Provider` in a crate, add it to `culprit-engine/src/registry.rs` behind a
+- **A provider**: implement `culprit_core::Provider` in a crate, add it to `culprit-workspace/src/registry.rs` behind a
   cargo feature; an embedding application can also supply one at runtime with `Workspace::with_provider`.
 - **At runtime, without forking**: `Workspace::open()?.with_check(Arc::new(MyCheck))`, or a `Pipeline` with extra
   checks, prepare steps and rules (`crates/culprit-checks/tests/plugin.rs`).
@@ -1418,7 +1418,7 @@ Measured on this code in October 2026:
   rules; declared sources and `Coverage::read` made it one rule, and each demo scan reads the same capabilities and
   notes as before.
 - **A fifth engine**: a provider crate, one `EngineSpec` file and one line in `Engine::spec`, then the 52 matches that
-  name every engine (21 in core, 19 in checks, 12 in the engine crate), which the compiler lists because they are
+  name every engine (21 in core, 19 in checks, 12 in Workspace), which the compiler lists because they are
   exhaustive; most of those in checks are a check's own wording for each engine, which stays with the check.
 - **Splitting `culprit-core`** (a `culprit-sql` or plan crate) for build time: measured in November 2026, a body edit in
   core rebuilds all 11 crates in 12.6 s against 5.0 s for the same edit in checks. Only modules no provider uses could
@@ -1456,15 +1456,15 @@ rules, and is reproducible offline from a saved scan.
   confirmed shutdown, while preserving unavailable owners. Its separately selected strict holder test requires a
   validated positive. Both use one fixture body and the same budgets; compatibility does not establish a holder,
   contention contribution or production cost.
-- Demo plan insights are generated by `cargo run --locked -p culprit-engine --example insights_sample`, not a test
+- Demo plan insights are generated by `cargo run --locked -p culprit-workspace --example insights_sample`, not a test
   that mutates fixtures. Pass an output path to verify generation elsewhere; `dev/refresh-demo.py` invokes it when
   refreshing the browser's derived data.
 - Every check and rule has tests on the demo snapshots (`fixtures/*-demo.json`, `fixtures/*.report.json`), including
   the cases it must not flag.
 - What a person reads in each demo fixture (every finding with its evidence, fix, verify steps, caveats and brief, and
-  every plan's insights) is one plain text (`culprit_engine::reading`) compared with `fixtures/golden/<name>.txt` by
-  `crates/culprit-engine/tests/golden.rs`, so a fix that changes other findings' wording shows up as a diff; accept
-  an intended change with `CULPRIT_UPDATE_GOLDEN=1 cargo test -p culprit-engine --test all golden::`.
+  every plan's insights) is one plain text (`culprit_workspace::reading`) compared with `fixtures/golden/<name>.txt` by
+  `crates/culprit-workspace/tests/golden.rs`, so a fix that changes other findings' wording shows up as a diff; accept
+  an intended change with `CULPRIT_UPDATE_GOLDEN=1 cargo test -p culprit-workspace --test all golden::`.
 - `dev/postgres` and `dev/mssql` are Docker databases with planted problems; regenerate a UI fixture with
   `culprit analyze <snapshot.json> --connection <name> --json > fixtures/<name>.report.json`.
   After changing findings or plan advice, `python3 dev/refresh-demo.py` refreshes the browser's saved reports and all

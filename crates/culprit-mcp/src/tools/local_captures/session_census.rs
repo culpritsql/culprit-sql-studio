@@ -1,7 +1,7 @@
 //! Bounded native context only: no raw source/endpoint, SQL, manifest or private authentication material.
 use super::*;
 use culprit_core::telemetry::digest;
-use culprit_engine::LocalSessionCensus;
+use culprit_workspace::LocalSessionCensus;
 
 const ENTRY_LIMIT: usize = 5;
 

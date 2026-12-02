@@ -263,7 +263,7 @@ pub(crate) fn creates_something(sql: &str) -> bool {
 
 /// Whether a statement's last run is only the oldest of Culprit's scans that tracked it. A source that keeps no last
 /// run (pg_stat_statements) is dated by the scans: one whose count hasn't grown since the first of them last ran by
-/// then at the latest, and may have stopped long before (see `culprit_engine::trends::last_seen_from_scans`).
+/// then at the latest, and may have stopped long before (see `culprit_workspace::trends::last_seen_from_scans`).
 pub(crate) fn last_ran_by_first_scan(workload: &culprit_core::Workload, last: &str) -> bool {
     let first = workload.timeline.as_ref().and_then(|t| t.starts.first()).and_then(|s| support::parse_epoch_seconds(s));
     !workload.is_windowed()

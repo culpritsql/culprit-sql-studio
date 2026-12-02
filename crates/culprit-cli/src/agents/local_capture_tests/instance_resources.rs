@@ -1,7 +1,7 @@
 use super::*;
-use culprit_engine::LocalCaptureAnalysisKind;
 use culprit_evidence::analytical::test_support::InstanceResourceCase;
 use culprit_evidence::analytical::test_support::instance_resource_evidence;
+use culprit_workspace::LocalCaptureAnalysisKind;
 
 #[tokio::test]
 async fn processor_cpu_original_reaches_compact_mcp_without_private_epoch_or_another_source() {

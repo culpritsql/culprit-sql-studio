@@ -1,6 +1,6 @@
 //! The local owner adds references only after exact original membership authentication.
 use culprit_core::GaleraReport;
-use culprit_engine::LocalSnapshotAnalysis;
+use culprit_workspace::LocalSnapshotAnalysis;
 use serde_json::{Value, json};
 pub(super) fn value(analysis: &LocalSnapshotAnalysis, report: &GaleraReport) -> Value {
     let mut value = crate::waits_view::galera::value(report);

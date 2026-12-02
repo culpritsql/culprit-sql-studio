@@ -30,7 +30,7 @@ impl Origin<'_> {
 }
 
 pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
-    let view = match culprit_engine::explain_page_server_reads(&report.snapshot) {
+    let view = match culprit_workspace::explain_page_server_reads(&report.snapshot) {
         Ok(Some(view)) => view,
         _ => {
             unavailable(response, report);
@@ -47,7 +47,7 @@ pub(super) fn attach(response: &mut Value, report: &Report) -> Result<()> {
 }
 
 /// Only the private original-capture owner can construct this input. No cached derived report is accepted here.
-pub(crate) fn captured(analysis: &culprit_engine::LocalPageServerReads) -> Result<Value> {
+pub(crate) fn captured(analysis: &culprit_workspace::LocalPageServerReads) -> Result<Value> {
     let view = analysis.report();
     let read = view.runtime_read.as_deref().filter(|read| read.is_valid()).ok_or_else(invalid)?;
     let view = compact(view, Origin::Capture(read))?;
