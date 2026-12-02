@@ -2,13 +2,13 @@ import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, Database, FolderOpen } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { Engine } from "../../gen/Engine";
 import type { Environment } from "../../gen/Environment";
 import type { ParsedConnection } from "../../gen/ParsedConnection";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
-import { admitEngine, connectionSecurityFacts, connectFacts, ENGINES, unsupportedEngineMessage } from "../../lib/engines";
+import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, ENGINES, unsupportedEngineMessage } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
 import { loadConnections, openConnection } from "../../lib/store";
@@ -39,8 +39,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const [switched, setSwitched] = useState(false);
   const [input, setInput] = useState("");
   const [parsed, setParsed] = useState<ParsedConnection | null>(null);
-  const parsedInput = useRef("");
-  const parsedViaSsh = useRef(false);
+  const acceptedParse = useRef<{ input: string; viaSsh: boolean; route: string } | null>(null);
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -63,7 +62,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const viaSsh = ssh !== null && !!facts?.ssh;
   const action = useRef(new LatestRequest());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     action.current.invalidate();
     testAbort.current?.abort();
     setTest({ status: "idle" });
@@ -74,8 +73,19 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   useEffect(() => { setSecurity(null); }, [input, engine]);
 
   useEffect(() => {
-    if (!input.trim()) {
+    const retire = () => {
+      action.current.invalidate();
+      testAbort.current?.abort();
+      setTest({ status: "idle" });
+      setAcquisition(null);
+    };
+    const refuse = () => {
+      acceptedParse.current = null;
+      retire();
       setParsed(null);
+    };
+    if (!input.trim()) {
+      refuse();
       setParseError(null);
       return;
     }
@@ -85,26 +95,30 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
         const p = await (await api()).parseConnection(input, engine, viaSsh);
         if (!live) return;
         if (p.engine && !admitEngine(p.engine)) {
-          setParsed(null);
+          refuse();
           setParseError(unsupportedEngineMessage(p.engine));
           return;
         }
         // The text names another engine than the one picked (or none was): it's that engine's, read again as it.
         if (p.engine && p.engine !== engine) {
+          refuse();
           focusInput.current = true;
           setSwitched(engine !== null);
           setEngine(p.engine);
           return;
         }
-        parsedInput.current = input;
-        parsedViaSsh.current = viaSsh;
+        const route = JSON.stringify([input, viaSsh, p.engine, p.host, p.port, p.database, p.user, p.auth, p.has_password, p.security]);
+        if (acceptedParse.current?.route !== route) {
+          retire();
+          acceptedParse.current = { input, viaSsh, route };
+        }
         setParsed(p);
         setParseError(null);
         if (!nameTouched) setName(p.suggested_name);
         if (!environmentTouched) setEnvironment(p.environment);
       } catch (e) {
         if (!live) return;
-        setParsed(null);
+        refuse();
         setParseError(errorMessage(e).message);
       }
     }, 150);
@@ -152,9 +166,9 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   };
 
   // What was read is the picked engine's: the details and the buttons follow.
-  const ready = !!parsed && !!engine && parsed.engine === engine && parsedInput.current === input;
+  const ready = !!parsed && !!engine && parsed.engine === engine && acceptedParse.current?.input === input;
   const securityFacts = engine ? connectionSecurityFacts(engine) : null;
-  const defaultsCurrent = ready && (securityFacts !== null || facts?.file) && parsedViaSsh.current === viaSsh;
+  const defaultsCurrent = ready && (securityFacts !== null || facts?.file) && acceptedParse.current?.viaSsh === viaSsh;
   const needsUser = ready && parsed.auth === "password" && !parsed.user;
   const needsPassword = ready && parsed.auth === "password" && !parsed.has_password;
 
@@ -175,7 +189,9 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   });
 
   const startTest = () => {
-    const current = action.current.start();
+    const owns = action.current.start();
+    const accepted = acceptedParse.current;
+    const current = () => owns() && accepted !== null && accepted === acceptedParse.current;
     testAbort.current?.abort();
     const controller = new AbortController();
     testAbort.current = controller;
@@ -189,10 +205,14 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     const { current, signal } = startTest();
     setTest({ status: "busy" });
     try {
-      const server = await (await api()).testConnection(request(), signal, (report) => {
+      const client = await api();
+      if (!current()) return;
+      const server = await client.testConnection(request(), signal, (report) => {
         if (current()) setAcquisition(report);
       }, true);
-      if (current()) setTest({ status: "ok", label: `${server.product} · ${server.database}` });
+      if (!current()) return;
+      engineFacts(server.engine);
+      setTest({ status: "ok", label: `${server.product} · ${server.database}` });
     } catch (e) {
       if (current()) {
         const { error, nativeDetail } = operationError(e);
@@ -210,10 +230,11 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       const candidate = request();
       const client = await api();
       if (!current()) return;
-      await client.testConnection(candidate, signal, (report) => {
+      const server = await client.testConnection(candidate, signal, (report) => {
         if (current()) setAcquisition(report);
       }, true);
       if (!current()) return;
+      engineFacts(server.engine);
       setSaving(true);
       const saved = await client.addConnection(candidate);
       if (engine) remember(ENGINE_KEY, engine);

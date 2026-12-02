@@ -5,6 +5,8 @@ import type { PlanNode } from "../gen/PlanNode";
 import type { QueryProgress } from "../gen/QueryProgress";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, duration, percent, rowCount } from "../lib/format";
+import { engineFacts } from "../lib/engines";
+import { EngineBoundary } from "./EngineBoundary";
 import { t } from "../lib/i18n";
 import { PlanDiagram } from "./PlanDiagram";
 import { slot, withElements } from "../lib/message-parts";
@@ -81,7 +83,9 @@ type Load = { status: "loading" } | { status: "ready"; progress: QueryProgress }
  * plan and the engine's own progress reports for the commands that have them, and say plainly what they can't show.
  */
 export function QueryProgressPanel({ connection, session, onClose }: { connection: string; session: string; onClose: () => void }) {
-  return <SessionProgress key={JSON.stringify([connection, session])} connection={connection} session={session} onClose={onClose} />;
+  return <EngineBoundary key={JSON.stringify([connection, session])} onDismiss={onClose} dismissLabel={t("ui.common.close")}>
+    <SessionProgress connection={connection} session={session} onClose={onClose} />
+  </EngineBoundary>;
 }
 
 function SessionProgress({ connection, session, onClose }: { connection: string; session: string; onClose: () => void }) {
@@ -163,6 +167,9 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
       behavior: calm ? "auto" : "smooth",
     });
   }, [progress?.hot_node, livePlan != null]);
+  if (progress) engineFacts(progress.engine);
+  if (livePlan) engineFacts(livePlan.engine);
+
   const live = !paused && visible && progress?.running !== false && load.status !== "error";
 
   return (

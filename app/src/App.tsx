@@ -1,5 +1,6 @@
 import { ProviderAcquisition } from "./components/ProviderAcquisition";
-import { admitEngine, evidencePresentation, unsupportedEngineMessage } from "./lib/engines";
+import { admitEngine, evidencePresentation } from "./lib/engines";
+import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
@@ -123,22 +124,23 @@ export function App() {
       <main className={`main ${view !== "connections" && view !== "archives" && environment === "production" ? "is-production" : ""}`}>
         {!showRefusal && view !== "connections" && view !== "archives" && <TopBar />}
         <div className="view">
-          {showRefusal ? (
-            <div className="empty" role="alert">
-              <p>{unsupportedEngineMessage(unsupportedEngine)}</p>
-              <button type="button" className="btn" onClick={() => setState({ view: "connections" })}>{viewTitle("connections")}</button>
-            </div>
-          ) : view === "archives" ? (
-            <Suspense fallback={<div className="empty"><div className="spinner" /></div>}><Archives /></Suspense>
-          ) : view === "plans" ? (
-            <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-              <Plans />
-            </Suspense>
-          ) : view === "connections" || !active ? (
-            <Connections />
-          ) : (
-            <Workspace view={view} name={active} scanFailure={scanFailure} />
-          )}
+          <EngineBoundary key={JSON.stringify([view, active])}>
+            {showRefusal ? (
+              <EngineRefusal engine={unsupportedEngine}>
+                <button type="button" className="btn" onClick={() => setState({ view: "connections" })}>{viewTitle("connections")}</button>
+              </EngineRefusal>
+            ) : view === "archives" ? (
+              <Suspense fallback={<div className="empty"><div className="spinner" /></div>}><Archives /></Suspense>
+            ) : view === "plans" ? (
+              <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
+                <Plans />
+              </Suspense>
+            ) : view === "connections" || !active ? (
+              <Connections />
+            ) : (
+              <Workspace view={view} name={active} scanFailure={scanFailure} />
+            )}
+          </EngineBoundary>
         </div>
       </main>
       {palette && <CommandPalette />}

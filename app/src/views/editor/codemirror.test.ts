@@ -42,7 +42,7 @@ test("CodeMirror keeps dialect and qualified completion behavior for each engine
 });
 
 test("an unregistered id can edit SQL and complete bare table names without a language", async () => {
-  const engine = "unregistered" as Engine;
+  const engine = "eighth" as Engine;
   const catalog: Catalog = {
     databases: [], truncated: false,
     tables: [

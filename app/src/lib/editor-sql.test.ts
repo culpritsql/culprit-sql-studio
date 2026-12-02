@@ -16,7 +16,7 @@ import type { QueryStat } from "../gen/QueryStat";
 
 test("a raw change row without admitted grammar keeps captured parameter text verbatim", () => {
   const text = "(@P1 int) SELECT @P1;";
-  expect(prepareRawQueryTextForEditor(text, "unregistered" as Engine)).toBe(text);
+  expect(prepareRawQueryTextForEditor(text, "eighth" as Engine)).toBe(text);
   expect(prepareRawQueryTextForEditor(text, "mssql")).not.toBe(text);
 });
 
@@ -299,7 +299,7 @@ test("the editor keeps quoted delimiters and placeholder spellings in every prod
 });
 
 test("the splitter withholds statements when an engine has no known grammar", () => {
-  const engine = "unregistered" as Engine;
+  const engine = "eighth" as Engine;
   expect(splitSqlStatements("SELECT 1;", engine)).toEqual([]);
   expect(splitSqlStatements("SELECT 'a;b';\nGO\nSELECT 2;", engine)).toEqual([]);
   const query = partial<QueryStat>({ text: "(@P1 int) SELECT @P1;", parameters: "@P1 int" });

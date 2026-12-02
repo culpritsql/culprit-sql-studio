@@ -30,11 +30,20 @@ import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
 import { demoRows } from "./demo-rows";
 import { previewSql } from "./schema-model";
-import { admitEngine, can, connectionSecurityFacts, connectFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
+import { admitEngine, can, connectionSecurityFacts, connectFacts, engineFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
 import { sameSamplePlan } from "./plan-samples";
 import { discoveryPage } from "./discovery-results";
 import { t } from "./i18n";
 import { fromRust } from "./rust-json";
+
+function parsePlanJson(text: string): Plan | null {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && "root" in value && typeof value.engine === "string" ? value as Plan : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The fixture reports, served as saved. The staging connection's resource samples are synthetic, to show the tier-limit chart. */
 const reports: Record<string, () => Promise<Report>> = import.meta.env.DEV
@@ -530,10 +539,11 @@ export async function demoApi(): Promise<Api> {
       return unsupported();
     },
     parsePlan: async (text) => {
-      try {
-        const value = JSON.parse(text);
-        if (value && typeof value === "object" && "root" in value && "engine" in value) return value as Plan;
-      } catch {}
+      const value = parsePlanJson(text);
+      if (value) {
+        engineFacts(value.engine);
+        return value;
+      }
       return Promise.reject({
         code: "unsupported",
         message: t("ui.demo_api.json_plans_only"),

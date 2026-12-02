@@ -1,3 +1,5 @@
+import { EngineBoundary, EngineRefusal } from "../components/EngineBoundary";
+import { admitEngine } from "../lib/engines";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { Archive, Database, FolderOpen, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -72,6 +74,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
   const [mode, setMode] = useState<BrowseMode>(webReadOnly ? "fleet" : "publications");
   const [fleet, setFleet] = useState<WarehouseFleetReport | null>(null);
   const [page, setPage] = useState<PublishedResources | null>(null);
+  const [refusedEngine, setRefusedEngine] = useState<string | null>(null);
   const [target, setTarget] = useState<SelectedTarget | null>(null);
   const [around, setAround] = useState("");
   const [windowFrom, setWindowFrom] = useState("");
@@ -117,6 +120,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     setSelected(next);
     setFleet(null);
     setPage(null);
+    setRefusedEngine(null);
     setTarget(null);
     setIncident(null);
     setWindowReport(null);
@@ -127,8 +131,26 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     setRemoving(false);
   }
 
-  function pickFleetRow(row: WarehouseFleetRow) {
+  function prepareTarget(engine: string): boolean {
     pending.current?.abort();
+    pending.current = null;
+    setBusy(false);
+    setIncident(null);
+    setWindowReport(null);
+    setBaselineWindow(null);
+    setArtifacts(null);
+    setError(null);
+    if (!admitEngine(engine)) {
+      setTarget(null);
+      setRefusedEngine(engine);
+      return false;
+    }
+    setRefusedEngine(null);
+    return true;
+  }
+
+  function pickFleetRow(row: WarehouseFleetRow) {
+    if (!prepareTarget(row.engine)) return;
     const obsFrom = row.latest_observed_from ?? row.latest_collected_from;
     const obsUntil = row.latest_observed_until ?? row.latest_collected_until;
     setTarget({
@@ -142,15 +164,10 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     const window = archiveSearchWindowInputs(obsFrom, obsUntil);
     setWindowFrom(window?.from ?? "");
     setWindowUntil(window?.until ?? "");
-    setIncident(null);
-    setWindowReport(null);
-    setBaselineWindow(null);
-    setArtifacts(null);
-    setError(null);
   }
 
   function pickRawResource(original: PublishedDatabaseResource) {
-    pending.current?.abort();
+    if (!prepareTarget(original.engine)) return;
     const obsFrom = original.native_time.kind === "utc" ? original.native_time.from : original.collected_from;
     const obsUntil = original.native_time.kind === "utc" ? original.native_time.until : original.collected_until;
     setTarget({
@@ -164,11 +181,6 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     const window = archiveSearchWindowInputs(obsFrom, obsUntil);
     setWindowFrom(window?.from ?? "");
     setWindowUntil(window?.until ?? "");
-    setIncident(null);
-    setWindowReport(null);
-    setBaselineWindow(null);
-    setArtifacts(null);
-    setError(null);
   }
 
   async function readBrowse(next: WarehouseConnectionInfo, activeMode: BrowseMode = mode, more = false) {
@@ -178,6 +190,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
     selection.current = next.reference.revision;
     setSelected(next);
     if (!more) {
+      setRefusedEngine(null);
       setTarget(null);
       setIncident(null);
       setWindowReport(null);
@@ -451,6 +464,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
                   type="button"
                   className="btn"
                   onClick={() => {
+                    setRefusedEngine(null);
                     setTarget(null);
                     setIncident(null);
                     setWindowReport(null);
@@ -473,6 +487,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
                     setAcquiredFrom(event.target.value);
                     setFleet(null);
                     setPage(null);
+                    setRefusedEngine(null);
                     setTarget(null);
                     setIncident(null);
                     setWindowReport(null);
@@ -490,6 +505,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
                     setAcquiredUntil(event.target.value);
                     setFleet(null);
                     setPage(null);
+                    setRefusedEngine(null);
                     setTarget(null);
                     setIncident(null);
                     setWindowReport(null);
@@ -558,6 +574,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
               </>
             )}
 
+            {refusedEngine && <EngineRefusal engine={refusedEngine} />}
             {target && (
               <section className="archive-investigation">
                 <h3>{text(target.databaseName)}</h3>
@@ -691,7 +708,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
             )}
             {incident && <ArchiveIncident value={incident} onArtifacts={(selectionTarget) => void inspectArtifacts(selectionTarget)} />}
             {windowReport && (
-              <>
+              <EngineBoundary key={target?.resourceId}>
                 <ArchiveWindow value={windowReport} onArtifacts={(selectionTarget) => void inspectArtifacts(selectionTarget)} />
                 <ArchiveLookupPanels
                   key={JSON.stringify([selected.reference.revision, windowReport.request])}
@@ -706,7 +723,7 @@ export default function Archives({ load = client }: { load?: () => Promise<Wareh
                     {t("ui.window.next")}
                   </button>
                 )}
-              </>
+              </EngineBoundary>
             )}
             {artifacts && <ArchiveArtifacts value={artifacts} />}
           </section>

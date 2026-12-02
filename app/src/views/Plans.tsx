@@ -28,6 +28,7 @@ import {
 } from "../lib/plans";
 import { deliver, exportOptions } from "../lib/share";
 import { toast } from "../lib/store";
+import { EngineBoundary } from "../components/EngineBoundary";
 import { engineFacts, planEngineName } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
@@ -47,6 +48,8 @@ function nodeCount(plan: Plan): number {
 export function Plans() {
   const items = usePlans((s) => s.items);
   const mode = usePlans((s) => s.mode);
+  const a = usePlans((s) => s.a);
+  const b = usePlans((s) => s.b);
   const selected = usePlans((s) => s.selected);
   const busy = usePlans((s) => s.busy);
   const error = usePlans((s) => s.error);
@@ -138,7 +141,11 @@ export function Plans() {
             <NativeEventsImport />
             <div className="plans-hint">{t("ui.plans.drop_hint")}</div>
           </aside>
-          <section className="plans-main">{mode === "compare" ? <PlanCompare /> : current && <Single item={current} />}</section>
+          <section className="plans-main">
+            <EngineBoundary key={mode === "compare" ? JSON.stringify([a, b]) : current?.id}>
+              {mode === "compare" ? <PlanCompare /> : current && <Single item={current} />}
+            </EngineBoundary>
+          </section>
         </>
       )}
       {dragging && <div className="drop-veil">{t("ui.plans.drop")}</div>}

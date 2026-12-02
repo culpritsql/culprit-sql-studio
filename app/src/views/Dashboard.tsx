@@ -13,7 +13,7 @@ import type { Tile } from "../gen/Tile";
 import type { TileKey } from "../gen/TileKey";
 import type { TileStatus } from "../gen/TileStatus";
 import { api, errorMessage, type ApiError } from "../lib/api";
-import { can, serverName } from "../lib/engines";
+import { can, engineFacts, serverName } from "../lib/engines";
 import { useEvents } from "../lib/events";
 import { isActionable } from "../lib/findings";
 import { ago, duration } from "../lib/format";
@@ -95,6 +95,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   }
   if (!model) return <DashboardSkeleton />;
 
+  engineFacts(model.engine);
   const { tiles, headline, attention: keys } = model;
   // The dashboard is built by this build's Rust, with every tile (crates/culprit-checks/tests/dashboard.rs).
   const tile = (key: TileKey): Tile => {

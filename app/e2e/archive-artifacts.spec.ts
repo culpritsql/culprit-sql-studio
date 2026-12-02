@@ -3,6 +3,7 @@ import english from "../../locales/en.json" with { type: "json" };
 import demo from "../../fixtures/mssql-demo.report.json" with { type: "json" };
 import type { Plan } from "../src/gen/Plan";
 import type { Report } from "../src/gen/Report";
+import { unknownEngine } from "../src/test/seventh-engine";
 import { fromRust } from "../src/test/fixtures";
 import { installArchiveApi, openArchives, selectArchive, selectArchiveResource, archiveState, holdArchivePhase, releaseArchivePhase, assertNoNativeArchiveWork } from "./archives";
 async function openQuery(page: import("@playwright/test").Page, artifactPlan?: Plan) {
@@ -51,4 +52,18 @@ test("changing archive cancels a started artifact read and rejects late old text
   await expect(page.getByRole("region", { name: english["artifact.ui.title"], exact: true })).toHaveCount(0);
   expect((await archiveState(page)).artifacts).toHaveLength(1);
   await assertNoNativeArchiveWork(page);
+});
+
+test("an archive plan reply with an unknown engine refuses the preview and retains the incident", async ({ page }) => {
+  const plan = fromRust<Report>(demo).snapshot.workload?.queries.find((query) => query.plan?.raw)?.plan;
+  if (!plan) throw new Error("Expected the retained plan fixture");
+  const button = await openQuery(page, { ...plan, engine: unknownEngine });
+  await button.click();
+  const artifacts = page.getByRole("region", { name: english["artifact.ui.title"], exact: true });
+  await artifacts.locator("summary").filter({ hasText: /^Plan$/ }).click();
+  await expect(artifacts.getByRole("alert")).toHaveText(`This build of Culprit has no ${unknownEngine} support`);
+  await expect(page.locator(".archives")).toContainText("orders-alpha");
+  await expect(button).toBeVisible();
+  await expect(artifacts.getByRole("heading", { name: "What it does" })).toHaveCount(0);
+  expect((await archiveState(page)).artifacts).toHaveLength(1);
 });

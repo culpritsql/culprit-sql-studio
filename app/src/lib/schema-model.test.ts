@@ -88,5 +88,5 @@ test("table previews preserve the exact identifier escaping and limit placement 
 });
 
 test("a table preview for an unregistered id withholds dialect-dependent SQL", () => {
-  expect(previewSql("unregistered" as Engine, { schema: "sales", name: "orders" }, 3)).toBeNull();
+  expect(previewSql("eighth" as Engine, { schema: "sales", name: "orders" }, 3)).toBeNull();
 });

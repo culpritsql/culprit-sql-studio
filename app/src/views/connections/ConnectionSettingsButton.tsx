@@ -2,13 +2,14 @@ import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, KeyRound, Settings2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ConnectionSettings } from "../../gen/ConnectionSettings";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
 import { emptySecurity, securityDraft, sameSecurity } from "../../lib/connection-security";
-import { admitEngine, connectionSecurityFacts, connectFacts, serverName } from "../../lib/engines";
+import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, serverName, UnsupportedEngineError } from "../../lib/engines";
+import { isSavedConnectionRouteCurrent, savedConnectionRouteKey } from "../../lib/saved-connection-route";
 import { useFocusTrap } from "../../lib/focus";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -29,11 +30,11 @@ export function ConnectionSettingsButton({ connection }: { connection: Connectio
   if (!facts || (!facts.connect.file && !facts.connection_security)) return null;
   return <>
     <button ref={trigger} type="button" className="btn ghost conn-settings" title={t("ui.connection_settings.edit_for", { name: connection.name })} aria-label={t("ui.connection_settings.edit_for", { name: connection.name })} onClick={() => setOpen(true)}><Settings2 size={13} /></button>
-    {open && <ConnectionSettingsDialog key={connection.name} connection={connection} onClose={() => setOpen(false)} />}
+    {open && <ConnectionSettingsDialog key={savedConnectionRouteKey(connection)} connection={connection} onClose={() => setOpen(false)} />}
   </>;
 }
 
-type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; server: string } | { kind: "error"; error: ApiError; nativeDetail?: string };
+type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; server: string } | { kind: "error"; error: ApiError; nativeDetail?: string; unsupportedProbe?: boolean };
 
 function ConnectionSettingsDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const securityFacts = connectionSecurityFacts(connection.engine);
@@ -48,38 +49,49 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
   const testAbort = useRef<AbortController | null>(null);
   const id = useId();
   const saving = status.kind === "saving";
+  const canSave = !saving && status.kind !== "testing" && !(status.kind === "error" && status.unsupportedProbe);
+  const start = () => {
+    const owns = action.current.start();
+    return () => owns() && isSavedConnectionRouteCurrent(connection);
+  };
   const securityChanged = !sameSecurity(draft.security, initial.current.security);
   const changed = draft.environment !== initial.current.environment || securityChanged;
   const file = connectFacts(connection.engine).file;
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
-  useEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
+  useLayoutEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
   const update = (changes: Partial<ConnectionSettings>) => {
     action.current.invalidate(); testAbort.current?.abort(); setDraft((current) => ({ ...current, ...changes })); setAcquisition(null); setStatus({ kind: "idle" });
   };
   const test = async () => {
     if (!form.current?.reportValidity()) return;
-    const owns = action.current.start();
+    const owns = start();
     testAbort.current?.abort(); const controller = new AbortController(); testAbort.current = controller;
     setAcquisition(null);
     setStatus({ kind: "testing" });
     try {
-      const server = await (await api()).testConnectionSettings(connection.name, draft, controller.signal, (report) => {
+      const client = await api();
+      if (!owns()) return;
+      const server = await client.testConnectionSettings(connection.name, draft, controller.signal, (report) => {
         if (owns()) setAcquisition(report);
       }, true);
-      if (owns()) setStatus({ kind: "ok", server: `${server.product} · ${server.database}` });
+      if (!owns()) return;
+      engineFacts(server.engine);
+      setStatus({ kind: "ok", server: `${server.product} · ${server.database}` });
     } catch (error) { if (owns()) {
       const failure = operationError(error);
-      setStatus({ kind: "error", error: failure.error, nativeDetail: failure.nativeDetail });
+      setStatus({ kind: "error", error: failure.error, nativeDetail: failure.nativeDetail, unsupportedProbe: error instanceof UnsupportedEngineError });
     } }
   };
   const save = async () => {
-    if (!form.current?.reportValidity() || saving) return;
+    if (!canSave || !isSavedConnectionRouteCurrent(connection) || !form.current?.reportValidity()) return;
     if (!changed) { onClose(); return; }
-    const owns = action.current.start(); testAbort.current?.abort(); setStatus({ kind: "saving" });
+    const owns = start(); testAbort.current?.abort(); setStatus({ kind: "saving" });
     try {
-      await (await api()).setConnectionSettings(connection.name, draft);
-      await loadConnections();
+      const client = await api();
+      if (!owns()) return;
+      await client.setConnectionSettings(connection.name, draft);
       if (owns()) { toast(t("ui.connection_settings.saved", { name: connection.name })); onClose(); }
+      await loadConnections();
     } catch (error) { if (owns()) setStatus({ kind: "error", error: errorMessage(error) }); }
   };
   return createPortal(<div className="connection-settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
@@ -107,7 +119,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
         </div>
         <p className="connection-settings-scope">{t("ui.connection_settings.scope")}</p>
       </div>
-      <footer className="connection-settings-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? <><span className="spinner" />{t("ui.connection_settings.testing")}</> : t("ui.connection_settings.test")}</button><span className="connection-settings-spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={saving}>{saving ? t("ui.common.saving") : t("ui.connection_settings.save")}</button></footer>
+      <footer className="connection-settings-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? <><span className="spinner" />{t("ui.connection_settings.testing")}</> : t("ui.connection_settings.test")}</button><span className="connection-settings-spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={!canSave}>{saving ? t("ui.common.saving") : t("ui.connection_settings.save")}</button></footer>
     </form>
   </div>, document.body);
 }

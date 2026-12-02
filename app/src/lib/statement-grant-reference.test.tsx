@@ -35,7 +35,7 @@ test("the full native tuple selects exact SQL despite equal hashes and reordered
 test("a report without a registered grant panel renders no grant evidence", () => {
   const read = statementGrantRead();
   const snapshot = statementGrantSnapshot([read]);
-  snapshot.server.engine = "unregistered" as Engine;
+  snapshot.server.engine = "eighth" as Engine;
   expect(show(snapshot, statementGrantReference(read))).toBe("");
 });
 

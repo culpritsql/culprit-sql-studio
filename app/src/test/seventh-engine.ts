@@ -3,7 +3,7 @@ import type { EngineFacts } from "../gen/EngineFacts";
 import engines from "../gen/engines.json" with { type: "json" };
 
 export const seventh = "seventh" as Engine;
-export const unknownEngine = "unregistered" as Engine;
+export const unknownEngine = "eighth" as Engine;
 
 const abilities = {
   sessions: false, wait_sample: false, deadlocks: false, measures_runs: false, plan_estimates: false,

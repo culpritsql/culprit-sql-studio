@@ -1,3 +1,4 @@
+import { admitEngine } from "../lib/engines";
 import type { Engine } from "../gen/Engine";
 import type { PublishedDatabaseResource } from "../gen/PublishedDatabaseResource";
 import type { PublishedResourceSelector } from "../gen/PublishedResourceSelector";
@@ -22,5 +23,7 @@ export function ArchiveTelemetryPanels({ telemetry }: { telemetry: WindowTelemet
 }
 
 export function ArchiveLookupPanels(props: ArchiveLookupProps) {
-  return archiveLookupPanels().map(([engine, Panel]) => <Panel key={engine} {...props} />);
+  const fleet = props.fleet.filter((row) => admitEngine(row.engine));
+  const publications = props.publications.filter((row) => admitEngine(row.engine));
+  return archiveLookupPanels().map(([engine, Panel]) => <Panel key={engine} {...props} fleet={fleet} publications={publications} />);
 }

@@ -120,7 +120,7 @@ test("a lint replacement keeps the exact grammar-dependent statement range for e
 });
 
 test("editing from a lint result requires a verified statement range", () => {
-  const unknown = "unregistered" as Engine;
+  const unknown = "eighth" as Engine;
   expect(lintFix(doc, blockingIndex, unknown)).toBeNull();
   expect(allLintFixes(doc, [blockingIndex], unknown)).toEqual({ changes: [], applied: 0 });
 });

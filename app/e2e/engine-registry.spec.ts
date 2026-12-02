@@ -5,7 +5,7 @@ import pgDemo from "../../fixtures/pg-demo.report.json" with { type: "json" };
 const fixture = "/e2e/engine-registry-fixture.tsx";
 const screenshotDir = process.env.CULPRIT_UI_SHOTS;
 const refusalScreenshot = process.env.CULPRIT_UI_REFUSAL_SHOT;
-const unsupported = "This build of Culprit has no unregistered support";
+const unsupported = "This build of Culprit has no eighth support";
 
 test("A generated engine without a UI entry gets a neutral badge at both sizes", async ({ page }) => {
   await page.goto("/");
@@ -47,7 +47,7 @@ test("A restored demo connection for an unknown engine is refused and can still 
     if (new URL(request.url()).pathname === "/src/views/Dashboard.tsx") dashboardLoads.push(request.url());
   });
   await page.addInitScript(() => localStorage.setItem("culprit.last", "pg-demo"));
-  const report = { ...pgDemo, snapshot: { ...pgDemo.snapshot, server: { ...pgDemo.snapshot.server, engine: "unregistered" } } };
+  const report = { ...pgDemo, snapshot: { ...pgDemo.snapshot, server: { ...pgDemo.snapshot.server, engine: "eighth" } } };
   await page.route(/\/fixtures\/pg-demo\.report\.json(?:\?|$)/, (route) =>
     route.fulfill({ contentType: "application/javascript", body: `export default ${JSON.stringify(report)};` }));
   await page.goto("/");
@@ -60,7 +60,7 @@ test("A restored demo connection for an unknown engine is refused and can still 
   await main.getByRole("button", { name: "Connections", exact: true }).click();
   const card = page.locator(".conn-card").filter({ hasText: "pg-demo" });
   await expect(card).toContainText(unsupported);
-  await expect(card.getByRole("img", { name: /unregistered/ })).toHaveClass(/engine-neutral/);
+  await expect(card.getByRole("img", { name: /eighth/ })).toHaveClass(/engine-neutral/);
   await expect(card.locator(".conn-tools button")).toHaveCount(1);
   await card.locator(".conn-open").click();
   await expect(main.getByRole("alert")).toHaveText(new RegExp(unsupported));

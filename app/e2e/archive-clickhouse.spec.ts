@@ -1,12 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import { assertNoNativeArchiveWork, installArchiveApi, openArchives, selectArchive } from "./archives";
+import { unknownEngine } from "../src/test/seventh-engine";
+import { archiveState, assertNoNativeArchiveWork, installArchiveApi, openArchives, selectArchive } from "./archives";
 
 type Investigation = "held-parts" | "regression";
 
-async function openInvestigation(page: Page, investigation: Investigation) {
+async function openInvestigation(page: Page, investigation: Investigation, withUnknownRow = false) {
   await installArchiveApi(page);
-  await page.evaluate(async investigation => {
+  await page.evaluate(async ({ investigation, unknown }) => {
     const path = "/src/lib/api.ts";
     const client = await ((await import(path)) as typeof import("../src/lib/api")).api();
     const resources = client.warehouseResources;
@@ -21,6 +22,11 @@ async function openInvestigation(page: Page, investigation: Investigation) {
         source_name: "member log",
         position: { ...coordinator.position, resource_id: "worker" },
         selector: { ...coordinator.selector, database: "1".repeat(64) },
+      });
+      if (unknown) page.resources.unshift({
+        ...coordinator, engine: unknown, source_name: "unfamiliar member",
+        position: { ...coordinator.position, resource_id: "unfamiliar" },
+        selector: { ...coordinator.selector, database: "2".repeat(64) },
       });
       return page;
     };
@@ -131,7 +137,7 @@ async function openInvestigation(page: Page, investigation: Investigation) {
       };
       return report;
     };
-  }, investigation);
+  }, { investigation, unknown: withUnknownRow ? unknownEngine : null });
   await openArchives(page);
   await selectArchive(page);
   await page
@@ -167,4 +173,19 @@ test("a distributed regression shows the recorded operator changes for its two c
   await expect(archive.getByRole("row", { name: /Earlier.*earlier-coordinator/ })).toBeVisible();
   await expect(archive.getByRole("row", { name: /Recent.*coordinator-query/ })).toBeVisible();
   await assertNoNativeArchiveWork(page);
+});
+
+test("an unknown archive member cannot hide a known window or receive a follow-up read", async ({ page }) => {
+  const archive = await openInvestigation(page, "held-parts", true);
+  await expect(archive.getByRole("heading", { name: english["ui.clickhouse.execution_history"] })).toBeVisible();
+  await archive.getByText(english["ui.clickhouse.distributed"], { exact: true }).click();
+  await expect(archive.getByLabel("worker-node", { exact: true })).toBeVisible();
+  await expect(archive.getByLabel("unfamiliar member", { exact: true })).toHaveCount(0);
+  const before = await archiveState(page);
+  await archive.getByRole("button", { name: /^orders-alpha · unfamiliar member/ }).click();
+  await expect(archive.getByRole("alert")).toHaveText(`This build of Culprit has no ${unknownEngine} support`);
+  await expect(archive.getByRole("button", { name: /^orders-alpha · sessions/ }).first()).toBeVisible();
+  await expect(archive.getByRole("button", { name: english["ui.window.workload"], exact: true })).toHaveCount(0);
+  const after = await archiveState(page);
+  expect([after.windows, after.incidents, after.artifacts]).toEqual([before.windows, before.incidents, before.artifacts]);
 });

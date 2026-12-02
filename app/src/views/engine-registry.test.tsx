@@ -23,7 +23,7 @@ import {
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
 } from "./engine-registry";
 
-const engine = "unregistered" as Engine;
+const engine = "eighth" as Engine;
 const snapshot = partial<Snapshot>({ server: { engine }, observations: [], sources: [] });
 const report = partial<Report>({ snapshot });
 const table = partial<TableStat>({ schema: "sales", name: "orders" });

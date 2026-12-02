@@ -5,6 +5,7 @@ import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { SessionCensus } from "../components/SessionCensus";
 import { liveSessionPresentation, sessionPresentationKey } from "../lib/live-census";
+import { EngineBoundary } from "../components/EngineBoundary";
 import type { LiveState } from "../gen/LiveState";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Session } from "../gen/Session";
@@ -49,6 +50,10 @@ const QueryProgressPanel = lazy(() => import("../components/QueryProgress").then
 
 /** Live for engines with sessions; for one without a server (SQLite) a calm word on where lock waits show instead. */
 export function Live({ connection }: { connection: string }) {
+  return <EngineBoundary key={connection}><LiveContents connection={connection} /></EngineBoundary>;
+}
+
+function LiveContents({ connection }: { connection: string }) {
   const engine = useStore((s) => s.connections.find((c) => c.name === connection)?.engine);
   if (engine && !can(engine, "sessions")) {
     return (

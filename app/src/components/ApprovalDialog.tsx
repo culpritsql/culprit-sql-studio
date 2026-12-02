@@ -5,7 +5,9 @@ import type { ApprovalRequest } from "../gen/ApprovalRequest";
 import { api, errorMessage } from "../lib/api";
 import { ENVIRONMENT_LABEL } from "../lib/environments";
 import { t } from "../lib/i18n";
-import { useStore } from "../lib/store";
+import { admitEngine } from "../lib/engines";
+import { EngineRefusal } from "./EngineBoundary";
+import { getState, useStore } from "../lib/store";
 import { EngineBadge } from "./EngineBadge";
 import { Sql } from "./Sql";
 import { keys } from "../lib/keys";
@@ -56,9 +58,14 @@ export default function ApprovalDialog() {
 
   const decide = async (approved: boolean) => {
     if (!request) return;
-    setAnswered((s) => new Set(s).add(request.id));
     try {
-      await (await api()).decideApproval(request.id, request.hash, approved);
+      const client = await api();
+      if (approved) {
+        const target = getState().connections.find((connection) => connection.name === request.connection);
+        if (!target || !admitEngine(target.engine) || Date.parse(request.expires_at) <= Date.now()) return;
+      }
+      setAnswered((s) => new Set(s).add(request.id));
+      await client.decideApproval(request.id, request.hash, approved);
       setError(null);
     } catch (e) {
       setError(errorMessage(e).message);
@@ -88,6 +95,7 @@ export default function ApprovalDialog() {
   const production = request.environment === "production";
   const target = connections.find((c) => c.name === request.connection);
   const engine = target?.engine;
+  const supported = engine !== undefined && admitEngine(engine) !== undefined;
   const total = Math.max(1, (Date.parse(request.expires_at) - Date.parse(request.requested_at)) / 1000);
   return (
     <div className="overlay approval-overlay">
@@ -141,6 +149,7 @@ export default function ApprovalDialog() {
           </li>
         </ul>
         {production && <p className="approval-prod">{t("ui.approval_dialog.production")}</p>}
+        {engine && !supported && <EngineRefusal engine={engine} />}
         <div className="approval-actions">
           <span className="muted" aria-live="polite">
             {waiting.length > 1 ? t("ui.approval_dialog.countdown_waiting", { seconds: String(secondsLeft), more: String(waiting.length - 1) }) : t("ui.approval_dialog.countdown", { seconds: String(secondsLeft) })}
@@ -149,9 +158,9 @@ export default function ApprovalDialog() {
           <button type="button" className="btn" autoFocus onClick={() => decide(false)}>
             {t("ui.approval_dialog.deny")} <span className="kbd">Esc</span>
           </button>
-          <button type="button" className={`btn ${production ? "danger" : "primary"}`} onClick={() => decide(true)}>
+          {supported && secondsLeft > 0 && <button type="button" className={`btn ${production ? "danger" : "primary"}`} onClick={() => decide(true)}>
             {t("ui.approval_dialog.run_once")} <span className="kbd">{keys("⌘↵")}</span>
-          </button>
+          </button>}
         </div>
       </div>
     </div>

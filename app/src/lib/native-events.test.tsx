@@ -35,7 +35,7 @@ test("an imported native report from an unknown engine renders only its refusal"
   const analysis = artifact();
   Object.assign(analysis.evidence, { engine: unknownEngine });
   const html = renderToStaticMarkup(<NativeEventsRead analysis={analysis} />);
-  expect(html).toBe('<p role="alert">This build of Culprit has no unregistered support</p>');
+  expect(html).toBe('<p role="alert">This build of Culprit has no eighth support</p>');
 });
 
 test("partial malformed and unplaced artifacts keep the existing limitation and paging owner", () => {

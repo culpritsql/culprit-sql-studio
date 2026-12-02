@@ -29,12 +29,12 @@ async function installTestApi(page: Page) {
     client.testConnection = async (input: NewConnection) => {
       observed.newDrafts.push(structuredClone(input));
       if (input.security?.mode !== "DISABLED") throw { code: "connection_failed", message: "The server does not support TLS", hint: "Review this connection’s TLS settings.", detail: "connection-security" };
-      return { product: "MariaDB", database: "orders" };
+      return { engine: "mysql", product: "MariaDB", database: "orders" };
     };
     client.testConnectionSettings = async (_name: string, settings: ConnectionSettings, signal?: AbortSignal) => {
       observed.edits.push(structuredClone(settings));
       if (observed.slow) await new Promise<void>((_resolve, reject) => signal?.addEventListener("abort", () => { observed.aborted = true; reject(new DOMException("Canceled", "AbortError")); }, { once: true }));
-      return { product: "MariaDB", database: "orders" };
+      return { engine: "mysql", product: "MariaDB", database: "orders" };
     };
   });
 }

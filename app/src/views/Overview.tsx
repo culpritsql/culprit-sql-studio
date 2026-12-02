@@ -17,6 +17,7 @@ import type { Flag, Range } from "../components/TimeChart";
 import { CheckedFine } from "../components/CheckedFine";
 import { WorkloadUnlock } from "../components/WorkloadUnlock";
 import { HealthLine, WaitsVital, type WaitsTab } from "../components/Waits";
+import { EngineBoundary } from "../components/EngineBoundary";
 import { FindingDetail } from "./FindingDetail";
 import { actionability, actionLabel, isActionable } from "../lib/findings";
 import { can } from "../lib/engines";
@@ -190,7 +191,7 @@ export function Overview({ report }: { report: Report }) {
           <WhatChanged report={report} request={changes} onClose={() => setState({ changes: null })} />
         </Suspense>
       ) : current ? (
-        <FindingDetail key={JSON.stringify([report.snapshot.connection, report.snapshot.id, current.id, language])} report={report} finding={current} />
+        <EngineBoundary key={JSON.stringify([report.snapshot.connection, report.snapshot.id, current.id, language])}><FindingDetail report={report} finding={current} /></EngineBoundary>
       ) : (
         <div className="empty">
           <h3>{t("ui.overview.select")}</h3>

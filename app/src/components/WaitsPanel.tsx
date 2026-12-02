@@ -15,7 +15,8 @@ import { ActivityHistoryView } from "./ActivityHistory";
 import { HealthTab, SignalTile } from "./Health";
 import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
-import { can, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
+import { EngineBoundary } from "./EngineBoundary";
+import { can, engineFacts, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { queryHistoryEmptyState } from "../lib/query-history";
@@ -30,17 +31,20 @@ const TABS: { key: WaitsTab; label: () => string }[] = [
 ];
 
 /** Where database time goes, explained: categories with their queries, a live sample, and the health signals. */
-export default function WaitsPanel({
-  report,
-  initialTab,
-  initialCategory,
-  onClose,
-}: {
+type WaitsPanelProps = {
   report: Report;
   initialTab: WaitsTab;
   initialCategory?: string;
   onClose: () => void;
-}) {
+};
+
+export default function WaitsPanel(props: WaitsPanelProps) {
+  return <EngineBoundary key={props.report.snapshot.id} onDismiss={props.onClose} dismissLabel={t("ui.common.close")}>
+    <WaitsContents {...props} />
+  </EngineBoundary>;
+}
+
+function WaitsContents({ report, initialTab, initialCategory, onClose }: WaitsPanelProps) {
   const connection = report.snapshot.connection;
   const reportId = report.snapshot.id;
   const language = useLanguage();
@@ -79,6 +83,8 @@ export default function WaitsPanel({
   useEffect(() => {
     sheet.current?.focus();
   }, []);
+
+  if (loaded.status === "ready" && loaded.report) engineFacts(loaded.report.engine);
 
   const categories = loaded.status === "ready" ? (loaded.report?.categories ?? []) : [];
   const activity = loaded.status === "ready" ? loaded.report?.activity : undefined;

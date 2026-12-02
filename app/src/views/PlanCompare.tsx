@@ -33,7 +33,7 @@ import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { SAMPLES, setSide, swapSides, trySample, usePlans, type LoadedPlan } from "../lib/plans";
 import { deliver, exportOptions } from "../lib/share";
-import { can, planEngineName } from "../lib/engines";
+import { can, engineFacts, planEngineName } from "../lib/engines";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { tabListKeys } from "../lib/keys";
 
@@ -145,6 +145,8 @@ export function PlanCompare() {
   const bId = usePlans((s) => s.b);
   const a = items.find((p) => p.id === aId) ?? null;
   const b = items.find((p) => p.id === bId) ?? null;
+  if (a) engineFacts(a.plan.engine);
+  if (b) engineFacts(b.plan.engine);
   const [diff, setDiff] = useState<{ status: "idle" | "loading" } | { status: "ready"; diff: PlanDiff } | { status: "error"; error: ApiError }>({ status: "idle" });
   const [pickA, setPickA] = useState<number | null>(null);
   const [pickB, setPickB] = useState<number | null>(null);

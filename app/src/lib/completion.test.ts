@@ -36,7 +36,7 @@ test("completion selects the preferred or only observed schema for each product"
 });
 
 test("catalog completion retains observed schemas without guessing a preferred one", () => {
-  const unknown = "unregistered" as Engine;
+  const unknown = "eighth" as Engine;
   const config = completionConfig(unknown, catalog("sales", "warehouse"));
   expect(config.defaultSchema).toBeUndefined();
   expect(config.schema).toHaveProperty("sales");

@@ -2,11 +2,13 @@ import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Cable, Check, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { sameSsh, sshConfig, sshDraft, type SshDraft } from "../../lib/ssh";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
+import { isSavedConnectionRouteCurrent, savedConnectionRouteKey } from "../../lib/saved-connection-route";
+import { engineFacts, UnsupportedEngineError } from "../../lib/engines";
 import { useFocusTrap } from "../../lib/focus";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -27,11 +29,11 @@ export function SshSetting({ connection }: { connection: ConnectionInfo }) {
       aria-label={t("ui.ssh_setting.settings_for", { name: connection.name })} title={connection.ssh ? t("ui.ssh_setting.via", { destination: connection.ssh.destination }) : t("ui.ssh_setting.configure")}>
       <Cable size={12} /> {t("ui.ssh_setting.button")}{connection.ssh && <Check size={10} />}
     </button>
-    {open && <SshDialog key={connection.name} connection={connection} onClose={close} />}
+    {open && <SshDialog key={savedConnectionRouteKey(connection)} connection={connection} onClose={close} />}
   </>;
 }
 
-type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError; nativeDetail?: string };
+type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError; nativeDetail?: string; unsupportedProbe?: boolean };
 
 function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const [draft, setDraft] = useState<SshDraft | null>(() => sshDraft(connection.ssh));
@@ -43,40 +45,52 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
   const action = useRef(new LatestRequest());
   const title = useId();
   const saving = status.kind === "saving";
+  const canSave = !saving && status.kind !== "testing" && !(status.kind === "error" && status.unsupportedProbe);
+  const start = () => {
+    const owns = action.current.start();
+    return () => owns() && isSavedConnectionRouteCurrent(connection);
+  };
   useFocusTrap(root, true, () => { if (!saving) onClose(); });
-  useEffect(() => {
+  useLayoutEffect(() => {
     close.current?.focus();
     return () => { action.current.invalidate(); abort.current?.abort(); };
   }, []);
   const test = async () => {
     if (!root.current?.reportValidity()) return;
-    const current = action.current.start();
+    const current = start();
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
     setAcquisition(null);
     setStatus({ kind: "testing" });
     try {
-      const server = await (await api()).testSsh(connection.name, sshConfig(draft), controller.signal, (report) => {
+      const client = await api();
+      if (!current()) return;
+      const server = await client.testSsh(connection.name, sshConfig(draft), controller.signal, (report) => {
         if (current()) setAcquisition(report);
       }, true);
-      if (current()) setStatus({ kind: "ok", label: `${server.product} · ${server.database}` });
+      if (!current()) return;
+      engineFacts(server.engine);
+      setStatus({ kind: "ok", label: `${server.product} · ${server.database}` });
     } catch (error) { if (current()) {
       const failure = operationError(error);
-      setStatus({ kind: "error", error: failure.error, nativeDetail: failure.nativeDetail });
+      setStatus({ kind: "error", error: failure.error, nativeDetail: failure.nativeDetail, unsupportedProbe: error instanceof UnsupportedEngineError });
     } }
   };
   const save = async () => {
-    if (!root.current?.reportValidity()) return;
-    const current = action.current.start();
+    if (!canSave || !isSavedConnectionRouteCurrent(connection) || !root.current?.reportValidity()) return;
+    const current = start();
     try {
       const candidate = sshConfig(draft);
       if (sameSsh(candidate, connection.ssh)) { onClose(); return; }
       setStatus({ kind: "saving" });
-      const saved = await (await api()).setSsh(connection.name, candidate);
+      const client = await api();
+      if (!current()) return;
+      const saved = await client.setSsh(connection.name, candidate);
       if (!current()) return;
       setState({ connections: getState().connections.map((c) => c.name === connection.name ? { ...c, ssh: saved.ssh } : c) });
-      if (current()) { toast(saved.ssh ? t("ui.ssh_setting.saved", { name: connection.name }) : t("ui.ssh_setting.disabled", { name: connection.name })); onClose(); }
+      toast(saved.ssh ? t("ui.ssh_setting.saved", { name: connection.name }) : t("ui.ssh_setting.disabled", { name: connection.name }));
+      onClose();
     } catch (error) { if (current()) setStatus({ kind: "error", error: errorMessage(error) }); }
   };
   return createPortal(<div className="ssh-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
@@ -97,7 +111,7 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
       <ProviderAcquisition report={acquisition} />
       {status.kind === "error" && <div className="notice error" role="alert"><div><b>{status.error.message}</b>{status.error.hint && <div>{status.error.hint}</div>}<NativeErrorDetail text={status.nativeDetail} /></div></div>}
       {status.kind === "ok" && <div className="ssh-tested"><Check size={14} /> {t("ui.ssh_setting.connected", { server: status.label })}</div>}
-      <footer className="ssh-dialog-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? t("ui.ssh_setting.testing") : t("ui.ssh_setting.test")}</button><span className="spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={saving}>{saving ? t("ui.common.saving") : t("ui.ssh_setting.save")}</button></footer>
+      <footer className="ssh-dialog-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? t("ui.ssh_setting.testing") : t("ui.ssh_setting.test")}</button><span className="spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={!canSave}>{saving ? t("ui.common.saving") : t("ui.ssh_setting.save")}</button></footer>
     </form>
   </div>, document.body);
 }
