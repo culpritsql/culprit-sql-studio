@@ -1,0 +1,10 @@
+[package]
+name = "culprit-check-kit"
+description = "Shared check declarations and evidence rules for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false

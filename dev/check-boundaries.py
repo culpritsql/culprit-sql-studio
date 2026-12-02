@@ -60,25 +60,41 @@ PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD |
                       {"culprit-auth", "culprit-read", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
+FOUNDATION_LAYERS = {
+    "culprit-model": set(),
+    "culprit-protocol": {"culprit-model", "culprit-plans"},
+    "culprit-check-kit": {"culprit-model", "culprit-plans", "culprit-protocol"},
+    "culprit-mssql": {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"},
+}
+MSSQL_KNOWLEDGE_SCOPE = "engines/mssql/knowledge"
+KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "same-file", "ureq", "walkdir"}
+ALL_FEATURES = object()
 
 
-def tree_output(package, features, output_format, target=None):
+def tree_output(package, features, output_format, target=None, *, incoming=False):
     # None proves the shipped default package. An explicit empty selection proves the adapter's read-only build.
     selection = []
-    if features is not None:
+    if features is ALL_FEATURES:
+        selection = ["--all-features"]
+    elif features is not None:
         selection = ["--no-default-features"]
         if features:
             selection += ["--features", features]
     if target is not None:
         selection += ["--target", target]
+    scope = ["--workspace", "--invert", package, "--depth", "1"] if incoming else ["--package", package]
     result = subprocess.run(
-        ["cargo", "tree", "--locked", "--package", package, "--edges", "normal,build",
+        ["cargo", "tree", "--locked", *scope, "--edges", "normal,build",
          "--prefix", "none", "--format", output_format, *selection], cwd=ROOT, check=True, text=True, capture_output=True)
     return result.stdout.splitlines()
 
 
+def package_names(lines):
+    return {line.split()[0] for line in lines if line.strip()}
+
+
 def dependencies(package, features=None, target=None):
-    return {line.split()[0] for line in tree_output(package, features, "{p}", target) if line.strip()} - {package}
+    return package_names(tree_output(package, features, "{p}", target)) - {package}
 
 
 def feature_names(enabled):
@@ -153,12 +169,27 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
     leaked = actual & forbidden
     if allowed_workspace is not None:
         leaked |= {name for name in actual if name.startswith("culprit-") and name not in allowed_workspace}
-    selection = "default" if features is None else features or "read-only adapter"
+    if features is ALL_FEATURES:
+        selection = "all features"
+    else:
+        selection = "default" if features is None else features or "read-only adapter"
     if target is not None:
         selection += f", {target}"
     if leaked:
         raise RuntimeError(f"{package} [{selection}] includes forbidden build dependencies: {', '.join(sorted(leaked))}")
     print(f"{package} [{selection}]: normal/build dependency boundary verified")
+
+
+def verify_foundation_dependencies():
+    for package, allowed in FOUNDATION_LAYERS.items():
+        forbidden = KNOWLEDGE_IO if package == "culprit-mssql" else set()
+        verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed)
+
+    # Check direct consumers. A front door may reach knowledge through Core or its provider.
+    consumers = package_names(tree_output("culprit-mssql", ALL_FEATURES, "{p}", "all", incoming=True))
+    if forbidden := consumers - {"culprit-mssql", "culprit-core", "culprit-mssql-provider"}:
+        raise RuntimeError(f"culprit-mssql has forbidden direct normal/build consumers: {', '.join(sorted(forbidden))}")
+    print("culprit-mssql: direct normal/build consumer boundary verified")
 
 
 def verify_no_telemetry_feature(package, features=None, target=None):
@@ -655,6 +686,13 @@ CLI_DIRECT_STORE_CEILING = 2
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
 ENGINE_NAME = re.compile(alternatives(ENGINE_NAMES), re.IGNORECASE)
+MODEL_ENGINE_PATHS = {
+    Path("src/engine.rs"),
+    Path("src/engines/mod.rs"),
+    Path("src/plan/facts/mod.rs"),
+    *(Path(f"src/engines/{engine}.rs") for engine in ENGINE_DIRS),
+    *(Path(f"src/plan/facts/{engine}.rs") for engine in ENGINE_DIRS),
+}
 CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
 LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
 CHECK_OPERATION = re.compile(
@@ -918,6 +956,17 @@ def engine_reference_sites(root, directory, rust):
 
 def engine_owned(path):
     return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
+
+
+def foundation_engine_sites(root, directory, rust, *, exceptions=(), owner=None):
+    # Use the same names as the spec variant ratchet, including names in literals. The
+    # production walk leaves comments, docs and test-only modules outside the boundary.
+    for path, body in rust.under(directory):
+        if path.relative_to(directory) in exceptions:
+            continue
+        for match in ENGINE_NAME.finditer(without_doc_attributes(body)):
+            if match[0].lower() != owner:
+                yield location(path.relative_to(root), body, match.start(), match[0])
 
 
 def shadowed_function_names(module, candidate_names):
@@ -1212,6 +1261,11 @@ def architecture_ceilings(root, rust=None):
     scopes = {path.parent.relative_to(crates).as_posix(): 0 for path in (crates / "authentication").glob("*/Cargo.toml")}
     for scope, ceiling in sorted((scopes | ENGINE_REFERENCE_CEILINGS).items()):
         yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
+    for package in FOUNDATION_LAYERS:
+        scope, owner = (MSSQL_KNOWLEDGE_SCOPE, "mssql") if package == "culprit-mssql" else (package, None)
+        exceptions = MODEL_ENGINE_PATHS if package == "culprit-model" else ()
+        sites = foundation_engine_sites(root, crates / scope, rust, exceptions=exceptions, owner=owner)
+        yield "engine name", scope, 0, list(sites)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
@@ -1891,6 +1945,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 
 def main():
     verify_semantic_boundaries(strict=True)
+    verify_foundation_dependencies()
     subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)

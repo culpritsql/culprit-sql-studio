@@ -344,7 +344,10 @@ class RustSources:
         else:
             parts = directory.relative_to(crates).parts
             groups = {"authentication", "providers", "telemetry", "recovery", "notify"}
-            crate = crates.joinpath(*parts[:2 if parts[0] in groups else 1])
+            if parts[0] == "engines":
+                crate = crates.joinpath(*parts[:3])
+            else:
+                crate = crates.joinpath(*parts[:2 if parts[0] in groups else 1])
             self.load_crate(crate)
         return ((path, self.read(path).code) for path in sorted(self.modules) if path.is_relative_to(directory))
 

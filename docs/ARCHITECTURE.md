@@ -27,7 +27,11 @@ An engine module in `culprit-core/src/local_capture_analysis/` declares each off
 
 | Crate | What it owns |
 |---|---|
+| `culprit-model` | Phase 3 shell for the portable model and shared primitives. It has no workspace dependencies. |
 | `culprit-plans` | Pure plan/deadlock parsers, comparison, presentation and explicit-clock plan exports, shared by database providers and the browser. No drivers or native I/O. |
+| `culprit-protocol` | Phase 3 shell for engine-independent capture and session contracts. |
+| `culprit-check-kit` | Phase 3 shell for check declarations, shared evidence rules and contribution contracts. |
+| `culprit-mssql` | Phase 3 shell at `crates/engines/mssql/knowledge/` for SQL Server native types, reads and findings. Its dependencies stay below the checks pipeline and exclude drivers and I/O. |
 | `culprit-wasm` | JSON ABI for the same plan operations; the typed JavaScript package reuses generated Core declarations. |
 | `culprit-read` | Provider-independent response budgets, bounded row delivery, `StreamingCursor`/`SettledSession` lifecycles, native admission fences and snapshot/frame paging. No SQL, connections, scheduling or destination state. |
 | `culprit-pgwire` | Shared PostgreSQL wire-protocol transport, TLS/certificate loading, and recorded-statement privilege isolation (`trust`), shared by `culprit-postgres-provider` and `culprit-yugabyte-provider` without sibling-provider coupling. |

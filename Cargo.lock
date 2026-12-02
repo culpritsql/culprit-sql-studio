@@ -1066,6 +1066,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-check-kit"
+version = "0.6.5"
+
+[[package]]
 name = "culprit-checks"
 version = "0.6.5"
 dependencies = [
@@ -1208,6 +1212,14 @@ dependencies = [
  "serde_json",
  "tokio",
 ]
+
+[[package]]
+name = "culprit-model"
+version = "0.6.5"
+
+[[package]]
+name = "culprit-mssql"
+version = "0.6.5"
 
 [[package]]
 name = "culprit-mssql-provider"
@@ -1387,6 +1399,10 @@ dependencies = [
  "tokio",
  "tokio-postgres",
 ]
+
+[[package]]
+name = "culprit-protocol"
+version = "0.6.5"
 
 [[package]]
 name = "culprit-querylog"

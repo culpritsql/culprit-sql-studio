@@ -179,6 +179,59 @@ class BrowserWorkflowInputTests(unittest.TestCase):
 
 
 class DependencyBoundaryTests(unittest.TestCase):
+    def foundation_graphs(self, dependencies, consumers=()):
+        def resolved(command, **_):
+            self.assertIn("--all-features", command)
+            self.assertEqual(command[command.index("--target") + 1], "all")
+            self.assertEqual(command[command.index("--edges") + 1], "normal,build")
+            if "--invert" in command:
+                self.assertIn("--workspace", command)
+                self.assertEqual(command[command.index("--depth") + 1], "1")
+                packages = ("culprit-mssql", *consumers)
+            else:
+                package = command[command.index("--package") + 1]
+                packages = (package, *dependencies.get(package, ()))
+            return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
+
+        return patch.object(BOUNDARIES.subprocess, "run", side_effect=resolved)
+
+    def assert_foundation_dependency_rejected(self, package, dependency):
+        with self.foundation_graphs({package: (dependency,)}), redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(RuntimeError, rf"{package} .*forbidden build dependencies: {dependency}"):
+                BOUNDARIES.verify_foundation_dependencies()
+
+    def test_foundation_model_cannot_depend_on_a_workspace_crate(self):
+        self.assert_foundation_dependency_rejected("culprit-model", "culprit-plans")
+
+    def test_foundation_protocol_cannot_depend_on_the_kit(self):
+        self.assert_foundation_dependency_rejected("culprit-protocol", "culprit-check-kit")
+
+    def test_foundation_kit_cannot_depend_on_checks(self):
+        self.assert_foundation_dependency_rejected("culprit-check-kit", "culprit-checks")
+
+    def test_foundation_knowledge_cannot_depend_on_checks_drivers_or_io(self):
+        for dependency in ("culprit-checks", "culprit-mssql-provider", "tiberius", "tokio", "ureq", "same-file"):
+            with self.subTest(dependency=dependency):
+                self.assert_foundation_dependency_rejected("culprit-mssql", dependency)
+
+    def test_foundation_knowledge_refuses_other_direct_consumers(self):
+        allowed = ("culprit-core", "culprit-mssql-provider")
+        with self.foundation_graphs({}, allowed), redirect_stdout(StringIO()):
+            BOUNDARIES.verify_foundation_dependencies()
+        with self.foundation_graphs({}, (*allowed, "culprit-checks")), redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "culprit-mssql has forbidden direct normal/build consumers: culprit-checks"):
+                BOUNDARIES.verify_foundation_dependencies()
+
+    def test_foundations_allow_the_lower_layers(self):
+        graphs = {
+            "culprit-model": ("serde",),
+            "culprit-protocol": ("culprit-model", "culprit-plans"),
+            "culprit-check-kit": ("culprit-model", "culprit-plans", "culprit-protocol"),
+            "culprit-mssql": ("culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"),
+        }
+        with self.foundation_graphs(graphs), redirect_stdout(StringIO()):
+            BOUNDARIES.verify_foundation_dependencies()
+
     def test_every_source_provider_is_discovered_and_excluded_from_shared_consumers(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -930,6 +983,50 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, rf"{scope}: {ceiling + 1} Engine:: reference \(ratchet ceiling {ceiling}\)"):
                     BOUNDARIES.verify_ceilings(self.root)
                 path.unlink()
+
+    def test_foundation_model_allows_engine_names_only_at_declared_paths(self):
+        prefix = "crates/culprit-model/"
+        self.write(prefix + "src/lib.rs", "mod engine; mod engines; mod plan;")
+        self.write(prefix + "src/engine.rs", "enum Engine { Mssql, Postgres }")
+        self.write(prefix + "src/engines/mod.rs", "mod mssql;")
+        self.write(prefix + "src/engines/mssql.rs", "type Spec = MssqlSpec;")
+        self.write(prefix + "src/plan/mod.rs", "mod facts;")
+        self.write(prefix + "src/plan/facts/mod.rs", "mod postgres;")
+        self.write(prefix + "src/plan/facts/postgres.rs", "struct PostgresFacts;")
+        BOUNDARIES.verify_ceilings(self.root)
+        self.write(prefix + "src/plan/mod.rs", "mod facts; fn leak() { Engine::Mssql; }")
+        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-model: 1 engine name .*src/plan/mod.rs:1 Mssql"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_foundation_protocol_refuses_an_engine_variant(self):
+        self.write("crates/culprit-protocol/src/lib.rs", "enum Read { Clickhouse }")
+        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-protocol: 1 engine name .*lib.rs:1 Clickhouse"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_foundation_kit_refuses_an_engine_literal_in_a_production_feature(self):
+        prefix = "crates/culprit-check-kit/src/"
+        self.write(prefix + "lib.rs", '''
+            //! Describes PostgreSQL and Mssql behavior.
+            #[doc = "Works with Engine::Mysql"]
+            const GENERIC: &str = "portable";
+            #[cfg(test)] mod tests { const ENGINE: &str = "sqlite"; }
+            #[cfg(feature = "contributions")] mod rules;
+        ''')
+        self.write(prefix + "rules.rs", "struct Contribution;")
+        BOUNDARIES.verify_ceilings(self.root)
+        self.write(prefix + "rules.rs", 'const ENGINE: &str = "postgres";')
+        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-check-kit: 1 engine name .*rules.rs:1 postgres"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_foundation_knowledge_walks_nested_cargo_targets_and_refuses_other_engines(self):
+        prefix = "crates/engines/mssql/knowledge/"
+        self.write(prefix + "Cargo.toml", '[package]\nname = "culprit-mssql"\n')
+        self.write(prefix + "src/lib.rs", "mod reads;")
+        self.write(prefix + "src/reads.rs", 'struct MssqlRead; const OWNER: &str = "mssql";')
+        BOUNDARIES.verify_ceilings(self.root)
+        self.write(prefix + "src/reads.rs", "use Engine::{Mssql, Yugabyte};")
+        with self.assertRaisesRegex(RuntimeError, r"(?s)engines/mssql/knowledge: 1 engine name .*reads.rs:1 Yugabyte"):
+            BOUNDARIES.verify_ceilings(self.root)
 
     def test_core_helper_calls_are_counted_at_the_generic_caller(self):
         join = "crates/culprit-core/src/telemetry/"

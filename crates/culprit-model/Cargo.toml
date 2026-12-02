@@ -1,0 +1,10 @@
+[package]
+name = "culprit-model"
+description = "Portable model and shared primitives for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false

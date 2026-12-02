@@ -1,0 +1,10 @@
+[package]
+name = "culprit-mssql"
+description = "SQL Server knowledge and native read contracts for Culprit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false

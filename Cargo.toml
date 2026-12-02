@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/culprit-*",
     "crates/providers/culprit-*",
+    "crates/engines/*/knowledge",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
     "crates/authentication/culprit-*",
@@ -12,6 +13,7 @@ members = [
 default-members = [
     "crates/culprit-*",
     "crates/providers/culprit-*",
+    "crates/engines/*/knowledge",
     "crates/telemetry/culprit-*",
     "crates/recovery/culprit-*",
     "crates/authentication/culprit-*",
@@ -37,13 +39,17 @@ culprit-blob-s3 = { path = "crates/recovery/culprit-blob-s3", default-features =
 culprit-store-clickhouse = { path = "crates/telemetry/culprit-store-clickhouse", default-features = false }
 zeroize = "1.9.2"
 culprit-core = { path = "crates/culprit-core" }
+culprit-model = { path = "crates/culprit-model" }
 culprit-plans = { path = "crates/culprit-plans" }
+culprit-protocol = { path = "crates/culprit-protocol" }
+culprit-check-kit = { path = "crates/culprit-check-kit" }
 culprit-read = { path = "crates/culprit-read" }
 culprit-collector = { path = "crates/culprit-collector" }
 culprit-evidence = { path = "crates/culprit-evidence" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }
+culprit-mssql = { path = "crates/engines/mssql/knowledge" }
 culprit-mssql-provider = { path = "crates/providers/culprit-mssql" }
 culprit-pgwire = { path = "crates/culprit-pgwire" }
 culprit-postgres-provider = { path = "crates/providers/culprit-postgres" }
