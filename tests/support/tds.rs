@@ -4,14 +4,20 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub(crate) const DONE: [u8; 13] = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-async fn packet(client: &mut TcpStream, expected: u8) -> Vec<u8> {
-    let mut header = [0; 8];
-    client.read_exact(&mut header).await.unwrap();
-    assert_eq!(header[0], expected);
-    let size = u16::from_be_bytes([header[2], header[3]]) as usize;
-    let mut body = vec![0; size - header.len()];
-    client.read_exact(&mut body).await.unwrap();
-    body
+pub(crate) async fn packet(client: &mut TcpStream, expected: u8) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let mut header = [0; 8];
+        client.read_exact(&mut header).await.unwrap();
+        assert_eq!(header[0], expected);
+        let size = u16::from_be_bytes([header[2], header[3]]) as usize;
+        let offset = body.len();
+        body.resize(offset + size - header.len(), 0);
+        client.read_exact(&mut body[offset..]).await.unwrap();
+        if header[1] & 1 != 0 {
+            return body;
+        }
+    }
 }
 
 pub(crate) async fn batch(client: &mut TcpStream) -> String {

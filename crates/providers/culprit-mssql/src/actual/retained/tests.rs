@@ -423,3 +423,20 @@ async fn final_owner_shutdown_uncertainty_is_preserved_after_the_retained_payloa
     assert_eq!(reader.queries(), 7);
     assert_eq!(reader.closed, 0, "the caller retains responsibility for terminal native settlement");
 }
+
+#[tokio::test]
+async fn cached_plan_parse_failure_reports_where_without_repeating_the_document() {
+    let xml = "<ShowPlanXML>\n<marker-plan value='marker-plan'></wrong></ShowPlanXML>";
+    let bytes = xml.encode_utf16().count() as i64 * 2;
+    let native = replace(&owned_payload(), &[("query_plan", Val::Text(xml.into())), ("plan_bytes", Val::Int(bytes))]);
+    let mut reader = owned_reader(native, Ok(vec![crate::activity::database_context::tests::row(5)]));
+    let refused = super::super::read_retained_plan(&mut reader, "fixture.invalid", 1433, &request(Some("9")), 1_000)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(reader.queries(), 7);
+    assert_eq!(refused.code, culprit_core::ErrorCode::Internal);
+    assert!(!format!("{refused:?}").contains("marker-plan"), "{refused:?}");
+    assert!(!serde_json::to_string(&refused).unwrap().contains("marker-plan"), "{refused:?}");
+    assert!(refused.message.contains("mismatched XML tags at line 2, column 34"), "{refused}");
+}

@@ -166,7 +166,7 @@ fn plans() {
     assert_eq!(plan.props.get("Generic Plan").map(String::as_str), Some(reason));
 
     let text = |t: &str| said(&parse_text(t).unwrap_err());
-    assert_eq!(text("QUERY PLAN\nSCAN t"), "Line 2 isn't a plan step: SCAN t");
+    assert_eq!(text("QUERY PLAN\nSCAN t"), "Line 2 isn't a plan step");
     assert_eq!(text("QUERY PLAN\n   |--SCAN t"), "Line 2 skips a parent level");
     assert_eq!(text("1|0|0"), "A SQLite plan row must be id|parent|notused|detail");
     assert_eq!(text("QUERY PLAN"), "The plan has no steps");

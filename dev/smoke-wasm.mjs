@@ -91,6 +91,7 @@ try {
       try { action(); } catch (error) {
         ensure(error instanceof parser.ParserError, `${reason}: trap or transport exception instead of Core error`);
         ensure(error.error.code === "invalid_input" && typeof error.error.message === "string", `${reason}: Core error contract lost`);
+        ensure(!String(error).includes("marker-plan"), `${reason}: parser exception echoed the document`);
         refused++;
         return error.error;
       }
@@ -120,10 +121,40 @@ try {
     // Shared native redaction adds a wrapper and may fail closed at the exact DOM ceiling; it must not leak.
     ensure(!parser.exportPlan(nearDom, "portable", "native", { redact: true, notes: [] }).contents.includes(nativeCanary), "near-limit native export leaked its literal");
     const overDom = invalid(() => parser.parsePlan(deepDom(maxXmlDepth + 1), "mssql"), "XML depth");
-    ensure(overDom.message.includes("nests elements more than"), "over-depth XML did not reach the iterative Core refusal");
+    ensure(overDom.message.includes("XML nesting limit exceeded"), "over-depth XML did not reach the iterative Core refusal");
     const dtd = invalid(() => parser.parsePlan(`<!DOCTYPE ShowPlanXML [<!ENTITY private "must-not-expand">]>${deepDom(9)}`, "mssql"), "DTD");
     ensure(dtd.message.includes("DTD"), "DTD did not reach the existing forbidden-DTD owner");
-    invalid(() => parser.parsePlan('[{"Plan":{"Node Type":"Seq Scan",}}]', "postgres"), "malformed JSON");
+    const malformedJson = invalid(
+      () => parser.parsePlan('{\n  "statement": "marker-plan",}', "postgres"), "malformed JSON",
+    );
+    const saved = invalid(
+      () => parser.parsePlan('{"root":{"id":"marker-plan"},"engine":"mysql","total_cost":1}'), "saved JSON shape",
+    );
+    const xml = "\n<marker-plan value='marker-plan'></wrong>";
+    const malformedPlan = invalid(() => parser.parsePlan(`<ShowPlanXML>${xml}</ShowPlanXML>`, "mssql"), "malformed plan XML");
+    const malformedDeadlock = invalid(() => parser.parseDeadlock(`<deadlock>${xml}</deadlock>`), "malformed deadlock XML");
+    const sqlite = invalid(
+      () => parser.parsePlan("\n\nQUERY PLAN\n|--SCAN orders\n\nmarker-plan\n", "sqlite"),
+      "malformed SQLite shell plan",
+    );
+    const wrongTypedPlan = structuredClone(plans[0]);
+    wrongTypedPlan.root.id = "marker-plan";
+    const malformedDiff = invalid(
+      () => parser.diffPlans(wrongTypedPlan, "before", plans[0], "after"),
+      "malformed typed plan argument",
+    );
+    for (const [failure, expected] of [
+      [malformedDiff, "invalid data"],
+      [malformedJson, "The plan is not valid JSON (invalid syntax at line 2, column 30)"],
+      [saved, "This looks like Culprit plan JSON but Culprit couldn't read it: the saved plan does not match the expected shape (invalid data at line 1, column 27)"],
+      [malformedPlan, "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags at line 2, column 34"],
+      [malformedDeadlock, "This isn't a deadlock graph Culprit can read: mismatched XML tags at line 2, column 34"],
+      [sqlite, "This looks like SQLite EXPLAIN QUERY PLAN but Culprit couldn't read it: Line 6 isn't a plan step"],
+    ]) {
+      ensure(!JSON.stringify(failure).includes("marker-plan"), "parser error echoed the document");
+      ensure(failure.message === expected, failure.message);
+    }
+    ensure(saved.hint === "Open the engine's original plan text (XML, JSON or text).", "saved plan recovery hint lost");
     const operators = (depth) => {
       let operator = node(depth - 1, "Constant Scan", "<ConstantScan/>");
       for (let id = depth - 2; id >= 0; id--) operator = node(id, "Compute Scalar", `<ComputeScalar>${operator}</ComputeScalar>`);
@@ -200,7 +231,7 @@ try {
     return { parsedFormats: plans.length, engines: [...new Set(plans.map((plan) => plan.engine))], sameShape: diff.same_shape, deadlocks: observed.length, xelRecords: xelBatch.records.length, exportFormats: [markdown.format, html.format, native.format], refused, safety: { xmlDepth: maxXmlDepth, planDepth: maxPlanDepth, dtdRefused: true, malformedJsonRefused: true, nativePrivacy: true, initialMemoryBytes } };
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
-  assert.equal(actual.refused, 13);
+  assert.equal(actual.refused, 18);
   assert.deepEqual(unexpected, []);
   assert(assets.some((asset) => asset.url.endsWith(".wasm") && asset.status === 200 && asset.contentType === "application/wasm"));
   assert(assets.filter((asset) => asset.url.startsWith(`${origin}/pkg/`)).every((asset) => asset.status === 200));

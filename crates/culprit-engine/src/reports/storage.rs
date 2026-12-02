@@ -1,9 +1,11 @@
 //! Private, versioned disk encoding. Keep the prepared snapshot once and lossless differences for the two retained
 //! observations. Native plans, query text and unchanged catalogs are not repeated in the same file.
 
-use culprit_core::{ChangeEvent, Report};
-use serde::{Deserialize, Serialize, de::Error};
+use culprit_core::{ChangeEvent, Report, i18n::Message, message};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+
+type ReadResult<T> = std::result::Result<T, Message>;
 
 const KEY: &str = "_culprit_store";
 // Catalog arguments own observation text; imported native events retain their distinct provenance.
@@ -130,8 +132,8 @@ fn target<'a>(mut value: &'a mut Value, path: &[Step]) -> Option<&'a mut Value> 
     Some(value)
 }
 
-fn apply(value: &mut Value, diff: Difference) -> serde_json::Result<()> {
-    let invalid = || serde_json::Error::custom(culprit_core::t!("engine.reports.bad_evidence"));
+fn apply(value: &mut Value, diff: Difference) -> ReadResult<()> {
+    let invalid = || message!("engine.reports.bad_evidence");
     let growth_limit = diff.changes.len();
     for change in diff.changes {
         match change {
@@ -189,18 +191,15 @@ pub(super) fn encode(report: &Report) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&value)
 }
 
-pub(super) fn expand(value: &mut Value) -> serde_json::Result<()> {
+fn expand(value: &mut Value) -> ReadResult<()> {
     let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) else {
         return Ok(());
     };
-    let stored: Stored = serde_json::from_value(stored)?;
+    let stored: Stored = read_value(stored)?;
     if stored.version != STORAGE_VERSION {
-        return Err(serde_json::Error::custom(culprit_core::t!("engine.reports.bad_encoding")));
+        return Err(message!("engine.reports.bad_encoding"));
     }
-    let mut input = value
-        .get("snapshot")
-        .cloned()
-        .ok_or_else(|| serde_json::Error::custom(culprit_core::t!("engine.reports.no_snapshot")))?;
+    let mut input = value.get("snapshot").cloned().ok_or_else(|| message!("engine.reports.no_snapshot"))?;
     apply(&mut input, stored.input)?;
     let collected = if let Some(diff) = stored.collected {
         let mut collected = input.clone();
@@ -214,10 +213,36 @@ pub(super) fn expand(value: &mut Value) -> serde_json::Result<()> {
     Ok(())
 }
 
-pub(super) fn decode(bytes: &[u8]) -> serde_json::Result<Report> {
-    let mut value = serde_json::from_slice(bytes)?;
+fn read_value<T: DeserializeOwned>(value: Value) -> ReadResult<T> {
+    serde_json::from_value(value).map_err(|error| culprit_plans::json_parse_message(&error, None))
+}
+
+fn check_snapshot_format(snapshot: &Value) -> ReadResult<()> {
+    let problem = snapshot
+        .get("format")
+        .and_then(Value::as_u64)
+        .and_then(|format| u32::try_from(format).ok())
+        .and_then(super::snapshot_format_problem);
+    problem.map_or(Ok(()), Err)
+}
+
+pub(super) fn read_snapshot(snapshot: Value) -> ReadResult<Box<culprit_core::Snapshot>> {
+    check_snapshot_format(&snapshot)?;
+    read_value(snapshot)
+}
+
+fn check_evidence_format(evidence: &Value) -> ReadResult<()> {
+    check_snapshot_format(&evidence["input"])?;
+    check_snapshot_format(&evidence["collected"])
+}
+
+pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
+    let mut value =
+        serde_json::from_slice(bytes).map_err(|error| culprit_plans::json_parse_message(&error, Some(bytes)))?;
     expand(&mut value)?;
-    let mut report: Report = serde_json::from_value(value)?;
+    check_snapshot_format(&value["snapshot"])?;
+    check_evidence_format(&value["evidence"])?;
+    let mut report: Report = read_value(value)?;
     report.summary.render_recorded_messages();
     report.snapshot.render_recorded_messages();
     if let Some(evidence) = &mut report.evidence {
@@ -235,22 +260,20 @@ pub(super) fn decode(bytes: &[u8]) -> serde_json::Result<Report> {
 
 /// Replay needs the retained input and collection, not typed copies of the prepared view or obsolete findings.
 /// Move the prepared JSON into the input difference rather than cloning it into a third snapshot.
-pub(super) fn analysis_input(mut value: Value) -> serde_json::Result<crate::analysis::Input> {
-    let provenance = serde_json::from_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
+pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::Input> {
+    let provenance = read_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
     let mut input = if let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) {
-        let stored: Stored = serde_json::from_value(stored)?;
+        let stored: Stored = read_value(stored)?;
         if stored.version != STORAGE_VERSION {
-            return Err(serde_json::Error::custom(culprit_core::t!("engine.reports.bad_encoding")));
+            return Err(message!("engine.reports.bad_encoding"));
         }
-        let mut snapshot = value
-            .get_mut("snapshot")
-            .map(Value::take)
-            .ok_or_else(|| serde_json::Error::custom(culprit_core::t!("engine.reports.no_snapshot")))?;
+        let mut snapshot =
+            value.get_mut("snapshot").map(Value::take).ok_or_else(|| message!("engine.reports.no_snapshot"))?;
         drop(value);
         apply(&mut snapshot, stored.input)?;
         let (snapshot, collected) = match stored.collected {
             Some(diff) if diff.changes.is_empty() => {
-                let snapshot: Box<culprit_core::Snapshot> = serde_json::from_value(snapshot)?;
+                let snapshot: Box<culprit_core::Snapshot> = read_snapshot(snapshot)?;
                 let collected = Some(snapshot.clone());
                 (snapshot, collected)
             }
@@ -262,10 +285,7 @@ pub(super) fn analysis_input(mut value: Value) -> serde_json::Result<crate::anal
                 } else {
                     None
                 };
-                (
-                    serde_json::from_value::<Box<culprit_core::Snapshot>>(snapshot)?,
-                    collected.map(serde_json::from_value::<Box<culprit_core::Snapshot>>).transpose()?,
-                )
+                (read_snapshot(snapshot)?, collected.map(read_snapshot).transpose()?)
             }
         };
         crate::analysis::Input::retained(culprit_core::ReportEvidence {
@@ -277,14 +297,13 @@ pub(super) fn analysis_input(mut value: Value) -> serde_json::Result<crate::anal
         // A report serialized whole (`serde_json::to_vec(&report)`, as an embedder saves one) keeps its retained
         // input inline rather than as a difference.
         drop(value);
-        crate::analysis::Input::retained(serde_json::from_value(evidence)?)
+        check_evidence_format(&evidence)?;
+        crate::analysis::Input::retained(read_value(evidence)?)
     } else {
-        let snapshot = value
-            .get_mut("snapshot")
-            .map(Value::take)
-            .ok_or_else(|| serde_json::Error::custom(culprit_core::t!("engine.reports.no_snapshot")))?;
+        let snapshot =
+            value.get_mut("snapshot").map(Value::take).ok_or_else(|| message!("engine.reports.no_snapshot"))?;
         drop(value);
-        crate::analysis::Input::prepared(serde_json::from_value(snapshot)?)
+        crate::analysis::Input::prepared(read_snapshot(snapshot)?)
     }
     .with_provenance(provenance);
     share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.collected.as_deref_mut()));

@@ -83,13 +83,14 @@ fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {
             size = (input.len() / (1024 * 1024)).to_string()
         )));
     }
-    serde_json::from_str(input).map_err(|error| Error::invalid(error.to_string()))
+    // The browser wrapper serializes typed arguments. Those coordinates describe generated JSON.
+    serde_json::from_str(input).map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, None)))
 }
 
 // Serde's existing Result representation preserves the complete Core Error, including code/hint/detail.
 // A genuine transport-serialization failure is a bindgen exception, never a fabricated successful result.
 fn encode<T: Serialize>(result: Result<T>) -> std::result::Result<String, String> {
-    serde_json::to_string(&result).map_err(|error| error.to_string())
+    serde_json::to_string(&result).map_err(|_| culprit_core::t!("plans.parse.encode_wasm"))
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ pub fn parse_deadlocks(text: &str) -> Result<Vec<Deadlock>> {
     }
     let trimmed = text.trim_start_matches('\u{feff}').trim();
     let found = if trimmed.starts_with('<') || trimmed.contains("<deadlock") {
-        sql_server(trimmed)?
+        sql_server(text)?
     } else if trimmed.contains("LATEST DETECTED DEADLOCK") || trimmed.contains("*** (1) TRANSACTION") {
         innodb(trimmed)
     } else if trimmed.contains("deadlock detected") {

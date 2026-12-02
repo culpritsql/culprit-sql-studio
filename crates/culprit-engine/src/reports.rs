@@ -504,7 +504,7 @@ pub fn load(path: &Path) -> Result<Report> {
             return Error::invalid(culprit_core::t!("engine.reports.summary", file = path.display().to_string()))
                 .with_hint(culprit_core::t!("engine.reports.summary_hint"));
         }
-        not_a_report(path, &e)
+        not_a_report(path, e)
     })
 }
 
@@ -585,17 +585,14 @@ struct WrappedCounterBaselineSnapshot {
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
 fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    serde_json::from_slice::<WrappedCounterBaselineSnapshot>(&bytes)
-        .map(|w| w.snapshot)
-        .or_else(|e| {
-            if e.to_string().starts_with("missing field `snapshot`") {
-                serde_json::from_slice::<CounterBaselineSnapshot>(&bytes)
-            } else {
-                Err(e)
-            }
-        })
-        .map_err(|e| not_a_snapshot(path, &e))
-        .and_then(|parsed| parsed.into_snapshot().ok_or_else(|| not_a_snapshot(path, &"incompatible snapshot format")))
+    let snapshot = read_history_json(
+        path,
+        &bytes,
+        |wrapped: WrappedCounterBaselineSnapshot| wrapped.snapshot,
+        |bytes| serde_json::from_slice(bytes),
+    )?;
+    let format = snapshot.format;
+    snapshot.into_snapshot().ok_or_else(|| not_a_snapshot(path, snapshot_version_message(format)))
 }
 
 #[derive(Deserialize)]
@@ -615,70 +612,116 @@ struct StoredRecordedChanges {
 /// Analysis replay separately reads retained original input through `load_analysis_input`.
 pub fn load_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    serde_json::from_slice::<WrappedSnapshot>(&bytes)
-        .map(|w| w.snapshot)
-        .or_else(|e| {
-            if e.to_string().starts_with("missing field `snapshot`") {
-                serde_json::from_slice::<culprit_core::Snapshot>(&bytes)
-            } else {
-                Err(e)
+    let mut snapshot = read_history_json(
+        path,
+        &bytes,
+        |wrapped: WrappedSnapshot| wrapped.snapshot,
+        |bytes| serde_json::from_slice(bytes),
+    )?;
+    snapshot.render_recorded_messages();
+    Ok(snapshot)
+}
+
+#[derive(Deserialize)]
+struct SnapshotHeader {
+    format: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct SnapshotFileHeader {
+    format: Option<u32>,
+    // Distinguish an absent snapshot key from a present JSON null.
+    #[serde(default, deserialize_with = "present_snapshot")]
+    snapshot: Option<Option<SnapshotHeader>>,
+}
+
+fn present_snapshot<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<SnapshotHeader>>, D::Error> {
+    Option::<SnapshotHeader>::deserialize(deserializer).map(Some)
+}
+
+fn read_history_json<W: serde::de::DeserializeOwned, T>(
+    path: &Path,
+    bytes: &[u8],
+    unwrap: impl FnOnce(W) -> T,
+    read_bare: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+) -> Result<T> {
+    let mut error = match serde_json::from_slice(bytes) {
+        Ok(wrapped) => return Ok(unwrap(wrapped)),
+        Err(error) => error,
+    };
+    // Report scans take the streaming success path. Probe just the header on a data failure
+    // to select bare snapshots by shape and recognize a known incompatible format.
+    if error.is_data()
+        && let Ok(header) = serde_json::from_slice::<SnapshotFileHeader>(bytes)
+    {
+        let format = match header.snapshot {
+            Some(snapshot) => snapshot.and_then(|snapshot| snapshot.format),
+            None => {
+                match read_bare(bytes) {
+                    Ok(snapshot) => return Ok(snapshot),
+                    Err(bare_error) => error = bare_error,
+                }
+                header.format
             }
-        })
-        .map(|mut snapshot| {
-            snapshot.render_recorded_messages();
-            snapshot
-        })
-        .map_err(|e| not_a_snapshot(path, &e))
+        };
+        if let Some(reason) = format.and_then(snapshot_format_problem) {
+            return Err(not_a_snapshot(path, reason));
+        }
+    }
+    Err(not_a_snapshot(path, culprit_plans::json_parse_message(&error, Some(bytes))))
 }
 
-/// `path` doesn't read as a report, for the reason `e` gives.
-fn not_a_report(path: &Path, e: &dyn std::fmt::Display) -> Error {
-    Error::invalid(culprit_core::t!(
-        "engine.reports.not_a_report",
-        file = path.display().to_string(),
-        why = e.to_string()
-    ))
+fn snapshot_version_message(format: u32) -> culprit_core::i18n::Message {
+    culprit_core::message!("engine.reports.snapshot_format", found = format, expected = culprit_core::SNAPSHOT_FORMAT)
 }
 
-/// `path` reads as neither a snapshot nor a report, for the reason `e` gives.
-fn not_a_snapshot(path: &Path, e: &dyn std::fmt::Display) -> Error {
-    Error::invalid(culprit_core::t!(
+fn snapshot_format_problem(format: u32) -> Option<culprit_core::i18n::Message> {
+    (format != culprit_core::SNAPSHOT_FORMAT).then(|| snapshot_version_message(format))
+}
+
+fn not_a_report(path: &Path, why: culprit_core::i18n::Message) -> Error {
+    Error::invalid(culprit_core::message!("engine.reports.not_a_report", file = path.display().to_string(), why = why))
+}
+
+fn not_a_snapshot(path: &Path, why: culprit_core::i18n::Message) -> Error {
+    Error::invalid(culprit_core::message!(
         "engine.reports.not_a_snapshot",
         file = path.display().to_string(),
-        why = e.to_string()
+        why = why
     ))
 }
 
-/// Historical event backfills need only the prepared snapshot and any database-dated `recorded_changes`,
-/// skipping findings and the retained `_culprit_store` snapshot diffs.
+pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Error) -> Error {
+    not_a_report(path, culprit_plans::json_parse_message(error, Some(bytes)))
+}
+
+/// Historical event backfills need only the prepared snapshot and any database-dated recorded changes,
+/// skipping findings and the retained snapshot differences.
 pub(crate) fn load_snapshot_and_recorded_changes(
     path: &Path,
 ) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    match serde_json::from_slice::<StoredHistoryScan>(&bytes) {
-        Ok(scan) => {
-            let recorded = scan.stored.map(|r| r.recorded_changes).unwrap_or_default();
-            Ok((scan.snapshot, recorded))
-        }
-        Err(e) if e.to_string().starts_with("missing field `snapshot`") => {
-            let snapshot =
-                serde_json::from_slice::<culprit_core::Snapshot>(&bytes).map_err(|e| not_a_snapshot(path, &e))?;
-            Ok((snapshot, Vec::new()))
-        }
-        Err(e) => Err(not_a_snapshot(path, &e)),
-    }
+    read_history_json(
+        path,
+        &bytes,
+        |scan: StoredHistoryScan| {
+            (scan.snapshot, scan.stored.map(|stored| stored.recorded_changes).unwrap_or_default())
+        },
+        |bytes| serde_json::from_slice(bytes).map(|snapshot| (snapshot, Vec::new())),
+    )
 }
 
 /// Analysis reads retained input, while history's `load_snapshot` continues to read the scan's prepared picture. The
 /// file is a saved report or a bare snapshot (`culprit analyze file.json`).
 pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| malformed_report(path, &bytes, &e))?;
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
-        return storage::analysis_input(value).map_err(|e| not_a_report(path, &e));
+        return storage::analysis_input(value).map_err(|e| not_a_report(path, e));
     }
-    let snapshot: Box<culprit_core::Snapshot> = serde_json::from_value(value).map_err(|e| not_a_snapshot(path, &e))?;
+    let snapshot = storage::read_snapshot(value).map_err(|e| not_a_snapshot(path, e))?;
     Ok(crate::analysis::Input::from(snapshot))
 }
 
@@ -701,6 +744,77 @@ pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn report_and_snapshot_readers_discard_wrong_typed_values_in_saved_plans() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("culprit-malformed-saved-plan-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.json");
+        let mut report: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        report.as_object_mut().unwrap().remove("_culprit_store");
+        report.as_object_mut().unwrap().remove("evidence");
+        let query = report["snapshot"]["workload"]["queries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|query| query["plan"]["root"]["id"].is_number())
+            .unwrap();
+        query["plan"]["root"]["id"] = serde_json::json!("reader-plan-marker");
+        fs::write(&path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        let report_error = load(&path).unwrap_err();
+        let replay_error = load_analysis_input(&path).err().unwrap();
+        let snapshot_error = load_snapshot(&path).unwrap_err();
+        let history_error = load_snapshot_and_recorded_changes(&path).unwrap_err();
+        let syntax_only = format!("{} is not a Culprit report: invalid data", path.display());
+        assert_eq!(report_error.message, syntax_only);
+        assert_eq!(replay_error.message, syntax_only);
+        assert_eq!(snapshot_error.message, history_error.message);
+        assert!(snapshot_error.message.contains("invalid data at line "), "{snapshot_error}");
+
+        fs::write(&path, serde_json::to_vec_pretty(&report["snapshot"]).unwrap()).unwrap();
+        let bare = load_snapshot(&path).unwrap_err();
+        assert!(bare.message.contains("invalid data at line "), "{bare}");
+        for error in [report_error, replay_error, snapshot_error, history_error, bare] {
+            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert!(!format!("{error:?}").contains("reader-plan-marker"), "{error:?}");
+            assert!(!serde_json::to_string(&error).unwrap().contains("reader-plan-marker"), "{error:?}");
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saved_format_refusals_keep_their_own_catalog_messages() {
+        use super::*;
+        let path = std::env::temp_dir().join(format!("culprit-saved-format-{}.json", std::process::id()));
+        let mut report: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        report.as_object_mut().unwrap().remove("evidence");
+        report["_culprit_store"] = serde_json::json!({
+            "version":0, "input":{"changes":[]}, "collected":null, "recorded_changes":[]
+        });
+        fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        let stored_error = format!("{} is not a Culprit report: Unsupported saved report encoding", path.display());
+        assert_eq!(load(&path).unwrap_err().message, stored_error);
+        assert_eq!(load_analysis_input(&path).err().unwrap().message, stored_error);
+
+        report.as_object_mut().unwrap().remove("_culprit_store");
+        report["snapshot"]["format"] = serde_json::json!(0);
+        fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+        let reason = format!(
+            "This snapshot uses format 0, and this version of Culprit reads format {}",
+            culprit_core::SNAPSHOT_FORMAT
+        );
+        let report_error = format!("{} is not a Culprit report: {reason}", path.display());
+        assert_eq!(load(&path).unwrap_err().message, report_error);
+        assert_eq!(load_analysis_input(&path).err().unwrap().message, report_error);
+        let snapshot_error = format!("{} is not a Culprit snapshot or report: {reason}", path.display());
+        assert_eq!(load_snapshot(&path).unwrap_err().message, snapshot_error);
+        assert_eq!(load_snapshot_and_recorded_changes(&path).unwrap_err().message, snapshot_error);
+        let _ = fs::remove_file(path);
+    }
+
     use culprit_core::SnapshotOptions;
 
     use super::*;

@@ -4,7 +4,7 @@
 //! JSON. psql and mysql client decorations are stripped first.
 
 use culprit_core::PlanKind;
-use culprit_core::{Engine, Error, Plan, PlanNode, Result, t};
+use culprit_core::{Engine, Error, Plan, PlanNode, Result, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -24,6 +24,10 @@ pub mod export;
 pub mod insights;
 pub mod mssql;
 pub mod mysql;
+mod parse_failure;
+pub use parse_failure::{ParseFailure, json_parse_message};
+#[cfg(test)]
+mod parse_failure_tests;
 pub mod plan_compare;
 pub mod plan_diff;
 pub mod postgres;
@@ -84,29 +88,48 @@ pub fn redact_plan(plan: &Plan) -> Plan {
 /// The largest SQL Server plans run to a few megabytes; anything far beyond that is not a plan.
 pub const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
 
+const XML_ENCODINGS: [(&str, &str); 2] =
+    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
+
+/// Plan text from a file, with the provenance needed to report source positions.
+#[derive(Debug)]
+pub struct DecodedPlan {
+    text: String,
+    transformed: bool,
+}
+
+impl DecodedPlan {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub fn parse(&self) -> Result<Plan> {
+        read_plan(&self.text, None, !self.transformed)
+    }
+}
+
 /// Decode a plan file: UTF-8 (with or without a byte-order mark) or UTF-16 with a byte-order mark, which is how SSMS
 /// saves .sqlplan files. A UTF-16 file's XML declaration is rewritten to say UTF-8, which the text now is.
-pub fn decode(bytes: &[u8]) -> Result<String> {
+pub fn decode(bytes: &[u8]) -> Result<DecodedPlan> {
     if bytes.len() > MAX_PLAN_BYTES * 2 {
         return Err(too_large(bytes.len()));
     }
     let utf16 = |units: Vec<u16>| {
         String::from_utf16(&units)
-            .map(|s| {
-                s.replacen("encoding=\"utf-16\"", "encoding=\"utf-8\"", 1).replacen(
-                    "encoding='utf-16'",
-                    "encoding='utf-8'",
-                    1,
-                )
-            })
+            .map(|text| XML_ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
             .map_err(|_| Error::invalid(t!("engine.plans.bad_utf16")))
     };
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => utf16(rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()),
-        [0xFE, 0xFF, rest @ ..] => utf16(rest.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect()),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => text(rest),
-        _ => text(bytes),
-    }
+    let (text, transformed) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => {
+            (utf16(rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect())?, true)
+        }
+        [0xFE, 0xFF, rest @ ..] => {
+            (utf16(rest.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect())?, true)
+        }
+        [0xEF, 0xBB, 0xBF, rest @ ..] => (text(rest)?, true),
+        _ => (text(bytes)?, false),
+    };
+    Ok(DecodedPlan { text, transformed })
 }
 
 fn text(bytes: &[u8]) -> Result<String> {
@@ -117,7 +140,7 @@ fn text(bytes: &[u8]) -> Result<String> {
 /// Which plan format the text is in, if Culprit reads it.
 pub fn detect(text: &str) -> Option<PlanFormat> {
     let text = clean(text);
-    detect_clean(text.trim())
+    detect_clean(text.trim(), false).ok().flatten()
 }
 
 /// A verified native source selects its engine's parser when multiple engines share a serialization format.
@@ -134,15 +157,15 @@ fn native_format(format: PlanFormat, engine: Engine) -> PlanFormat {
 
 /// Read a plan from text in any supported format. The plan keeps the text it came from in `raw` so it can be saved again.
 pub fn parse_plan(input: &str) -> Result<Plan> {
-    read_plan(input, None)
+    read_plan(input, None, true)
 }
 
 /// Parse retained native evidence using its authenticated engine, without relabeling another engine's tree.
 pub fn parse_native_plan(input: &str, engine: Engine) -> Result<Plan> {
-    read_plan(input, Some(engine))
+    read_plan(input, Some(engine), true)
 }
 
-fn read_plan(input: &str, source_engine: Option<Engine>) -> Result<Plan> {
+fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -> Result<Plan> {
     if input.len() > MAX_PLAN_BYTES {
         return Err(too_large(input.len()));
     }
@@ -157,19 +180,32 @@ fn read_plan(input: &str, source_engine: Option<Engine>) -> Result<Plan> {
     if text.is_empty() {
         return Err(Error::invalid(t!("engine.plans.empty")));
     }
-    let detected = detect_clean(text).ok_or_else(|| unrecognized(text))?;
+    // Use the original document whenever cleaning only removed surrounding whitespace.
+    let without_bom = input.trim_start_matches('\u{feff}');
+    let preserves_document = without_bom.len() == input.len() && input.trim_matches([' ', '\t', '\r', '\n']) == text;
+    let document = if preserves_document { input } else { text };
+    let positioned = original_input && preserves_document;
+    let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
     let format = source_engine.map_or(detected, |engine| native_format(detected, engine));
-    let unreadable = |e: Error| Error::invalid(t!("engine.plans.unreadable", format = format.label(), why = e.message));
+    let unreadable = |e: Error| {
+        let error =
+            Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
+        match e.hint_source() {
+            Some(hint) => error.with_hint(hint),
+            None => error,
+        }
+    };
     let mut plan = match format {
         PlanFormat::ClickHouseJson => clickhouse::parse(text),
-        PlanFormat::ShowplanXml => showplan(text),
-        PlanFormat::PostgresJson => postgres_json(text),
-        PlanFormat::YugabyteJson => yugabyte_json(text),
+        PlanFormat::ShowplanXml => showplan(document, positioned),
+        PlanFormat::PostgresJson => postgres_json(document, positioned),
+        PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
         PlanFormat::PostgresText => postgres_text(block),
-        PlanFormat::MysqlJson => mysql_json(text),
+        PlanFormat::MysqlJson => mysql_json(document, positioned),
         PlanFormat::MysqlTree => mysql_tree(text),
-        PlanFormat::SqliteText => sqlite_text(text),
-        PlanFormat::Culprit => culprit_json(text),
+        PlanFormat::SqliteText if is_sqlite_text(without_bom) => sqlite::parse_text_at(without_bom, original_input),
+        PlanFormat::SqliteText => sqlite::parse_text_at(text, false),
+        PlanFormat::Culprit => culprit_json(document, positioned),
     }
     .map_err(unreadable)?;
     if source_engine.is_some_and(|engine| engine != plan.engine) {
@@ -213,32 +249,43 @@ fn can_reopen(plan: &Plan) -> bool {
     true
 }
 
-fn detect_clean(text: &str) -> Option<PlanFormat> {
-    if text.starts_with('<') {
-        return text.contains("ShowPlanXML").then_some(PlanFormat::ShowplanXml);
+fn detect_clean(text: &str, positioned: bool) -> Result<Option<PlanFormat>> {
+    let prefix = text.trim_start();
+    if prefix.starts_with('<') {
+        return Ok(text.contains("ShowPlanXML").then_some(PlanFormat::ShowplanXml));
     }
-    if text.starts_with('{') || text.starts_with('[') {
-        let value: Value = serde_json::from_str(text).ok()?;
-        return json_format(unwrap_json(value)?.0.as_ref()?);
+    if prefix.starts_with('{') || prefix.starts_with('[') {
+        let (value, _) = read_json(text, positioned)?;
+        return Ok(json_format(&value));
     }
-    let first = text.lines().next()?.trim();
+    let first = prefix.lines().next().unwrap_or("").trim();
     if is_sqlite_text(text) {
-        return Some(PlanFormat::SqliteText);
+        return Ok(Some(PlanFormat::SqliteText));
     }
     if first.starts_with("-> ") {
-        return Some(PlanFormat::MysqlTree);
+        return Ok(Some(PlanFormat::MysqlTree));
     }
     let pg_marks =
         |line: &str| line.contains("(cost=") || line.contains("(actual ") || line.contains("(never executed)");
     if pg_marks(first) || text.lines().any(|l| l.trim_start().starts_with("->  ")) {
-        return Some(PlanFormat::PostgresText);
+        return Ok(Some(PlanFormat::PostgresText));
     }
-    None
+    Ok(None)
+}
+
+fn read_json(text: &str, positioned: bool) -> Result<(Value, Option<String>)> {
+    let invalid = |reason: culprit_core::i18n::Message| {
+        Error::invalid(message!("plans.parse.invalid_json", reason = reason))
+            .with_hint(t!("engine.plans.unrecognized.hint"))
+    };
+    let value = serde_json::from_str(text)
+        .map_err(|error| invalid(json_parse_message(&error, positioned.then_some(text.as_bytes()))))?;
+    unwrap_json(value).map_err(|error| invalid(json_parse_message(&error, None)))
 }
 
 /// The plan object inside tool-specific wrappers: `[{"QUERY PLAN": [...]}]` (pgAdmin, psql -A), `{"EXPLAIN": "…"}`.
 /// Returns the value and the statement text when a wrapper carried it.
-fn unwrap_json(value: Value) -> Option<(Option<Value>, Option<String>)> {
+fn unwrap_json(value: Value) -> serde_json::Result<(Value, Option<String>)> {
     let mut value = value;
     let mut statement = None;
     for _ in 0..3 {
@@ -249,7 +296,7 @@ fn unwrap_json(value: Value) -> Option<(Option<Value>, Option<String>)> {
         };
         let Some(inner) = inner else { break };
         value = match inner {
-            Value::String(s) => serde_json::from_str(&s).ok()?,
+            Value::String(s) => serde_json::from_str(&s)?,
             other => other,
         };
     }
@@ -262,7 +309,7 @@ fn unwrap_json(value: Value) -> Option<(Option<Value>, Option<String>)> {
         statement =
             ["Query Text", "query"].iter().find_map(|k| top.get(*k).and_then(Value::as_str)).map(str::to_string);
     }
-    Some((Some(value), statement))
+    Ok((value, statement))
 }
 
 fn wrapper_value(o: &Map<String, Value>) -> Option<Value> {
@@ -374,26 +421,17 @@ fn clean(text: &str) -> String {
     lines.join("\n")
 }
 
-fn showplan(text: &str) -> Result<Plan> {
-    // Text pasted from a UTF-16 file keeps its declaration; the string is UTF-8 by now.
-    let head = text.floor_char_boundary(120);
-    let fixed;
-    let text = if text[..head].contains("encoding=\"utf-16\"") {
-        fixed = text.replacen("encoding=\"utf-16\"", "encoding=\"utf-8\"", 1);
-        fixed.as_str()
-    } else if text[..head].contains("encoding='utf-16'") {
-        fixed = text.replacen("encoding='utf-16'", "encoding='utf-8'", 1);
-        fixed.as_str()
-    } else {
-        text
-    };
-    mssql::parse(text)
+fn showplan(text: &str, positioned: bool) -> Result<Plan> {
+    // Declarations may have been rewritten by decode. Keep accepting a pasted declaration
+    // preceded by whitespace, which the XML parser itself would reject.
+    let (xml, original) = xml::document_text(text);
+    let has_encoding_marker = XML_ENCODINGS.iter().any(|&(old, new)| xml.contains(old) || xml.contains(new));
+    mssql::parse_statement_at(xml, None, positioned && original && !has_encoding_marker)
 }
 
-fn postgres_json(text: &str) -> Result<Plan> {
-    let value: Value = serde_json::from_str(text).map_err(|e| Error::invalid(e.to_string()))?;
-    let (value, statement) = unwrap_json(value).ok_or_else(|| Error::invalid("No plan inside the JSON"))?;
-    postgres_value(&value.unwrap_or(Value::Null), statement.as_deref())
+fn postgres_json(text: &str, positioned: bool) -> Result<Plan> {
+    let (value, statement) = read_json(text, positioned)?;
+    postgres_value(&value, statement.as_deref())
 }
 
 fn postgres_value(value: &Value, statement: Option<&str>) -> Result<Plan> {
@@ -401,10 +439,8 @@ fn postgres_value(value: &Value, statement: Option<&str>) -> Result<Plan> {
     postgres::from_value(value, kind, statement)
 }
 
-fn yugabyte_json(text: &str) -> Result<Plan> {
-    let value: Value = serde_json::from_str(text).map_err(|e| Error::invalid(e.to_string()))?;
-    let (value, statement) = unwrap_json(value).ok_or_else(|| Error::invalid("No plan inside the JSON"))?;
-    let value = value.unwrap_or(Value::Null);
+fn yugabyte_json(text: &str, positioned: bool) -> Result<Plan> {
+    let (value, statement) = read_json(text, positioned)?;
     let kind = if contains_key(&value, "Actual Loops") { PlanKind::Actual } else { PlanKind::Estimated };
     yugabyte::from_value(&value, kind, statement.as_deref())
 }
@@ -413,17 +449,15 @@ fn postgres_text(text: &str) -> Result<Plan> {
     postgres_value(&postgres::text::to_json(text)?, None)
 }
 
-fn mysql_json(text: &str) -> Result<Plan> {
-    let value: Value = serde_json::from_str(text).map_err(|e| Error::invalid(e.to_string()))?;
-    let (value, statement) = unwrap_json(value).ok_or_else(|| Error::invalid("No plan inside the JSON"))?;
-    let value = value.unwrap_or(Value::Null);
+fn mysql_json(text: &str, positioned: bool) -> Result<Plan> {
+    let (value, statement) = read_json(text, positioned)?;
     let value = match value {
         Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
         other => other,
     };
     if value.get("query_block").is_some() {
-        let json = serde_json::to_string(&value).map_err(|e| Error::internal(e.to_string()))?;
-        return mysql::parse(&json, PlanKind::Estimated, statement.as_deref(), None);
+        let json = serde_json::to_string(&value).map_err(|_| Error::internal(message!("plans.parse.encode_mysql")))?;
+        return mysql::parse_at(&json, PlanKind::Estimated, statement.as_deref(), None, false);
     }
     // Version 2 nodes carry the same operation text as the tree format; draw them through the tree reader.
     let mut tree = String::new();
@@ -438,10 +472,6 @@ fn is_sqlite_text(text: &str) -> bool {
     sqlite::is_text_plan(text)
 }
 
-fn sqlite_text(text: &str) -> Result<Plan> {
-    sqlite::parse_text(text)
-}
-
 fn mysql_tree(text: &str) -> Result<Plan> {
     let mut plan = mysql::tree::parse(text, None, None)?;
     if !text.contains("(actual ") && !text.contains("(never executed)") {
@@ -450,15 +480,13 @@ fn mysql_tree(text: &str) -> Result<Plan> {
     Ok(plan)
 }
 
-fn culprit_json(text: &str) -> Result<Plan> {
-    let mut plan: Plan = serde_json::from_str(text).map_err(|e| {
-        // A plan Culprit saved lacks a field this version writes (its facts, say): another version saved it, and this
-        // one doesn't read what others save. The engine's own plan text always reads.
-        if e.to_string().starts_with("missing field") {
-            Error::invalid(t!("engine.plans.other_version", why = e.to_string()))
-        } else {
-            Error::invalid(e.to_string())
-        }
+fn culprit_json(text: &str, positioned: bool) -> Result<Plan> {
+    let mut plan: Plan = serde_json::from_str(text).map_err(|error| {
+        Error::invalid(message!(
+            "engine.plans.saved_json_unreadable",
+            reason = json_parse_message(&error, positioned.then_some(text.as_bytes()))
+        ))
+        .with_hint(message!("engine.plans.saved_json_hint"))
     })?;
     let original_ids = unique_node_ids(&plan);
     renumber(&mut plan.root, &mut 0, original_ids.as_ref());

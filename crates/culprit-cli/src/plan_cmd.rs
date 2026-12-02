@@ -109,13 +109,13 @@ async fn load(ws: &Workspace, source: &str) -> Result<(Plan, String)> {
     if source == "-" {
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).map_err(|e| Error::invalid(e.to_string()))?;
-        return Ok((plans::parse_plan(&plans::decode(&bytes)?)?, culprit_core::t!("cli.plan_cmd.stdin")));
+        return Ok((plans::decode(&bytes)?.parse()?, culprit_core::t!("cli.plan_cmd.stdin")));
     }
     let path = Path::new(source);
     if path.is_file() {
         let bytes = std::fs::read(path).map_err(|e| Error::invalid(format!("{source}: {e}")))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| source.into());
-        return Ok((plans::parse_plan(&plans::decode(&bytes)?)?, name));
+        return Ok((plans::decode(&bytes)?.parse()?, name));
     }
     let parts: Vec<&str> = source.split(':').collect();
     let (connection, query_id, plan_id) = match parts.as_slice() {
@@ -132,4 +132,26 @@ async fn load(ws: &Workspace, source: &str) -> Result<(Plan, String)> {
         None => culprit_core::t!("cli.plan_cmd.query_name", id = query_id),
     };
     Ok((plan, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn malformed_decoded_file_omits_the_shifted_position() {
+        let dir = std::env::temp_dir().join(format!("culprit-plan-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("plan.json");
+        let json = r#"{"x": "encoding='utf-16'",}"#;
+        let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(json.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        std::fs::write(&file, bytes).unwrap();
+
+        let result = load(&Workspace::open_in(&dir), file.to_str().unwrap()).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let error = result.unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "The plan is not valid JSON (invalid syntax)");
+    }
 }

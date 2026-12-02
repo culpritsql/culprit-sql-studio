@@ -271,7 +271,7 @@ fn with_details(report: &Report, mut digest: culprit_core::Digest) -> culprit_co
 fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
     let bytes = std::fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+        serde_json::from_slice(&bytes).map_err(|e| reports::malformed_report(path, &bytes, &e))?;
     if value.get("snapshot").is_some() || value.get("counts").is_none() || value.get("findings").is_none() {
         return Ok(None);
     }

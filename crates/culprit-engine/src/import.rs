@@ -470,7 +470,7 @@ fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
 fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
     culprit_plans::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
-            Error::invalid(culprit_core::t!("engine.import.invalid_xml", file = file, why = e.to_string()))
+            Error::invalid(culprit_core::message!("engine.import.invalid_xml", file = file, why = e.message()))
         })?;
         datagrip_sources(&doc, file, users)
     })
@@ -922,6 +922,16 @@ mod tests {
     </data-source>
   </component>
 </project>"#;
+
+    #[test]
+    fn datagrip_parse_failure_keeps_the_xml_position_without_the_element_name() {
+        let xml = "<dataSources>\n<marker-plan value='marker-plan'></wrong></dataSources>";
+        let error = parse_datagrip(xml, "dataSources.xml", &BTreeMap::new()).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert!(error.message.contains("mismatched XML tags at line 2, column 34"), "{error}");
+        assert!(!format!("{error:?}").contains("marker-plan"), "{error:?}");
+        assert!(!serde_json::to_string(&error).unwrap().contains("marker-plan"), "{error:?}");
+    }
 
     #[test]
     fn datagrip_data_sources() {

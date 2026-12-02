@@ -337,7 +337,7 @@ impl ArchiveWebApp {
                 }
             }
             ("POST", "/api/plans/parse") => {
-                let parsed: Result<ParsePlanBody> = parse_json(body);
+                let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
@@ -351,7 +351,7 @@ impl ArchiveWebApp {
                 }
             }
             ("POST", "/api/plans/diff") => {
-                let parsed: Result<DiffPlansBody> = parse_json(body);
+                let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
@@ -373,7 +373,7 @@ impl ArchiveWebApp {
                 }
             }
             ("POST", "/api/plans/export-plan") => {
-                let parsed: Result<ExportPlanBody> = parse_json(body);
+                let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
@@ -389,7 +389,7 @@ impl ArchiveWebApp {
                 }
             }
             ("POST", "/api/plans/export-diff") => {
-                let parsed: Result<ExportDiffBody> = parse_json(body);
+                let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
@@ -539,6 +539,17 @@ struct ExportDiffBody {
 
 fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
     serde_json::from_slice(body).map_err(|err| Error::invalid(err.to_string()))
+}
+
+fn parse_plan_json<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
+    serde_json::from_slice(body).map_err(|error| {
+        culprit_core::i18n::scope(lang, || {
+            Error::invalid(culprit_core::message!(
+                "archive_web.plan.invalid_request",
+                reason = culprit_plans::json_parse_message(&error, Some(body))
+            ))
+        })
+    })
 }
 
 fn json_ok<T: Serialize>(value: &T) -> HttpResponse {
@@ -764,13 +775,63 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(2 * 1024 * 1024)
             .spawn(move || {
-                let request: DiffPlansBody = parse_json(body.as_bytes()).unwrap();
+                let request: DiffPlansBody = parse_plan_json(body.as_bytes(), "en").unwrap();
                 assert_eq!(request.a.depth(), culprit_core::MAX_PLAN_DEPTH);
                 assert_eq!(request.b.depth(), culprit_core::MAX_PLAN_DEPTH);
             })
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_endpoints_return_the_localized_typed_failure_without_the_request_value() {
+        let marker = "archive-plan-marker";
+        let plan = serde_json::json!({"root":{"id":marker},"engine":"mysql","total_cost":1});
+        let app = test_app(test_options());
+        let headers = BTreeMap::from([
+            ("host".into(), LOOPBACK.into()),
+            ("content-type".into(), "application/json".into()),
+            ("x-culprit-lang".into(), "fr".into()),
+        ]);
+        for (endpoint, request) in [
+            ("parse", serde_json::json!({(marker):""})),
+            ("diff", serde_json::json!({"a":plan,"b":plan,"nameA":"a","nameB":"b"})),
+            ("export-plan", serde_json::json!({"plan":plan,"title":"plan","format":"markdown","options":{}})),
+            (
+                "export-diff",
+                serde_json::json!({"a":plan,"b":plan,"nameA":"a","nameB":"b","format":"markdown","options":{}}),
+            ),
+        ] {
+            // The raw error can quote the unknown envelope field or the wrong-typed Plan ID.
+            let body = format!("\n\n{request}");
+            let response = app
+                .dispatch(
+                    LOOPBACK.parse().unwrap(),
+                    "POST",
+                    &format!("/api/plans/{endpoint}"),
+                    &headers,
+                    body.as_bytes(),
+                    &Default::default(),
+                )
+                .await;
+            assert_eq!(response.status, 400, "{endpoint}");
+            let wire = String::from_utf8(response.body).unwrap();
+            assert!(!wire.contains(marker), "{endpoint}: {wire}");
+            let value: serde_json::Value = serde_json::from_str(&wire).unwrap();
+            assert_eq!(value["code"], "invalid_input", "{endpoint}: {wire}");
+            let payload = body.lines().nth(2).unwrap();
+            let column = payload.find(marker).unwrap() + marker.len() + 1;
+            assert_eq!(
+                value,
+                serde_json::json!({
+                    "code":"invalid_input",
+                    "message":format!("Impossible de lire la requête de plan : données invalides à la ligne 3, colonne {column}"),
+                    "hint":null
+                }),
+                "{endpoint}"
+            );
+        }
     }
 
     #[tokio::test]

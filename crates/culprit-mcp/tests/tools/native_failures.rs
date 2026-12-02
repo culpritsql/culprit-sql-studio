@@ -13,6 +13,9 @@ mod http;
 #[path = "../../../../tests/support/tds.rs"]
 mod tds;
 
+#[path = "plan_failures.rs"]
+mod plan_failures;
+
 const IDENTIFIER: &str = "private\"native_value_canary";
 const FAILED_SQL: &str = "SELECT * FROM \"private\"\"native_value_canary\"";
 
@@ -39,6 +42,29 @@ impl Provider for NativeFailure {
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         self.native.explain(sql, mode).await
+    }
+
+    async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
+        self.native.query_progress(session, with_plan).await
+    }
+
+    async fn last_actual_plan(
+        &self,
+        request: &culprit_core::telemetry::RetainedActualPlanRequest,
+    ) -> Result<culprit_core::telemetry::RetainedActualPlan> {
+        self.native.last_actual_plan(request).await
+    }
+
+    async fn explain_recorded(&self, statement: culprit_core::RecordedStatement<'_>) -> Result<Plan> {
+        self.native.explain_recorded(statement).await
+    }
+
+    async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
+        self.native.stored_plan(query, plan).await
+    }
+
+    async fn deadlocks(&self, hours: f64) -> Result<culprit_core::DeadlockReport> {
+        self.native.deadlocks(hours).await
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -296,12 +322,17 @@ async fn postgres_reply(socket: &mut TcpStream, tag: u8, payload: &[u8]) {
     socket.write_all(payload).await.unwrap();
 }
 
-async fn postgres_read(listener: &TcpListener) {
+async fn postgres_login(listener: &TcpListener) -> TcpStream {
     let (mut socket, _) = listener.accept().await.unwrap();
     let size = socket.read_u32().await.unwrap() as usize;
     socket.read_exact(&mut vec![0; size - 4]).await.unwrap();
     postgres_reply(&mut socket, b'R', &0u32.to_be_bytes()).await;
     postgres_reply(&mut socket, b'Z', b"I").await;
+    socket
+}
+
+async fn postgres_read(listener: &TcpListener) {
+    let mut socket = postgres_login(listener).await;
     let mut echoed = false;
     while let Ok(tag) = socket.read_u8().await {
         let size = socket.read_u32().await.unwrap() as usize;
@@ -386,16 +417,16 @@ mod mysql_wire {
     const TRANSACTIONS: u32 = 1 << 13;
     const SECURE_CONNECTION: u32 = 1 << 15;
     const PLUGIN_AUTH: u32 = 1 << 19;
-    const OK: &[u8] = &[0, 0, 0, 2, 0, 0, 0];
+    pub(super) const OK: &[u8] = &[0, 0, 0, 2, 0, 0, 0];
 
-    async fn reply(socket: &mut TcpStream, sequence: u8, payload: &[u8]) {
+    pub(super) async fn reply(socket: &mut TcpStream, sequence: u8, payload: &[u8]) {
         let mut header = u32::try_from(payload.len()).unwrap().to_le_bytes();
         header[3] = sequence;
         socket.write_all(&header).await.unwrap();
         socket.write_all(payload).await.unwrap();
     }
 
-    async fn packet(socket: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+    pub(super) async fn packet(socket: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
         let mut header = [0; 4];
         socket.read_exact(&mut header).await?;
         let sequence = header[3];
@@ -405,7 +436,7 @@ mod mysql_wire {
         Ok((sequence, payload))
     }
 
-    async fn login(socket: &mut TcpStream) {
+    pub(super) async fn login(socket: &mut TcpStream) {
         let mut greeting = b"\x0a8.0.40\0\x01\0\0\0abcdefgh\0".to_vec();
         let flags = (PROTOCOL_41 | TRANSACTIONS | SECURE_CONNECTION | PLUGIN_AUTH).to_le_bytes();
         greeting.extend_from_slice(&flags[..2]);
@@ -419,7 +450,44 @@ mod mysql_wire {
         reply(socket, 2, OK).await;
     }
 
-    pub(super) async fn serve(listener: &TcpListener) {
+    pub(super) async fn result(socket: &mut TcpStream, columns: &[&str], rows: &[&[Option<&str>]], binary: bool) {
+        let mut sequence = 1;
+        reply(socket, sequence, &[u8::try_from(columns.len()).unwrap()]).await;
+        for column in columns {
+            sequence += 1;
+            reply(socket, sequence, &column_definition(column)).await;
+        }
+        sequence += 1;
+        reply(socket, sequence, EOF).await;
+        for values in rows {
+            sequence += 1;
+            let mut row = if binary { vec![0; 1 + (columns.len() + 2).div_ceil(8)] } else { Vec::new() };
+            for (index, value) in values.iter().enumerate() {
+                match (value, binary) {
+                    (Some(value), _) => {
+                        row.push(u8::try_from(value.len()).unwrap());
+                        row.extend(value.as_bytes());
+                    }
+                    (None, false) => row.push(0xfb),
+                    (None, true) => row[1 + (index + 2) / 8] |= 1 << ((index + 2) % 8),
+                }
+            }
+            reply(socket, sequence, &row).await;
+        }
+        reply(socket, sequence + 1, EOF).await;
+    }
+
+    pub(super) const EOF: &[u8] = &[0xfe, 0, 0, 2, 0];
+
+    pub(super) fn column_definition(name: &str) -> Vec<u8> {
+        let mut column = b"\x03def\0\0\0".to_vec();
+        column.push(u8::try_from(name.len()).unwrap());
+        column.extend(name.as_bytes());
+        column.extend(b"\0\x0c\x2d\0\xff\xff\0\0\xfd\0\0\0\0\0");
+        column
+    }
+
+    pub(super) async fn serve(listener: &TcpListener, bad_plan: Option<&str>) {
         let (mut socket, _) = listener.accept().await.unwrap();
         login(&mut socket).await;
         while let Ok((sequence, payload)) = packet(&mut socket).await {
@@ -430,6 +498,16 @@ mod mysql_wire {
                 // Initial connection variables are queried using COM_QUERY. The settings probe is
                 // allowed to report no rows, then each SET/USE succeeds.
                 0x03 if !sql.contains("EXPLAIN FORMAT=JSON SELECT") => reply(&mut socket, 1, OK).await,
+                // Code 1295 makes the real reader use its supported text-protocol fallback.
+                0x16 if bad_plan.is_some() => {
+                    assert!(sql.contains("EXPLAIN FORMAT=JSON SELECT 1"), "{sql}");
+                    reply(&mut socket, 1, b"\xff\x0f\x05#HY000Unsupported prepared statement").await;
+                }
+                0x03 if bad_plan.is_some() => {
+                    assert!(sql.contains("EXPLAIN FORMAT=JSON SELECT 1"), "{sql}");
+                    result(&mut socket, &["EXPLAIN"], &[&[bad_plan]], false).await;
+                    return;
+                }
                 // COM_STMT_PREPARE is where the real engine compiles the explanation.
                 0x16 | 0x03 => {
                     assert!(sql.contains("EXPLAIN FORMAT=JSON"), "{sql}");
@@ -457,7 +535,7 @@ async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
     });
     let peer = tokio::spawn(async move {
         for _ in 0..FAILING_READS {
-            mysql_wire::serve(&listener).await;
+            mysql_wire::serve(&listener, None).await;
         }
     });
     assert_disclosure(&f, json!(1146), "database.missing-object", true).await;

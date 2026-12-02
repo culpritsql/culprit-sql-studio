@@ -416,3 +416,30 @@ async fn an_oversized_native_live_plan_stops_once_and_closes_without_followup_or
     assert_eq!(io.queries.len(), 6);
     assert!(io.replies.is_empty());
 }
+
+#[tokio::test]
+async fn a_malformed_live_plan_reports_where_without_repeating_the_document() {
+    let json = "{\n  \"statement\": \"marker-plan\",}";
+    let mut replies = bound(BEFORE, "8.4.0", Some(UUID), false, 100, true);
+    replies.push(Ok(vec![statement(&[])]));
+    replies.push(Ok(vec![stage(&[])]));
+    replies.push(Ok(vec![Rec::from_values(vec![("EXPLAIN", json.into())])]));
+    replies.push(Ok(vec![statement(&[])]));
+    replies.extend(after());
+    let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
+    let live =
+        query_progress_from(&mut io, &connector(), 7, &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES), true)
+            .await
+            .unwrap();
+    assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
+    assert_eq!(live.running, Some(true));
+    assert!(live.plan.is_none());
+    assert!(!serde_json::to_string(&live).unwrap().contains("marker-plan"), "{:?}", live.note);
+    let parser_message = "The server returned a plan Culprit cannot read: invalid syntax at line 2, column 30";
+    let expected_note = format!(
+        "{} {}",
+        culprit_core::t!("provider.mysql.progress.no_operator_progress"),
+        culprit_core::t!("provider.mysql.progress.plan_unavailable", error = parser_message),
+    );
+    assert_eq!(live.note.as_deref(), Some(expected_note.as_str()));
+}

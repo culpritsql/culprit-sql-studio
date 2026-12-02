@@ -42,13 +42,14 @@ pub fn parse_xml(input: &[u8], limits: NativeLogLimits) -> Parsed<ParsedEventXml
     if matches!(input, [0xff, 0xfe, ..] | [0xfe, 0xff, ..]) && !input.len().is_multiple_of(2) {
         return Err(NativeLogProblem::InvalidEncoding);
     }
-    let xml = crate::decode(input).map_err(|_| NativeLogProblem::InvalidEncoding)?;
+    let decoded = crate::decode(input).map_err(|_| NativeLogProblem::InvalidEncoding)?;
+    let xml = decoded.as_str();
     if xml.len() > limits.input_bytes {
         return Err(NativeLogProblem::InputLimit);
     }
-    crate::xml::read(&xml, |doc| {
+    crate::xml::read(xml, |doc| {
         let doc = doc.map_err(|_| NativeLogProblem::MalformedRecord)?;
-        parse_document(&doc, &xml, limits)
+        parse_document(&doc, xml, limits)
     })
 }
 

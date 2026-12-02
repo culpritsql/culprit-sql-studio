@@ -22,9 +22,8 @@ fn native_docdb_plans_are_imported_as_yugabyte_with_total_rows_and_native_metric
     assert_eq!(imported.facts().docdb, plan.facts().docdb);
 }
 
-// A plan another version of Culprit saved isn't read: what's missing from it says so, and where to go instead.
 #[test]
-fn a_plan_another_version_saved_says_so() {
+fn a_saved_plan_missing_required_facts_reports_the_shape_error() {
     let plan = parse_plan(&fixture("mssql-seek.sqlplan")).unwrap();
     let mut older = serde_json::to_value(&plan).unwrap();
     older["root"].as_object_mut().unwrap().remove("facts");
@@ -32,8 +31,10 @@ fn a_plan_another_version_saved_says_so() {
     assert_eq!(detect(&text), Some(PlanFormat::Culprit));
     let refused = parse_plan(&text).unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidInput);
-    assert!(refused.message.contains("saved by another version of Culprit"), "{}", refused.message);
-    assert!(refused.message.contains("engine's own plan text"), "{}", refused.message);
+    assert!(
+        refused.message.contains("the saved plan does not match the expected shape (invalid data at line 1, column "),
+        "{refused}"
+    );
 }
 
 fn fixture(name: &str) -> String {
@@ -71,10 +72,10 @@ fn reads_sqlplan_files_saved_as_utf16() {
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(declared.encode_utf16().flat_map(u16::to_le_bytes));
     let decoded = decode(&bytes).unwrap();
-    assert!(decoded.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
-    let plan = parse_plan(&decoded).unwrap();
+    assert!(decoded.as_str().starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
+    let plan = decoded.parse().unwrap();
     assert!(plan.nodes().iter().any(|n| n.op == "Index Scan"));
-    assert_eq!(decode(b"\xEF\xBB\xBFhello").unwrap(), "hello");
+    assert_eq!(decode(b"\xEF\xBB\xBFhello").unwrap().as_str(), "hello");
     assert_eq!(decode(&[0xC3, 0x28]).unwrap_err().code, ErrorCode::InvalidInput);
 }
 

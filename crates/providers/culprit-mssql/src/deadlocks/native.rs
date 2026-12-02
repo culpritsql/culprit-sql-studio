@@ -103,6 +103,29 @@ mod tests {
     use crate::{resources::test_support::FakeRead, value::Val};
     use culprit_plans::mssql::test_support::deadlocks::{KEY_LOOKUP_XDL, event};
 
+    #[tokio::test]
+    async fn malformed_file_rows_produce_a_position_without_the_graph_xml() {
+        let xml = "<deadlock>\n<marker-plan value='marker-plan'></wrong></deadlock>";
+        let mut io = FakeRead::new(vec![Ok(vec![file_row("2026-10-11T12:05:01Z", xml)])]);
+        let error = read_file(
+            &mut io,
+            "/var/opt/mssql/log/system_health_*.xel",
+            "2026-10-11T12:00:00Z",
+            "2026-10-11T12:10:00Z",
+            50,
+            true,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(io.calls.len(), 1);
+        assert!(io.calls[0].sql.contains("sys.fn_xe_file_target_read_file"));
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert!(!format!("{error:?}").contains("marker-plan"), "{error:?}");
+        assert!(!serde_json::to_string(&error).unwrap().contains("marker-plan"), "{error:?}");
+        assert!(error.message.contains("mismatched XML tags at line 2, column 34"), "{error}");
+    }
+
     #[test]
     fn native_file_occurrence_identity_preserves_full_clocks_and_original_positions() {
         let at = "2026-10-11T12:05:01.1234567Z";

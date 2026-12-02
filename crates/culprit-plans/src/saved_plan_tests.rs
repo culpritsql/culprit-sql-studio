@@ -33,7 +33,7 @@ fn a_saved_plan_reopens_at_the_depth_limit_on_a_worker_stack() {
                 if depth < FIRST_DEPTH_PAST_JSON_LIMIT {
                     assert_eq!(error.message, depth_error, "depth {depth}");
                 } else {
-                    assert_eq!(error.message, t!("engine.plans.unrecognized.json"), "depth {depth}");
+                    assert!(error.message.contains("invalid syntax at line 1, column "), "depth {depth}: {error}");
                     assert_eq!(error.hint, Some(t!("engine.plans.unrecognized.hint")));
                 }
             }
@@ -95,14 +95,12 @@ fn unknown_fields_in_a_saved_plan_and_its_operators_are_ignored() {
 
 #[test]
 fn saved_plan_field_errors_keep_their_source_positions() {
-    let missing = t!("engine.plans.other_version", why = "missing field `id` at line 1 column 10");
-    for (root, reason) in [
-        (r#"{"id":1,"id":2}"#, "duplicate field `id` at line 1 column 20"),
-        (r#"{"children":[{"id":1,"id":2}]}"#, "duplicate field `id` at line 1 column 33"),
-        (r#"{"id":"x"}"#, r#"invalid type: string "x", expected u32 at line 1 column 17"#),
-        ("{}", missing.as_str()),
-    ] {
+    for (root, column) in
+        [(r#"{"id":1,"id":2}"#, 20), (r#"{"children":[{"id":1,"id":2}]}"#, 33), (r#"{"id":"x"}"#, 17), ("{}", 10)]
+    {
         let input = format!(r#"{{"root":{root},"engine":"mysql","total_cost":1}}"#);
+        let reason =
+            format!("the saved plan does not match the expected shape (invalid data at line 1, column {column})");
         assert_eq!(
             parse_plan(&input).unwrap_err().message,
             t!("engine.plans.unreadable", format = PlanFormat::Culprit.label(), why = reason),

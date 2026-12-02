@@ -162,3 +162,32 @@ fn xel_and_extended_events_xml_abis_keep_routes_distinct_redact_literals_and_hon
         response(parse_xel(SAMPLE_XEL, r#"{"input_bytes":0,"record_bytes":1,"field_bytes":1,"records":1}"#));
     assert_eq!(bad_limits["Err"]["code"], "invalid_input");
 }
+
+#[test]
+fn parser_error_abi_reports_category_and_position_without_document_text() {
+    let saved = r#"{"root":{"id":"marker-plan"},"engine":"mysql","total_cost":1}"#;
+    let xml = "\n<marker-plan value='marker-plan'></wrong>";
+    let plan = format!("<ShowPlanXML>{xml}</ShowPlanXML>");
+    let deadlock = format!("<deadlock>{xml}</deadlock>");
+    for (result, expected) in [
+        (
+            parse_plan(saved, "null"),
+            "This looks like Culprit plan JSON but Culprit couldn't read it: the saved plan does not match the expected shape (invalid data at line 1, column 27)",
+        ),
+        (diff_plans(saved, "a", saved, "b", "{}"), "invalid data"),
+        (
+            parse_plan(&plan, "\"mssql\""),
+            "This looks like SQL Server showplan XML but Culprit couldn't read it: Could not read the SQL Server plan XML: mismatched XML tags at line 2, column 34",
+        ),
+        (
+            parse_deadlock(&deadlock),
+            "This isn't a deadlock graph Culprit can read: mismatched XML tags at line 2, column 34",
+        ),
+    ] {
+        let wire = result.unwrap();
+        assert!(!wire.contains("marker-plan"), "{wire}");
+        let failure = &serde_json::from_str::<Value>(&wire).unwrap()["Err"];
+        assert_eq!(failure["code"], "invalid_input", "{failure}");
+        assert_eq!(failure["message"], expected);
+    }
+}

@@ -5,6 +5,8 @@
 //! parse and walk on a thread sized for that depth. WebAssembly runs the same bounded operation synchronously; its
 //! package supplies the matching stack budget without requiring operating-system threads.
 
+use crate::ParseFailure;
+
 /// The deepest element nesting read. A showplan's long predicates nest a few hundred levels at most.
 pub const MAX_DEPTH: usize = 1024;
 
@@ -14,13 +16,21 @@ const STACK: usize = 32 * 1024 * 1024;
 
 /// Parse `text` (no DTD) and hand the outcome to `walk`. Native builds use a thread sized for it. A document deeper than
 /// [`MAX_DEPTH`] reaches `walk` as an error, found by a scan that doesn't recurse.
-pub fn read<T: Send>(text: &str, walk: impl FnOnce(Result<roxmltree::Document<'_>, String>) -> T + Send) -> T {
+pub fn read<T: Send>(text: &str, walk: impl FnOnce(Result<roxmltree::Document<'_>, ParseFailure>) -> T + Send) -> T {
     let parse_and_walk = || {
         let doc = if nests_deeper_than(text, MAX_DEPTH) {
-            Err(format!("the XML nests elements more than {MAX_DEPTH} deep"))
+            Err(ParseFailure::xml_depth())
         } else {
             let options = roxmltree::ParsingOptions { allow_dtd: false, ..roxmltree::ParsingOptions::default() };
-            roxmltree::Document::parse_with_options(text, options).map_err(|e| e.to_string())
+            roxmltree::Document::parse_with_options(text, options).map_err(|error| {
+                let failure = ParseFailure::xml(error);
+                // roxmltree counts LF for positions, so a bare CR can shift both coordinates.
+                if text.match_indices('\r').any(|(index, _)| text.as_bytes().get(index + 1) != Some(&b'\n')) {
+                    failure.without_position()
+                } else {
+                    failure
+                }
+            })
         };
         walk(doc)
     };
@@ -38,6 +48,22 @@ pub fn read<T: Send>(text: &str, walk: impl FnOnce(Result<roxmltree::Document<'_
             .unwrap_or_else(|e| panic!("could not start a thread to read XML: {e}"));
         worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
+}
+
+/// Keep original coordinates unless accepting clipboard whitespace requires normalization.
+pub(crate) fn document_text(text: &str) -> (&str, bool) {
+    let without_bom = text.trim_start_matches('\u{feff}');
+    let trimmed = without_bom.trim().trim_start_matches('\u{feff}').trim();
+    let xml_whitespace = without_bom.trim_matches([' ', '\t', '\r', '\n']);
+    // The parser accepts one leading BOM and XML whitespace, but a declaration must start the document.
+    if trimmed != xml_whitespace
+        || text.len() - without_bom.len() > '\u{feff}'.len_utf8()
+        || (trimmed.starts_with("<?xml") && !without_bom.starts_with("<?xml"))
+    {
+        (trimmed, false)
+    } else {
+        (text, true)
+    }
 }
 
 /// Whether some element in `text` is nested more than `limit` deep: start tags open a level, end tags close one,
@@ -113,7 +139,7 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
-        assert!(outcome.unwrap_err().contains("nests elements more than"));
+        assert_eq!(outcome.unwrap_err(), ParseFailure::xml_depth());
 
         let fits = format!("{}{}", "<a>".repeat(MAX_DEPTH), "</a>".repeat(MAX_DEPTH));
         let read_back = std::thread::Builder::new()

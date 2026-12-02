@@ -14,11 +14,7 @@ pub const TEMP_BTREE: &str = "Temp B-Tree";
 /// Whether text is `EXPLAIN QUERY PLAN` output as the sqlite3 shell prints it: the tree under a `QUERY PLAN` line
 /// (`|--SCAN orders`, `` `--USE TEMP B-TREE FOR ORDER BY ``), or the rows as `id|parent|notused|detail`.
 pub fn is_text_plan(text: &str) -> bool {
-    let mut lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .skip_while(|l| l.replace(' ', "") == "id|parent|notused|detail");
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty()).skip_while(|line| is_list_header(line));
     let Some(first) = lines.next() else { return false };
     if first == "QUERY PLAN" {
         // psql heads a PostgreSQL plan with the same line and a border under it; the shell goes straight to its steps.
@@ -30,38 +26,44 @@ pub fn is_text_plan(text: &str) -> bool {
 /// A pasted plan: the shell's tree or its rows. The statement isn't in the text, so a table keeps the alias the
 /// statement gave it.
 pub fn parse_text(text: &str) -> Result<Plan> {
-    let lines: Vec<&str> =
-        text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).take(MAX_NODES + 2).collect();
-    if lines.len()
-        > MAX_NODES
-            + usize::from(
-                lines
-                    .first()
-                    .is_some_and(|l| l.trim() == "QUERY PLAN" || l.replace(' ', "") == "id|parent|notused|detail"),
-            )
-    {
+    parse_text_at(text, true)
+}
+
+pub(crate) fn parse_text_at(text: &str, positioned: bool) -> Result<Plan> {
+    let lines: Vec<(usize, &str)> = text
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim_end()))
+        .filter(|(_, line)| !line.trim().is_empty())
+        .take(MAX_NODES + 2)
+        .collect();
+    let header = lines.first().map_or("", |(_, line)| line.trim());
+    if lines.len() > MAX_NODES + usize::from(header == "QUERY PLAN" || is_list_header(header)) {
         return Err(too_many_steps());
     }
-    let rows: Vec<(i64, i64, String)> = if lines.first().is_some_and(|l| l.trim() == "QUERY PLAN") {
+    let rows: Vec<(i64, i64, String)> = if header == "QUERY PLAN" {
         // Each level indents three columns ("|  " or "   ") before its "|--" or "`--".
         let mut parents: Vec<i64> = vec![0];
         let mut rows = Vec::new();
-        for (n, line) in lines[1..].iter().enumerate() {
+        for (index, &(number, line)) in lines[1..].iter().enumerate() {
             let Some(at) = line.find("|--").into_iter().chain(line.find("`--")).min() else {
-                return Err(culprit_core::Error::invalid(t!(
-                    "provider.sqlite.plan.not_a_step",
-                    line = format::digits((n + 2).to_string()),
-                    text = *line
-                )));
+                let message = if positioned {
+                    culprit_core::message!("provider.sqlite.plan.not_a_step", line = number)
+                } else {
+                    culprit_core::message!("provider.sqlite.plan.invalid_step")
+                };
+                return Err(Error::invalid(message));
             };
             let depth = at / 3;
             if depth >= parents.len() {
-                return Err(Error::invalid(t!(
-                    "provider.sqlite.plan.skips_a_level",
-                    line = format::digits((n + 2).to_string())
-                )));
+                let message = if positioned {
+                    culprit_core::message!("provider.sqlite.plan.skips_a_level", line = number)
+                } else {
+                    culprit_core::message!("provider.sqlite.plan.missing_parent_level")
+                };
+                return Err(Error::invalid(message));
             }
-            let id = n as i64 + 1;
+            let id = index as i64 + 1;
             parents.truncate(depth + 1);
             let parent = *parents.last().unwrap_or(&0);
             rows.push((id, parent, line[at + 3..].trim().to_string()));
@@ -70,20 +72,25 @@ pub fn parse_text(text: &str) -> Result<Plan> {
         rows
     } else {
         lines
-            .iter()
-            .filter(|l| l.replace(' ', "") != "id|parent|notused|detail")
-            .map(|l| list_row(l).ok_or_else(|| Error::invalid(t!("provider.sqlite.plan.not_a_row"))))
+            .into_iter()
+            .map(|(_, line)| line)
+            .filter(|line| !is_list_header(line))
+            .map(|line| list_row(line).ok_or_else(|| Error::invalid(t!("provider.sqlite.plan.not_a_row"))))
             .collect::<Result<_>>()?
     };
     if rows.is_empty() {
-        return Err(culprit_core::Error::invalid(t!("provider.sqlite.plan.no_steps")));
+        return Err(Error::invalid(t!("provider.sqlite.plan.no_steps")));
     }
     let mut plan = plan_from_rows("", &rows)?;
     plan.statement = None;
     Ok(plan)
 }
 
-/// `2|0|0|SCAN orders`: a row of `EXPLAIN QUERY PLAN` in the shell's list mode.
+fn is_list_header(line: &str) -> bool {
+    line.replace(' ', "") == "id|parent|notused|detail"
+}
+
+/// A row of EXPLAIN QUERY PLAN in the shell's list mode, such as 2|0|0|SCAN orders.
 fn list_row(line: &str) -> Option<(i64, i64, String)> {
     let mut parts = line.splitn(4, '|');
     let id = parts.next()?.trim().parse().ok()?;

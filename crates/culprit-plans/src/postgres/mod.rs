@@ -25,8 +25,12 @@ const CONSUMED: &[&str] = &[
 
 /// Parse `EXPLAIN (FORMAT JSON)` output into Culprit's plan model.
 pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
-    let value: Value = serde_json::from_str(json)
-        .map_err(|e| Error::internal(t!("provider.postgres.plan.unreadable", error = e.to_string())))?;
+    let value: Value = serde_json::from_str(json).map_err(|e| {
+        Error::internal(culprit_core::message!(
+            "provider.postgres.plan.unreadable",
+            error = crate::json_parse_message(&e, Some(json.as_bytes()))
+        ))
+    })?;
     let mut plan = from_value(&value, kind, statement)?;
     plan.raw = Some(json.into());
     Ok(plan)

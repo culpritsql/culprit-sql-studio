@@ -119,8 +119,12 @@ fn empty_showplan(doc: &Document) -> bool {
 /// Parse the statement whose `QueryHash` matches (a batch or procedure plan holds every statement), or the most
 /// expensive statement when none matches.
 pub fn parse_statement(xml: &str, query_hash: Option<&str>) -> Result<Plan> {
+    parse_statement_at(xml, query_hash, true)
+}
+
+pub(crate) fn parse_statement_at(xml: &str, query_hash: Option<&str>, positioned: bool) -> Result<Plan> {
     crate::xml::read(xml, |doc| {
-        let doc = doc.map_err(unreadable)?;
+        let doc = doc.map_err(|error| unreadable(if positioned { error } else { error.without_position() }))?;
         read_statement(&doc, xml, StatementSelection::Pasted(query_hash), None)
     })
 }
@@ -278,8 +282,8 @@ pub fn original_statement_evidence(xml: &str, context: CachedInputContext<'_>) -
 }
 
 /// Plan XML that doesn't read as XML.
-fn unreadable(error: impl std::fmt::Display) -> Error {
-    Error::internal(culprit_core::t!("provider.mssql.plan.unreadable", error = error.to_string()))
+fn unreadable(error: crate::ParseFailure) -> Error {
+    Error::internal(culprit_core::message!("provider.mssql.plan.unreadable", error = error.message()))
 }
 
 enum StatementSelection<'a> {
