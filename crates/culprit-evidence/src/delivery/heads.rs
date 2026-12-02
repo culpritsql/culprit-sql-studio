@@ -1,4 +1,5 @@
 use super::evidence::RangeManifest;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,13 +28,24 @@ impl DiagnosticHead {
             || !valid_digest(&self.range_id)
             || !valid_digest(&self.manifest_digest)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.diagnostic_head.identity"));
         }
         Ok(())
     }
     fn rank(&self) -> Result<(u64, u64)> {
-        let revision = self.capture.capture.revision.as_ref().ok_or_else(invalid)?;
-        Ok((revision.owner_epoch.parse().map_err(|_| invalid())?, revision.sequence.parse().map_err(|_| invalid())?))
+        let revision = self
+            .capture
+            .capture
+            .revision
+            .as_ref()
+            .ok_or_else(|| locate_error!(invalid(), "evidence.diagnostic_head.revision"))?;
+        Ok((
+            revision
+                .owner_epoch
+                .parse()
+                .map_err(|_| locate_error!(invalid(), "evidence.diagnostic_head.owner_epoch"))?,
+            revision.sequence.parse().map_err(|_| locate_error!(invalid(), "evidence.diagnostic_head.sequence"))?,
+        ))
     }
 }
 #[derive(Clone)]
@@ -48,12 +60,12 @@ pub struct DiagnosticHeads(BTreeMap<String, DiagnosticHead>);
 impl DiagnosticHeads {
     pub fn validate(&self) -> Result<()> {
         if self.0.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         for (key, head) in &self.0 {
             head.validate()?;
             if key != &head.controller_key {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.diagnostic_heads.controller_key"));
             }
         }
         Ok(())
@@ -86,16 +98,16 @@ impl DiagnosticHeads {
             if previous.capture.capture.revision.as_ref().map(|revision| &revision.outbox_id)
                 != candidate.capture.capture.revision.as_ref().map(|revision| &revision.outbox_id)
             {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             if previous.rank()? > candidate.rank()? {
                 return Ok(());
             }
             if previous.rank()? == candidate.rank()? && previous != &candidate {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.diagnostic_heads.rank_collision"));
             }
         } else if self.0.len() == MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         self.0.insert(key, candidate);
         Ok(())
@@ -103,18 +115,19 @@ impl DiagnosticHeads {
     pub fn page(&self, cursor: Option<&str>, limit: u32, high_sequence: u64) -> Result<DiagnosticHeadPage> {
         self.validate()?;
         if !(1..=128).contains(&limit) {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let snapshot = digest(&serde_json::to_vec(self).map_err(|_| invalid())?);
+        let snapshot = digest(&serde_json::to_vec(self).map_err(|_| locate_error!(invalid()))?);
         let after = match cursor {
             Some(text) if text.len() <= 512 => {
-                let (prior, after): (String, String) = serde_json::from_str(text).map_err(|_| invalid())?;
+                let (prior, after): (String, String) =
+                    serde_json::from_str(text).map_err(|_| locate_error!(invalid()))?;
                 if prior != snapshot || !valid_digest(&after) {
-                    return Err(DeliveryProblem::Conflict.error());
+                    return Err(locate_error!(DeliveryProblem::Conflict.error()));
                 }
                 after
             }
-            Some(_) => return Err(invalid()),
+            Some(_) => return Err(locate_error!(invalid())),
             None => String::new(),
         };
         let mut heads = self
@@ -126,8 +139,11 @@ impl DiagnosticHeads {
         let next_cursor = if heads.len() > limit as usize {
             heads.pop();
             Some(
-                serde_json::to_string(&(snapshot, &heads.last().ok_or_else(invalid)?.controller_key))
-                    .map_err(|_| invalid())?,
+                serde_json::to_string(&(
+                    snapshot,
+                    &heads.last().ok_or_else(|| locate_error!(invalid()))?.controller_key,
+                ))
+                .map_err(|_| locate_error!(invalid()))?,
             )
         } else {
             None
@@ -143,7 +159,7 @@ pub fn capture_reference(manifest: &RangeManifest) -> Result<DiagnosticCaptureRe
         source_scope_id: manifest.source.captured_range()?.scope_id,
     };
     if !reference.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.diagnostic_capture.reference"));
     }
     Ok(reference)
 }

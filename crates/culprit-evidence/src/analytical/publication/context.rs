@@ -1,4 +1,5 @@
 //! Public coverage is an explicit projection, not a partially serialized private native source description.
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde::Serialize;
 use serde_json::Value;
@@ -98,13 +99,17 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         let question = value
             .source_read_question()
             .filter(|question| question.accepts_dataset(snapshot.dataset))
-            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            .ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.source_read_question")
+            })?;
         let projected = PublicObservation::SourceReadContext {
             snapshot,
             focus_key: &header.focus_key,
             execution_key: SourceReadExecutionScope::from_context(question, &header.execution)?.key()?,
         };
-        return serde_json::to_value(projected).map_err(|_| DeliveryProblem::Integrity.error());
+        return serde_json::to_value(projected).map_err(|_| {
+            locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.source_read_serialize")
+        });
     }
     if let Some(scope) = value.engine_scope() {
         return match scope {
@@ -137,7 +142,9 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::FileFeed(range)), scope: None } => {
             PublicObservation::FileFeed {
                 snapshot,
-                bytes: range.bytes_read().ok_or_else(|| DeliveryProblem::Integrity.error())?,
+                bytes: range.bytes_read().ok_or_else(|| {
+                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.file_feed_bytes")
+                })?,
                 sealed: range.end.sealed,
             }
         }
@@ -149,8 +156,12 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         } => PublicObservation::SnapshotAcquisitionContext {
             snapshot,
             settings_context: settings_context.as_ref(),
-            acquisition_key: digest(&serde_json::to_vec(execution).map_err(|_| DeliveryProblem::Integrity.error())?),
-            database_writable: execution.database_writable.ok_or_else(|| DeliveryProblem::Integrity.error())?,
+            acquisition_key: digest(&serde_json::to_vec(execution).map_err(|_| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.acquisition_serialize")
+            })?),
+            database_writable: execution.database_writable.ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.database_writable")
+            })?,
         },
         SourceObservation::Snapshot {
             snapshot,
@@ -180,7 +191,7 @@ pub(super) fn observation(value: &SourceObservation) -> Result<Value> {
         | SourceObservation::Activity { .. }
         | SourceObservation::SampleHistory { .. }
         | SourceObservation::EventHistory { .. } => {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.observation"));
         }
     };
     serialize(projected)
@@ -198,7 +209,8 @@ fn focused_blocking(snapshot: &ActivitySnapshotDescription, result: &ActivityBlo
 }
 
 fn serialize(projected: impl Serialize) -> Result<Value> {
-    serde_json::to_value(projected).map_err(|_| DeliveryProblem::Integrity.error())
+    serde_json::to_value(projected)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.serialize"))
 }
 
 #[cfg(test)]

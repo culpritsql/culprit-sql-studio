@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 /// A numeric token is sign × digits × 10^exponent. Integer normalization never passes through f64.
 struct Decimal {
@@ -9,18 +10,23 @@ struct Decimal {
 impl Decimal {
     fn parse(text: &str) -> Result<Self> {
         if text.is_empty() || text.len() > 512 {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.decimal_projection.token_length"));
         }
         let (negative, unsigned) = match text.strip_prefix('-') {
             Some(value) => (true, value),
             None => (false, text),
         };
         let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().map_err(|_| invalid())?),
+            Some((mantissa, exponent)) => (
+                mantissa,
+                exponent
+                    .parse::<i32>()
+                    .map_err(|_| locate_error!(invalid(), "evidence.decimal_projection.exponent_parse"))?,
+            ),
             None => (unsigned, 0),
         };
         if !(-400..=400).contains(&exponent) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.decimal_projection.exponent_range"));
         }
         let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
         if whole.is_empty()
@@ -28,7 +34,7 @@ impl Decimal {
             || !fraction.bytes().all(|byte| byte.is_ascii_digit())
             || mantissa.ends_with('.')
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.decimal_projection.mantissa"));
         }
         let digits = format!("{whole}{fraction}");
         let trimmed = digits.trim_start_matches('0');
@@ -47,10 +53,10 @@ pub(super) fn counter(text: &str) -> Result<String> {
         || decimal.exponent > 20
         || decimal.digits.len() + decimal.exponent as usize > 20
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.exact_counter.decimal_shape"));
     }
     let text = format!("{}{}", decimal.digits, "0".repeat(decimal.exponent as usize));
-    Ok(text.parse::<u64>().map_err(|_| invalid())?.to_string())
+    Ok(text.parse::<u64>().map_err(|_| locate_error!(invalid(), "evidence.exact_counter.unsigned_range"))?.to_string())
 }
 pub(super) fn append(value: &Value, hash: &mut Sha256) -> Result<()> {
     match value {

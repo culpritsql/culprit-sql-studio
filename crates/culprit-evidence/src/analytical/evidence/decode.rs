@@ -1,5 +1,6 @@
 use super::*;
 use crate::delivery::{evidence::RowReceipt, recovery::CommittedRange};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Map, Value, json};
 
@@ -24,7 +25,7 @@ pub(super) fn record(
             != Some(range.manifest().reference_coverage.complete)
         || text(values, "NativePayloadDigest")? != expected.payload_digest
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let payloads = payloads::references(values)?;
     let native = match stream {
@@ -41,20 +42,20 @@ pub(super) fn record(
                 Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
             };
             if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "diagnostic-revision" {
-                let scope = details.pointer_mut("/episode/scope").ok_or_else(invalid)?;
-                let reference = scope.as_object().ok_or_else(invalid)?;
+                let scope = details.pointer_mut("/episode/scope").ok_or_else(|| locate_error!(invalid()))?;
+                let reference = scope.as_object().ok_or_else(|| locate_error!(invalid()))?;
                 if reference.len() != 1 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
-                let key = reference.get("key").and_then(Value::as_str).ok_or_else(invalid)?;
+                let key = reference.get("key").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
                 let SourceObservation::Diagnostics(description) = &range.manifest().source.observation else {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 };
-                let original = description.scope_bindings.get(key).ok_or_else(invalid)?;
-                if original.key().map_err(|_| invalid())? != key {
-                    return Err(invalid());
+                let original = description.scope_bindings.get(key).ok_or_else(|| locate_error!(invalid()))?;
+                if original.key().map_err(|_| locate_error!(invalid()))? != key {
+                    return Err(locate_error!(invalid()));
                 }
-                *scope = serde_json::to_value(original).map_err(|_| invalid())?;
+                *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
             }
             if stream == TelemetryStream::OperationalSamples && text(values, "FactKind")? == "mssql:page-wait" {
                 crate::analytical::page_target_contexts::restore(&mut details, &range.manifest().source)?;
@@ -66,25 +67,26 @@ pub(super) fn record(
         }
         TelemetryStream::DerivedIncidents | TelemetryStream::DerivedFindings | TelemetryStream::DerivedChanges => {
             if text(values, "DetailState")? != "retained" {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let record = serde_json::from_value(json!({
-                "stream": stream, "data": values.get("Details").ok_or_else(invalid)?
+                "stream": stream, "data": values.get("Details").ok_or_else(|| locate_error!(invalid()))?
             }))
-            .map_err(|_| invalid())?;
+            .map_err(|_| locate_error!(invalid()))?;
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::CollectorConnections => {
-            let record =
-                serde_json::from_value(json!({ "stream": stream, "data": values.get("Details").ok_or_else(invalid)? }))
-                    .map_err(|_| invalid())?;
+            let record = serde_json::from_value(
+                json!({ "stream": stream, "data": values.get("Details").ok_or_else(|| locate_error!(invalid()))? }),
+            )
+            .map_err(|_| locate_error!(invalid()))?;
             Decoded::Record(Box::new(record))
         }
         TelemetryStream::QueryDefinitions
         | TelemetryStream::PlanDefinitions
         | TelemetryStream::QueryRuntime
         | TelemetryStream::QueryWaits => queries::record(stream, values, &payloads)?,
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let record = match native {
         Decoded::Record(record) => *record,
@@ -152,7 +154,7 @@ fn fact_record(
                     }
                 }
             }
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         }
         data
     } else {
@@ -178,7 +180,7 @@ fn fact_record(
             if let Some(key) = fact_key
                 && key != text(values, "FactKey")?
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Decoded::Record(Box::new(record))
         }
@@ -191,19 +193,22 @@ fn resources(values: &Map<String, Value>) -> Result<TelemetryRecord> {
     let replica_id = match values.get("ReplicaId") {
         Some(Value::Null) => None,
         Some(Value::String(id)) => Some(id.clone()),
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     let replica_role =
-        serde_json::from_value(values.get("ReplicaRole").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
+        serde_json::from_value(values.get("ReplicaRole").ok_or_else(|| locate_error!(invalid()))?.clone())
+            .map_err(|_| locate_error!(invalid()))?;
     let metrics: Vec<ResourceMetricSample> =
-        serde_json::from_value(values.get("Metrics").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
+        serde_json::from_value(values.get("Metrics").ok_or_else(|| locate_error!(invalid()))?.clone())
+            .map_err(|_| locate_error!(invalid()))?;
     let data_io_accounting =
-        serde_json::from_value(values.get("DataIoAccounting").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
+        serde_json::from_value(values.get("DataIoAccounting").ok_or_else(|| locate_error!(invalid()))?.clone())
+            .map_err(|_| locate_error!(invalid()))?;
     Ok(TelemetryRecord::ResourceSample(ResourceMeasurement {
         mssql_managed_instance: serde_json::from_value(
-            values.get("ManagedInstanceInterval").ok_or_else(invalid)?.clone(),
+            values.get("ManagedInstanceInterval").ok_or_else(|| locate_error!(invalid()))?.clone(),
         )
-        .map_err(|_| invalid())?,
+        .map_err(|_| locate_error!(invalid()))?,
         data_io_accounting,
         at,
         replica_id,
@@ -214,14 +219,15 @@ fn resources(values: &Map<String, Value>) -> Result<TelemetryRecord> {
 
 fn wait_counter(values: &Map<String, Value>) -> Result<TelemetryRecord> {
     let mechanism =
-        serde_json::from_value(values.get("WaitMechanism").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
-    let scope =
-        serde_json::from_value(values.get("MeasurementScope").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
+        serde_json::from_value(values.get("WaitMechanism").ok_or_else(|| locate_error!(invalid()))?.clone())
+            .map_err(|_| locate_error!(invalid()))?;
+    let scope = serde_json::from_value(values.get("MeasurementScope").ok_or_else(|| locate_error!(invalid()))?.clone())
+        .map_err(|_| locate_error!(invalid()))?;
     let mut reset = json!({"kind":text(values,"ResetKind")?});
     if let Some(value) = optional_text(values, "ResetValue")? {
         reset["value"] = json!(value);
     }
-    let reset = serde_json::from_value(reset).map_err(|_| invalid())?;
+    let reset = serde_json::from_value(reset).map_err(|_| locate_error!(invalid()))?;
     Ok(TelemetryRecord::WaitCounter(WaitCounterObservation {
         mechanism,
         source: text(values, "NativeSource")?.into(),
@@ -236,28 +242,30 @@ fn wait_counter(values: &Map<String, Value>) -> Result<TelemetryRecord> {
 }
 
 fn activity(values: &Map<String, Value>, references: &payloads::References<'_>) -> Result<Decoded<TelemetryRecord>> {
-    let mut facts = values.get("ActivityFacts").and_then(Value::as_object).cloned().ok_or_else(invalid)?;
+    let mut facts =
+        values.get("ActivityFacts").and_then(Value::as_object).cloned().ok_or_else(|| locate_error!(invalid()))?;
     let statement = match payloads::definition(references, "/record/data/statement")? {
         Decoded::Record(statement) => statement,
         Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
     };
-    let original = references.get("/record/data/statement").ok_or_else(invalid)?;
+    let original = references.get("/record/data/statement").ok_or_else(|| locate_error!(invalid()))?;
     if facts.get("statement") != Some(*original) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    facts.insert("statement".into(), serde_json::to_value(statement).map_err(|_| invalid())?);
-    let row: ActivityObservation = serde_json::from_value(Value::Object(facts)).map_err(|_| invalid())?;
+    facts.insert("statement".into(), serde_json::to_value(statement).map_err(|_| locate_error!(invalid()))?);
+    let row: ActivityObservation =
+        serde_json::from_value(Value::Object(facts)).map_err(|_| locate_error!(invalid()))?;
     Ok(Decoded::Record(Box::new(TelemetryRecord::from(row))))
 }
 
 fn text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
-    values.get(key).and_then(Value::as_str).ok_or_else(invalid)
+    values.get(key).and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))
 }
 fn optional_text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
     match values.get(key) {
         Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }
 fn invalid() -> culprit_core::Error {
@@ -271,8 +279,8 @@ fn setting(values: &Map<String, Value>) -> Result<TelemetryRecord> {
         "value":optional_text(values,"ConfiguredValue")?,"value_in_use":optional_text(values,"ActiveValue")?,
         "value_for_secondary":optional_text(values,"SecondaryValue")?,"unit":optional_text(values,"NativeUnit")?,
         "native_context":optional_text(values,"NativeContext")?,"native_source":optional_text(values,"NativeValueSource")?,
-        "pending_restart":values.get("PendingRestart").ok_or_else(invalid)?,
-        "native_is_default":values.get("NativeIsDefault").ok_or_else(invalid)?,
+        "pending_restart":values.get("PendingRestart").ok_or_else(|| locate_error!(invalid()))?,
+        "native_is_default":values.get("NativeIsDefault").ok_or_else(|| locate_error!(invalid()))?,
         "default_value":optional_text(values,"DefaultValue")?,"default_source":text(values,"DefaultSource")?
-    }})).map_err(|_|invalid())
+    }})).map_err(|_|locate_error!(invalid()))
 }

@@ -2,6 +2,7 @@
 use super::evidence::*;
 pub use super::object::RecoveryRecords;
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use std::{pin::Pin, sync::Arc};
 /// The recovery provider owns transport; common consumers bound and verify the stream at EOF.
@@ -51,7 +52,7 @@ pub async fn reopen(store: &dyn RecoveryRead, range_id: &str) -> Result<Committe
     let manifest = store.load(range_id).await?;
     manifest.validate()?;
     if manifest.range_id != range_id {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.reopen.range_id"));
     }
     let digest = manifest.digest()?;
     Ok(CommittedRange { manifest: Arc::new(manifest), store_id: store.id().into(), digest })

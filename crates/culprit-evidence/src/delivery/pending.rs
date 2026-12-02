@@ -1,5 +1,6 @@
 //! Bounded recovery work index. Historical native commits remain retained after analytical publication.
 use super::{contract::valid_digest, recovery::RecoveryOrder};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,7 +55,7 @@ impl PendingRanges {
                     || id.diagnostic_input.as_ref().is_some_and(|input| !input.is_valid())
             })
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_ranges.entries"));
         }
         Ok(())
     }
@@ -64,7 +65,7 @@ impl PendingRanges {
     pub fn diagnostic_input_pending(&self, input: &culprit_core::telemetry::DiagnosticCaptureRef) -> Result<bool> {
         self.validate()?;
         if !input.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         Ok(self.0.values().any(|entry| entry.diagnostic_input.as_ref() == Some(input)))
     }
@@ -73,16 +74,23 @@ impl PendingRanges {
     }
     pub fn insert(&mut self, order: u64, id: &str) -> Result<()> {
         if !valid_digest(id) || order == 0 {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.pending_insert.order_and_range_id"
+            ));
         }
         if let Some(existing) = self.0.get(&order) {
-            return if existing.range_id == id { Ok(()) } else { Err(DeliveryProblem::Integrity.error()) };
+            return if existing.range_id == id {
+                Ok(())
+            } else {
+                Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_insert.order_collision"))
+            };
         }
         if self.0.values().any(|existing| existing.range_id == id) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_insert.duplicate_range"));
         }
         if self.0.len() >= MAX_PENDING_RANGES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         self.0.insert(order, PendingRange { range_id: id.into(), publication_pending: true, diagnostic_input: None });
         Ok(())
@@ -107,7 +115,12 @@ impl PendingRanges {
                 manifest_sha256: manifest.capture_manifest_sha256.clone(),
                 source_scope_id: manifest.source.captured_range()?.scope_id,
             };
-            self.0.get_mut(&order).ok_or_else(|| DeliveryProblem::Integrity.error())?.diagnostic_input = Some(input);
+            self.0
+                .get_mut(&order)
+                .ok_or_else(|| {
+                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.pending_observe.inserted_order")
+                })?
+                .diagnostic_input = Some(input);
         }
         if let SourceObservation::Diagnostics(description) = &manifest.source.observation
             && description.controller_version == DIAGNOSTIC_CONTROLLER_VERSION
@@ -151,14 +164,15 @@ impl PendingRanges {
     ) -> Result<(Vec<String>, Option<String>)> {
         self.validate()?;
         if !(1..=128).contains(&limit) {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         if !valid_digest(store_id) || self.latest_order() > committed_order {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let cursor = match cursor {
             Some(text) if text.len() <= 512 => {
-                let cursor: Cursor = serde_json::from_str(text).map_err(|_| DeliveryProblem::Integrity.error())?;
+                let cursor: Cursor =
+                    serde_json::from_str(text).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
                 if cursor.store_id != store_id
                     || cursor.order != order
                     || cursor.phase != phase
@@ -166,11 +180,11 @@ impl PendingRanges {
                     || cursor.after > cursor.upper
                     || (order == RecoveryOrder::OldestFirst && cursor.after == cursor.upper)
                 {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
                 cursor
             }
-            Some(_) => return Err(DeliveryProblem::Capacity.error()),
+            Some(_) => return Err(locate_error!(DeliveryProblem::Capacity.error())),
             None => Cursor { store_id: store_id.into(), upper: committed_order, after: 0, order, phase },
         };
         let ids: Box<dyn Iterator<Item = (&u64, &PendingRange)>> = match order {
@@ -193,7 +207,7 @@ impl PendingRanges {
         let next = if ids.next().is_some() {
             Some(
                 serde_json::to_string(&Cursor { after: last, ..cursor })
-                    .map_err(|_| DeliveryProblem::Integrity.error())?,
+                    .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
             )
         } else {
             None

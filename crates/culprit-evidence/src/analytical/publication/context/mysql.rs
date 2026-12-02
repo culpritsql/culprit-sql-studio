@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::MysqlFact;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MysqlQuestion;
 
 #[derive(Serialize)]
@@ -66,7 +67,7 @@ pub(super) fn project(value: &SourceObservation, fact: &MysqlFact) -> Result<Val
         (SourceObservation::Snapshot { snapshot, header: None, .. }, MysqlFact::GaleraScope { metadata }) => {
             PublicObservation::GaleraContext { snapshot, metadata }
         }
-        _ => return Err(DeliveryProblem::Integrity.error()),
+        _ => return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.mysql_fact")),
     };
     serialize(projected)
 }

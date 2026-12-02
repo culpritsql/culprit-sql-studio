@@ -1,5 +1,6 @@
 //! Immutable expected projection digests, bounded to one native batch. Receipt paging never rereads its source blob.
 use crate::delivery::{contract::MAX_RANGE_RECORDS, object_store::transport::*, recovery::CommittedRange};
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, valid_digest},
@@ -31,7 +32,7 @@ impl ExpectedRow {
             .and_then(|bytes| bytes.checked_add(4096))
             .and_then(|bytes| u32::try_from(bytes).ok())
             .filter(|bytes| *bytes <= MAX_ROW_RESPONSE_BYTES)
-            .ok_or_else(|| DeliveryProblem::Capacity.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
         Ok(Self { digest, response_bytes })
     }
 }
@@ -45,9 +46,16 @@ pub struct IndexKey {
 impl IndexKey {
     pub fn for_batch(range: &CommittedRange, batch_id: &str, schema_digest: &str) -> Result<Self> {
         let manifest = range.manifest();
-        let batch = manifest.batches.iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
+        let batch = manifest
+            .batches
+            .iter()
+            .find(|batch| batch.batch_id == batch_id)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.projection_index.batch"))?;
         if !batch.delivery_required {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(
+                DeliveryProblem::UnsupportedSchema.error(),
+                "evidence.projection_index.delivery_stream"
+            ));
         }
         Self::new(
             &manifest.contract.id()?,
@@ -62,9 +70,10 @@ impl IndexKey {
         if rows > MAX_RANGE_RECORDS
             || [contract, range, batch, native_sha, schema].iter().any(|value| !valid_digest(value))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.projection_index.key_shape"));
         }
-        let bytes = serde_json::to_vec(&(contract, range, batch, native_sha, schema, rows)).map_err(|_| invalid())?;
+        let bytes = serde_json::to_vec(&(contract, range, batch, native_sha, schema, rows))
+            .map_err(|_| locate_error!(invalid(), "evidence.projection_index.key_serialize"))?;
         let identity = Sha256::digest(&bytes).into();
         Ok(Self {
             object: format!("validation/{contract}/{range}/{batch}/{schema}-{native_sha}.sha256"),
@@ -108,18 +117,19 @@ impl ProjectionIndexes {
         Ok(digests)
     }
     async fn read_bytes(&self, key: &IndexKey) -> Result<Vec<u8>> {
-        let mut object = self.transport.get(&key.object).await?.ok_or_else(|| DeliveryProblem::NotReady.error())?;
+        let mut object =
+            self.transport.get(&key.object).await?.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         if object.bytes != key.encoded_bytes() as u64 {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.projection_index.content_length"));
         }
         let mut bytes = Vec::new();
         (&mut object.body)
             .take(key.encoded_bytes() as u64 + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| DeliveryProblem::Transport.error())?;
+            .map_err(|_| locate_error!(DeliveryProblem::Transport.error()))?;
         if bytes.len() != key.encoded_bytes() {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.projection_index.body_length"));
         }
         Ok(bytes)
     }
@@ -141,21 +151,27 @@ fn decode(key: &IndexKey, bytes: &[u8]) -> Result<Vec<ExpectedRow>> {
         || &bytes[..MAGIC.len()] != MAGIC
         || bytes[MAGIC.len()..HEADER_BYTES] != key.identity
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.projection_index.length_and_header"));
     }
     let end = bytes.len() - FOOTER_BYTES;
     if Sha256::digest(&bytes[..end]).as_slice() != &bytes[end..] {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.projection_index.checksum"));
     }
     bytes[HEADER_BYTES..end]
         .as_chunks::<ENTRY_BYTES>()
         .0
         .iter()
         .map(|bytes| {
-            let digest = bytes[..DIGEST_BYTES].try_into().map_err(|_| invalid())?;
-            let response_bytes = u32::from_be_bytes(bytes[DIGEST_BYTES..].try_into().map_err(|_| invalid())?);
+            let digest = bytes[..DIGEST_BYTES]
+                .try_into()
+                .map_err(|_| locate_error!(invalid(), "evidence.projection_index.digest_width"))?;
+            let response_bytes = u32::from_be_bytes(
+                bytes[DIGEST_BYTES..]
+                    .try_into()
+                    .map_err(|_| locate_error!(invalid(), "evidence.projection_index.response_width"))?,
+            );
             if response_bytes == 0 || response_bytes > MAX_ROW_RESPONSE_BYTES {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.projection_index.response_bytes"));
             }
             Ok(ExpectedRow { digest, response_bytes })
         })
@@ -182,7 +198,7 @@ impl ProjectionIndexWriter {
         if digests.len() != key.rows
             || digests.iter().any(|row| row.response_bytes == 0 || row.response_bytes > MAX_ROW_RESPONSE_BYTES)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.projection_index.entries"));
         }
         if key.rows == 0 {
             return Ok(());
@@ -193,7 +209,7 @@ impl ProjectionIndexWriter {
         {
             let actual = self.reader.read_bytes(key).await?;
             if Sha256::digest(&actual) != expected {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.projection_index.immutable_digest"));
             }
         }
         Ok(())

@@ -1,4 +1,5 @@
 //! Pipeline identity is persisted with backlog and cannot be changed by a configuration reload.
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, digest},
@@ -48,18 +49,21 @@ impl Contract {
             || !identifier(&self.destination)
             || !valid_digest(&self.schema_digest)
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error(), "evidence.contract.identity"));
         }
         if self.schema_version != DELIVERY_SCHEMA_VERSION
             || self.export_format != culprit_core::telemetry::EXPORT_FORMAT_VERSION
             || self.representation_version != culprit_core::telemetry::REPRESENTATION_VERSION
         {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.contract.versions"));
         }
         Ok(())
     }
     pub fn id(&self) -> Result<String> {
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| DeliveryProblem::Integrity.error())?))
+        Ok(digest(
+            &serde_json::to_vec(self)
+                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.contract.serialize"))?,
+        ))
     }
     pub fn destination(&self) -> &str {
         &self.destination

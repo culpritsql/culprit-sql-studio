@@ -1,5 +1,6 @@
 use super::*;
 use crate::delivery::{heads::*, mutations::Fence, originals::OriginalGroupHeads, pending::PendingRanges};
+use culprit_core::locate_error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ impl CommitIndex {
             || self.previous.as_ref().is_some_and(|id| !valid_digest(id))
             || (self.order == 1) != self.previous.is_none()
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.commit_index.shape"));
         }
         Ok(())
     }
@@ -61,8 +62,10 @@ pub struct Root {
 impl Root {
     pub fn new(contract: Contract) -> Result<Self> {
         contract.validate()?;
-        let store_id =
-            digest(&serde_json::to_vec(&(&contract, culprit_read::durable_fs::random_id()?)).map_err(|_| integrity())?);
+        let store_id = digest(
+            &serde_json::to_vec(&(&contract, culprit_read::durable_fs::random_id()?))
+                .map_err(|_| locate_error!(integrity()))?,
+        );
         Ok(Self {
             store_id,
             contract,
@@ -79,20 +82,20 @@ impl Root {
     }
     pub fn validate(&self, contract: &Contract) -> Result<()> {
         if &self.contract != contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error(), "evidence.committed_root.contract"));
         }
         self.contract.validate()?;
         self.diagnostic_heads.validate()?;
         self.original_groups.validate()?;
         self.pending.validate()?;
         if self.pending.latest_order() > self.head.as_ref().map_or(0, |head| head.order) {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_root.pending_order"));
         }
         if !valid_digest(&self.store_id)
             || (self.epoch == 0) != self.token.is_none()
             || self.token.as_ref().is_some_and(|token| !bounded_id(token))
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_root.identity_and_owner"));
         }
         if let Some(head) = &self.head {
             head.validate(&self.store_id)?;
@@ -101,7 +104,7 @@ impl Root {
                 || self.indexed_order > head.order
                 || head.order - self.indexed_order > 1
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity(), "evidence.committed_root.head_state"));
             }
         } else if self.indexed_order != 0
             || self.high_sequence != 0
@@ -110,12 +113,12 @@ impl Root {
             || !self.original_groups.is_empty()
             || !self.pending.is_empty()
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_root.empty_state"));
         }
         if self.checkpoints.iter().any(|(key, value)| {
             !bounded_id(key) || value.is_empty() || value.len() > culprit_core::telemetry::MAX_CURSOR_BYTES
         }) {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_root.checkpoints"));
         }
         Ok(())
     }
@@ -124,7 +127,7 @@ impl Root {
             || self.epoch != fence.epoch()
             || self.token.as_deref() != Some(fence.token())
         {
-            return Err(DeliveryProblem::Fenced.error());
+            return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
         Ok(())
     }
@@ -151,7 +154,7 @@ impl RecoveryCursor {
             || self.high_sequence > root.high_sequence
             || root.head.as_ref().is_none_or(|head| head.order < self.head.order)
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(())
     }

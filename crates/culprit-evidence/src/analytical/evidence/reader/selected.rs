@@ -1,6 +1,7 @@
 //! Exact native receipt positions use the SAME publication/membership/index/page/decoder/EOF owners.
 //! The result deliberately cannot impersonate a complete EvidenceCapture or OriginalProjection.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeMap;
 
 impl EvidenceReader {
@@ -14,18 +15,18 @@ impl EvidenceReader {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         budget.validate()?;
         if budget.recovery_payloads.is_some() {
-            let recovery = recovery.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+            let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
             if recovery.id() != range.store_id() {
-                return Err(DeliveryProblem::DestinationChanged.error());
+                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
             }
         }
         let catalog = self.admit(range)?;
         let requested = requested(range, references, budget)?;
         let result = tokio::time::timeout_at(deadline, self.selected(range, requested, budget, catalog, recovery))
             .await
-            .map_err(|_| CollectionStop::TimedOut.error())??;
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         Ok(result)
     }
@@ -40,7 +41,7 @@ impl EvidenceReader {
     ) -> Result<SelectedEvidenceRecords> {
         let metadata = self.metadata(range, budget, catalog.clone()).await?;
         let metrics = EvidenceReadMetrics {
-            selected_rows: requested.len().try_into().map_err(|_| capacity())?,
+            selected_rows: requested.len().try_into().map_err(|_| locate_error!(capacity()))?,
             ..metadata.metrics().clone()
         };
         let mut selected = SelectedEvidenceRecords {
@@ -63,7 +64,12 @@ impl EvidenceReader {
             batches.entry(&reference.batch_id).or_default().insert(reference.row_ordinal as usize + 1);
         }
         for (id, wanted) in batches {
-            let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == id).ok_or_else(invalid)?;
+            let batch = range
+                .manifest()
+                .batches
+                .iter()
+                .find(|batch| batch.batch_id == id)
+                .ok_or_else(|| locate_error!(invalid()))?;
             self.batch(
                 range,
                 batch,
@@ -75,7 +81,7 @@ impl EvidenceReader {
             .await?;
         }
         if let Some(budget) = budget.recovery_payloads {
-            let recovery = recovery.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+            let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
             super::super::hydration::restore(
                 range,
                 recovery,
@@ -101,13 +107,13 @@ fn requested(
     budget: EvidenceReadBudget,
 ) -> Result<BTreeMap<(String, u32), DiagnosticEvidenceRef>> {
     if references.is_empty() || references.len() > budget.max_rows as usize {
-        return Err(capacity());
+        return Err(locate_error!(capacity()));
     }
     // Local request admission only; this does not spend/refill native-response, proof or recovery-body allowances.
     culprit_core::serialization::json_size(&references, culprit_core::MAX_DERIVED_OUTPUT_BYTES).map_err(|error| {
         match error {
-            culprit_core::serialization::JsonSizeError::LimitExceeded => capacity(),
-            culprit_core::serialization::JsonSizeError::Serialization => invalid(),
+            culprit_core::serialization::JsonSizeError::LimitExceeded => locate_error!(capacity()),
+            culprit_core::serialization::JsonSizeError::Serialization => locate_error!(invalid()),
         }
     })?;
     let manifest = range.manifest();
@@ -119,27 +125,27 @@ fn requested(
             || reference.manifest_sha256 != manifest.capture_manifest_sha256
             || reference.source_scope_id != scope
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let batch = manifest
             .batches
             .iter()
             .find(|batch| batch.batch_id == reference.batch_id && batch.stream == reference.stream)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
         if !batch.delivery_required || !EvidenceFamily::ALL.iter().any(|family| family.stream() == batch.stream) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
-        let expected = batch.rows.get(reference.row_ordinal as usize).ok_or_else(invalid)?;
+        let expected = batch.rows.get(reference.row_ordinal as usize).ok_or_else(|| locate_error!(invalid()))?;
         if expected.record_id.as_deref() != Some(reference.record_id.as_str())
             || expected.native_key != reference.native_key
             || expected.payload_digest != reference.payload_sha256
             || expected.key.representation_version != reference.representation_version
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let key = (reference.batch_id.clone(), reference.row_ordinal);
         if wanted.get(&key).is_some_and(|previous| previous != reference) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         wanted.insert(key, reference.clone());
     }

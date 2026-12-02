@@ -3,6 +3,7 @@ use super::envelope::COMMON;
 use super::prepared;
 use super::schema;
 use super::schema::LogicalSchema;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, TelemetryStream, digest},
@@ -43,7 +44,7 @@ impl LogicalCatalog {
         let identities = schemas.iter().map(|(stream, schema)| (stream, schema.digest())).collect::<Vec<_>>();
         let publication = schema::control::published_ranges()?;
         let bytes = serde_json::to_vec(&(prepared::PREPARATION_VERSION, identities, publication.digest()))
-            .map_err(|_| DeliveryProblem::Integrity.error())?;
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         Ok(Self { schemas, digest: digest(&bytes), publication })
     }
     pub fn into_parts(self) -> (Vec<(TelemetryStream, LogicalSchema)>, LogicalSchema) {
@@ -63,7 +64,7 @@ impl LogicalCatalog {
             .iter()
             .find(|(known, _)| *known == stream)
             .map(|(_, schema)| schema)
-            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
+            .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.logical_catalog.stream"))
     }
 }
 
@@ -82,8 +83,8 @@ impl<S: super::RowProjection> PhysicalCatalog<S> {
             .collect::<Result<Vec<_>>>()?;
         let publication = S::from_logical(publication)?;
         let identities = schemas.iter().map(|(stream, schema)| (stream, schema.digest())).collect::<Vec<_>>();
-        let bytes =
-            serde_json::to_vec(&(identities, publication.digest())).map_err(|_| DeliveryProblem::Integrity.error())?;
+        let bytes = serde_json::to_vec(&(identities, publication.digest()))
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         Ok(Self { schemas, publication, digest: digest(&bytes) })
     }
     pub fn digest(&self) -> &str {
@@ -96,11 +97,9 @@ impl<S: super::RowProjection> PhysicalCatalog<S> {
         &self.publication
     }
     pub fn get(&self, stream: TelemetryStream) -> Result<&S> {
-        self.schemas
-            .iter()
-            .find(|(known, _)| *known == stream)
-            .map(|(_, schema)| schema)
-            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
+        self.schemas.iter().find(|(known, _)| *known == stream).map(|(_, schema)| schema).ok_or_else(|| {
+            locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.physical_catalog.stream")
+        })
     }
 }
 impl<S: super::RowProjection> super::ProjectionCatalog for PhysicalCatalog<S> {

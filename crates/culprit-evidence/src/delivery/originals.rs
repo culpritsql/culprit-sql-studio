@@ -1,4 +1,5 @@
 use super::evidence::RangeManifest;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,11 +9,11 @@ pub const MAX_ORIGINAL_INDEX_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn validate_original_group_keys(keys: &[String]) -> Result<()> {
     if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut unique = BTreeSet::new();
     if keys.iter().any(|key| !valid_digest(key) || !unique.insert(key)) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.original_group_keys.unique_digests"));
     }
     Ok(())
 }
@@ -29,7 +30,7 @@ impl OriginalHistoryLookup {
             if let Some(pointer) = pointer {
                 let _ = pointer.bytes()?;
                 if pointer.group_key != *key {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid(), "evidence.original_lookup.pointer_group"));
                 }
             }
         }
@@ -38,15 +39,15 @@ impl OriginalHistoryLookup {
     pub fn validate_for(&self, keys: &[String]) -> Result<()> {
         validate_original_group_keys(keys)?;
         if self.entries.len() != keys.len() || keys.iter().any(|key| !self.entries.contains_key(key)) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.original_lookup.group_roster"));
         }
         Ok(())
     }
     pub fn into_one(mut self, key: &str) -> Result<Option<OriginalHistoryPointer>> {
         if self.entries.len() != 1 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        self.entries.remove(key).ok_or_else(invalid)
+        self.entries.remove(key).ok_or_else(|| locate_error!(invalid()))
     }
     pub fn entries(&self) -> &BTreeMap<String, Option<OriginalHistoryPointer>> {
         &self.entries
@@ -60,7 +61,7 @@ impl OriginalHistoryLookup {
                 first.manifest_digest != pointer.manifest_digest
                     || first.reference.capture_ref() != pointer.reference.capture_ref()
             }) {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.original_lookup.capture_consistency"));
             }
             group.push(pointer);
         }
@@ -81,7 +82,7 @@ impl OriginalHistoryPointer {
         let Some(revision) = original_revision(&row.record) else { return Ok(None) };
         let Some(group_key) = revision.episode.original_group_key()? else { return Ok(None) };
         if ExportedRecord::new(&manifest.source, &manifest.capture, row.record.clone())? != *row {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.original_pointer.canonical_row"));
         }
         let pointer = Self {
             group_key,
@@ -104,23 +105,25 @@ impl OriginalHistoryPointer {
             || !self.reference.is_valid()
             || self.reference.stream != TelemetryStream::OperationalSamples
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.original_pointer.shape"));
         }
         Ok(())
     }
     pub fn bytes(&self) -> Result<Vec<u8>> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|_| locate_error!(invalid(), "evidence.original_pointer.serialize"))?;
         if bytes.len() > MAX_POINTER_BYTES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(bytes)
     }
     pub fn from_bytes(bytes: &[u8], expected: &str) -> Result<Self> {
         if bytes.len() > MAX_POINTER_BYTES || !valid_digest(expected) || digest(bytes) != expected {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.original_pointer.serialized_binding"));
         }
-        let pointer: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        let pointer: Self =
+            serde_json::from_slice(bytes).map_err(|_| locate_error!(invalid(), "evidence.original_pointer.json"))?;
         pointer.validate()?;
         Ok(pointer)
     }
@@ -134,7 +137,7 @@ pub struct OriginalGroupHeads(BTreeMap<String, String>);
 impl OriginalGroupHeads {
     pub fn validate(&self) -> Result<()> {
         if self.0.iter().any(|(key, pointer)| !valid_digest(key) || !valid_digest(pointer)) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.original_group_heads.mapping"));
         }
         Ok(())
     }

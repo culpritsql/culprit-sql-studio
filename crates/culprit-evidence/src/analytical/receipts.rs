@@ -6,6 +6,7 @@ use super::{
     read_store::MAX_READ_RESPONSE_BYTES,
 };
 use crate::delivery::{receipts::ReceiptPage, recovery::CommittedRange};
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, MAX_CURSOR_BYTES},
@@ -36,19 +37,24 @@ impl ReceiptReader {
     }
     pub async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         if page_rows == 0 || page_rows > 10_000 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         if range.manifest().contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "evidence.analytical_receipts.destination"
+            ));
         }
         if range.manifest().contract.schema_digest() != self.catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(
+                DeliveryProblem::UnsupportedSchema.error(),
+                "evidence.analytical_receipts.schema"
+            ));
         }
         let mut position = match cursor {
-            Some(text) if text.len() <= MAX_CURSOR_BYTES => {
-                serde_json::from_str::<Cursor>(text).map_err(|_| invalid())?
-            }
-            Some(_) => return Err(invalid()),
+            Some(text) if text.len() <= MAX_CURSOR_BYTES => serde_json::from_str::<Cursor>(text)
+                .map_err(|_| locate_error!(invalid(), "evidence.analytical_receipts.cursor_json"))?,
+            Some(_) => return Err(locate_error!(invalid(), "evidence.analytical_receipts.cursor_length")),
             None => {
                 self.store.audit_membership(range, MAX_READ_RESPONSE_BYTES).await?;
                 Cursor { manifest: range.manifest_digest().into(), batch: 0, after: 0 }
@@ -57,18 +63,18 @@ impl ReceiptReader {
         if position.manifest != range.manifest_digest()
             || position.batch >= range.manifest().batches.len() && cursor.is_some()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "evidence.analytical_receipts.cursor_manifest_and_batch"));
         }
         while let Some(batch) = range.manifest().batches.get(position.batch) {
             if !batch.delivery_required || batch.rows.is_empty() {
                 if position.after != 0 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid(), "evidence.analytical_receipts.skipped_batch_offset"));
                 }
                 position.batch += 1;
                 continue;
             }
             if position.after >= batch.rows.len() {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.analytical_receipts.batch_offset"));
             }
             let schema = self.catalog.schema(batch.stream)?;
             let key = IndexKey::for_batch(range, &batch.batch_id, schema.digest())?;
@@ -76,10 +82,13 @@ impl ReceiptReader {
             let until = page_end(&expected, position.after, page_rows as usize)?;
             let rows = self.store.rows(range, &batch.batch_id, position.after, until, PAGE_RESPONSE_BYTES).await?.rows;
             if rows.len() > until - position.after {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.analytical_receipts.page_size"));
             }
-            let ordinal_column =
-                schema.columns().iter().position(|column| column.name == "RowOrdinal").ok_or_else(invalid)?;
+            let ordinal_column = schema
+                .columns()
+                .iter()
+                .position(|column| column.name == "RowOrdinal")
+                .ok_or_else(|| locate_error!(invalid(), "evidence.analytical_receipts.ordinal_column"))?;
             let mut receipts = Vec::with_capacity(rows.len());
             for row in rows {
                 let ordinal = row
@@ -87,9 +96,9 @@ impl ReceiptReader {
                     .and_then(Value::as_u64)
                     .and_then(|value| usize::try_from(value).ok())
                     .filter(|ordinal| *ordinal > position.after && *ordinal <= until)
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(|| locate_error!(invalid(), "evidence.analytical_receipts.ordinal_bounds"))?;
                 if schema.returned_digest(&row)? != expected[ordinal - 1].digest {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid(), "evidence.analytical_receipts.projected_digest"));
                 }
                 receipts.push(batch.rows[ordinal - 1].clone());
             }
@@ -109,7 +118,10 @@ impl ReceiptReader {
                 position.batch += 1;
             }
             let next_cursor = if position.batch < range.manifest().batches.len() {
-                Some(serde_json::to_string(&position).map_err(|_| invalid())?)
+                Some(
+                    serde_json::to_string(&position)
+                        .map_err(|_| locate_error!(invalid(), "evidence.analytical_receipts.cursor_serialize"))?,
+                )
             } else {
                 None
             };
@@ -129,7 +141,7 @@ fn page_end(expected: &[ExpectedRow], after: usize, limit: usize) -> Result<usiz
         end += 1;
     }
     if end == after {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     Ok(end)
 }

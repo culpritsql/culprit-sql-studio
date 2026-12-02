@@ -4,6 +4,7 @@ use crate::delivery::{
     evidence::BatchManifest,
     recovery::{CommittedRange, RecoveryRead, RecoveryRecords},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,25 +23,26 @@ pub(super) async fn restore(
 ) -> Result<()> {
     budget.validate()?;
     if recovery.id() != range.store_id() {
-        return Err(DeliveryProblem::DestinationChanged.error());
+        return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
     let selected = selected_batches(range, gaps)?;
     preflight(&selected, budget)?;
     let mut recovered = Vec::new();
     let mut repaired = BTreeSet::new();
     for selected in selected {
-        metrics.recovery_objects = metrics.recovery_objects.checked_add(1).ok_or_else(capacity)?;
+        metrics.recovery_objects = metrics.recovery_objects.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
         let rows = read_batch(range, recovery, &selected).await?;
         // Only a verified EOF permits any row from this object to leave read_batch. Keep all objects staged until
         // the complete request succeeds, so a corrupt later object cannot install a partial repair either.
-        metrics.recovery_bytes = metrics.recovery_bytes.checked_add(selected.batch.bytes).ok_or_else(capacity)?;
+        metrics.recovery_bytes =
+            metrics.recovery_bytes.checked_add(selected.batch.bytes).ok_or_else(|| locate_error!(capacity()))?;
         for row in rows {
             repaired.insert((row.batch_id.clone(), row.row_ordinal));
             recovered.push(row);
         }
     }
     if records.iter().any(|row| repaired.contains(&(row.batch_id.clone(), row.row_ordinal))) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     tokio::task::yield_now().await;
     records.extend(recovered);
@@ -58,16 +60,21 @@ pub(super) async fn restore(
 fn selected_batches<'a>(range: &'a CommittedRange, gaps: &[EvidenceGap]) -> Result<Vec<SelectedBatch<'a>>> {
     let mut selected = BTreeMap::<&str, SelectedBatch<'_>>::new();
     for gap in gaps.iter().filter(|gap| eligible(gap.reason)) {
-        let id = gap.batch_id.as_deref().ok_or_else(invalid)?;
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == id).ok_or_else(invalid)?;
-        let ordinal = gap.row_ordinal.ok_or_else(invalid)? as usize;
+        let id = gap.batch_id.as_deref().ok_or_else(|| locate_error!(invalid()))?;
+        let batch = range
+            .manifest()
+            .batches
+            .iter()
+            .find(|batch| batch.batch_id == id)
+            .ok_or_else(|| locate_error!(invalid()))?;
+        let ordinal = gap.row_ordinal.ok_or_else(|| locate_error!(invalid()))? as usize;
         if gap.stream != Some(batch.stream)
             || !batch.delivery_required
             || !batch.stream.delivery_required()
             || ordinal == 0
             || ordinal > batch.rows.len()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         selected
             .entry(&batch.batch_id)
@@ -80,10 +87,13 @@ fn selected_batches<'a>(range: &'a CommittedRange, gaps: &[EvidenceGap]) -> Resu
 
 fn preflight(selected: &[SelectedBatch<'_>], budget: RecoveryPayloadBudget) -> Result<()> {
     if selected.len() > budget.max_objects as usize {
-        return Err(capacity());
+        return Err(locate_error!(capacity()));
     }
     selected.iter().try_fold(0u64, |total, selected| {
-        total.checked_add(selected.batch.bytes).filter(|bytes| *bytes <= budget.max_bytes).ok_or_else(capacity)
+        total
+            .checked_add(selected.batch.bytes)
+            .filter(|bytes| *bytes <= budget.max_bytes)
+            .ok_or_else(|| locate_error!(capacity()))
     })?;
     Ok(())
 }
@@ -114,7 +124,7 @@ async fn read_batch(
         }
     }
     if ordinal != batch.rows.len() || wanted.len() != selected.ordinals.len() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(wanted)
 }

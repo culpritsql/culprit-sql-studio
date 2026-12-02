@@ -1,18 +1,24 @@
 use super::*;
 use crate::analytical::page_target_contexts;
 use culprit_core::facts::MssqlFact;
+use culprit_core::locate_error;
 pub(super) fn prepare(input: &mut Value, fact: &MssqlFact) -> Result<()> {
     match fact {
         MssqlFact::ReadableSecondaryRecovery(point) => project_mssql_recovery(input, point)?,
         MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,
-        MssqlFact::MssqlWorkerStarvation(point) => {
-            project(input.pointer_mut("/record/data/body/data/fact/data").ok_or_else(invalid)?, point)?
-        }
+        MssqlFact::MssqlWorkerStarvation(point) => project(
+            input
+                .pointer_mut("/record/data/body/data/fact/data")
+                .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_details"))?,
+            point,
+        )?,
         MssqlFact::PageWait(page) => {
             if let Some(target) = &page.target
                 && let PageTargetScope::SharedResource { context } = &target.scope
             {
-                *input.pointer_mut("/record/data/body/data/fact/data/target/scope/context").ok_or_else(invalid)? =
+                *input
+                    .pointer_mut("/record/data/body/data/fact/data/target/scope/context")
+                    .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.page_target_context"))? =
                     page_target_contexts::project(context)?;
             }
         }
@@ -23,19 +29,24 @@ pub(super) fn prepare(input: &mut Value, fact: &MssqlFact) -> Result<()> {
 
 fn project(details: &mut Value, point: &MssqlWorkerStarvationPoint) -> Result<()> {
     if !point.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.mssql_preparation.worker_point"));
     }
     let execution = SourceReadExecutionScope::from_context(
         SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
         &point.context,
     )?;
-    *details.get_mut("context").ok_or_else(invalid)? = json!({"key":execution.key()?,"observed_from":point.context.observed_from,"observed_until":point.context.observed_until});
-    *details.get_mut("worker_scope").ok_or_else(invalid)? = json!({"key":point.worker_scope.telemetry_id()?});
+    *details
+        .get_mut("context")
+        .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_context"))? = json!({"key":execution.key()?,"observed_from":point.context.observed_from,"observed_until":point.context.observed_until});
+    *details
+        .get_mut("worker_scope")
+        .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_scope"))? =
+        json!({"key":point.worker_scope.telemetry_id()?});
     Ok(())
 }
 fn project_execution_profile(input: &mut Value, point: &MssqlCurrentExecutionProfilePoint) -> Result<()> {
     if !point.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.mssql_preparation.execution_profile"));
     }
     crate::analytical::worker_contexts::project_request(
         input,
@@ -47,7 +58,7 @@ fn project_execution_profile(input: &mut Value, point: &MssqlCurrentExecutionPro
 }
 fn project_mssql_recovery(input: &mut Value, point: &MssqlReadableSecondaryRecoveryPoint) -> Result<()> {
     if !point.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.mssql_preparation.secondary_recovery"));
     }
     crate::analytical::worker_contexts::project_request(
         input,

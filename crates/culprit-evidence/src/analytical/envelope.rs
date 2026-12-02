@@ -1,6 +1,7 @@
 //! Destination context is derived from the committed native manifest; source artifacts and logical IDs stay intact.
 use super::projection::ScalarType::*;
 use super::schema::Field;
+use culprit_core::locate_error;
 #[cfg(test)]
 mod tests;
 use crate::delivery::evidence::{BatchManifest, RangeManifest};
@@ -65,9 +66,16 @@ impl<'a> Envelope<'a> {
         Self::with_digest(range.manifest(), batch_id, range.manifest_digest())
     }
     fn with_digest(manifest: &'a RangeManifest, batch_id: &str, manifest_digest: &str) -> Result<Self> {
-        let batch = manifest.batches.iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
+        let batch = manifest
+            .batches
+            .iter()
+            .find(|batch| batch.batch_id == batch_id)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.projection_envelope.batch"))?;
         if !batch.delivery_required || !batch.stream.delivery_required() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(
+                DeliveryProblem::UnsupportedSchema.error(),
+                "evidence.projection_envelope.stream"
+            ));
         }
         let mut context = capture_context(manifest, manifest_digest)?;
         context["payload_object"] = json!(batch.object);
@@ -78,7 +86,8 @@ impl<'a> Envelope<'a> {
         let mut context = self.context.clone();
         context["row_ordinal"] = json!(ordinal);
         context["native_digest"] = json!(receipt.payload_digest);
-        let mut value = serde_json::to_value(row).map_err(|_| invalid())?;
+        let mut value = serde_json::to_value(row)
+            .map_err(|_| locate_error!(invalid(), "evidence.projection_envelope.export_serialize"))?;
         value["_culprit"] = context;
         super::prepared::prepare(&mut value, &row.record, &self.manifest.source.target)?;
         Ok(value)
@@ -140,7 +149,7 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
         }
         Env::CollectorConnection(description) => {
             let culprit_core::telemetry::CollectionTarget::ConfiguredConnection(connection) = &source.target else {
-                return Err(invalid());
+                return Err(locate_error!(invalid(), "evidence.capture_context.configured_connection"));
             };
             context["configured_connection"] = json!(connection);
             context["collector_connection"] = json!(description);
@@ -154,7 +163,7 @@ pub fn capture_context(manifest: &RangeManifest, manifest_digest: &str) -> Resul
             context["diagnostic"] = super::investigations::diagnostic_context(description)?
         }
         Env::QueryHistory(_) => (),
-        Env::PagedSnapshot(_) => return Err(invalid()),
+        Env::PagedSnapshot(_) => return Err(locate_error!(invalid(), "evidence.capture_context.paged_snapshot")),
     }
     Ok(context)
 }

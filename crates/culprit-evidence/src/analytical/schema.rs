@@ -1,6 +1,7 @@
 //! Logical analytical fields shared by every warehouse. Physical layouts belong to the destination adapter.
 use super::projection;
 use super::projection::ScalarType;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use serde::Serialize;
 use serde_json::Value;
@@ -52,7 +53,7 @@ impl LogicalSchema {
             || fields.len() > MAX_COLUMNS
             || fields.iter().any(|f| !identifier(f.name) || !f.pointer.starts_with('/') || !names.insert(f.name))
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let bytes = serde_json::to_vec(&(
             table,
@@ -60,7 +61,7 @@ impl LogicalSchema {
             projection::PROJECTION_NORMALIZATION_VERSION,
             super::prepared::PREPARATION_VERSION,
         ))
-        .map_err(|_| DeliveryProblem::Integrity.error())?;
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         Ok(Self { table, fields, digest: culprit_core::telemetry::digest(&bytes) })
     }
     pub fn table(&self) -> &'static str {
@@ -88,23 +89,26 @@ impl LogicalSchema {
 /// JSON containers remain exact JSON text in physical storage; typed analytical views can parse them after proof.
 pub fn encode_row(columns: &[OutputColumn], values: &[Value]) -> Result<Vec<u8>> {
     if columns.len() != values.len() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_encode.column_count"));
     }
     let object = columns
         .iter()
         .zip(values)
         .map(|(column, value)| {
             let value = if column.kind == ScalarType::JsonContainer && !value.is_null() {
-                Value::String(serde_json::to_string(value).map_err(|_| DeliveryProblem::Integrity.error())?)
+                Value::String(serde_json::to_string(value).map_err(|_| {
+                    locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_encode.json_column")
+                })?)
             } else {
                 value.clone()
             };
             Ok((column.name.clone(), value))
         })
         .collect::<Result<serde_json::Map<_, _>>>()?;
-    let mut bytes = serde_json::to_vec(&object).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let mut bytes = serde_json::to_vec(&object)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_encode.serialize"))?;
     if bytes.len() >= MAX_WIRE_RECORD_BYTES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     bytes.push(b'\n');
     Ok(bytes)

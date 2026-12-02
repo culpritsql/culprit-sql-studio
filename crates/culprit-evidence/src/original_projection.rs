@@ -1,6 +1,7 @@
 //! Borrowed analysis input and the privately constructed warehouse adapter.
 //! The public projection interface is not a proof/capability and invents no warehouse range.
 use crate::analytical::evidence::EvidenceCapture;
+use culprit_core::locate_error;
 use culprit_core::{Result, collected_analysis::EvidenceGap, telemetry::*};
 
 pub struct OriginalProjectionRecord<'a> {
@@ -60,7 +61,7 @@ pub trait OriginalProjection {
         self.gaps().is_empty()
     }
     fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
-        let row = self.records().get(position).ok_or_else(invalid)?;
+        let row = self.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
         DiagnosticEvidenceRef::from_export(self.source(), self.capture_manifest_sha256(), row.row, row.original_ordinal)
     }
     fn operational_read(&self) -> Result<CapturedOperationalRead> {
@@ -73,7 +74,9 @@ pub trait OriginalProjection {
             .collect::<Vec<_>>();
         selected.sort_by_key(|row| row.original_ordinal);
         for row in selected {
-            let TelemetryRecord::Operational(observation) = &row.row.record else { return Err(invalid()) };
+            let TelemetryRecord::Operational(observation) = &row.row.record else {
+                return Err(locate_error!(invalid()));
+            };
             positions.push(CapturedSnapshotPosition::from_export(row.row, row.original_ordinal)?);
             observations.push(observation.clone());
         }
@@ -125,7 +128,7 @@ impl EvidenceCapture {
             source_scope_id: source.captured_range()?.scope_id,
         };
         if !original.is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let rows = self
             .records()
@@ -133,7 +136,7 @@ impl EvidenceCapture {
             .map(|row| {
                 Ok(OriginalProjectionRecord {
                     row: row.row(),
-                    original_ordinal: row.row_ordinal().checked_sub(1).ok_or_else(invalid)?,
+                    original_ordinal: row.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?,
                     payload_sha256: row.native_payload_sha256().into(),
                 })
             })
@@ -143,7 +146,7 @@ impl EvidenceCapture {
             .iter()
             .map(|family| {
                 let stream = family.stream();
-                Ok((stream, self.captured_rows(stream).ok_or_else(invalid)?))
+                Ok((stream, self.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(VerifiedOriginal {

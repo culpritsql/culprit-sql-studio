@@ -1,5 +1,6 @@
 //! Reconstruct native query evidence only from the already proven canonical projection.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn record(
     stream: TelemetryStream,
@@ -35,7 +36,7 @@ pub(super) fn record(
                 Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
             }
         }
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let value = json!({"stream": stream, "data": data});
     Ok(match serde_json::from_value(value) {
@@ -60,7 +61,7 @@ fn definition(
     let (field_name, pointer) = match stream {
         TelemetryStream::QueryDefinitions => ("sql", "/record/data/sql"),
         TelemetryStream::PlanDefinitions => ("plan", "/record/data/plan"),
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     let payload = match super::payloads::definition(payloads, pointer)? {
         Decoded::Record(payload) => *payload,
@@ -71,8 +72,8 @@ fn definition(
         "identity": field(values, "NativeIdentity")?,
         "source_text_bytes": field(values, "NativeSourceTextBytes")?,
     });
-    let fields = data.as_object_mut().ok_or_else(invalid)?;
-    fields.insert(field_name.into(), serde_json::to_value(payload).map_err(|_| invalid())?);
+    let fields = data.as_object_mut().ok_or_else(|| locate_error!(invalid()))?;
+    fields.insert(field_name.into(), serde_json::to_value(payload).map_err(|_| locate_error!(invalid()))?);
     match stream {
         TelemetryStream::QueryDefinitions => {
             for (key, column) in [
@@ -94,11 +95,11 @@ fn definition(
                 fields.insert(key.into(), field(values, column)?.clone());
             }
         }
-        _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        _ => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     }
     Ok(Decoded::Record(Box::new(data)))
 }
 
 fn field<'a>(values: &'a Map<String, Value>, name: &str) -> Result<&'a Value> {
-    values.get(name).ok_or_else(invalid)
+    values.get(name).ok_or_else(|| locate_error!(invalid()))
 }

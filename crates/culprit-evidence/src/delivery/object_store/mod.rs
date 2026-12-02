@@ -5,6 +5,7 @@ pub mod state;
 pub mod transport;
 use super::{contract::*, coverage::coverage_key, evidence::*, recovery::*};
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, digest},
@@ -16,9 +17,6 @@ use tokio::io::AsyncReadExt;
 use transport::*;
 fn integrity() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
-}
-fn transport_error() -> culprit_core::Error {
-    DeliveryProblem::Transport.error()
 }
 pub struct ObjectRecoveryReader {
     id: String,
@@ -34,7 +32,7 @@ impl ObjectRecoveryReader {
     ) -> Result<Self> {
         contract.validate()?;
         if !valid_digest(&store_id) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(Self { id: store_id, contract, transport })
     }
@@ -45,16 +43,17 @@ impl ObjectRecoveryReader {
         contract.validate()?;
         let (root, _) = read_json::<Root>(&*transport, ROOT_KEY, MAX_ROOT_BYTES)
             .await?
-            .ok_or_else(|| DeliveryProblem::NotReady.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         root.validate(&contract)?;
         Ok(Self { id: root.store_id, contract, transport })
     }
     pub async fn root(&self) -> Result<(Root, String)> {
-        let (root, etag) =
-            read_json::<Root>(&*self.transport, ROOT_KEY, MAX_ROOT_BYTES).await?.ok_or_else(integrity)?;
+        let (root, etag) = read_json::<Root>(&*self.transport, ROOT_KEY, MAX_ROOT_BYTES)
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "evidence.committed_root.missing"))?;
         root.validate(&self.contract)?;
         if root.store_id != self.id {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_root.store_identity"));
         }
         Ok((root, etag))
     }
@@ -63,21 +62,26 @@ impl ObjectRecoveryReader {
         if let Some(index) = &index {
             index.validate(&self.id)?;
             if root.head.as_ref().is_none_or(|head| index.order > head.order) {
-                return Err(integrity());
+                return Err(locate_error!(integrity(), "evidence.commit_index.head_order"));
             }
         }
         Ok(index)
     }
     pub async fn manifest(&self, index: &CommitIndex) -> Result<RangeManifest> {
-        let value = self.transport.get(&index.manifest_key()).await?.ok_or_else(integrity)?;
+        let value = self
+            .transport
+            .get(&index.manifest_key())
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "evidence.committed_manifest.missing"))?;
         let bytes = read_bytes(value, MAX_MANIFEST_BYTES).await?;
         if digest(&bytes) != index.manifest_digest {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_manifest.digest"));
         }
-        let manifest: RangeManifest = serde_json::from_slice(&bytes).map_err(|_| integrity())?;
+        let manifest: RangeManifest = serde_json::from_slice(&bytes)
+            .map_err(|_| locate_error!(integrity(), "evidence.committed_manifest.json"))?;
         manifest.validate()?;
         if manifest.contract != self.contract || manifest.range_id != index.range_id {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_manifest.binding"));
         }
         Ok(manifest)
     }
@@ -86,7 +90,7 @@ impl ObjectRecoveryReader {
             return Ok(root.head.as_ref().filter(|head| head.range_id == range_id).cloned());
         };
         if index.range_id != range_id {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.committed_index.range_id"));
         }
         Ok(Some(index))
     }
@@ -96,13 +100,16 @@ impl ObjectRecoveryReader {
         requested: &culprit_core::telemetry::CapturedRange,
         root: &Root,
     ) -> Result<culprit_core::telemetry::CaptureIdentity> {
-        let committed = self.committed_index(&index.range_id, root).await?.ok_or_else(integrity)?;
+        let committed = self
+            .committed_index(&index.range_id, root)
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "evidence.coverage_index.committed_entry"))?;
         if &committed != index {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.coverage_index.commit_binding"));
         }
         let manifest = self.manifest(index).await?;
         if coverage_key(&manifest.source.captured_range()?)? != coverage_key(requested)? {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.coverage_index.range_binding"));
         }
         Ok(manifest.capture)
     }
@@ -114,24 +121,31 @@ impl RecoveryRead for ObjectRecoveryReader {
     }
     async fn load(&self, range_id: &str) -> Result<RangeManifest> {
         if !valid_digest(range_id) {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.recovery_load.range_id"));
         }
         let (root, _) = self.root().await?;
-        let index = self.committed_index(range_id, &root).await?.ok_or_else(|| DeliveryProblem::NotReady.error())?;
+        let index = self
+            .committed_index(range_id, &root)
+            .await?
+            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         self.manifest(&index).await
     }
     async fn capture_manifest(&self, capture: &culprit_core::telemetry::CaptureIdentity) -> Result<RangeManifest> {
         let manifest = self.load(&range_id_for(&self.contract, capture)?).await?;
         if &manifest.capture != capture {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.recovery_capture.identity"));
         }
         Ok(manifest)
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
         validate_payload(batch)?;
-        let value = self.transport.get(&batch.object).await?.ok_or_else(integrity)?;
+        let value = self
+            .transport
+            .get(&batch.object)
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "evidence.recovery_object.missing"))?;
         if value.bytes != batch.bytes {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "evidence.recovery_object.content_length"));
         }
         // The common RecoveryRead reader checks the complete length and digest at EOF.
         Ok(value.body)
@@ -142,14 +156,15 @@ pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
         || batch.object != format!("payloads/{}.ndjson", batch.sha256)
         || batch.bytes > MAX_RANGE_BYTES
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity(), "evidence.recovery_object.payload_shape"));
     }
     Ok(())
 }
 pub fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(value).map_err(|_| integrity())?;
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json_serialize"))?;
     if bytes.len() > limit {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     Ok(bytes)
 }
@@ -162,21 +177,26 @@ pub async fn read_json<T: DeserializeOwned>(
         return Ok(None);
     };
     if value.etag.is_empty() || value.etag.len() > 256 || value.etag.bytes().any(|b| b.is_ascii_control()) {
-        return Err(integrity());
+        return Err(locate_error!(integrity(), "evidence.recovery_object.etag"));
     }
     let etag = value.etag.clone();
     let bytes = read_bytes(value, limit).await?;
-    let parsed = serde_json::from_slice(&bytes).map_err(|_| integrity())?;
+    let parsed =
+        serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json"))?;
     Ok(Some((parsed, etag)))
 }
 pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> {
     if value.bytes > limit as u64 {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut bytes = Vec::new();
-    (&mut value.body).take(value.bytes + 1).read_to_end(&mut bytes).await.map_err(|_| transport_error())?;
+    (&mut value.body)
+        .take(value.bytes + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| locate_error!(DeliveryProblem::Transport.error()))?;
     if bytes.len() as u64 != value.bytes {
-        return Err(integrity());
+        return Err(locate_error!(integrity(), "evidence.recovery_object.body_length"));
     }
     Ok(bytes)
 }

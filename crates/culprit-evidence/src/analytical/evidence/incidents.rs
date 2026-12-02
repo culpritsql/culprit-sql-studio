@@ -1,5 +1,6 @@
 //! Bounded database/time discovery returns hints only; original manifests and rows remain the proof owner.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
+use culprit_core::locate_error;
 use culprit_core::{IncidentDatabaseSelector, Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,25 +22,25 @@ impl IncidentCandidateSelection {
     }
     pub fn validate(&self) -> Result<()> {
         if !self.database().is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         match self {
             Self::Around { from, until, .. } => {
                 if !utc(from) || !utc(until) {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
-                let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| invalid())?;
-                let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| invalid())?;
+                let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| locate_error!(invalid()))?;
+                let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| locate_error!(invalid()))?;
                 let duration = until.signed_duration_since(from);
                 if duration <= chrono::Duration::zero()
                     || duration > chrono::Duration::seconds(MAX_INCIDENT_WINDOW_SECONDS)
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
             }
             Self::Episode { episode_id, controller_version, .. } => {
                 if !valid_digest(episode_id) || *controller_version == 0 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
             }
         }
@@ -68,7 +69,7 @@ impl IncidentCandidatePosition {
             || self.row_ordinal == 0
             || self.revision.parse::<u64>().ok().is_none_or(|number| number == 0 || number.to_string() != self.revision)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(())
     }
@@ -94,18 +95,18 @@ impl IncidentDiscoveryRequest {
     pub fn key(&self) -> Result<String> {
         Ok(digest(
             &serde_json::to_vec(&("incident-discovery-request-v1", &self.selection, &self.recorded_before))
-                .map_err(|_| invalid())?,
+                .map_err(|_| locate_error!(invalid()))?,
         ))
     }
     pub fn validate(&self) -> Result<()> {
         self.selection.validate()?;
         if !utc(&self.recorded_before) || !(1..=MAX_INCIDENT_CANDIDATE_PAGE_ROWS).contains(&self.page_rows) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if let Some(after) = &self.after {
             after.position.validate()?;
             if after.request_sha256 != self.key()? {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         Ok(())
@@ -116,7 +117,7 @@ impl IncidentDiscoveryRequest {
         let mut request = self.clone();
         request.page_rows = request.page_rows.min(budget.page_rows).min(budget.max_rows.saturating_sub(1));
         if request.page_rows == 0 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         request.validate_budget(budget)?;
         Ok(request)
@@ -126,7 +127,7 @@ impl IncidentDiscoveryRequest {
         budget.validate()?;
         if self.page_rows.checked_add(1).is_none_or(|rows| rows > budget.max_rows) || self.page_rows > budget.page_rows
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(())
     }
@@ -146,8 +147,8 @@ pub struct IncidentCandidateHint {
 impl IncidentCandidateHint {
     pub(super) fn from_values(values: &Map<String, Value>) -> Result<Self> {
         let original: DiagnosticEvidenceRef =
-            serde_json::from_value(values.get("OriginalReference").ok_or_else(invalid)?.clone())
-                .map_err(|_| invalid())?;
+            serde_json::from_value(values.get("OriginalReference").ok_or_else(|| locate_error!(invalid()))?.clone())
+                .map_err(|_| locate_error!(invalid()))?;
         let interval = match (
             optional(values, "OriginalIntervalId")?,
             optional(values, "OriginalIntervalFrom")?,
@@ -157,7 +158,7 @@ impl IncidentCandidateHint {
             (Some(native_id), Some(from), Some(until)) => {
                 Some(TelemetryInterval { native_id: native_id.into(), from: from.into(), until: until.into() })
             }
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         let position = IncidentCandidatePosition {
             episode_id: text(values, "EpisodeId")?.into(),
@@ -191,7 +192,7 @@ impl IncidentCandidateHint {
                     || ObservationBounds::new(&interval.from, &interval.until).is_none()
             })
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(hint)
     }
@@ -212,7 +213,7 @@ pub(super) fn page(
 ) -> Result<IncidentDiscoveryPage> {
     request.validate()?;
     if candidates.len() > request.page_rows as usize + 1 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let charged_candidate_rows = candidates.len() as u32;
     let mut previous = request.after.as_ref().map(|cursor| &cursor.position);
@@ -223,7 +224,7 @@ pub(super) fn page(
                 if candidate.position.episode_id != *episode_id || candidate.position.controller_version != *controller_version)
             || previous.is_some_and(|before| order(before, &candidate.position) != std::cmp::Ordering::Less)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         previous = Some(&candidate.position);
     }
@@ -231,7 +232,7 @@ pub(super) fn page(
         candidates.pop();
         Some(IncidentCandidateCursor {
             request_sha256: request.key()?,
-            position: candidates.last().ok_or_else(invalid)?.position.clone(),
+            position: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.clone(),
         })
     } else {
         None
@@ -257,17 +258,21 @@ fn order(before: &IncidentCandidatePosition, after: &IncidentCandidatePosition) 
         ))
 }
 fn text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
-    values.get(key).and_then(Value::as_str).ok_or_else(invalid)
+    values.get(key).and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))
 }
 fn optional<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
     match values.get(key) {
         Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }
 fn integer(values: &Map<String, Value>, key: &str) -> Result<u32> {
-    values.get(key).and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).ok_or_else(invalid)
+    values
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| locate_error!(invalid()))
 }
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::InvalidContract.error()
@@ -291,13 +296,13 @@ impl IncidentDiscoveryRequest {
         recorded_at: &str,
         interval: Option<&TelemetryInterval>,
     ) -> Result<bool> {
-        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid());
+        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()));
         if !utc(observed_from)
             || !utc(observed_until)
             || !utc(recorded_at)
             || ObservationBounds::new(observed_from, observed_until).is_none()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if at(recorded_at)? > at(&self.recorded_before)? {
             return Ok(false);

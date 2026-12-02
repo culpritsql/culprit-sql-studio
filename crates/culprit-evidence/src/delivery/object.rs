@@ -4,6 +4,7 @@ use super::{
     evidence::BatchManifest,
     recovery::{PayloadObject, RecoveryRead, RecoveryReader},
 };
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, ExportedRecord},
@@ -30,10 +31,10 @@ enum State {
 impl VerifiedReader {
     async fn open(store: &dyn RecoveryRead, batch: &BatchManifest) -> Result<Self> {
         if batch.bytes > MAX_RANGE_BYTES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         if !valid_digest(&batch.sha256) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_payload.digest_shape"));
         }
         Ok(Self {
             reader: store.open_object(&PayloadObject::from(batch)).await?,
@@ -49,20 +50,31 @@ impl VerifiedReader {
             return Ok(0);
         }
         if self.state != State::Reading || buffer.is_empty() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.recovery_payload.read_preconditions"
+            ));
         }
         self.state = State::Failed;
         let limit = buffer.len().min(RECOVERY_CHUNK_BYTES);
-        let count = self.reader.read(&mut buffer[..limit]).await.map_err(|_| DeliveryProblem::Storage.error())?;
-        self.bytes = self.bytes.checked_add(count as u64).ok_or_else(|| DeliveryProblem::Capacity.error())?;
+        let count = self
+            .reader
+            .read(&mut buffer[..limit])
+            .await
+            .map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
+        self.bytes =
+            self.bytes.checked_add(count as u64).ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
         if self.bytes > self.expected_bytes {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_payload.byte_limit"));
         }
         self.hash.update(&buffer[..count]);
         if count == 0 {
             let hash = self.hash.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
             if self.bytes != self.expected_bytes || hash != self.expected_hash {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "evidence.recovery_payload.eof_length_and_digest"
+                ));
             }
             self.state = State::Verified;
         } else {
@@ -103,7 +115,7 @@ impl RecoveryRecords {
             let newline = available.iter().position(|byte| *byte == b'\n');
             let count = newline.unwrap_or(available.len());
             if count > MAX_RECORD_BYTES.saturating_sub(self.line.len()) {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             self.line.extend_from_slice(&available[..count]);
             self.offset += count;
@@ -114,7 +126,8 @@ impl RecoveryRecords {
         }
     }
     fn decode(&mut self) -> Result<ExportedRecord> {
-        let row = serde_json::from_slice(&self.line).map_err(|_| DeliveryProblem::Integrity.error())?;
+        let row = serde_json::from_slice(&self.line)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_record.json"))?;
         self.line.clear();
         Ok(row)
     }

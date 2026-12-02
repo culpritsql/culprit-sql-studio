@@ -1,6 +1,7 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
+use culprit_core::locate_error;
 use culprit_core::{
     IncidentDatabaseSelector, PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest, Result,
     telemetry::{DeliveryProblem, digest, valid_digest},
@@ -11,11 +12,11 @@ use serde_json::{Map, Value};
 pub fn resource_namespace_id(contract: &Contract, recovery_store_id: &str) -> Result<String> {
     contract.validate()?;
     if !valid_digest(recovery_store_id) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(digest(
         &serde_json::to_vec(&("published-resource-namespace-v1", contract.id()?, recovery_store_id))
-            .map_err(|_| invalid())?,
+            .map_err(|_| locate_error!(invalid()))?,
     ))
 }
 
@@ -83,7 +84,7 @@ impl PublishedResourceQuery {
                 self.clock,
                 self.content,
             ))
-            .map_err(|_| invalid())?,
+            .map_err(|_| locate_error!(invalid()))?,
         ))
     }
     pub fn validate(&self, contract: &Contract) -> Result<()> {
@@ -99,7 +100,7 @@ impl PublishedResourceQuery {
                 .as_ref()
                 .is_some_and(|cursor| self.key(contract).ok().as_ref() != Some(&cursor.selection_key))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(())
     }
@@ -127,7 +128,7 @@ impl PublishedResourceQuery {
         request.selection.page_rows =
             request.selection.page_rows.min(budget.page_rows).min(budget.max_rows.saturating_sub(1));
         if request.selection.page_rows == 0 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(request)
     }
@@ -154,7 +155,7 @@ impl PublishedResourceHint {
             (Some(from), Some(until)) => {
                 Some(culprit_core::PublishedResourceWindow { from: from.into(), until: until.into() })
             }
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         let hint = Self {
             database: nullable_text(values, "DatabaseSelector")?.map(IncidentDatabaseSelector::from_key).transpose()?,
@@ -181,7 +182,7 @@ impl PublishedResourceHint {
             || !request.content.accepts_publication(values)
             || request.database.as_ref().is_some_and(|database| hint.database.as_ref() != Some(database))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(hint)
     }
@@ -214,13 +215,13 @@ pub(super) fn page(
 ) -> Result<ResourceDiscoveryPage> {
     request.validate(contract)?;
     if candidates.len() > request.selection.page_rows as usize + 1 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let charged_candidate_rows = candidates.len() as u32;
     let mut previous = request.selection.after.as_ref().map(|cursor| &cursor.position);
     for candidate in &candidates {
         if previous.is_some_and(|position| position >= &candidate.position) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         previous = Some(&candidate.position);
     }
@@ -228,7 +229,7 @@ pub(super) fn page(
         candidates.pop();
         Some(PublishedResourceCursor {
             selection_key: request.key(contract)?,
-            position: candidates.last().ok_or_else(invalid)?.position.clone(),
+            position: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.clone(),
         })
     } else {
         None
@@ -247,12 +248,12 @@ fn nullable_text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<Option
     match values.get(key) {
         Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value)),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }
 
 fn text<'a>(values: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
-    values.get(key).and_then(Value::as_str).ok_or_else(invalid)
+    values.get(key).and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))
 }
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()

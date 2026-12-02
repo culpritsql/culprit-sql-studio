@@ -5,6 +5,7 @@ use super::{
     PublishedResourceQuery,
 };
 use crate::delivery::contract::Contract;
+use culprit_core::locate_error;
 use culprit_core::{
     PublishedResourceRequest, Result, WarehouseFleetCursor, WarehouseFleetRequest,
     telemetry::{DeliveryProblem, digest, valid_digest},
@@ -30,7 +31,7 @@ impl FleetResourceQuery {
                 &self.selection.filter,
                 self.selection.sort,
             ))
-            .map_err(|_| invalid())?,
+            .map_err(|_| locate_error!(invalid()))?,
         ))
     }
 
@@ -44,7 +45,7 @@ impl FleetResourceQuery {
                 .as_ref()
                 .is_some_and(|cursor| self.key(contract).ok().as_ref() != Some(&cursor.selection_key))
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Ok(())
     }
@@ -56,7 +57,7 @@ impl FleetResourceQuery {
         request.selection.page_rows =
             request.selection.page_rows.min(budget.page_rows).min(budget.max_rows.saturating_sub(1));
         if request.selection.page_rows == 0 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(request)
     }
@@ -97,14 +98,14 @@ pub(super) fn page(
 ) -> Result<FleetDiscoveryPage> {
     request.validate(contract)?;
     if candidates.len() > request.selection.page_rows as usize + 1 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let charged_candidate_rows = candidates.len() as u32;
     let mut previous = request.selection.after.as_ref().map(|cursor| cursor.resource_id.as_str());
     for candidate in &candidates {
         let current = candidate.position.resource_id.as_str();
         if previous.is_some_and(|prior| prior >= current) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         previous = Some(current);
     }
@@ -112,7 +113,7 @@ pub(super) fn page(
         candidates.pop();
         Some(WarehouseFleetCursor {
             selection_key: request.key(contract)?,
-            resource_id: candidates.last().ok_or_else(invalid)?.position.resource_id.clone(),
+            resource_id: candidates.last().ok_or_else(|| locate_error!(invalid()))?.position.resource_id.clone(),
         })
     } else {
         None

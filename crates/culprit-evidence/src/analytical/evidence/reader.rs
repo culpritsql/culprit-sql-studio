@@ -14,6 +14,7 @@ use crate::{
         recovery::{CommittedRange, RecoveryRead},
     },
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -39,23 +40,25 @@ impl EvidenceReader {
         let request = request.within_budget(budget)?;
         contract.validate()?;
         if contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         if contract.schema_digest() != self.store.catalog().digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         let mut metrics = EvidenceReadMetrics::default();
         let mut state = ReadState { budget, metrics: &mut metrics };
         state.query()?;
         let reading = self.store.incident_candidates(contract, &request, state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading).await.map_err(|_| CollectionStop::TimedOut.error())??;
+        let rows = tokio::time::timeout_at(deadline, reading)
+            .await
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         state.response(&rows)?;
         if rows.rows.len() > request.page_rows as usize + 1 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| capacity())?;
+        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
         let candidates = rows
             .rows
             .iter()
@@ -65,7 +68,7 @@ impl EvidenceReader {
             })
             .collect::<Result<Vec<_>>>()?;
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         super::incidents::page(&request, candidates, metrics)
     }
@@ -79,24 +82,26 @@ impl EvidenceReader {
     ) -> Result<ResourceDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
         if contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let catalog = self.store.catalog();
         if contract.schema_digest() != catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         let mut metrics = EvidenceReadMetrics::default();
         let mut state = ReadState { budget, metrics: &mut metrics };
         state.query()?;
         let reading = self.store.resource_candidates(contract, &request, state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading).await.map_err(|_| CollectionStop::TimedOut.error())??;
+        let rows = tokio::time::timeout_at(deadline, reading)
+            .await
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         state.response(&rows)?;
         if rows.rows.len() > request.selection.page_rows as usize + 1 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| capacity())?;
+        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
         let candidates = rows
             .rows
             .iter()
@@ -106,7 +111,7 @@ impl EvidenceReader {
             })
             .collect::<Result<Vec<_>>>()?;
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         super::resources::page(contract, &request, candidates, metrics)
     }
@@ -120,24 +125,26 @@ impl EvidenceReader {
     ) -> Result<FleetDiscoveryPage> {
         let request = request.within_budget(contract, budget)?;
         if contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let catalog = self.store.catalog();
         if contract.schema_digest() != catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         let mut metrics = EvidenceReadMetrics::default();
         let mut state = ReadState { budget, metrics: &mut metrics };
         state.query()?;
         let reading = self.store.fleet_candidates(contract, &request, state.byte_limit()?);
-        let rows = tokio::time::timeout_at(deadline, reading).await.map_err(|_| CollectionStop::TimedOut.error())??;
+        let rows = tokio::time::timeout_at(deadline, reading)
+            .await
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         state.response(&rows)?;
         if rows.rows.len() > request.selection.page_rows as usize + 1 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         state.metrics.pages = 1;
-        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| capacity())?;
+        state.metrics.returned_rows = u32::try_from(rows.rows.len()).map_err(|_| locate_error!(capacity()))?;
         let candidates = rows
             .rows
             .iter()
@@ -147,7 +154,7 @@ impl EvidenceReader {
             })
             .collect::<Result<Vec<_>>>()?;
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         super::fleet::page(contract, &request, candidates, metrics)
     }
@@ -162,9 +169,9 @@ impl EvidenceReader {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         budget.validate()?;
         if budget.recovery_payloads.is_some() {
-            let recovery = recovery.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+            let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
             if recovery.id() != range.store_id() {
-                return Err(DeliveryProblem::DestinationChanged.error());
+                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
             }
         }
         let catalog = self.admit(range)?;
@@ -172,25 +179,27 @@ impl EvidenceReader {
             || families.len() > EvidenceFamily::ALL.len()
             || families.iter().enumerate().any(|(index, family)| families[..index].contains(family))
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let rows = range
             .manifest()
             .batches
             .iter()
             .filter(|batch| families.iter().any(|family| family.stream() == batch.stream))
-            .try_fold(0usize, |count, batch| count.checked_add(batch.rows.len()).ok_or_else(capacity))?;
+            .try_fold(0usize, |count, batch| {
+                count.checked_add(batch.rows.len()).ok_or_else(|| locate_error!(capacity()))
+            })?;
         if rows > budget.max_rows as usize {
-            return Err(capacity());
+            return Err(locate_error!(capacity()));
         }
         let mut capture = tokio::time::timeout_at(deadline, self.read(range, families, budget, catalog, recovery))
             .await
-            .map_err(|_| CollectionStop::TimedOut.error())??;
-        capture.metrics.selected_rows = u32::try_from(rows).map_err(|_| capacity())?;
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
+        capture.metrics.selected_rows = u32::try_from(rows).map_err(|_| locate_error!(capacity()))?;
         // Timeout polls its inner future first. A synchronous parse/validation overrun must not return success
         // merely because the inner future completed before the timer received another poll.
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         Ok(capture)
     }
@@ -215,7 +224,9 @@ impl EvidenceReader {
                 .batches
                 .iter()
                 .filter(|batch| families.iter().any(|family| family.stream() == batch.stream))
-                .map(|batch| Ok((batch.stream, u32::try_from(batch.rows.len()).map_err(|_| capacity())?)))
+                .map(|batch| {
+                    Ok((batch.stream, u32::try_from(batch.rows.len()).map_err(|_| locate_error!(capacity()))?))
+                })
                 .collect::<Result<_>>()?,
             collected_from: manifest.collected_from.clone(),
             collected_until: manifest.collected_until.clone(),
@@ -259,7 +270,7 @@ impl EvidenceReader {
             }
         }
         if let Some(budget) = budget.recovery_payloads {
-            let recovery = recovery.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+            let recovery = recovery.ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
             super::hydration::restore(
                 range,
                 recovery,
@@ -288,9 +299,9 @@ impl EvidenceReader {
         let catalog = self.admit(range)?;
         let metadata = tokio::time::timeout_at(deadline, self.metadata(range, budget, catalog))
             .await
-            .map_err(|_| CollectionStop::TimedOut.error())??;
+            .map_err(|_| locate_error!(CollectionStop::TimedOut.error()))??;
         if tokio::time::Instant::now() >= deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         Ok(metadata)
     }
@@ -299,10 +310,10 @@ impl EvidenceReader {
         range.manifest().validate()?;
         let catalog = self.store.catalog();
         if range.manifest().contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         if range.manifest().contract.schema_digest() != catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         Ok(catalog)
     }
@@ -347,13 +358,13 @@ impl EvidenceReader {
             return Ok(false);
         }
         if publications.rows.len() > 2 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let schema = catalog.publication();
         let wanted = super::super::projection::digest(&schema.project(&publication::input(catalog, range)?)?)?;
         for row in publications.rows {
             if schema.returned_digest(&row)? != wanted {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         Ok(true)
@@ -382,8 +393,11 @@ impl EvidenceReader {
             }
             Err(error) => return Err(error),
         };
-        let ordinal_column =
-            schema.columns().iter().position(|column| column.name == "RowOrdinal").ok_or_else(invalid)?;
+        let ordinal_column = schema
+            .columns()
+            .iter()
+            .position(|column| column.name == "RowOrdinal")
+            .ok_or_else(|| locate_error!(invalid()))?;
         let mut after = 0;
         while let Some(start) = selection.next_after(after, expected.len())? {
             after = start;
@@ -392,11 +406,14 @@ impl EvidenceReader {
             state.metrics.pages += 1;
             let page = self.store.rows(range, &batch.batch_id, after, until, state.byte_limit()?).await?;
             if page.rows.len() > until - after + 1 {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             state.response(&page)?;
-            state.metrics.returned_rows =
-                state.metrics.returned_rows.checked_add(page.rows.len() as u32).ok_or_else(capacity)?;
+            state.metrics.returned_rows = state
+                .metrics
+                .returned_rows
+                .checked_add(page.rows.len() as u32)
+                .ok_or_else(|| locate_error!(capacity()))?;
             let mut seen = BTreeSet::new();
             for row in page.rows {
                 let ordinal = row
@@ -404,9 +421,9 @@ impl EvidenceReader {
                     .and_then(Value::as_u64)
                     .and_then(|value| usize::try_from(value).ok())
                     .filter(|ordinal| *ordinal > after && *ordinal <= until)
-                    .ok_or_else(invalid)?;
+                    .ok_or_else(|| locate_error!(invalid()))?;
                 if schema.returned_digest(&row)? != expected[ordinal - 1].digest {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 if !seen.insert(ordinal) {
                     continue;
@@ -449,7 +466,7 @@ impl BatchSelection<'_> {
             Self::Ordinals(wanted) => wanted
                 .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
                 .next()
-                .map(|ordinal| ordinal.checked_sub(1).ok_or_else(invalid))
+                .map(|ordinal| ordinal.checked_sub(1).ok_or_else(|| locate_error!(invalid())))
                 .transpose(),
         }
     }
@@ -465,7 +482,7 @@ impl BatchSelection<'_> {
                     until = ordinal;
                 }
                 if until == after {
-                    return Err(capacity());
+                    return Err(locate_error!(capacity()));
                 }
                 Ok(until)
             }
@@ -484,7 +501,7 @@ impl ReadState<'_> {
             .queries
             .checked_add(1)
             .filter(|count| *count <= self.budget.max_queries)
-            .ok_or_else(capacity)?;
+            .ok_or_else(|| locate_error!(capacity()))?;
         Ok(())
     }
     fn byte_limit(&self) -> Result<usize> {
@@ -493,7 +510,7 @@ impl ReadState<'_> {
             .checked_sub(self.metrics.response_bytes)
             .map(|remaining| remaining.min(u64::from(self.budget.page_bytes)) as usize)
             .filter(|remaining| *remaining > 0)
-            .ok_or_else(capacity)
+            .ok_or_else(|| locate_error!(capacity()))
     }
     fn response(&mut self, page: &AnalyticalReadPage) -> Result<()> {
         super::response_bytes::count(&page.rows, self.byte_limit()?)?;
@@ -501,12 +518,13 @@ impl ReadState<'_> {
     }
     fn wire_response(&mut self, bytes: usize) -> Result<()> {
         if bytes == 0 {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if bytes > self.byte_limit()? {
-            return Err(capacity());
+            return Err(locate_error!(capacity()));
         }
-        self.metrics.response_bytes = self.metrics.response_bytes.checked_add(bytes as u64).ok_or_else(capacity)?;
+        self.metrics.response_bytes =
+            self.metrics.response_bytes.checked_add(bytes as u64).ok_or_else(|| locate_error!(capacity()))?;
         Ok(())
     }
     fn proof(&mut self, bytes: usize) -> Result<()> {
@@ -515,7 +533,7 @@ impl ReadState<'_> {
             .proof_bytes
             .checked_add(bytes as u64)
             .filter(|count| *count <= self.budget.max_proof_bytes)
-            .ok_or_else(capacity)?;
+            .ok_or_else(|| locate_error!(capacity()))?;
         Ok(())
     }
     fn page_end(&self, expected: &[ExpectedRow], after: usize) -> Result<usize> {
@@ -529,7 +547,7 @@ impl ReadState<'_> {
             until += 1;
         }
         if until == after {
-            return Err(capacity());
+            return Err(locate_error!(capacity()));
         }
         Ok(until)
     }

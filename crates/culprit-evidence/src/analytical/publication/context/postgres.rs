@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::PostgresFact;
+use culprit_core::locate_error;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -20,7 +21,12 @@ pub(super) fn project(value: &SourceObservation, fact: &PostgresFact) -> Result<
         (SourceObservation::Snapshot { snapshot, header: None, .. }, PostgresFact::TimescaleJobsScope { metadata }) => {
             PublicObservation::Jobs { snapshot, metadata }
         }
-        _ => return Err(DeliveryProblem::Integrity.error()),
+        _ => {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.postgres_fact"
+            ));
+        }
     };
     serialize(projected)
 }

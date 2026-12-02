@@ -1,10 +1,11 @@
 //! Only an authenticated original source can restore the selected counter population's native database proof.
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
 
 pub(in crate::analytical) fn project(identity: &NativeIdentity) -> Result<Value> {
     if !validate_database_performance_identity(identity) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.database_counter_projection.native_identity"));
     }
     Ok(json!({"key":identity.key()?}))
 }
@@ -14,7 +15,7 @@ pub(in crate::analytical) fn restore(details: &mut Value, source: &CollectionDes
     if !selected {
         return Ok(());
     }
-    database_performance_context(source).map_err(|_| invalid())?;
+    database_performance_context(source).map_err(|_| locate_error!(invalid()))?;
     let SourceObservation::Snapshot {
         header: None,
         scope:
@@ -25,13 +26,13 @@ pub(in crate::analytical) fn restore(details: &mut Value, source: &CollectionDes
         ..
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
-    let identity = details.get_mut("identity").ok_or_else(invalid)?;
+    let identity = details.get_mut("identity").ok_or_else(|| locate_error!(invalid()))?;
     if *identity != project(native_database)? {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    *identity = serde_json::to_value(native_database).map_err(|_| invalid())?;
+    *identity = serde_json::to_value(native_database).map_err(|_| locate_error!(invalid()))?;
     Ok(())
 }
 fn invalid() -> culprit_core::Error {

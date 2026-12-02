@@ -1,5 +1,7 @@
 //! Bounded ownership bridge for blocking object transports. Native EOF is required before successful async EOF.
 use super::transport::ObjectRead;
+use culprit_core::error::{FailureClass, IoFailure};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use std::{
     io,
@@ -23,7 +25,7 @@ pub async fn download(
     requests: Arc<Semaphore>,
     read: impl FnOnce() -> Result<Option<Download>> + Send + 'static,
 ) -> Result<Option<ObjectRead>> {
-    let permit = requests.acquire_owned().await.map_err(|_| transport())?;
+    let permit = requests.acquire_owned().await.map_err(|_| locate_error!(transport()))?;
     let (metadata, reply) = oneshot::channel();
     let (chunks, receiver) = mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
@@ -42,7 +44,7 @@ pub async fn download(
             }
         }
     });
-    let Some((etag, bytes)) = reply.await.map_err(|_| transport())?? else { return Ok(None) };
+    let Some((etag, bytes)) = reply.await.map_err(|_| locate_error!(transport()))?? else { return Ok(None) };
     Ok(Some(ObjectRead { etag, bytes, body: Box::pin(DownloadReader::new(receiver)) }))
 }
 pub struct DownloadReader {
@@ -116,13 +118,19 @@ fn transport() -> culprit_core::Error {
 
 /// Pin an exact regular file before the first asynchronous yield; a cancelled caller may remove its pathname.
 pub fn open_upload(path: &std::path::Path, bytes: u64) -> Result<std::fs::File> {
-    if !std::fs::symlink_metadata(path).map_err(|_| transport())?.is_file() {
-        return Err(DeliveryProblem::Integrity.error());
+    if !std::fs::symlink_metadata(path)
+        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?
+        .is_file()
+    {
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_upload.path_type"));
     }
-    let file = std::fs::File::open(path).map_err(|_| transport())?;
-    let metadata = file.metadata().map_err(|_| transport())?;
+    let file = std::fs::File::open(path)
+        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?;
+    let metadata = file
+        .metadata()
+        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?;
     if !metadata.is_file() || metadata.len() != bytes {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_upload.opened_file_shape"));
     }
     Ok(file)
 }
@@ -130,7 +138,43 @@ pub fn open_upload(path: &std::path::Path, bytes: u64) -> Result<std::fs::File> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::ErrorDetail;
     use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn a_short_object_download_is_a_transport_failure_without_a_filesystem_class() {
+        let object = download(Arc::new(Semaphore::new(1)), || {
+            Ok(Some(Download { etag: "one".into(), bytes: 2, body: Box::new(io::Cursor::new([0])) }))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let error = super::super::read_bytes(object, 2).await.unwrap_err();
+
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        let diagnostic = error.diagnostic().unwrap();
+        assert!(diagnostic.locator().is_some());
+        assert_eq!(diagnostic.class, None);
+    }
+
+    #[test]
+    fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
+        let executable = std::env::current_exe().unwrap();
+        let directory = executable.parent().unwrap();
+        let missing = directory.join(culprit_read::durable_fs::random_id().unwrap());
+        let error = open_upload(&missing, 0).unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        let diagnostic = error.diagnostic().unwrap();
+        assert!(diagnostic.locator().is_some());
+        assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::NotFound)));
+
+        let error = open_upload(directory, 0).unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        let diagnostic = error.diagnostic().unwrap();
+        assert_eq!(diagnostic.locator(), Some("evidence.recovery_upload.path_type"));
+        assert_eq!(diagnostic.class, None);
+    }
+
     #[tokio::test]
     async fn lost_native_worker_is_an_error_instead_of_successful_eof() {
         let (sender, receiver) = mpsc::channel(1);

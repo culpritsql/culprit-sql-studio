@@ -5,6 +5,7 @@ use super::{
 };
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, TelemetryStream},
@@ -43,7 +44,7 @@ pub trait AnalyticalReadStore: Send + Sync {
         _request: &PublishedResourceQuery,
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        Err(DeliveryProblem::UnsupportedSchema.error())
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
     /// Optional discovery capability. Rows are hints until the existing capture proof reader authenticates them.
     async fn incident_candidates(
@@ -52,7 +53,7 @@ pub trait AnalyticalReadStore: Send + Sync {
         _request: &IncidentDiscoveryRequest,
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        Err(DeliveryProblem::UnsupportedSchema.error())
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
     /// Optional per-resource fleet discovery. Each returned publication row is authenticated independently.
     async fn fleet_candidates(
@@ -61,6 +62,6 @@ pub trait AnalyticalReadStore: Send + Sync {
         _request: &FleetResourceQuery,
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        Err(DeliveryProblem::UnsupportedSchema.error())
+        Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
     }
 }

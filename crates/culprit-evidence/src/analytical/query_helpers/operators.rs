@@ -1,5 +1,6 @@
 //! Import documents for existing Grafana installations. Adapters own their query syntax.
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::t;
 use serde_json::{Value, json};
 
@@ -138,7 +139,7 @@ fn identity(binding: &QueryHelperBinding) -> Result<String> {
         &binding.recovery_store_id,
         &binding.policy.name,
     ))
-    .map_err(|_| invalid())?;
+    .map_err(|_| locate_error!(invalid()))?;
     Ok(culprit_core::telemetry::digest(&bytes)[..16].to_string())
 }
 fn dashboard(binding: &QueryHelperBinding, plugin: &str, id: &str, query: impl Fn(OperatorPanel) -> Value) -> Value {
@@ -169,7 +170,7 @@ fn dashboard(binding: &QueryHelperBinding, plugin: &str, id: &str, query: impl F
 fn alerts(binding: &QueryHelperBinding, id: &str, query: impl Fn(OperatorAlert) -> Value) -> Result<Value> {
     let rules = OperatorAlert::ALL.iter().map(|kind| {
         let mut model = query(*kind);
-        model.as_object_mut().ok_or_else(invalid)?.insert("refId".into(), json!("A"));
+        model.as_object_mut().ok_or_else(|| locate_error!(invalid()))?.insert("refId".into(), json!("A"));
         Ok(json!({
             "uid": format!("culprit-{id}-{}", kind.name()), "title": kind.title(), "condition": "C", "for": "0s", "isPaused": true,
             "noDataState": if matches!(kind, OperatorAlert::DataUnavailable) {"Alerting"} else {"OK"}, "execErrState": "Error",

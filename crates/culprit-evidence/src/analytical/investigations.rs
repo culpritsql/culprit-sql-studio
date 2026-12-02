@@ -1,5 +1,6 @@
 //! Public control provenance retains recovery pointers without duplicating private questions or source authority.
 use super::{projection::ScalarType, schema::Field};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ pub(super) fn diagnostic_context(value: &DiagnosticCaptureDescription) -> Result
         checkpoint_records: value.checkpoint_records,
         scope_keys: value.scope_bindings.keys().map(String::as_str).collect(),
     })
-    .map_err(|_| DeliveryProblem::Integrity.error())
+    .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.context_serialize"))
 }
 
 #[derive(Serialize)]
@@ -84,7 +85,7 @@ pub(super) fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
             }
         },
     })
-    .map_err(|_| DeliveryProblem::Integrity.error())
+    .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.lineage_serialize"))
 }
 
 pub(super) fn event(value: &DiagnosticInvestigationEvent) -> Result<Value> {
@@ -112,9 +113,11 @@ struct PublicSourceReadStage<'a> {
 
 pub(super) fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage) -> Result<Value> {
     if !episode.is_valid() || episode.source_reads.get_focus(&stage.focus) != Some(stage) {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.source_stage"));
     }
-    let body = serde_json::to_vec(stage).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let body = serde_json::to_vec(stage).map_err(|_| {
+        locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.source_stage_digest")
+    })?;
     serde_json::to_value(PublicSourceReadStage {
         question: stage.focus.question,
         focus_key: stage.focus.key()?,
@@ -131,5 +134,7 @@ pub(super) fn source_stage(episode: &DiagnosticEpisode, stage: &SourceReadStage)
         context_reuse: episode.source_read_context_reuse(&stage.focus),
         content_sha256: digest(&body),
     })
-    .map_err(|_| DeliveryProblem::Integrity.error())
+    .map_err(|_| {
+        locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.source_stage_serialize")
+    })
 }

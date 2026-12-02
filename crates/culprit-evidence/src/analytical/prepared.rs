@@ -5,6 +5,7 @@ mod mysql;
 mod postgres;
 mod sqlite;
 mod yugabyte;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde_json::{Value, json};
 
@@ -16,11 +17,16 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
     input["_projection"] = json!({"payloads":[]});
     for field in record.definition_payloads() {
         let pointer = field.pointer;
-        let payload = input.pointer_mut(pointer.as_ref()).ok_or_else(invalid)?;
+        let payload = input
+            .pointer_mut(pointer.as_ref())
+            .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_pointer"))?;
         let mut reference = payload_reference(payload)?;
         reference["pointer"] = json!(pointer);
         *payload = reference.clone();
-        input["_projection"]["payloads"].as_array_mut().ok_or_else(invalid)?.push(reference);
+        input["_projection"]["payloads"]
+            .as_array_mut()
+            .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.payload_inventory"))?
+            .push(reference);
     }
     match record {
         TelemetryRecord::CollectorConnection(row) => {
@@ -38,13 +44,18 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
         | TelemetryRecord::DerivedFinding(_)
         | TelemetryRecord::DerivedChange(_) => {
             let details = input["record"]["data"].clone();
-            let bytes = serde_json::to_vec(&details).map_err(|_| invalid())?;
+            let bytes = serde_json::to_vec(&details)
+                .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_detail_serialize"))?;
             if bytes.len() > culprit_core::MAX_DERIVED_RECORD_BYTES {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
-            let description: culprit_core::DerivedDiagnosisDescription =
-                serde_json::from_value(input.pointer("/_culprit/derived").ok_or_else(invalid)?.clone())
-                    .map_err(|_| invalid())?;
+            let description: culprit_core::DerivedDiagnosisDescription = serde_json::from_value(
+                input
+                    .pointer("/_culprit/derived")
+                    .ok_or_else(|| locate_error!(invalid(), "evidence.row_preparation.derived_context"))?
+                    .clone(),
+            )
+            .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.derived_context_decode"))?;
             input["_projection"]["output_limitations"] =
                 json!(culprit_core::i18n::scope("en", || description.limitations()));
             input["_projection"]["detail_state"] = json!("retained");
@@ -56,7 +67,8 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
                 .metrics
                 .iter()
                 .map(|metric| {
-                    let mut value = serde_json::to_value(metric).map_err(|_| invalid())?;
+                    let mut value = serde_json::to_value(metric)
+                        .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.resource_metric_serialize"))?;
                     value["describes_subject"] = json!(metric.describes_subject(target));
                     Ok(value)
                 })
@@ -75,9 +87,10 @@ pub fn prepare(input: &mut Value, record: &TelemetryRecord, target: &CollectionT
 }
 
 fn payload_reference(payload: &mut Value) -> Result<Value> {
-    let reference = payload.as_object_mut().ok_or_else(invalid)?;
+    let reference =
+        payload.as_object_mut().ok_or_else(|| locate_error!(invalid(), "evidence.payload_reference.object"))?;
     if let Some(text) = reference.remove("text") {
-        let text = text.as_str().ok_or_else(invalid)?;
+        let text = text.as_str().ok_or_else(|| locate_error!(invalid(), "evidence.payload_reference.text"))?;
         reference.insert("bytes".into(), json!(text.len()));
         reference.insert("preview".into(), json!(preview(text)));
         reference.insert("preview_truncated".into(), json!(text.len() > MAX_PREVIEW_BYTES));
@@ -98,14 +111,27 @@ fn fact(input: &mut Value, key: &str) -> Result<()> {
     detail(input, details)
 }
 fn tagged_payload(tagged: &Value) -> Result<(String, Value)> {
-    let kind = tagged.get("kind").and_then(Value::as_str).ok_or_else(invalid)?;
+    let kind = tagged
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.kind"))?;
     if kind == "engine" {
-        let engine = tagged.pointer("/data/engine").and_then(Value::as_str).ok_or_else(invalid)?;
-        let inner_kind = tagged.pointer("/data/fact/kind").and_then(Value::as_str).ok_or_else(invalid)?;
-        let details = tagged.pointer("/data/fact/data").ok_or_else(invalid)?.clone();
+        let engine = tagged
+            .pointer("/data/engine")
+            .and_then(Value::as_str)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine"))?;
+        let inner_kind = tagged
+            .pointer("/data/fact/kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_kind"))?;
+        let details = tagged
+            .pointer("/data/fact/data")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.engine_fact_data"))?
+            .clone();
         Ok((format!("{engine}:{inner_kind}"), details))
     } else {
-        let details = tagged.get("data").ok_or_else(invalid)?.clone();
+        let details =
+            tagged.get("data").ok_or_else(|| locate_error!(invalid(), "evidence.tagged_payload.data"))?.clone();
         Ok((kind.to_owned(), details))
     }
 }
@@ -123,13 +149,17 @@ fn operational(input: &mut Value, row: &culprit_core::Observation) -> Result<()>
     if let ObservationBody::CounterSet(sample) = &row.body
         && database_performance_candidate(sample)
     {
-        *input.pointer_mut("/record/data/body/data/identity").ok_or_else(invalid)? =
+        *input
+            .pointer_mut("/record/data/body/data/identity")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.counter_identity"))? =
             super::database_counter_contexts::project(&sample.identity)?;
     }
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         // The authenticated recovery description owns every original native scope. This opaque reference also
         // preserves older replica epochs without duplicating private database or compute-member identity.
-        *input.pointer_mut("/record/data/body/data/episode/scope").ok_or_else(invalid)? =
+        *input
+            .pointer_mut("/record/data/body/data/episode/scope")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.diagnostic_scope"))? =
             json!({"key": revision.episode.scope.key()?});
         let stages = revision
             .episode
@@ -137,9 +167,14 @@ fn operational(input: &mut Value, row: &culprit_core::Observation) -> Result<()>
             .iter()
             .map(|stage| super::investigations::source_stage(&revision.episode, stage))
             .collect::<Result<Vec<_>>>()?;
-        *input.pointer_mut("/record/data/body/data/episode/source_reads").ok_or_else(invalid)? = Value::Array(stages);
+        *input
+            .pointer_mut("/record/data/body/data/episode/source_reads")
+            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.source_reads"))? =
+            Value::Array(stages);
         if let Some(investigation) = &revision.investigation {
-            *input.pointer_mut("/record/data/body/data/investigation").ok_or_else(invalid)? =
+            *input
+                .pointer_mut("/record/data/body/data/investigation")
+                .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.investigation"))? =
                 super::investigations::event(investigation)?;
         }
     }
@@ -157,8 +192,14 @@ fn deadlock(input: &mut Value, row: &DeadlockEvent) -> Result<()> {
     input["_projection"]["process_count"] = json!(row.processes.len());
     input["_projection"]["resource_count"] = json!(row.resources.len());
     input["_projection"]["victim_count"] = json!(row.processes.iter().filter(|process| process.victim).count());
-    let mut processes = serde_json::to_value(&row.processes).map_err(|_| invalid())?;
-    for (process, native) in processes.as_array_mut().ok_or_else(invalid)?.iter_mut().zip(&row.processes) {
+    let mut processes = serde_json::to_value(&row.processes)
+        .map_err(|_| locate_error!(invalid(), "evidence.deadlock_projection.processes_serialize"))?;
+    for (process, native) in processes
+        .as_array_mut()
+        .ok_or_else(|| locate_error!(invalid(), "evidence.deadlock_projection.processes_shape"))?
+        .iter_mut()
+        .zip(&row.processes)
+    {
         process["statement"] = match &native.statement {
             Some(text) => json!({"sha256":digest(text.as_bytes()), "bytes":text.len(), "preview":preview(text),
                 "preview_truncated":text.len()>MAX_PREVIEW_BYTES, "redaction_version":REDACTION_VERSION}),
@@ -169,9 +210,10 @@ fn deadlock(input: &mut Value, row: &DeadlockEvent) -> Result<()> {
 }
 fn detail(input: &mut Value, details: Value) -> Result<()> {
     if !(details.is_object() || details.is_array()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "evidence.row_preparation.detail_shape"));
     }
-    let bytes = serde_json::to_vec(&details).map_err(|_| invalid())?;
+    let bytes = serde_json::to_vec(&details)
+        .map_err(|_| locate_error!(invalid(), "evidence.row_preparation.detail_serialize"))?;
     let inline = bytes.len() <= MAX_INLINE_DETAIL_BYTES;
     input["_projection"]["detail_state"] = json!(if inline { "inline" } else { "recovery-object" });
     input["_projection"]["detail_sha256"] = json!(digest(&bytes));

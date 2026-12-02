@@ -1,5 +1,6 @@
 use super::EvidenceDefinitionLink;
 pub use culprit_core::collected_analysis::{EvidenceGap, EvidenceGapReason};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +25,7 @@ impl RecoveryPayloadBudget {
         if !(1..=MAX_RECOVERY_PAYLOAD_OBJECTS).contains(&self.max_objects)
             || !(1..=MAX_RECOVERY_PAYLOAD_BYTES).contains(&self.max_bytes)
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(())
     }
@@ -136,7 +137,7 @@ impl EvidenceReadBudget {
             || self.max_proof_bytes > 16 * 1024 * 1024
             || !(1..=300_000).contains(&self.timeout_ms)
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(())
     }
@@ -177,9 +178,10 @@ impl VerifiedEvidenceRecord {
     }
     /// Structural binding of an already authenticated row. This never authenticates a caller-supplied header.
     pub fn reference(&self, source: &CollectionDescription, manifest_sha256: &str) -> Result<DiagnosticEvidenceRef> {
-        let ordinal = self.row_ordinal.checked_sub(1).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let ordinal =
+            self.row_ordinal.checked_sub(1).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if self.row.batch_id != self.batch_id || self.row.payload_sha256()? != self.native_payload_sha256 {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         DiagnosticEvidenceRef::from_export(source, manifest_sha256, &self.row, ordinal)
     }
@@ -383,15 +385,16 @@ impl SelectedEvidenceRecords {
     }
     pub fn contains_reference(&self, reference: &DiagnosticEvidenceRef) -> Result<bool> {
         match self.requested.get(&(reference.batch_id.clone(), reference.row_ordinal)) {
-            Some(known) if known != reference => Err(DeliveryProblem::Integrity.error()),
+            Some(known) if known != reference => Err(locate_error!(DeliveryProblem::Integrity.error())),
             known => Ok(known.is_some()),
         }
     }
     pub fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord>> {
         if !self.contains_reference(reference)? {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
-        let ordinal = reference.row_ordinal.checked_add(1).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let ordinal =
+            reference.row_ordinal.checked_add(1).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let index = self.records.binary_search_by(|row| {
             row.batch_id().cmp(reference.batch_id.as_str()).then_with(|| row.row_ordinal().cmp(&ordinal))
         });
@@ -400,7 +403,7 @@ impl SelectedEvidenceRecords {
         if row.row().capture != self.metadata.capture
             || row.reference(&self.metadata.source, &self.metadata.capture_manifest_sha256)? != *reference
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         Ok(Some(row))
     }

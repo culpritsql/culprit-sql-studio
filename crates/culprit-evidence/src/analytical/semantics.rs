@@ -1,4 +1,5 @@
 //! Canonical row and current-head policies are identical across warehouse query dialects.
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, TelemetryStream},
@@ -24,7 +25,7 @@ pub fn stream_semantics(stream: TelemetryStream) -> Result<StreamSemantics> {
         // Original lifecycle and enrichment are retained in each row. No native current-head or recovery
         // verdict is inferred by a warehouse query; exact analysis/entity identities remain append-only.
         DerivedIncidents | DerivedFindings | DerivedChanges | CollectorConnections => (false, None),
-        DiagnosticCheckpoints => return Err(DeliveryProblem::UnsupportedSchema.error()),
+        DiagnosticCheckpoints => return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
     };
     Ok(StreamSemantics { latest_revision, current })
 }

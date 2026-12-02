@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::ObservedWaitResource;
 use culprit_core::facts::MssqlFact;
+use culprit_core::locate_error;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -268,7 +269,7 @@ pub(super) fn project(value: &SourceObservation, fact: &MssqlFact) -> Result<Val
                 }),
             }
         }
-        _ => return Err(DeliveryProblem::Integrity.error()),
+        _ => return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_context.mssql_fact")),
     };
     serialize(projected)
 }

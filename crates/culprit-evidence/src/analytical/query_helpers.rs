@@ -1,5 +1,6 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
 use crate::delivery::contract::Contract;
+use culprit_core::locate_error;
 use culprit_core::{
     ComponentVersion, Result,
     telemetry::{DeliveryProblem, valid_digest},
@@ -29,7 +30,7 @@ impl QueryHelperPolicy {
             || !label(&self.rules_version)
             || !utc(&self.history_from)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(())
     }
@@ -56,7 +57,7 @@ impl QueryHelperBinding {
     pub fn validate(&self) -> Result<()> {
         self.policy.validate()?;
         if [&self.contract_id, &self.schema_digest, &self.recovery_store_id].into_iter().any(|id| !valid_digest(id)) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(())
     }
@@ -86,7 +87,7 @@ pub fn render_friendly_query(template: &str, values: &[(&str, String)]) -> Resul
             .iter()
             .filter(|(key, _)| remainder.starts_with(key))
             .max_by_key(|(key, _)| key.len())
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
         output.push_str(value);
         remainder = &remainder[key.len()..];
     }

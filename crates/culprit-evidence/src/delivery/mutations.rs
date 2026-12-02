@@ -1,6 +1,7 @@
 //! Explicit recovery mutation capability; read-only callers receive only RecoveryRead.
 use super::{contract::*, evidence::*, recovery::*};
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use std::{path::Path, sync::Arc};
 /// Returned by the recovery provider. Implementations must fence every authoritative mutation against this epoch.
@@ -13,7 +14,7 @@ pub struct Fence {
 impl Fence {
     pub fn issued(epoch: u64, token: String, store_id: String) -> Result<Self> {
         if epoch == 0 || !bounded_id(&token) || !valid_digest(&store_id) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         Ok(Self { epoch, token, store_id })
     }
@@ -64,7 +65,7 @@ fn check_staged(store: &str, batch: &BatchManifest, receipt: &StagedBatch) -> Re
         || receipt.sha256 != batch.sha256
         || receipt.bytes != batch.bytes
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.staged_batch.receipt_binding"));
     }
     Ok(())
 }
@@ -77,10 +78,10 @@ pub async fn commit_staged(
 ) -> Result<CommittedRange> {
     manifest.validate()?;
     if store.id() != fence.store_id() {
-        return Err(DeliveryProblem::Fenced.error());
+        return Err(locate_error!(DeliveryProblem::Fenced.error()));
     }
     if staged.len() != manifest.batches.len() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.staged_commit.batch_count"));
     }
     for (batch, receipt) in manifest.batches.iter().zip(staged) {
         check_staged(store.id(), batch, receipt)?;
@@ -88,7 +89,7 @@ pub async fn commit_staged(
     let digest = manifest.digest()?;
     let receipt = store.commit(fence, expected_head, &manifest, staged).await?;
     if receipt.store_id != store.id() || receipt.manifest_digest != digest || receipt.head != manifest.range_id {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.staged_commit.receipt_binding"));
     }
     Ok(CommittedRange::acknowledged(manifest, receipt.store_id, digest))
 }

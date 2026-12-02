@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::facts::ClickhouseFact;
+use culprit_core::locate_error;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
@@ -13,7 +14,12 @@ pub(super) fn project(value: &SourceObservation, fact: &ClickhouseFact) -> Resul
             SourceObservation::Snapshot { snapshot, header: None, .. },
             ClickhouseFact::ClickHouseInvestigationScope { focus },
         ) => PublicObservation::ClickHouseInvestigation { snapshot, focus_key: focus.key()? },
-        _ => return Err(DeliveryProblem::Integrity.error()),
+        _ => {
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "evidence.publication_context.clickhouse_fact"
+            ));
+        }
     };
     serialize(projected)
 }

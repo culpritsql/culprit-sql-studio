@@ -2,6 +2,7 @@
 mod context;
 use super::{ProjectionCatalog, envelope::capture_context};
 use crate::delivery::recovery::CommittedRange;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, digest},
@@ -12,7 +13,9 @@ pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<
     let manifest = range.manifest();
     let receipts = manifest.receipts_digest()?;
     let publication_id =
-        digest(&serde_json::to_vec(&(range.store_id(), range.manifest_digest(), &receipts)).map_err(|_| invalid())?);
+        digest(&serde_json::to_vec(&(range.store_id(), range.manifest_digest(), &receipts)).map_err(|_| {
+            locate_error!(DeliveryProblem::Integrity.error(), "evidence.publication_input.identity_serialize")
+        })?);
     let batches=manifest.batches.iter().map(|batch|{
         let table=if batch.delivery_required {Some(catalog.schema(batch.stream)?.table())} else {None};
         Ok(json!({"batch_id":batch.batch_id,"stream":batch.stream,"table":table,"rows":batch.rows.len(),
@@ -28,8 +31,4 @@ pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<
             "observation":observation},
         "reference_coverage":manifest.reference_coverage,
         "source_queries":manifest.source_queries,"read_metrics":read_metrics,"batches":batches}))
-}
-
-fn invalid() -> culprit_core::Error {
-    DeliveryProblem::Integrity.error()
 }

@@ -1,6 +1,7 @@
 //! One validated manifest snapshot yields locators only for exact source-owned native definition references.
 use super::*;
 use crate::delivery::{evidence::BatchManifest, recovery::CommittedRange};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::collections::BTreeMap;
 
@@ -24,7 +25,7 @@ impl EvidenceDefinitionLink {
     /// The caller first pays/authenticates the selected linked body through the SAME ordinary row reader.
     /// No equal ID, warehouse row, pointer or cache entry substitutes for the original native namespace.
     pub fn validate_selected(&self, selected: &SelectedEvidenceRecords) -> Result<bool> {
-        let reference = self.reference.as_ref().ok_or_else(invalid)?;
+        let reference = self.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let Some(row) = selected.selected(reference)? else { return Ok(false) };
         let source = selected.metadata().source();
         match (&row.row().record, self.kind) {
@@ -32,13 +33,13 @@ impl EvidenceDefinitionLink {
                 .expected
                 .bind_query_definition(source, Some(definition))
                 .map(|value| value.is_some())
-                .map_err(|_| invalid()),
+                .map_err(|_| locate_error!(invalid())),
             (TelemetryRecord::PlanDefinition(definition), DefinitionContentKind::Plan) => self
                 .expected
                 .bind_plan_definition(source, Some(definition))
                 .map(|value| value.is_some())
-                .map_err(|_| invalid()),
-            _ => Err(invalid()),
+                .map_err(|_| locate_error!(invalid())),
+            _ => Err(locate_error!(invalid())),
         }
     }
 }
@@ -50,8 +51,8 @@ pub(super) fn from_selected(
     for from in selected.references() {
         let Some(row) = selected.selected(from)? else { continue };
         let Some(key) = row.row().record.measurement_key() else { continue };
-        key.references.bind_query_definition(&range.manifest().source, None).map_err(|_| invalid())?;
-        key.references.bind_plan_definition(&range.manifest().source, None).map_err(|_| invalid())?;
+        key.references.bind_query_definition(&range.manifest().source, None).map_err(|_| locate_error!(invalid()))?;
+        key.references.bind_plan_definition(&range.manifest().source, None).map_err(|_| locate_error!(invalid()))?;
         for (kind, native) in
             [(DefinitionContentKind::Sql, &key.references.query), (DefinitionContentKind::Plan, &key.references.plan)]
         {
@@ -79,10 +80,10 @@ pub(super) fn from_selected(
                 NativeRecordIdentity::PlanDefinition(id) if batch.stream == TelemetryStream::PlanDefinitions => {
                     (true, id.clone())
                 }
-                _ => return Err(invalid()),
+                _ => return Err(locate_error!(invalid())),
             };
             if positions.insert(key, (batch, ordinal)).is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
     }
@@ -97,7 +98,7 @@ pub(super) fn from_selected(
 }
 fn locator(range: &CommittedRange, batch: &BatchManifest, ordinal: usize) -> Result<DiagnosticEvidenceRef> {
     let manifest = range.manifest();
-    let row = batch.rows.get(ordinal).ok_or_else(invalid)?;
+    let row = batch.rows.get(ordinal).ok_or_else(|| locate_error!(invalid()))?;
     let reference = DiagnosticEvidenceRef {
         capture: manifest.capture.clone(),
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
@@ -105,13 +106,13 @@ fn locator(range: &CommittedRange, batch: &BatchManifest, ordinal: usize) -> Res
         stream: batch.stream,
         native_key: row.native_key.clone(),
         batch_id: batch.batch_id.clone(),
-        record_id: row.record_id.clone().ok_or_else(invalid)?,
+        record_id: row.record_id.clone().ok_or_else(|| locate_error!(invalid()))?,
         payload_sha256: row.payload_digest.clone(),
         representation_version: row.key.representation_version,
-        row_ordinal: u32::try_from(ordinal).map_err(|_| invalid())?,
+        row_ordinal: u32::try_from(ordinal).map_err(|_| locate_error!(invalid()))?,
     };
     if !reference.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(reference)
 }
