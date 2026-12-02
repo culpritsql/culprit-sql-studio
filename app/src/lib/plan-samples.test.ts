@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PlanCatalog } from "../components/PlanCatalog";
@@ -10,6 +10,15 @@ import { planSamples, sameSamplePlan } from "./plan-samples";
 import { getPlans, removePlan, SAMPLES, trySample } from "./plans";
 import { fromRust } from "../test/fixtures";
 import shared from "../../../fixtures/share.sample.json";
+
+test("Plan catalogue products and comparison samples preserve the showcase order and labels", () => {
+  const expected = [
+    ["mssql", "SQL Server"], ["postgres", "PostgreSQL"], ["timescale", "TimescaleDB"], ["yugabyte", "YugabyteDB"],
+    ["mysql", "MySQL"], ["mariadb", "MariaDB"], ["sqlite", "SQLite"], ["clickhouse", "ClickHouse"],
+  ];
+  expect(PRODUCTS.map(({ id, label }) => [id, label])).toEqual(expected);
+  expect(SAMPLES.map(({ id, label }) => [id, label])).toEqual(expected);
+});
 
 test("Plan samples: every core product, native captures, standalone loading and cost collisions", async () => {
   function check(ok: boolean, message: string) {
@@ -24,7 +33,6 @@ test("Plan samples: every core product, native captures, standalone loading and 
   }
   const expected = PRODUCTS.map((product) => product.id).sort();
   check(JSON.stringify(samples.map((sample) => sample.product).sort()) === JSON.stringify(expected), "Every core product needs exactly one bundled sample");
-  check(JSON.stringify(SAMPLES.map((sample) => sample.id).sort()) === JSON.stringify(expected), "Plans sample controls must follow the core catalog");
   for (const product of PRODUCTS) check(t(product.plan_format).trim() !== "" && t(product.plan_format) !== product.plan_format, `${product.label} needs a format description`);
   for (const sample of samples) {
     const sidecar = shared.compares.find((entry) => entry.product === sample.product)!;

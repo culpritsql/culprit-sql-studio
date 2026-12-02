@@ -161,3 +161,12 @@ test("Imported connections retain their mode and cloud connections enforce verif
   await expect(dialog.getByLabel("TLS mode", { exact: true }).locator('option[value="disable"]')).toBeDisabled();
   await expect(dialog.getByLabel("TLS mode", { exact: true }).locator('option[value="require"]')).toBeDisabled();
 });
+
+test("The database picker presents each provider label in showcase order", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "New connection", exact: true }).click();
+  await page.getByRole("button", { name: "Database type", exact: true }).click();
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveText([
+    "SQL Server", "PostgreSQL", "YugabyteDB", "MySQL / MariaDB", "SQLite", "ClickHouse",
+  ]);
+});

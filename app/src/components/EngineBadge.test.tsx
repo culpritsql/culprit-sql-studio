@@ -1,0 +1,44 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import mssqlLogo from "../../../assets/providers/mssql.svg";
+import postgresLogo from "../../../assets/providers/postgres.svg";
+import timescaleLogo from "../../../assets/providers/timescale.svg";
+import yugabyteLogo from "../../../assets/providers/yugabyte.svg";
+import mysqlLogo from "../../../assets/providers/mysql.svg";
+import mariadbLogo from "../../../assets/providers/mariadb.svg";
+import sqliteLogo from "../../../assets/providers/sqlite.svg";
+import clickhouseLogo from "../../../assets/providers/clickhouse.svg";
+import type { Engine } from "../gen/Engine";
+import { EngineBadge } from "./EngineBadge";
+
+const badges = [
+  ["mssql", null, "mssql", "SQL Server", mssqlLogo],
+  ["postgres", null, "postgres", "PostgreSQL", postgresLogo],
+  ["postgres", "TimescaleDB 2.31", "timescale", "TimescaleDB", timescaleLogo],
+  ["yugabyte", null, "yugabyte", "YugabyteDB", yugabyteLogo],
+  ["mysql", null, "mysql", "MySQL", mysqlLogo],
+  ["mysql", "MariaDB 11.8", "mariadb", "MariaDB", mariadbLogo],
+  ["sqlite", null, "sqlite", "SQLite", sqliteLogo],
+  ["clickhouse", null, "clickhouse", "ClickHouse", clickhouseLogo],
+] as const;
+
+for (const [engine, product, brand, label, logo] of badges) {
+  test(`${label} keeps its badge asset, accessible name and environment dot`, () => {
+    const plain = renderToStaticMarkup(<EngineBadge engine={engine} product={product} />);
+    expect(plain).toContain(`class="engine-badge engine-${brand} size-sm" title="${label}" role="img" aria-label="${label}"`);
+    expect(plain).toContain(`<img src="${logo}" width="22" height="22" alt="" aria-hidden="true"`);
+    expect(plain).not.toContain("engine-env");
+
+    for (const environment of ["production", "staging", "development", "local"] as const) {
+      const badged = renderToStaticMarkup(<EngineBadge engine={engine} product={product} environment={environment} size="md" />);
+      expect(badged).toContain(`title="${label} · ${environment}" role="img" aria-label="${label} · ${environment}"`);
+      expect(badged).toContain(`<img src="${logo}" width="28" height="28" alt="" aria-hidden="true"`);
+      expect(badged).toContain(`class="engine-env env-${environment}"`);
+    }
+  });
+}
+
+test("a badge for an unregistered id currently fails to render", () => {
+  // Landing 1: render a neutral, accessible badge and preserve the environment dot.
+  expect(() => renderToStaticMarkup(<EngineBadge engine={"unregistered" as Engine} environment="production" />)).toThrow(TypeError);
+});

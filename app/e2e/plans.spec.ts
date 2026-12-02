@@ -30,3 +30,27 @@ test("A sample plan draws its steps, a step explains itself, and the view tabs f
   await expect(views.getByRole("tab", { name: "Tree" })).toHaveAttribute("aria-selected", "true");
   await expect(views.getByRole("tab", { name: "Tree" })).toBeFocused();
 });
+
+test("The plan catalogue keeps its format rows and sample labels in product order", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await page.keyboard.press("7");
+  await expect(section(page)).toHaveText("Plans");
+  const names = ["SQL Server", "PostgreSQL", "TimescaleDB", "YugabyteDB", "MySQL", "MariaDB", "SQLite", "ClickHouse"];
+  await expect(page.locator(".formats .format-row > b")).toHaveText(names);
+  await expect(page.locator(".welcome-samples button")).toHaveText(names);
+});
+
+test("An unsupported comparison offers the same sample labels in product order", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await page.evaluate(async () => {
+    const apiModule = "/src/lib/api.ts";
+    const { api } = await import(apiModule);
+    const client = await api();
+    client.diffPlans = async () => { throw { code: "unsupported", message: "These saved plans cannot be compared.", hint: null }; };
+  });
+  await page.keyboard.press("7");
+  await page.getByRole("button", { name: "PostgreSQL PostgreSQL", exact: true }).click();
+  await expect(page.locator(".cmp-samples button")).toHaveText([
+    "SQL Server", "PostgreSQL", "TimescaleDB", "YugabyteDB", "MySQL", "MariaDB", "SQLite", "ClickHouse",
+  ]);
+});

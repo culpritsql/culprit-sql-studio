@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import { partial } from "../test/fixtures";
 import { allLintFixes, lintFix, type TextChange } from "./lint-fixes";
@@ -88,4 +89,37 @@ test("quick fixes retain prior SQL and inline comments on the same line", () => 
     expect(result.applied).toBe(2);
     expect(apply(current, result.changes)).toBe(`${prefix}${unindexedFk.fix!.sql}\n${doc.slice(0, doc.indexOf(";") + 1)}\n${blockingIndex.fix!.sql}`);
   }
+});
+
+test("a lint replacement keeps the exact grammar-dependent statement range for every product", () => {
+  const cases = [
+    ["SQL Server", "mssql", String.raw`SELECT 'C:\' AS [a]];b]`, "\nGO 2 -- batch\n"],
+    ["PostgreSQL", "postgres", String.raw`SELECT E'a\';b'`, ";\n"],
+    ["TimescaleDB", "postgres", "SELECT $body$a;b$body$", ";\n"],
+    ["YugabyteDB", "yugabyte", "SELECT $$a;b$$", ";\n"],
+    ["MySQL", "mysql", String.raw`SELECT 'a\';b' AS \`a;b\``, ";\n"],
+    ["MariaDB", "mysql", String.raw`SELECT 'a\';b'`, ";\n"],
+    ["SQLite", "sqlite", String.raw`SELECT 'C:\'`, ";\n"],
+    ["ClickHouse", "clickhouse", String.raw`SELECT 'a\';b'`, ";\n"],
+  ] as const;
+  for (const [product, engine, statement, separator] of cases) {
+    const prefix = "-- keep this comment\n";
+    const source = `${prefix}${statement}${separator}SELECT 2;`;
+    const finding = partial<Finding>({
+      id: "sql-lint:tracked-statement",
+      facts: { statement: { sql: statement, start: prefix.length, end: prefix.length + statement.length, line: 2 } },
+      fix: { sql: "SELECT 3;" },
+    });
+    const fix = lintFix(source, finding, engine);
+    expect(fix?.change, product).toEqual({
+      from: prefix.length,
+      to: prefix.length + statement.length + (separator.startsWith(";") ? 1 : 0),
+      insert: "SELECT 3;",
+    });
+  }
+});
+
+test("editing from a lint result currently throws for an unregistered id", () => {
+  // Landing 1: keep the draft usable and withhold a fix when its statement range cannot be verified.
+  expect(() => lintFix(doc, blockingIndex, "unregistered" as Engine)).toThrow(TypeError);
 });

@@ -273,3 +273,25 @@ CREATE INDEX idx_orders_customer
     `expected unterminated multi-line statement end to cover all tokens, got ${JSON.stringify(noSemicolonScript.slice(noSemiSpan![0], noSemiEnd))}`,
   );
 });
+
+test("the editor keeps quoted delimiters and placeholder spellings in every product", () => {
+  const cases = [
+    ["SQL Server", "mssql", "SELECT @P1 AS [a]];b]", "\nGO 2 -- batch\n", "@P1"],
+    ["PostgreSQL", "postgres", 'SELECT $1 AS "a"";b"', ";\n", "$1"],
+    ["TimescaleDB", "postgres", "SELECT $1, $tag$a;b$tag$", ";\n", "$1"],
+    ["YugabyteDB", "yugabyte", 'SELECT $1, $$a;b$$', ";\n", "$1"],
+    ["MySQL", "mysql", "SELECT ? AS `a``;b`", ";\n", "?"],
+    ["MariaDB", "mysql", "SELECT ? AS `a;b`", ";\n", "?"],
+    ["SQLite", "sqlite", 'SELECT ? AS "a"";b"', ";\n", "?"],
+    ["ClickHouse", "clickhouse", "SELECT ? AS `a;b`", ";\n", "?"],
+  ] as const;
+  for (const [product, engine, statement, separator, bind] of cases) {
+    expect(splitSqlStatements(`${statement}${separator}SELECT 2;`, engine), product).toEqual([statement, "SELECT 2"]);
+    expect(countPlaceholders(`SELECT ${bind}, '?', '$2', '@P2' -- ?`), product).toBe(1);
+  }
+});
+
+test("splitting a draft for an unregistered id currently fails", () => {
+  // Landing 1: keep the generic SQL editor usable when there is no native registry entry.
+  expect(() => splitSqlStatements("SELECT 1;", "unregistered" as Engine)).toThrow(TypeError);
+});
