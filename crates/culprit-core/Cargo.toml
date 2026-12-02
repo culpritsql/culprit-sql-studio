@@ -12,23 +12,18 @@ doctest = false
 
 [features]
 default = ["locales", "telemetry"]
-locales = []
+locales = ["culprit-model/locales"]
 telemetry = []
 
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
-icu_locale_core.workspace = true
+culprit-model = { path = "../culprit-model", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-thiserror.workspace = true
 ts-rs.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 stacker = "0.1.25"
-
-[build-dependencies]
-icu_locale_core.workspace = true
-serde_json.workspace = true

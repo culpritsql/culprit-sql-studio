@@ -11,6 +11,7 @@ on:
       - "crates/culprit-wasm/**"
       - "crates/culprit-plans/**"
       - "crates/culprit-core/**"
+      - "crates/culprit-model/**"
       - "app/src/gen/**"
       - ".github/wasm-repo/**"
       - ".github/workflows/wasm-sync.yml"

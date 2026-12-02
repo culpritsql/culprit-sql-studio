@@ -8,13 +8,10 @@ pub mod connection_security;
 pub mod deadlock;
 pub mod dialect;
 pub mod engines;
-pub mod error;
 pub mod export;
 pub mod finding;
 pub mod fingerprint;
-pub mod format;
-pub mod i18n;
-pub use i18n::LocalizedText;
+pub use culprit_model::{LocalizedText, error, format, i18n, key, locate_error, message, t};
 pub mod index_filter;
 pub mod io_accounting;
 #[cfg(all(test, feature = "telemetry"))]

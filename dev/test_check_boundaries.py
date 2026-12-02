@@ -158,8 +158,8 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         BOUNDARIES.verify_browser_filters(self.root)
 
     def test_new_portable_owner_requires_coverage_at_its_manifest_location(self):
-        self.write("crates/new-layout/Cargo.toml", '[package]\nname = "culprit-model"')
-        owners = BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {"culprit-model"}
+        self.write("crates/new-layout/Cargo.toml", '[package]\nname = "culprit-future-portable"')
+        owners = BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {"culprit-future-portable"}
         with patch.dict(BOUNDARIES.PORTABLE_OWNERS, {"culprit-wasm": owners}):
             with self.assertRaisesRegex(RuntimeError, r"wasm-sync.yml.*crates/new-layout/\*\*"):
                 BOUNDARIES.verify_browser_filters(self.root)
@@ -397,7 +397,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                                           target=BOUNDARIES.WASM_TARGET, allowed_workspace=allowed)
 
     def test_standalone_wasm_refuses_catalog_feature_unification(self):
-        for package in ["culprit-core", "culprit-plans", "culprit-wasm"]:
+        for package in ["culprit-core", "culprit-model", "culprit-plans", "culprit-wasm"]:
             for enabled in ["default,locales", "default,locales\n", "default, locales \n"]:
                 reply = [f"culprit-wasm v0.5.6|\n", f"{package} v0.5.6|{enabled}"]
                 with self.subTest(package=package, enabled=enabled), patch.object(BOUNDARIES, "tree_output", return_value=reply):
@@ -908,6 +908,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "missing registered CheckInfo functions"):
             BOUNDARIES.check_owners(self.root / "crates", strict())
         self.write("crates/culprit-core/src/lib.rs", "mod engines;")
+        self.write("crates/culprit-model/src/lib.rs", "")
         engines = self.write("crates/culprit-core/src/engines/mod.rs", "trait Unrelated {}")
         with self.assertRaisesRegex(RuntimeError, "expected one production engines::EngineSpec"):
             list(BOUNDARIES.core_model_ceilings(self.root, strict()))
@@ -1002,6 +1003,34 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-protocol/src/lib.rs", "enum Read { Clickhouse }")
         with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-protocol: 1 engine name .*lib.rs:1 Clickhouse"):
             BOUNDARIES.verify_ceilings(self.root)
+
+    def test_model_error_classification_allows_only_the_embedded_storage_name(self):
+        prefix = "crates/culprit-model/src/"
+        self.write(prefix + "lib.rs", "mod error;")
+        self.write(prefix + "error.rs", "mod classification;")
+        classifier = self.write(prefix + "error/classification.rs",
+                                'enum StorageCode { Os(i32), Sqlite(i32) }\n'
+                                'const EMBEDDED_STORAGE: &str = "sqlite";\n')
+        BOUNDARIES.verify_ceilings(self.root)
+        classifier.write_text(classifier.read_text() + 'const OTHER: &str = "postgres";\n')
+        with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-model: 1 engine name .*classification.rs:3 postgres"):
+            BOUNDARIES.verify_ceilings(self.root)
+
+    def test_core_model_ceilings_follow_moved_fields_and_spec_result_types(self):
+        self.write("crates/culprit-core/Cargo.toml", '[dependencies]\nculprit-model = { path = "../culprit-model" }')
+        self.write("crates/culprit-core/src/lib.rs", "mod engines; pub use culprit_model::*;")
+        self.write("crates/culprit-core/src/engines/mod.rs",
+                   "pub trait EngineSpec { fn policy(&self) -> crate::Policy; }")
+        self.write("crates/culprit-model/src/lib.rs", """
+            pub struct Policy { pub mssql_state: Choice }
+            pub enum Choice { Portable, PostgresOnly }
+        """)
+        fields = self.measured("culprit-core", "engine-prefixed portable field")
+        self.assertEqual(len(fields), 1)
+        self.assertIn("culprit-model/src/lib.rs:2 Policy.mssql_state", fields[0])
+        variants = self.measured("EngineSpec", "engine-named spec result variant")
+        self.assertEqual(len(variants), 1)
+        self.assertIn("culprit-model/src/lib.rs:3 Choice::PostgresOnly", variants[0])
 
     def test_foundation_kit_refuses_an_engine_literal_in_a_production_feature(self):
         prefix = "crates/culprit-check-kit/src/"
@@ -1550,9 +1579,10 @@ class SemanticBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             core = root / "crates/culprit-core/src"
-            generated = core / "i18n/mod.rs"
+            generated = root / "crates/culprit-model/src/i18n/mod.rs"
             generated.parent.mkdir(parents=True)
             generated.write_text('include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));\n')
+            core.mkdir(parents=True)
             (core / "plan.rs").write_text('const STACK: usize = include!("plan/decode_stack_mib.txt");\n')
             consumer = root / "crates/consumer/src/lib.rs"
             consumer.parent.mkdir(parents=True)

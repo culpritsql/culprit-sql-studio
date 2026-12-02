@@ -438,28 +438,9 @@ pub struct StatisticsInfo {
     pub auto_created: bool,
 }
 
-/// Two moments (ISO 8601) as UTC dates and times: (day, time) of each, "Oct 11" and "13:58".
-pub(crate) fn moments(from: &str, to: &str) -> Option<((String, String), (String, String))> {
-    let (a, b) = (crate::format::epoch_seconds(from)?, crate::format::epoch_seconds(to)?);
-    let (a, b) = (crate::format::iso_from_epoch(a), crate::format::iso_from_epoch(b));
-    let at = |iso: &str| (crate::format::friendly_date(iso, iso), iso.get(11..16).unwrap_or_default().to_string());
-    Some((at(&a), at(&b)))
-}
-
-/// When runs came, from `from` to `to` (ISO 8601): "on Oct 11 at 13:58 UTC" for one moment, "on Oct 11, 15:51–15:55
-/// UTC" within a day, "between Oct 11, 22:10 and Oct 12, 03:10 UTC" across midnight.
-pub fn span_when(from: &str, to: &str) -> String {
-    let Some(((day_a, time_a), (day_b, time_b))) = moments(from, to) else {
-        return crate::t!("model.when.between", from = from, to = to);
-    };
-    if time_a == time_b && day_a == day_b {
-        crate::t!("model.when.at", day = day_a, time = time_a)
-    } else if day_a == day_b {
-        crate::t!("model.when.within_day", day = day_a, from = time_a, to = time_b)
-    } else {
-        crate::t!("model.when.across_days", from_day = day_a, from = time_a, to_day = day_b, to = time_b)
-    }
-}
+#[cfg(feature = "telemetry")]
+pub(crate) use culprit_model::format::moments;
+pub use culprit_model::format::span_when;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_model {

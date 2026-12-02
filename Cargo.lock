@@ -1167,12 +1167,11 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
- "icu_locale_core",
+ "culprit-model",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "stacker",
- "thiserror 2.0.21",
  "ts-rs",
  "zeroize",
 ]
@@ -1216,6 +1215,14 @@ dependencies = [
 [[package]]
 name = "culprit-model"
 version = "0.6.5"
+dependencies = [
+ "chrono",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ts-rs",
+]
 
 [[package]]
 name = "culprit-mssql"

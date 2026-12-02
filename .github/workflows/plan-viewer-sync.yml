@@ -30,6 +30,7 @@ on:
       - "app/src-tauri/Cargo.toml"
       - "crates/**/Cargo.toml"
       - "crates/culprit-core/**"
+      - "crates/culprit-model/**"
       - "crates/culprit-plans/**"
       - "crates/culprit-wasm/**"
       - "deny.toml"

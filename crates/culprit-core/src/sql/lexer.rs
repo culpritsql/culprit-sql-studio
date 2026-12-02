@@ -1,9 +1,8 @@
 //! Low-level SQL lexical scanning across engine quoting and comment modes, shared by statement safety,
 //! static predicate matching, and plan predicate inspection.
 
-use crate::{Engine, SqlSyntax, t};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use crate::{Engine, SqlSyntax};
+pub use culprit_model::error_detail::LexError;
 
 /// How backslashes behave inside quoted text. MySQL and Postgres both have a server setting that flips this
 /// (NO_BACKSLASH_ESCAPES, standard_conforming_strings).
@@ -80,43 +79,6 @@ pub(crate) fn lex_for_syntax(
 ) -> std::result::Result<Vec<Token<'_>>, LexError> {
     let mut tokens = Vec::new();
     lex_into_syntax(text, syntax, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
-}
-
-/// Why text can't be lexed with confidence.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum LexError {
-    /// A quoted string or name never closes: the one lexing error that depends on the server's settings.
-    UnclosedQuote,
-    /// A `/* … */` comment never closes.
-    UnclosedComment,
-    /// A Postgres `$$`-quoted string never closes.
-    UnclosedDollarQuote,
-    /// A MySQL executable comment (`/*! … */`), which the server runs.
-    ExecutableComment,
-    /// A control character or unusual whitespace outside a string, which a server may read differently.
-    UnusualWhitespace,
-}
-
-impl LexError {
-    /// What a person reads about it.
-    pub fn message(self) -> String {
-        match self {
-            LexError::UnclosedQuote => t!("core.sql.lex.unclosed_quote"),
-            LexError::UnclosedComment => t!("core.sql.lex.unclosed_comment"),
-            LexError::UnclosedDollarQuote => t!("core.sql.lex.unclosed_dollar_quote"),
-            LexError::ExecutableComment => t!("core.sql.lex.executable_comment"),
-            LexError::UnusualWhitespace => t!("core.sql.lex.unusual_whitespace"),
-        }
-    }
-}
-
-impl From<LexError> for crate::Error {
-    fn from(e: LexError) -> crate::Error {
-        crate::Error::invalid(e.message())
-            .with_detail(crate::ErrorDetail::Statement(super::StatementProblem::Lexical(e)))
-    }
 }
 
 /// Every reading of `text` under the server settings that change lexing (see [`modes`]). A setting under which the

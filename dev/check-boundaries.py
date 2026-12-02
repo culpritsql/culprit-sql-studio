@@ -49,7 +49,10 @@ WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
 # 5,051,905 packaged bytes with the pinned compiler, plus 10% rounded up.
 WASM_MAX_BYTES = 5_560_000
-PORTABLE_OWNERS = {"culprit-plans": {"culprit-core"}, "culprit-wasm": {"culprit-core", "culprit-plans"}}
+PORTABLE_OWNERS = {
+    "culprit-plans": {"culprit-core", "culprit-model"},
+    "culprit-wasm": {"culprit-core", "culprit-model", "culprit-plans"},
+}
 DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres-types", "mysql_async",
                     "mysql_common", "sqlx", "sqlx-core", "sqlx-mysql", "sqlx-postgres", "sqlx-sqlite",
                     "rusqlite", "libsqlite3-sys"}
@@ -195,7 +198,7 @@ def verify_foundation_dependencies():
 def verify_no_telemetry_feature(package, features=None, target=None):
     for line in tree_output(package, features, "{p}|{f}", target):
         identity, _, enabled = line.partition("|")
-        if identity.split() and identity.split()[0] in {"culprit-core", "culprit-plans", "culprit-read", "culprit-wasm"}:
+        if identity.split() and identity.split()[0] in {"culprit-core", "culprit-model", "culprit-plans", "culprit-read", "culprit-wasm"}:
             if "telemetry" in feature_names(enabled):
                 selection = "default" if features is None else features or "no-default-features"
                 raise RuntimeError(f"{package} [{selection}] enables telemetry feature on {identity.split()[0]}: {enabled}")
@@ -204,7 +207,7 @@ def verify_no_telemetry_feature(package, features=None, target=None):
 def verify_english_wasm(features, target=None):
     for line in tree_output("culprit-wasm", features, "{p}|{f}", target):
         identity, _, enabled = line.partition("|")
-        if identity.split() and identity.split()[0] in {"culprit-core", "culprit-plans", "culprit-wasm"}:
+        if identity.split() and identity.split()[0] in PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
             if "locales" in feature_names(enabled):
                 raise RuntimeError("standalone culprit-wasm enables non-English catalogs")
             if "telemetry" in feature_names(enabled):
@@ -693,6 +696,11 @@ MODEL_ENGINE_PATHS = {
     *(Path(f"src/engines/{engine}.rs") for engine in ENGINE_DIRS),
     *(Path(f"src/plan/facts/{engine}.rs") for engine in ENGINE_DIRS),
 }
+MODEL_ENGINE_PATH_OWNERS = {
+    # SQLite is Culprit's embedded journal storage here. Its result codes form a separate namespace from OS codes.
+    Path("src/error/classification.rs"): "sqlite",
+}
+CORE_MODEL_CRATES = ("culprit-core", "culprit-model")
 CALL_ARGUMENTS = r"\s*(?:::\s*<[^;{}()]+>\s*)?\("
 LEGACY_CHECK_SWITCH = re.compile(r"\.\s*check\s*(?:[!=]=|\.\s*as_str\s*\(\s*\))")
 CHECK_OPERATION = re.compile(
@@ -958,14 +966,17 @@ def engine_owned(path):
     return any(part in ENGINE_DIRS for part in (*path.parts[:-1], path.stem))
 
 
-def foundation_engine_sites(root, directory, rust, *, exceptions=(), owner=None):
+def foundation_engine_sites(root, directory, rust, *, exceptions=(), owner=None, path_owners=None):
     # Use the same names as the spec variant ratchet, including names in literals. The
     # production walk leaves comments, docs and test-only modules outside the boundary.
+    path_owners = path_owners or {}
     for path, body in rust.under(directory):
-        if path.relative_to(directory) in exceptions:
+        relative = path.relative_to(directory)
+        if relative in exceptions:
             continue
+        allowed_name = path_owners.get(relative, owner)
         for match in ENGINE_NAME.finditer(without_doc_attributes(body)):
-            if match[0].lower() != owner:
+            if match[0].lower() != allowed_name:
                 yield location(path.relative_to(root), body, match.start(), match[0])
 
 
@@ -990,12 +1001,26 @@ def shadowed_function_names(module, candidate_names):
             yield begin, after_balanced(synt, begin, BRACES, "{"), params
 
 
-def native_helper_sites(root, rust, modules, names):
+def source_item(sources, package, identity):
+    if identity and identity[0] == "<external>":
+        dependency = identity[1].replace("_", "-")
+        if dependency in sources:
+            return dependency, sources[dependency].resolve((), ("crate", *identity[2:]))
+    return package, identity
+
+
+def native_helper_sites(root, rust, package, modules, sources):
     # A string cannot call a Rust free function or pass it as a callback operand. Count resolved
     # source calls and callbacks. Macro-generated calls and indirect dispatch require expansion/type analysis.
     sites = {}
+    names = sources[package]
+
+    def is_engine_helper(identity):
+        crate, item = source_item(sources, package, identity)
+        return item and sources[crate].items.get(item) == "fn" and ENGINE_DIRS.intersection(item[:-1])
+
     for module in modules:
-        if engine_owned(module.path.relative_to(root / "crates/culprit-core/src")) or ENGINE_DIRS.intersection(module.name):
+        if engine_owned(module.path.relative_to(root / "crates" / package / "src")) or ENGINE_DIRS.intersection(module.name):
             continue
         syntax = module.syntax
         local_uses = []
@@ -1014,7 +1039,7 @@ def native_helper_sites(root, rust, modules, names):
                     bindings[alias] = identity
             local_uses.append((start_block, end_block, bindings))
         candidate_names = {alias for alias, item in names.visible[module.name].items()
-                           if names.items.get(item) == "fn" and ENGINE_DIRS.intersection(item[:-1])}
+                           if is_engine_helper(item)}
         candidate_names.update(alias for _, _, bindings in local_uses for alias in bindings)
         if candidate_names:
             local_uses.extend(shadowed_function_names(module, candidate_names))
@@ -1033,7 +1058,7 @@ def native_helper_sites(root, rust, modules, names):
                 if start <= ref.start() < end:
                     local.update(bindings)
             identity = names.resolve(module.name, parts, local)
-            if identity and names.items.get(identity) == "fn" and ENGINE_DIRS.intersection(identity[:-1]):
+            if is_engine_helper(identity):
                 offset = module.offset + ref.start()
                 sites[module.path, offset] = location(module.path.relative_to(root), rust.read(module.path).code, offset,
                                                      ref["path"] + (" (callback)" if ref["callback"] is not None else "("))
@@ -1104,35 +1129,39 @@ def return_types(module, trait):
             yield signature[1]
 
 
-def spec_and_field_sites(root, rust, modules, names):
+def spec_and_field_sites(root, rust, crate_modules, sources):
     # Follow concrete type paths, named aliases, fields and variant payloads. Associated types and macro expansion
     # require the compiler. An unknown concrete name on a reachable edge must be diagnosed, not silently discarded.
-    edges = {identity: [fields] for identity, fields in names.record_fields.items()}
+    edges = {(package, identity): [fields] for package, names in sources.items()
+             for identity, fields in names.record_fields.items()}
     variants, fields = {}, {}
-    for identity, members in names.catalogs.items():
-        edges[identity] = [payload for _, _, _, payload in members]
-        for member, module, offset, _ in members:
-            if ENGINE_NAME.search(member):
-                marker = (module.path.relative_to(root), module.offset + offset)
-                variants.setdefault(identity, {})[marker] = f"{identity[-1]}::{member}"
+    for package, names in sources.items():
+        for identity, members in names.catalogs.items():
+            item = (package, identity)
+            edges[item] = [payload for _, _, _, payload in members]
+            for member, module, offset, _ in members:
+                if ENGINE_NAME.search(member):
+                    marker = (module.path.relative_to(root), module.offset + offset)
+                    variants.setdefault(item, {})[marker] = f"{identity[-1]}::{member}"
     parameters = {}
     returned = []
     traits = []
-    for module in modules:
-        parameters.update(generic_type_parameters(module))
+    for package, module in crate_modules:
+        parameters.update(((package, identity), params) for identity, params in generic_type_parameters(module))
         model = module.name
         path = module.path.relative_to(root)
-        portable = not engine_owned(path.relative_to("crates/culprit-core/src")) and not ENGINE_DIRS.intersection(model)
+        source_root = Path("crates") / package / "src"
+        portable = not engine_owned(path.relative_to(source_root)) and not ENGINE_DIRS.intersection(model)
         if model == ("engines",):
             for trait in re.finditer(r"\btrait\s+EngineSpec\b[^{]*\{", module.surface):
                 traits.append((path, module.offset + trait.start()))
-                returned.extend((model, types, ()) for types in return_types(module, trait))
+                returned.extend((package, model, types, ()) for types in return_types(module, trait))
         for alias in re.finditer(r"\btype\s+([A-Z]\w*)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.surface):
-            edges.setdefault((*model, alias[1]), []).append(alias[2])
+            edges.setdefault((package, (*model, alias[1])), []).append(alias[2])
         # Type edges and member declarations require syntax. For each declared member, also test
         # its literal serde names and aliases. Macro-generated fields have no declaration to inspect.
         for kind, name, member_names, offset, payload in model_members(module):
-            identity = (*model, name)
+            identity = (package, (*model, name))
             edges.setdefault(identity, []).append(payload)
             marker = (path, module.offset + offset)
             if kind == "enum":
@@ -1145,21 +1174,24 @@ def spec_and_field_sites(root, rust, modules, names):
         raise RuntimeError(f"expected one production engines::EngineSpec with explicit result types, found {traits}")
     visited, exposed = set(), {}
     while returned:
-        module, types, params = returned.pop()
+        package, module, types, params = returned.pop()
+        names = sources[package]
         for token in PATH.finditer(types):
             parts = path_parts(token[0])
             if not parts[-1][:1].isupper() or parts[0] in params:
                 continue
-            identity = names.resolve(module, parts)
+            owner, identity = source_item(sources, package, names.resolve(module, parts))
             if identity is None:
                 if parts[-1] in PRELUDE_TYPES or parts[0] in names.externals:
                     continue
                 raise RuntimeError(f"unresolved EngineSpec result type {token[0]} in crate::{'::'.join(module)} ({types.strip()})")
-            if identity in visited:
+            item = (owner, identity)
+            if item in visited:
                 continue
-            visited.add(identity)
-            exposed.update(variants.get(identity, {}))
-            returned.extend((identity[:-1], payload, parameters.get(identity, ())) for payload in edges.get(identity, ()))
+            visited.add(item)
+            exposed.update(variants.get(item, {}))
+            returned.extend((owner, identity[:-1], payload, parameters.get(item, ()))
+                            for payload in edges.get(item, ()))
     def locations(sites):
         return [location(path, rust.read(root/path).code, offset, description)
                 for (path, offset), description in sorted(sites.items())]
@@ -1171,11 +1203,26 @@ PRELUDE_TYPES = {"Box", "Vec", "Option", "String", "Result", "Self"}
 
 def core_model_ceilings(root, rust):
     # Helper calls, portable fields and spec variants in include!-only files are outside the module walk.
-    core = root / "crates/culprit-core"
-    modules = [module for path, _ in rust.under(core / "src") for module in rust.modules[path]]
-    names = RustNames(modules, core / "Cargo.toml")
-    helpers = native_helper_sites(root, rust, modules, names)
-    variants, fields = spec_and_field_sites(root, rust, modules, names)
+    def crate_modules(package):
+        crate = root / "crates" / package
+        return [module for path, _ in rust.under(crate / "src") for module in rust.modules[path]]
+
+    modules = {package: crate_modules(package) for package in CORE_MODEL_CRATES}
+    model = RustNames(modules["culprit-model"], root / "crates/culprit-model/Cargo.toml")
+
+    def model_glob(path):
+        if path[0] != "culprit_model":
+            return {}
+        target = model.resolve((), ("crate", *path[1:]))
+        return {name: ("<external>", "culprit_model", *item) for name, item in model.exports.get(target, {}).items()}
+
+    core = RustNames(modules["culprit-core"], root / "crates/culprit-core/Cargo.toml", external_glob=model_glob)
+    sources = {"culprit-core": core, "culprit-model": model}
+    helpers = [site for package, group in modules.items()
+               for site in native_helper_sites(root, rust, package, group, sources)]
+    variants, fields = spec_and_field_sites(root, rust,
+                                          ((package, module) for package, group in modules.items() for module in group),
+                                          sources)
     yield "engine helper call", "culprit-core", CORE_HELPER_CALL_CEILING, helpers
     yield "engine-prefixed portable field", "culprit-core", PORTABLE_FIELD_CEILING, fields
     yield "engine-named spec result variant", "EngineSpec", SPEC_VARIANT_CEILING, variants
@@ -1263,8 +1310,10 @@ def architecture_ceilings(root, rust=None):
         yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
     for package in FOUNDATION_LAYERS:
         scope, owner = (MSSQL_KNOWLEDGE_SCOPE, "mssql") if package == "culprit-mssql" else (package, None)
-        exceptions = MODEL_ENGINE_PATHS if package == "culprit-model" else ()
-        sites = foundation_engine_sites(root, crates / scope, rust, exceptions=exceptions, owner=owner)
+        is_model = package == "culprit-model"
+        sites = foundation_engine_sites(root, crates / scope, rust, owner=owner,
+                                        exceptions=MODEL_ENGINE_PATHS if is_model else (),
+                                        path_owners=MODEL_ENGINE_PATH_OWNERS if is_model else None)
         yield "engine name", scope, 0, list(sites)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
@@ -1326,7 +1375,7 @@ def verify_declared_source_descriptors(root, rust):
 LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
 LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
 LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
-LOCATOR_ERROR = Path("crates/culprit-core/src/error.rs")
+LOCATOR_ERROR = Path("crates/culprit-model/src/error.rs")
 LOCATOR_SOURCE = LOCATOR_ERROR.with_suffix("") / "locator.rs"
 TOKEN_GROUP_END = {"(": PARENTHESES, "{": BRACES, "[": BRACKETS}
 
@@ -1336,8 +1385,8 @@ PATH_SEPARATOR = re.compile(r"\s*::")
 RUST_INCLUDE = re.compile(r"\binclude\s*!\s*([({\[])")
 INCLUDE_ALIAS = re.compile(r"\binclude\s+as\b")
 RUST_SOURCE_INCLUDES = {
-    # Core's build script generates the embedded language catalogs.
-    ("crates/culprit-core/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
+    # Model's build script generates the embedded language catalogs.
+    ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
     # The plan decoder shares a hand-maintained integer expression with the WASM builder.
     ("crates/culprit-core/src/plan.rs", '"plan/decode_stack_mib.txt"'),
 }
@@ -1516,7 +1565,7 @@ NATIVE_FORMAT_ARGUMENT = re.compile(r"""\bformat\s*!\s*\(\s*"[^"\n]*\{[^"\n]*"\s
 NATIVE_TEXT_ALIAS = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*([^;]+);")
 NATIVE_FIELD_WRITE = re.compile(r"\.\s*(?:message|hint)\s*=(?!=|>)")
 NATIVE_DIRECT_STRINGIFICATION = re.compile(r"\s*\w+\s*\.\s*to_string\s*\(\s*\)\s*")
-NATIVE_ERROR_MODULE = "crates/culprit-core/src/error.rs"
+NATIVE_ERROR_MODULE = LOCATOR_ERROR.as_posix()
 NATIVE_AGENT_ADMISSION = "crates/culprit-workspace/src/agent.rs"
 # A declaration is included in each Core count. Other entries count call sites only.
 NATIVE_DETAIL_SITES = {

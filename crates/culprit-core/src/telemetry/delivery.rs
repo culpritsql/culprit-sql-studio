@@ -1,37 +1,6 @@
 //! Delivery failures are typed; callers never branch on translated messages.
 use super::*;
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum DeliveryProblem {
-    InvalidContract,
-    DestinationChanged,
-    Fenced,
-    Conflict,
-    Integrity,
-    Capacity,
-    Storage,
-    Transport,
-    NotReady,
-    UnsupportedSchema,
-}
-impl DeliveryProblem {
-    pub fn error(self) -> crate::Error {
-        let message = match self {
-            Self::InvalidContract => t!("delivery.invalid_contract"),
-            Self::DestinationChanged => t!("delivery.destination_changed"),
-            Self::Fenced => t!("delivery.fenced"),
-            Self::Conflict => t!("delivery.conflict"),
-            Self::Integrity => t!("delivery.integrity"),
-            Self::Capacity => t!("delivery.capacity"),
-            Self::Storage => t!("delivery.storage"),
-            Self::Transport => t!("delivery.transport"),
-            Self::NotReady => t!("delivery.not_ready"),
-            Self::UnsupportedSchema => t!("delivery.unsupported_schema"),
-        };
-        crate::Error::new(crate::ErrorCode::QueryFailed, message).with_detail(crate::ErrorDetail::Delivery(self))
-    }
-}
+pub use culprit_model::error_detail::DeliveryProblem;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

@@ -18,6 +18,7 @@ pub(crate) mod scanner;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 
+pub use culprit_model::error_detail::StatementProblem;
 #[cfg(feature = "telemetry")]
 pub use inspect::resolve_write_targets;
 pub use inspect::{
@@ -39,24 +40,6 @@ pub use safety::{
     check, is_session_statement, read_only_statement, reads_only, single_statement, statement_spans,
     without_parameter_list,
 };
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum StatementProblem {
-    Lexical(LexError),
-    Empty,
-    Multiple,
-}
-
-impl StatementProblem {
-    pub fn is_unclosed(self) -> bool {
-        matches!(
-            self,
-            Self::Lexical(LexError::UnclosedQuote | LexError::UnclosedComment | LexError::UnclosedDollarQuote)
-        )
-    }
-}
 
 /// What a statement does, for the question asked before it changes data on production.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

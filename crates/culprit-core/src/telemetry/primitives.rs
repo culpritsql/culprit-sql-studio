@@ -1,27 +1,13 @@
 //! Portable SHA-256 digests, canonical UTC bounds, and light plan/event primitives shared by portable and full builds.
-use crate::{DatabaseIdentity, Engine, Error, ErrorCode, Result, t};
+use crate::{DatabaseIdentity, Engine, Result};
 use chrono::{DateTime, Utc};
+pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 pub const TIMESCALE_FRESHNESS_OPTION: &str = "culprit_aggregate_freshness";
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum OutboxProblem {
-    Locked,
-    Capacity,
-    RecoveryRequired,
-    SourceUnconfirmed,
-    Integrity,
-    UnsupportedFormat,
-    MissingCapture,
-    Storage,
-    InvalidLimits,
-}
 
 pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -162,54 +148,6 @@ pub(crate) fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|time| time.with_timezone(&Utc))
         .map_err(|_| crate::Error::invalid(crate::t!("collection.invalid_source")))
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum CollectionStop {
-    Pending,
-    Cancelled,
-    CancellationUnconfirmed,
-    TimedOut,
-    PageLimit,
-    QueryLimit,
-    ByteLimit,
-    RowLimit,
-    Pressure,
-    PressureUnavailable,
-    SourceChanged,
-    SourceUnavailable,
-    /// The requested retained window has not closed at the native source yet; retry its exact bounds.
-    SourceNotReady,
-    StorageFailed,
-    InvalidPage,
-    MissingDefinitions,
-    RetentionGap,
-}
-
-impl CollectionStop {
-    pub fn error(self) -> Error {
-        let error = match self {
-            Self::TimedOut => crate::limits::timeout_error(),
-            Self::CancellationUnconfirmed => {
-                Error::new(ErrorCode::QueryFailed, t!("collection.cancellation_unconfirmed"))
-            }
-            Self::SourceNotReady => Error::new(ErrorCode::QueryFailed, t!("collection.source_not_ready")),
-            _ => Error::new(ErrorCode::QueryFailed, t!("collection.source_stopped")),
-        };
-        error.with_detail(crate::ErrorDetail::CollectionStopped(self))
-    }
-
-    pub fn from_error(error: &Error) -> Self {
-        if let Some(crate::ErrorDetail::CollectionStopped(reason)) = error.detail {
-            return reason;
-        }
-        match error.code {
-            ErrorCode::Timeout => Self::TimedOut,
-            _ => Self::SourceUnavailable,
-        }
-    }
 }
 
 /// Frozen saved metadata only. This target establishes no database, replica, session or native member identity.

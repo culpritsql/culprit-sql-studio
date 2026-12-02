@@ -862,6 +862,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn database_detail_is_absent_from_shared_shapes_and_dropped_on_clone() {
+        use crate::error::{DatabaseCode, DatabaseFailure, local_operation_error_detail};
+
+        const MARKER: &str = "private-driver-canary";
+        let error = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Syntax, DatabaseCode::sql_state("42601"))
+            .attach_native_detail(MARKER.into());
+        assert!(local_operation_error_detail(&error).unwrap().contains(MARKER));
+        assert!(local_operation_error_detail(&error.clone()).is_none());
+        assert!(!format!("{error:?}").contains(MARKER));
+        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+        let mut coverage = crate::Coverage::default();
+        assert!(coverage.read::<()>(&crate::Source::QUERY_LOG, Err(error)).is_none());
+        let outcomes = coverage.outcomes();
+        let (_, missing, notes) = coverage.finish();
+        let saved = serde_json::to_string(&(outcomes, missing, notes)).unwrap();
+        assert!(saved.contains("42601"));
+        assert!(!saved.contains(MARKER));
+    }
+
+    #[test]
     fn unimplemented_requested_shared_details_stay_unavailable_without_withdrawing_other_evidence() {
         for engine in crate::Engine::ALL.iter().copied() {
             let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);

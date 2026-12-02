@@ -32,7 +32,7 @@ pub enum ErrorCode {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum ErrorDetail {
-    Statement(crate::sql::StatementProblem),
+    Statement(crate::error_detail::StatementProblem),
     ActualPlanStatisticsUnavailable,
     ActualPlanExecutionPopulationUnverified,
     ActualPlanIdentityUnverified,
@@ -40,9 +40,9 @@ pub enum ErrorDetail {
     /// The workspace journal was already owned before a native read could start.
     SourceAdmissionBusy,
     SessionActionChanged,
-    CollectionStopped(crate::telemetry::CollectionStop),
-    Outbox(crate::telemetry::OutboxProblem),
-    Delivery(crate::telemetry::DeliveryProblem),
+    CollectionStopped(crate::error_detail::CollectionStop),
+    Outbox(crate::error_detail::OutboxProblem),
+    Delivery(crate::error_detail::DeliveryProblem),
 }
 
 /// Safe diagnostic fields that a caller can explicitly expose on operator surfaces.
@@ -373,7 +373,7 @@ pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> se
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::CollectionStop;
+    use crate::error_detail::CollectionStop;
 
     #[test]
     fn replacing_one_localized_source_leaves_the_other_source_and_diagnostic_intact() {
@@ -457,23 +457,5 @@ mod tests {
         assert_eq!(stripped.diagnostic(), diagnostic.as_ref());
         assert_eq!(serde_json::to_value(&stripped).unwrap(), public_error);
         assert!(local_operation_error_detail(&stripped).is_none());
-    }
-
-    #[test]
-    fn database_detail_is_absent_from_shared_shapes_and_dropped_on_clone() {
-        const MARKER: &str = "private-driver-canary";
-        let error = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Syntax, DatabaseCode::sql_state("42601"))
-            .attach_native_detail(MARKER.into());
-        assert!(local_operation_error_detail(&error).unwrap().contains(MARKER));
-        assert!(local_operation_error_detail(&error.clone()).is_none());
-        assert!(!format!("{error:?}").contains(MARKER));
-        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
-        let mut coverage = crate::Coverage::default();
-        assert!(coverage.read::<()>(&crate::Source::QUERY_LOG, Err(error)).is_none());
-        let outcomes = coverage.outcomes();
-        let (_, missing, notes) = coverage.finish();
-        let saved = serde_json::to_string(&(outcomes, missing, notes)).unwrap();
-        assert!(saved.contains("42601"));
-        assert!(!saved.contains(MARKER));
     }
 }

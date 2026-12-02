@@ -6,7 +6,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::{Error, ErrorCode, Result};
+use crate::{Error, Result};
+pub use culprit_model::limits::timeout_error;
 
 /// One query or measured plan, from connection setup and server validation to its last row. A person's credential
 /// sign-in happens before this deadline starts.
@@ -64,12 +65,6 @@ impl Drop for OperationGuard {
     fn drop(&mut self) {
         self.0.cancelled.store(true, Ordering::Release);
     }
-}
-
-pub fn timeout_error() -> Error {
-    Error::new(ErrorCode::Timeout, "The database operation was cancelled or reached its execution deadline").with_hint(
-        "Use a more selective query or try again. If this statement changes data, check its outcome before retrying.",
-    )
 }
 
 /// Retained display rows, independent of the driver's buffering. A rejected row ends retention, never execution:
@@ -138,6 +133,7 @@ pub fn text_bytes(bytes: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorCode;
 
     #[test]
     fn native_work_observes_caller_drop_and_expired_deadlines() {
