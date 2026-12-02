@@ -3,6 +3,7 @@ import type { Report } from "../gen/Report";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import { errorMessage, operationError, type Api, type ApiError } from "./api";
 import { isActionable } from "./findings";
+import { admitEngine } from "./engines";
 import { LatestRequest } from "./requests";
 import { t } from "./i18n";
 import { reportMatchesSelection, samePopulation, type ReportSelection } from "./report-selection";
@@ -10,12 +11,14 @@ import { reportMatchesSelection, samePopulation, type ReportSelection } from "./
 export type ReportState = { nativeDetail?: never } & (
   | { status: "none" }
   | { status: "loading" }
+  | { status: "unsupported-engine"; engine: string }
   | { status: "ready"; report: Report; scanning: boolean; scanError: ApiError | null; scanAcquisition?: ProviderAcquisitionReport | null }
   | { status: "error"; error: ApiError; acquisition?: ProviderAcquisitionReport | null });
 
 export function retainReportState(state: ReportState): ReportState {
   switch (state.status) {
     case "none": case "loading": return { status: state.status };
+    case "unsupported-engine": return { status: state.status, engine: state.engine };
     case "error": return { status: "error", error: errorMessage(state.error), acquisition: state.acquisition };
     case "ready": return {
       status: "ready", report: state.report, scanning: state.scanning,
@@ -84,6 +87,7 @@ export class ReportRequests {
       if (!request.current()) return;
       const saved = await client.latestReport(request.name, request.windowMinutes, request.population);
       if (!request.current()) return;
+      if (saved && this.refuseUnknownEngine(saved)) return;
       const cached = saved && reportMatchesSelection(saved, request) ? saved : null;
       if (cached) this.accept(cached, intent === "refresh", request.name);
       if (intent === "refresh" || (!cached && intent === "open")) await this.collect(client, request);
@@ -122,6 +126,7 @@ export class ReportRequests {
       if (!request.current() || !displayed()) return;
       const report = await client.reportAt(selection.name, afterId);
       if (!request.current() || !displayed()) return;
+      if (this.refuseUnknownEngine(report)) return;
       const target: ReportSelection = {
         name: selection.name, windowMinutes: report.snapshot.options?.window_minutes ?? 0,
         population: report.snapshot.options?.workload_population ?? null,
@@ -154,6 +159,13 @@ export class ReportRequests {
     this.options.publish({ report: { status: "ready", report: withConnectionName(report, name), scanning, scanError: null }, finding });
   }
 
+  private refuseUnknownEngine(report: Report): boolean {
+    const engine = report.snapshot.server.engine;
+    if (admitEngine(engine)) return false;
+    this.options.publish({ report: { status: "unsupported-engine", engine }, finding: null });
+    return true;
+  }
+
   private async collect(client: Client, request: Request): Promise<void> {
     if (!request.current()) return;
     this.scanning();
@@ -162,6 +174,7 @@ export class ReportRequests {
       if (request.current()) request.acquisition = acquisition;
     }, request.canPresent());
     if (!request.current()) return;
+    if (this.refuseUnknownEngine(report)) return;
     if (!reportMatchesSelection(report, request)) {
       this.failed(request, { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null });
       return;

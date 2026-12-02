@@ -7923,6 +7923,7 @@
   "ui.connection_security.from_string": "Read from the connection string.",
   "ui.connection_security.hostname": "Certificate hostname",
   "ui.connection_security.hostname_hint": "Leave empty to verify against the database server’s hostname.",
+  "ui.connection_security.local_file": "{engine} opens a local file. Network TLS settings do not apply.",
   "ui.connection_security.may_be_unencrypted": "May be unencrypted",
   "ui.connection_security.mode.disabled": "Disabled · no encryption",
   "ui.connection_security.mode.optional": "Optional · server decides",

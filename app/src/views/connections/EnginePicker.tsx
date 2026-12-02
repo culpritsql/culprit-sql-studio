@@ -2,12 +2,10 @@ import { Check, ChevronDown, Database, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { EngineBadge } from "../../components/EngineBadge";
 import type { Engine } from "../../gen/Engine";
-import { connectFacts, engineLabel, ENGINES } from "../../lib/engines";
+import { admitEngine, ENGINES } from "../../lib/engines";
 import { t } from "../../lib/i18n";
-import { engineUi } from "../engine-registry";
-
 function choiceLabel(engine: Engine): string {
-  return (engineUi(engine) && connectFacts(engine)?.choice) || engineLabel(engine);
+  return admitEngine(engine)?.connect.choice ?? engine;
 }
 
 /** A bounded, searchable provider menu. The engine catalog owns its options and labels. */
@@ -19,7 +17,7 @@ export function EnginePicker({ id, value, onChange, autoFocus }: { id: string; v
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const options = ENGINES.filter((engine) => choiceLabel(engine).toLowerCase().includes(query.trim().toLowerCase()));
+  const options = ENGINES.filter((engine) => admitEngine(engine) && choiceLabel(engine).toLowerCase().includes(query.trim().toLowerCase()));
   const current = Math.min(active, Math.max(0, options.length - 1));
   const optionId = (engine: Engine) => `${listId}-${engine}`;
 

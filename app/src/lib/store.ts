@@ -11,6 +11,7 @@ import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisp
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
 import { language } from "./i18n";
+import { admitEngine, unsupportedEngineMessage } from "./engines";
 import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
 export type { ReportState } from "./report-requests";
 
@@ -151,7 +152,14 @@ export function getState(): State {
 let scanViewVersion = 0;
 
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)): void {
-  const next = typeof patch === "function" ? patch(state) : patch;
+  let next = typeof patch === "function" ? patch(state) : patch;
+  if (next.connections) {
+    const engine = next.connections.find((c) => c.name === (next.active === undefined ? state.active : next.active))?.engine;
+    if (engine !== undefined && !admitEngine(engine)) next = { ...next, report: { status: "unsupported-engine", engine } };
+  }
+  if (next.report?.status === "unsupported-engine") {
+    next = { ...next, active: null, finding: null, query: null, changes: null, editorSql: null, editorSaved: null, workloadPopulation: null };
+  }
   const scopeChanged = (next.active !== undefined && next.active !== state.active)
     || (next.windowMinutes !== undefined && next.windowMinutes !== state.windowMinutes)
     || (next.workloadPopulation !== undefined && !samePopulation(next.workloadPopulation, state.workloadPopulation));
@@ -265,6 +273,8 @@ export async function loadConnections(): Promise<ConnectionInfo[]> {
 
 /** Carry the current UI session and its preferences to the saved alias without changing the selected view. */
 export async function renameConnection(old: string, next: string): Promise<ConnectionInfo> {
+  const engine = getState().connections.find((c) => c.name === old)?.engine;
+  if (engine !== undefined && !admitEngine(engine)) throw { code: "unsupported", message: unsupportedEngineMessage(engine), hint: null };
   const saved = await (await api()).renameConnection(old, next);
   connectionRequests.invalidate();
   const current = getState();
@@ -322,6 +332,12 @@ export async function removeConnection(name: string): Promise<void> {
 
 /** Open a connection: show its last report for the remembered window instantly, then refresh it in place. */
 export async function openConnection(name: string, options: { rescan?: boolean } = {}): Promise<void> {
+  const connection = getState().connections.find((c) => c.name === name);
+  if (!connection) return;
+  if (!admitEngine(connection.engine)) {
+    setState({ view: "dashboard", report: { status: "unsupported-engine", engine: connection.engine } });
+    return;
+  }
   const rescan = options.rescan ?? true;
   const workloadPopulation = rememberedPopulation(name);
   const windowMinutes = rememberedWindow(name, workloadPopulation);

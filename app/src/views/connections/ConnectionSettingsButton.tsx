@@ -8,7 +8,7 @@ import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ConnectionSettings } from "../../gen/ConnectionSettings";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
 import { emptySecurity, securityDraft, sameSecurity } from "../../lib/connection-security";
-import { connectionSecurityFacts, connectFacts, serverName } from "../../lib/engines";
+import { admitEngine, connectionSecurityFacts, connectFacts, serverName } from "../../lib/engines";
 import { useFocusTrap } from "../../lib/focus";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -24,6 +24,9 @@ export function ConnectionSettingsButton({ connection }: { connection: Connectio
     if (open) opened.current = true;
     else if (opened.current) { opened.current = false; trigger.current?.focus(); }
   }, [open]);
+  const facts = admitEngine(connection.engine);
+  // The saved-settings command requires a security object, so only open a form with a visible policy.
+  if (!facts || (!facts.connect.file && !facts.connection_security)) return null;
   return <>
     <button ref={trigger} type="button" className="btn ghost conn-settings" title={t("ui.connection_settings.edit_for", { name: connection.name })} aria-label={t("ui.connection_settings.edit_for", { name: connection.name })} onClick={() => setOpen(true)}><Settings2 size={13} /></button>
     {open && <ConnectionSettingsDialog key={connection.name} connection={connection} onClose={() => setOpen(false)} />}
@@ -33,8 +36,9 @@ export function ConnectionSettingsButton({ connection }: { connection: Connectio
 type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; server: string } | { kind: "error"; error: ApiError; nativeDetail?: string };
 
 function ConnectionSettingsDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
-  const initial = useRef<ConnectionSettings>({ environment: connection.environment, security: connection.security?.settings ?? emptySecurity() });
-  const [draft, setDraft] = useState<ConnectionSettings>(() => ({ ...initial.current, security: securityDraft(connection.security, connectionSecurityFacts(connection.engine)) }));
+  const securityFacts = connectionSecurityFacts(connection.engine);
+  const initial = useRef<ConnectionSettings>({ environment: connection.environment, security: (securityFacts && connection.security?.settings) || emptySecurity() });
+  const [draft, setDraft] = useState<ConnectionSettings>(() => ({ ...initial.current, security: securityDraft(connection.security, securityFacts) }));
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const form = useRef<HTMLFormElement>(null);
@@ -46,7 +50,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
   const saving = status.kind === "saving";
   const securityChanged = !sameSecurity(draft.security, initial.current.security);
   const changed = draft.environment !== initial.current.environment || securityChanged;
-  const file = connectFacts(connection.engine)?.file;
+  const file = connectFacts(connection.engine).file;
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
   useEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
   const update = (changes: Partial<ConnectionSettings>) => {

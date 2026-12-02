@@ -25,7 +25,7 @@ import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { TableStat } from "../gen/TableStat";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
 import { databaseProduct, ENGINES } from "../lib/engines";
-import { t } from "../lib/i18n";
+import { key } from "../lib/i18n";
 import { clickhouseViews } from "./clickhouse";
 import { mssqlViews } from "./mssql";
 import { mysqlViews } from "./mysql";
@@ -102,12 +102,13 @@ export type NativeEngineViews = {
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "observations" | "sources">) => "available" | "unavailable" | null;
 };
 
-type EngineUi = {
-  views: NativeEngineViews;
+type EngineUi = Readonly<{
+  views: Readonly<NativeEngineViews>;
   logo: string;
-  productLogos?: Partial<Record<DatabaseProduct, string>>;
+  productLogos?: Readonly<Partial<Record<DatabaseProduct, string>>>;
   editor: (languages: typeof import("@codemirror/lang-sql"), product?: string | null) => SQLDialect;
-};
+  fileSecurityNotice?: string;
+}>;
 
 /** MariaDB is a product of the MySQL provider and uses its own CodeMirror language. */
 export function isMariadb(engine: Engine, product?: string | null): boolean {
@@ -130,8 +131,15 @@ const REGISTRY: Partial<Record<Engine, EngineUi>> = {
   },
   yugabyte: { views: yugabyteViews, logo: asset(new URL("../../../assets/providers/yugabyte.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
   clickhouse: { views: clickhouseViews, logo: asset(new URL("../../../assets/providers/clickhouse.svg", import.meta.url)), editor: (languages) => languages.StandardSQL },
-  sqlite: { views: sqliteViews, logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite },
+  sqlite: { views: sqliteViews, logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite, fileSecurityNotice: key("ui.connection_security.sqlite") },
 };
+
+for (const registration of Object.values(REGISTRY)) {
+  Object.freeze(registration.views.jobSources);
+  Object.freeze(registration.views);
+  Object.freeze(registration.productLogos);
+  Object.freeze(registration);
+}
 
 export function engineUi(engine: Engine): EngineUi | undefined {
   return Object.hasOwn(REGISTRY, engine) ? REGISTRY[engine] : undefined;
@@ -261,12 +269,12 @@ export function fromNativeJobsFact(fact: EngineFact): JobsViewEvidence | null {
   return engineUi(fact.engine)?.views.fromJobsFact?.(fact) ?? null;
 }
 
-export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null, sources: SourceOutcome[]): JobsHeaderPresentation {
+export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null, sources: SourceOutcome[]): JobsHeaderPresentation | null {
   for (const engine of ENGINES) {
     const resolved = engineUi(engine)?.views.resolveJobsHeader?.(evidence, sources);
     if (resolved) return resolved;
   }
-  return { source: jobSources()[0] ?? "", scope: t("ui.jobs.scope"), title: t("view.jobs.title") };
+  return null;
 }
 
 export function matchNativeJobEntry(entry: JobEntry, body: ObservationBody): boolean {

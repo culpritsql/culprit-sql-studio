@@ -4,10 +4,11 @@ import type { Engine } from "../../gen/Engine";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { ConnectionSecurityInfo } from "../../gen/ConnectionSecurityInfo";
 import { api, errorMessage, type ApiError } from "../../lib/api";
-import { connectFacts, connectionSecurityFacts } from "../../lib/engines";
+import { connectFacts, connectionSecurityFacts, engineLabel } from "../../lib/engines";
 import { securityMode } from "../../lib/connection-security";
 import { key, t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
+import { engineUi } from "../engine-registry";
 import "./connection-settings.css";
 
 const SOURCE_KEYS = {
@@ -40,8 +41,8 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
   const choosing = useRef(new LatestRequest());
   useEffect(() => () => choosing.current.invalidate(), []);
   const facts = connectionSecurityFacts(engine);
-  if (!facts) return connectFacts(engine)?.file
-    ? <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t("ui.connection_security.sqlite")}</div>
+  if (!facts) return connectFacts(engine).file
+    ? <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t(engineUi(engine)?.fileSecurityNotice ?? key("ui.connection_security.local_file"), { engine: engineLabel(engine) })}</div>
     : null;
   const mode = securityMode(facts, info, value);
   const defaultMode = facts.modes.find((mode) => mode.value === (info?.default_mode ?? facts.default_mode));

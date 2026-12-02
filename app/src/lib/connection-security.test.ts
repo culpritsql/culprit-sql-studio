@@ -44,3 +44,11 @@ test("Strict encryption drafts clear an incompatible trust override without chan
   expect(securityDraft(info, facts).trust_server_certificate).toBe(false);
   expect(info.settings.trust_server_certificate).toBe(true);
 });
+
+test("saved settings without an editable TLS policy cannot carry hidden certificate or trust values", () => {
+  const info = demoSecurityInfo("mssql", "db.example.com", "password", {
+    encrypt: "mandatory", trustServerCertificate: "true", hostNameInCertificate: "example.test",
+  })!;
+  expect(info.settings.trust_server_certificate).toBe(true);
+  expect(securityDraft(info, null)).toEqual(emptySecurity());
+});

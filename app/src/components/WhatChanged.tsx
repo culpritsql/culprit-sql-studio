@@ -423,7 +423,8 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
 
 function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Changes; report: Report; inReport: boolean }) {
   const stat = report.snapshot.workload?.queries.find((x) => x.id === q.query_id);
-  const editorSql = stat ? prepareQueryForEditor(stat, report.snapshot.server.engine) : prepareRawQueryTextForEditor(q.text);
+  const engine = report.snapshot.server.engine;
+  const editorSql = stat ? prepareQueryForEditor(stat, engine) : prepareRawQueryTextForEditor(q.text, engine);
   const row = (label: string, pick: (s: PeriodStats) => string) => (
     <tr>
       <th>{label}</th>

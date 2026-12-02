@@ -7,7 +7,7 @@ import type { AgentAccess } from "../../gen/AgentAccess";
 import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
-import { connectFacts, serverName } from "../../lib/engines";
+import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
 import { ago } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { loadConnections, openConnection, removeConnection, renameConnection } from "../../lib/store";
@@ -22,8 +22,22 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
   const submitted = useRef(false);
 
   const nameId = useId();
+  const facts = admitEngine(c.engine);
+  if (!facts) return (
+    <article className="conn-card">
+      <button type="button" className="conn-open" onClick={() => openConnection(c.name)}>
+        <EngineBadge engine={c.engine} environment={c.environment} size="md" />
+        <span className="conn-identity">
+          <strong>{c.name}</strong>
+          <span className="conn-meta">{c.engine}</span>
+        </span>
+        <span className="conn-summary">{unsupportedEngineMessage(c.engine)}</span>
+      </button>
+      <div className="conn-card-footer"><span className="conn-tools"><RemoveConnection name={c.name} /></span></div>
+    </article>
+  );
   const product = serverName(c.engine, c.last_report?.product);
-  const file = connectFacts(c.engine)?.file;
+  const file = facts.connect.file;
   const database = c.database ?? (file ? c.host.split(/[\\/]/).pop() : null);
   const host = c.host.includes(":") && !c.host.startsWith("[") ? `[${c.host}]` : c.host;
   const endpoint = file ? c.display : `${host}${c.port ? `:${c.port}` : ""}`;
@@ -101,7 +115,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         <span className="conn-tools">
           {c.auth === "password" && !c.has_secret && <SetPassword name={c.name} />}
           {(file || c.query_log) && <QueryLogSetting connection={c} />}
-          {connectFacts(c.engine)?.ssh && <SshSetting connection={c} />}
+          {facts.connect.ssh && <SshSetting connection={c} />}
           <ConnectionSettingsButton connection={c} />
           <AgentAccessMenu connection={c} />
           <button type="button" className="btn ghost conn-rename" title={t("ui.connection_card.rename", { name: c.name })} aria-label={t("ui.connection_card.rename", { name: c.name })}

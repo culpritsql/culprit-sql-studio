@@ -7,11 +7,18 @@ import {
   countPlaceholders,
   locateFindingSpan,
   prepareQueryForEditor,
+  prepareRawQueryTextForEditor,
   splitSqlStatements,
   statementEndOffset,
 } from "./editor-sql";
 import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
+
+test("a raw change row without admitted grammar keeps captured parameter text verbatim", () => {
+  const text = "(@P1 int) SELECT @P1;";
+  expect(prepareRawQueryTextForEditor(text, "unregistered" as Engine)).toBe(text);
+  expect(prepareRawQueryTextForEditor(text, "mssql")).not.toBe(text);
+});
 
 // First statements mirror tests in crates/culprit-core/src/sql/tests.rs unless noted.
 const boundaryCases: [name: string, engines: Engine[], statement: string, beforeTerminator?: string][] = [

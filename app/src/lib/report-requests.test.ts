@@ -1,10 +1,11 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Report } from "../gen/Report";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Api } from "./api";
 import { ReportRequests, type ReportState } from "./report-requests";
 import { LatestRequest, lazyResource } from "./requests";
 import { partial } from "../test/fixtures";
+import { unknownEngine } from "../test/seventh-engine";
 
 function equal(actual: unknown, expected: unknown, why: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${why}: ${JSON.stringify(actual)}`);
@@ -17,7 +18,7 @@ function deferred<T>() {
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const report = (id: string, windowMinutes = 60, population: NativeIdentity | null = null) => partial<Report>({ snapshot: {
-  id, connection: "a", options: { window_minutes: windowMinutes, workload_population: population ?? undefined },
+  id, connection: "a", server: { engine: "postgres" }, options: { window_minutes: windowMinutes, workload_population: population ?? undefined },
   workload: population ? { population } : null,
 }, findings: [
   { id: "info", actionability: "information" }, { id: "issue", actionability: "needs-attention" },
@@ -52,6 +53,29 @@ function harness(client: () => Promise<Client>, collected: () => Promise<unknown
     },
   };
 }
+
+test("cached, fresh and exact verification reports share unsupported engine refusal", async () => {
+  const foreign = report("after");
+  foreign.snapshot.server.engine = unknownEngine;
+  for (const route of ["cached", "fresh", "verification"] as const) {
+    const h = harness(async () => ({
+      latestReport: async () => route === "cached" ? foreign : null,
+      scan: async () => {
+        expect(route).toBe("fresh");
+        return foreign;
+      },
+      reportAt: async () => foreign,
+    }));
+    const selection = { name: "a", windowMinutes: 60, population: null };
+    if (route === "verification") {
+      h.seed(report("before"));
+      await h.requests.showVerified(selection, "before", "after");
+    } else {
+      await h.requests.open(selection, "refresh");
+    }
+    expect(h.read().report).toEqual({ status: "unsupported-engine", engine: unknownEngine });
+  }
+});
 
 test("Report requests: navigation, windows, overlapping scans, cache races and failures retain the current owner", async () => {
   // Re-entering the same connection must not revive its previous request, including stale failures.

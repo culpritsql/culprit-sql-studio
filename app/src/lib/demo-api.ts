@@ -30,7 +30,7 @@ import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
 import { demoRows } from "./demo-rows";
 import { previewSql } from "./schema-model";
-import { can, connectionSecurityFacts, connectFacts, refusal, sessionActions, waitingState } from "./engines";
+import { admitEngine, can, connectionSecurityFacts, connectFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
 import { sameSamplePlan } from "./plan-samples";
 import { discoveryPage } from "./discovery-results";
 import { t } from "./i18n";
@@ -204,35 +204,40 @@ export async function demoApi(): Promise<Api> {
   const firstRun = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("first-run");
   let connections: ConnectionInfo[] = all
     .filter((r): r is Report => r !== null && !firstRun)
-    .map((r) => ({
-      security: demoSecurityInfo(r.snapshot.server.engine, "localhost", can(r.snapshot.server.engine, "sign_in") ? "password" : "none"),
-      name: r.snapshot.connection,
-      engine: r.snapshot.server.engine,
-      environment: r.snapshot.environment,
-      host: connectFacts(r.snapshot.server.engine)?.file ? r.snapshot.server.database : "localhost",
-      port: { clickhouse: 8443, mssql: 1433, postgres: 5432, yugabyte: 5433, mysql: 3306, sqlite: null }[r.snapshot.server.engine],
-      database: r.snapshot.server.database,
-      user: null,
-      auth: can(r.snapshot.server.engine, "sign_in") ? "password" : "none",
-      has_secret: can(r.snapshot.server.engine, "sign_in"),
-      display: r.snapshot.server.database,
-      agent_access: "stats",
-      // A report whose statements came from a log: the desktop would have it saved on the connection.
-      query_log: r.snapshot.workload?.log != null ? "log/development.log" : null,
-      last_report: {
-        format: r.snapshot.format,
-        id: r.snapshot.id,
-        taken_at: r.snapshot.taken_at,
-        opportunities: r.summary.opportunities,
-        headline: r.summary.headline,
-        takeaway: r.summary.takeaway ?? null,
-        headline_message: r.summary.headline_message,
-        takeaway_message: r.summary.takeaway_message,
-        window_minutes: r.snapshot.options?.window_minutes ?? null,
-        product: r.snapshot.server.product,
-        no_workload: r.snapshot.workload ? null : (r.summary.no_workload ?? t("ui.demo_api.no_query_history")),
-      },
-    }));
+    .map((r) => {
+      const engine = r.snapshot.server.engine;
+      const facts = admitEngine(engine);
+      const auth = facts?.abilities.sign_in ? "password" : "none";
+      return {
+        security: facts ? demoSecurityInfo(engine, "localhost", auth) : undefined,
+        name: r.snapshot.connection,
+        engine: r.snapshot.server.engine,
+        environment: r.snapshot.environment,
+        host: facts?.connect.file ? r.snapshot.server.database : "localhost",
+        port: facts?.default_port ?? null,
+        database: r.snapshot.server.database,
+        user: null,
+        auth,
+        has_secret: auth === "password",
+        display: r.snapshot.server.database,
+        agent_access: "stats",
+        // A report whose statements came from a log: the desktop would have it saved on the connection.
+        query_log: r.snapshot.workload?.log != null ? "log/development.log" : null,
+        last_report: {
+          format: r.snapshot.format,
+          id: r.snapshot.id,
+          taken_at: r.snapshot.taken_at,
+          opportunities: r.summary.opportunities,
+          headline: r.summary.headline,
+          takeaway: r.summary.takeaway ?? null,
+          headline_message: r.summary.headline_message,
+          takeaway_message: r.summary.takeaway_message,
+          window_minutes: r.snapshot.options?.window_minutes ?? null,
+          product: r.snapshot.server.product,
+          no_workload: r.snapshot.workload ? null : (r.summary.no_workload ?? t("ui.demo_api.no_query_history")),
+        },
+      };
+    });
   const demoUpdate = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo-update");
   const updateListeners = new Set<(progress: UpdateProgress) => void>();
   let demoApproval: ApprovalRequest | null =
@@ -252,9 +257,17 @@ export async function demoApi(): Promise<Api> {
   const aliases = new Map<string, string>();
   const endedSessions = new Map<string, Set<string>>();
   const demoMarks = new Map<string, Mark[]>();
+  const knownConnection = (name: string) => {
+    const connection = connections.find((c) => c.name === name);
+    if (connection && !admitEngine(connection.engine)) {
+      throw { code: "unsupported", message: unsupportedEngineMessage(connection.engine), hint: null };
+    }
+    return connection;
+  };
   const reportName = (name: string) => aliases.get(name) ?? name;
   const byConnection = (name: string) => all.find((r) => r?.snapshot.connection === reportName(name)) ?? null;
   const selectedReport = (name: string, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
+    knownConnection(name);
     const report = byConnection(name);
     if (!report || !samePopulation(report.snapshot.options?.workload_population ?? null, population)) return null;
     return { ...report, snapshot: { ...report.snapshot, options: {
@@ -263,7 +276,7 @@ export async function demoApi(): Promise<Api> {
     } } };
   };
   const liveView = async (name: string): Promise<DashboardLive> => {
-    const connection = connections.find((x) => x.name === name);
+    const connection = knownConnection(name);
     if (connection && !can(connection.engine, "sessions")) return Promise.reject(refusal(connection.engine, "sessions"));
     const samples = await liveSample();
     const captured = samples?.[reportName(name)] ?? samples?.[connection?.engine ?? "postgres"];
@@ -305,7 +318,7 @@ export async function demoApi(): Promise<Api> {
     testConnection: unsupported,
     addConnection: unsupported,
     setConnectionSettings: async (name, settings) => {
-      const current = connections.find((connection) => connection.name === name);
+      const current = knownConnection(name);
       if (!current) throw noConnection(name);
       validateDemoSettings(current.engine, current.security, settings);
       const security = current.security ? { ...current.security, settings: { ...settings.security }, effective_mode: settings.security.mode ?? current.security.default_mode } : undefined;
@@ -321,7 +334,7 @@ export async function demoApi(): Promise<Api> {
     renameConnection: async (old, next) => {
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(next)) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.invalid_name", { name: next }), hint: null });
       if (connections.some((c) => c.name === next)) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.connection_exists", { name: next }), hint: null });
-      const current = connections.find((c) => c.name === old);
+      const current = knownConnection(old);
       if (!current) return Promise.reject(noConnection(old));
       aliases.set(next, reportName(old));
       const renamed = { ...current, name: next };
@@ -334,7 +347,7 @@ export async function demoApi(): Promise<Api> {
     // The demo's reports were worded when they were saved: the app's own words follow the language.
     setLanguage: async () => {},
     setPassword: async (name, password) => {
-      const current = connections.find((c) => c.name === name);
+      const current = knownConnection(name);
       if (!current) return Promise.reject(noConnection(name));
       if (!password) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.password_empty"), hint: null });
       const updated = { ...current, has_secret: true };
@@ -342,9 +355,9 @@ export async function demoApi(): Promise<Api> {
       return updated;
     },
     setSsh: async (name, ssh) => {
-      const current = connections.find((c) => c.name === name);
+      const current = knownConnection(name);
       if (!current) throw noConnection(name);
-      if (ssh && connectFacts(current.engine)?.file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
+      if (ssh && connectFacts(current.engine).file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
       const updated = { ...current, ssh: ssh ?? undefined };
       connections = connections.map((c) => c.name === name ? updated : c);
       return updated;
@@ -427,13 +440,14 @@ export async function demoApi(): Promise<Api> {
     acknowledgeCollectionQuiescence: unsupported,
     latestReport: async (name, windowMinutes, population) => selectedReport(name, windowMinutes, population),
     reportAt: async (name, reportId) => {
+      knownConnection(name);
       const report = byConnection(name);
       return report?.snapshot.id === reportId ? structuredClone(report) : unsupported();
     },
     waits: async (name) => (await waitsSample())?.reports[reportName(name)] ?? null,
     // The demo replays a sample captured from the demo database, at a tenth of the real time.
     waitSample: async (name, seconds) => {
-      const engine = connections.find((c) => c.name === name)?.engine;
+      const engine = knownConnection(name)?.engine;
       if (engine && !can(engine, "wait_sample")) return Promise.reject(refusal(engine, "wait_sample"));
       const sample = (await waitsSample())?.samples[reportName(name)];
       await new Promise((r) => setTimeout(r, seconds * 100));
@@ -450,7 +464,7 @@ export async function demoApi(): Promise<Api> {
     explain: unsupported,
     lastActualPlan: async (name, queryId) => {
       // Answered as the engine does: its own refusal where it keeps no actual plans (from the engine facts).
-      const engine = connections.find((c) => c.name === name)?.engine;
+      const engine = knownConnection(name)?.engine;
       if (engine && !can(engine, "last_actual_plan")) return Promise.reject(refusal(engine, "last_actual_plan"));
       const plan = (await actualSample())?.last_actual[reportName(name)]?.[queryId];
       return (
@@ -459,7 +473,7 @@ export async function demoApi(): Promise<Api> {
       );
     },
     queryProgress: async (name, session, withPlan) => {
-      const engine = connections.find((c) => c.name === name)?.engine ?? "mssql";
+      const engine = knownConnection(name)?.engine ?? "mssql";
       if (!can(engine, "sessions")) return Promise.reject(refusal(engine, "sessions"));
       const frames = (await actualSample())?.progress[engine] ?? [];
       const now = new Date().toISOString();
@@ -648,7 +662,7 @@ export async function demoApi(): Promise<Api> {
       return mark;
     },
     deadlocks: async (name, sinceHours) => {
-      const c = connections.find((x) => x.name === name);
+      const c = knownConnection(name);
       if (c && !can(c.engine, "deadlocks")) return Promise.reject(refusal(c.engine, "deadlocks"));
       const samples = await deadlockSample();
       const sample = samples?.[reportName(name)] ?? samples?.[c?.engine ?? "postgres"];
@@ -705,14 +719,14 @@ export async function demoApi(): Promise<Api> {
     deleteSavedQuery: async (name) => demoSaved.remove(name),
     savedQueryRan: async (name) => demoSaved.touch(name),
     setAgentAccess: async (name, access) => {
-      const current = connections.find((c) => c.name === name);
+      const current = knownConnection(name);
       if (!current) return Promise.reject(noConnection(name));
       const updated = { ...current, agent_access: access };
       connections = connections.map((c) => (c.name === name ? updated : c));
       return updated;
     },
     setQueryLog: async (name, path) => {
-      const current = connections.find((c) => c.name === name);
+      const current = knownConnection(name);
       if (!current) return Promise.reject(noConnection(name));
       const updated = { ...current, query_log: path };
       connections = connections.map((c) => (c.name === name ? updated : c));

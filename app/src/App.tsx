@@ -1,5 +1,5 @@
 import { ProviderAcquisition } from "./components/ProviderAcquisition";
-import { evidencePresentation } from "./lib/engines";
+import { admitEngine, evidencePresentation, unsupportedEngineMessage } from "./lib/engines";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
@@ -69,6 +69,7 @@ export function App() {
   const view = useStore((s) => s.view);
   const active = useStore((s) => s.active);
   const environment = useStore((s) => s.connections.find((c) => c.name === s.active)?.environment);
+  const unsupportedEngine = useStore((s) => s.report.status === "unsupported-engine" ? s.report.engine : null);
   const palette = useStore((s) => s.palette);
   const toast = useStore((s) => s.toast);
   const [scanFailure, setScanFailure] = useState<ScanErrorDisplay | null>(null);
@@ -86,10 +87,11 @@ export function App() {
     loadConnections().then((connections) => {
       if (cancelled || getState().active !== null || getState().view !== "connections") return;
       const last = lastConnection();
-      if (last && connections.some((c) => c.name === last)) {
+      const connection = connections.find((c) => c.name === last);
+      if (connection) {
         // The dashboard is where it opens: fetch its code alongside the cached report, not after it.
-        void import("./views/Dashboard").catch(() => {});
-        return openConnection(last);
+        if (admitEngine(connection.engine)) void import("./views/Dashboard").catch(() => {});
+        return openConnection(connection.name);
       }
     }).catch((error) => { if (!cancelled) notifyError(errorMessage(error)); });
     return () => { cancelled = true; };
@@ -114,13 +116,19 @@ export function App() {
     },
   });
 
+  const showRefusal = unsupportedEngine !== null && view !== "connections" && view !== "archives" && view !== "plans";
   return (
     <div className="shell">
       <Sidebar />
       <main className={`main ${view !== "connections" && view !== "archives" && environment === "production" ? "is-production" : ""}`}>
-        {view !== "connections" && view !== "archives" && <TopBar />}
+        {!showRefusal && view !== "connections" && view !== "archives" && <TopBar />}
         <div className="view">
-          {view === "archives" ? (
+          {showRefusal ? (
+            <div className="empty" role="alert">
+              <p>{unsupportedEngineMessage(unsupportedEngine)}</p>
+              <button type="button" className="btn" onClick={() => setState({ view: "connections" })}>{viewTitle("connections")}</button>
+            </div>
+          ) : view === "archives" ? (
             <Suspense fallback={<div className="empty"><div className="spinner" /></div>}><Archives /></Suspense>
           ) : view === "plans" ? (
             <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
@@ -229,6 +237,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   const state = useStore((s) => s.report);
   const nativeDetail = scanFailure?.report === state ? scanFailure.nativeDetail : undefined;
   const connection = useStore((s) => s.connections.find((c) => c.name === name));
+  if (state.status === "unsupported-engine") return null;
   if (view === "live") return <Live connection={name} />;
   if (view === "editor" && connection) {
     return (

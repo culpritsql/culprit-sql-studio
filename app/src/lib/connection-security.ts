@@ -8,8 +8,9 @@ export function emptySecurity(): ConnectionSecurity {
 
 /** Token sign-in can retain a stricter saved policy, and never exposes a weaker effective policy. */
 export function securityDraft(info: ConnectionSecurityInfo | null | undefined, facts: ConnectionSecuritySpec | null): ConnectionSecurity {
+  if (!facts) return emptySecurity();
   const settings = { ...(info?.settings ?? emptySecurity()) };
-  const mode = facts?.modes.find((mode) => mode.value === (settings.mode ?? info?.default_mode));
+  const mode = facts.modes.find((mode) => mode.value === (settings.mode ?? info?.default_mode));
   if (info?.requires_verified_tls && settings.mode && !mode?.verifies_identity) settings.mode = info.effective_mode;
   if (info?.requires_verified_tls || (mode && !mode.allows_trust_certificate)) settings.trust_server_certificate = false;
   return settings;

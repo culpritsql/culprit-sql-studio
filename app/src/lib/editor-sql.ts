@@ -337,7 +337,8 @@ function noted(note: string, body: string): string {
   return `-- ${note}\n${body}`;
 }
 
-export function prepareRawQueryTextForEditor(text: string): string {
+export function prepareRawQueryTextForEditor(text: string, engine: Engine): string {
+  if (!sqlSyntax(engine)) return text;
   const { parameters, body } = splitLeadingParameterList(text);
   if (parameters) {
     return noted(t("ui.editor_sql.parameters", { parameters }), body);

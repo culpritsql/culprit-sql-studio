@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { NativeEventsImport, NativeEventsRead } from "../components/NativeEvents";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
 import { nativeEventArtifact as artifact } from "../test/native-events";
+import { unknownEngine } from "../test/seventh-engine";
 import { desktopFiles } from "./api/files";
 import { t } from "./i18n";
 
@@ -28,6 +29,13 @@ test("imported event clocks and DB caller labels stay escaped, contextual and in
   expect(html).not.toContain("2026-10-25T03:30:00Z");
   expect(html).not.toContain("session_action");
   expect(html).not.toContain("<button");
+});
+
+test("an imported native report from an unknown engine renders only its refusal", () => {
+  const analysis = artifact();
+  Object.assign(analysis.evidence, { engine: unknownEngine });
+  const html = renderToStaticMarkup(<NativeEventsRead analysis={analysis} />);
+  expect(html).toBe('<p role="alert">This build of Culprit has no unregistered support</p>');
 });
 
 test("partial malformed and unplaced artifacts keep the existing limitation and paging owner", () => {

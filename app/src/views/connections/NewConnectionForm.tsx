@@ -8,7 +8,7 @@ import type { Engine } from "../../gen/Engine";
 import type { Environment } from "../../gen/Environment";
 import type { ParsedConnection } from "../../gen/ParsedConnection";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
-import { connectionSecurityFacts, connectFacts, ENGINES } from "../../lib/engines";
+import { admitEngine, connectionSecurityFacts, connectFacts, ENGINES, unsupportedEngineMessage } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
 import { loadConnections, openConnection } from "../../lib/store";
@@ -84,6 +84,11 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       try {
         const p = await (await api()).parseConnection(input, engine, viaSsh);
         if (!live) return;
+        if (p.engine && !admitEngine(p.engine)) {
+          setParsed(null);
+          setParseError(unsupportedEngineMessage(p.engine));
+          return;
+        }
         // The text names another engine than the one picked (or none was): it's that engine's, read again as it.
         if (p.engine && p.engine !== engine) {
           focusInput.current = true;
@@ -118,10 +123,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   }, [engine]);
 
   const pick = (next: Engine) => {
-    if (next === engine) return;
+    if (next === engine || !admitEngine(next)) return;
     // A path and a connection string are different things: switching between a file and a server starts over.
-    if (engine && connectFacts(engine)?.file !== connectFacts(next)?.file) setInput("");
-    if (!connectFacts(next)?.ssh) setSsh(null);
+    if (engine && connectFacts(engine).file !== connectFacts(next).file) setInput("");
+    if (!connectFacts(next).ssh) setSsh(null);
     setEngine(next);
     setSwitched(false);
     setTest({ status: "idle" });
@@ -148,11 +153,12 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
 
   // What was read is the picked engine's: the details and the buttons follow.
   const ready = !!parsed && !!engine && parsed.engine === engine && parsedInput.current === input;
-  const defaultsCurrent = ready && parsedViaSsh.current === viaSsh;
+  const securityFacts = engine ? connectionSecurityFacts(engine) : null;
+  const defaultsCurrent = ready && (securityFacts !== null || facts?.file) && parsedViaSsh.current === viaSsh;
   const needsUser = ready && parsed.auth === "password" && !parsed.user;
   const needsPassword = ready && parsed.auth === "password" && !parsed.has_password;
 
-  const resolvedSecurity = security ?? securityDraft(parsed?.security, engine ? connectionSecurityFacts(engine) : null);
+  const resolvedSecurity = security ?? securityDraft(parsed?.security, securityFacts);
 
   const request = () => ({
     name,
@@ -163,7 +169,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     user: needsUser && user ? user : null,
     password: needsPassword && password ? password : null,
     password_env: null,
-    security: resolvedSecurity,
+    ...(securityFacts && { security: resolvedSecurity }),
     auth: null,
     ssh: facts?.ssh ? sshConfig(ssh) ?? undefined : undefined,
   });

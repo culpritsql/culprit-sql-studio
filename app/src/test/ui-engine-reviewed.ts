@@ -41,7 +41,7 @@ export const reviewed: Record<string, Counts> = {
   "app/src/views/Deadlocks.tsx": { b: 1 },
   "app/src/views/Plans.tsx": { g: 1 },
   "app/src/views/archives/ArchiveConnectionForm.tsx": { b: 3, g: 3 },
-  "app/src/views/connections/ConnectionSecurityFields.tsx": { b: 2 },
+  "app/src/views/connections/ConnectionSecurityFields.tsx": { b: 1 },
   "app/src/views/schema-table/FullText.tsx": { d: 3 },
   "app/src/views/schema-table/Indexes.tsx": { g: 6 },
   "packages/culprit-plan-viewer/src/DocdbWork.tsx": { b: 20, e: 3 },

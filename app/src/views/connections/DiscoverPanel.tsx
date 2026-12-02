@@ -5,7 +5,7 @@ import type { Cloud as CloudKind } from "../../gen/Cloud";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSource } from "../../gen/ImportSource";
 import { api, errorMessage, type ApiError } from "../../lib/api";
-import { engineLabel } from "../../lib/engines";
+import { admitEngine, engineLabel, unsupportedEngineMessage } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { discoveryKey, preselectedDiscoveries, type DiscoveryPage } from "../../lib/discovery-results";
 import { LatestRequest } from "../../lib/requests";
@@ -94,7 +94,7 @@ export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () 
     };
   }, []);
 
-  const selected = state.status === "done" ? state.items.filter((d) => picked[keyOf(d)] && !d.saved_as) : [];
+  const selected = state.status === "done" ? state.items.filter((d) => picked[keyOf(d)] && !d.saved_as && admitEngine(d.engine)) : [];
 
   const add = async () => {
     const current = requests.current.start();
@@ -160,21 +160,22 @@ export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () 
           {state.warnings.length > 0 && <div className="notice" role="status"><div>{state.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
           {state.items.map((d) => {
             const key = keyOf(d);
+            const supported = Boolean(admitEngine(d.engine));
             return (
               <label key={key} className={`discover-row ${d.saved_as ? "saved" : ""}`}>
-                <input type="checkbox" disabled={!!d.saved_as || adding} checked={!!d.saved_as || !!picked[key]} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
+                <input type="checkbox" disabled={!!d.saved_as || adding || !supported} checked={!!d.saved_as || (supported && !!picked[key])} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
                 <EngineBadge engine={d.engine} environment={d.environment} />
                 {d.saved_as ? (
                   <span className="alias">{d.saved_as}</span>
                 ) : (
-                  <input className="alias-input" disabled={adding} value={aliases[key] ?? d.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
+                  <input className="alias-input" disabled={adding || !supported} value={aliases[key] ?? d.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
                 )}
                 <span className="where muted" title={d.host}>
                   {d.cloud === "aws"
                     ? `${d.server} · ${engineLabel(d.engine)} · ${d.location} · ${d.auth === "aws-iam" ? t("ui.discover_panel.auth_iam") : t("ui.discover_panel.auth_password")}`
                     : `${d.server}${d.database ? ` / ${d.database}` : ""} · ${engineLabel(d.engine)} · ${d.location}${d.auth === "password" ? ` · ${t("ui.discover_panel.auth_password")}` : ""}`}
                 </span>
-                <span className="muted">{d.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: d.environment })}</span>
+                <span className="muted">{!supported ? unsupportedEngineMessage(d.engine) : d.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: d.environment })}</span>
               </label>
             );
           })}
@@ -228,7 +229,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
       try {
         const items = await (await api()).importCandidates(null);
         setImport({ status: "done", items });
-        const fresh = items.filter((c) => !c.saved_as && c.environment !== "production");
+        const fresh = items.filter((c) => !c.saved_as && c.environment !== "production" && admitEngine(c.engine));
         setPicked(fresh.length <= IMPORT_PRESELECT_LIMIT ? Object.fromEntries(fresh.map((c) => [importKey(c), true])) : {});
         setAliases(Object.fromEntries(items.map((c) => [importKey(c), c.alias])));
       } catch (e) {
@@ -239,7 +240,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
 
   const items = state.status === "done" ? state.items : [];
   const shown = items.filter((c) => source === null || c.source === source);
-  const selected = items.filter((c) => picked[importKey(c)] && !c.saved_as);
+  const selected = items.filter((c) => picked[importKey(c)] && !c.saved_as && admitEngine(c.engine));
   const counts = Object.fromEntries(SOURCES.map((s) => [s, items.filter((c) => c.source === s).length]));
 
   const add = async () => {
@@ -299,21 +300,22 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
         <div className="discover-list">
           {shown.map((c) => {
             const key = importKey(c);
+            const supported = Boolean(admitEngine(c.engine));
             return (
               <div key={key}>
                 <label className={`discover-row ${c.saved_as ? "saved" : ""}`}>
-                  <input type="checkbox" disabled={!!c.saved_as} checked={!!c.saved_as || !!picked[key]} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
+                  <input type="checkbox" disabled={!!c.saved_as || !supported} checked={!!c.saved_as || (supported && !!picked[key])} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
                   <EngineBadge engine={c.engine} environment={c.environment} />
                   {c.saved_as ? (
                     <span className="alias">{c.saved_as}</span>
                   ) : (
-                    <input className="alias-input" value={aliases[key] ?? c.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
+                    <input className="alias-input" disabled={!supported} value={aliases[key] ?? c.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
                   )}
                   <span className="where muted" title={t("ui.import_panel.origin", { origin: c.origin, tool: SOURCE_LABEL[c.source], file: c.file })}>
                     {engineLabel(c.engine)} · {target(c)}
                     {c.auth === "entra" ? " · Entra ID" : c.user ? ` · ${c.user}` : ""}
                   </span>
-                  <span className="muted">{c.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: c.environment })}</span>
+                  <span className="muted">{!supported ? unsupportedEngineMessage(c.engine) : c.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: c.environment })}</span>
                 </label>
                 {(c.notice || c.note) && !c.saved_as && <div className="import-note">{importNote(c)}</div>}
               </div>

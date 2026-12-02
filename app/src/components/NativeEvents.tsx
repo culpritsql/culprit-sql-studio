@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
 import { api, errorMessage } from "../lib/api";
 import { contextPreview } from "../lib/context-preview";
+import { admitEngine, unsupportedEngineMessage } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { t, useLanguage } from "../lib/i18n";
 import { RetainedNativeFailures } from "./RetainedNativeFailures";
@@ -73,6 +74,8 @@ function EventSelection({ open }: { open: OpenArtifact }) {
 }
 
 export function NativeEventsRead({ analysis }: { analysis: NativeLogAnalysis }) {
+  const engine = analysis.evidence.engine;
+  if (!admitEngine(engine)) return <p role="alert">{unsupportedEngineMessage(engine)}</p>;
   return <>
     {(!analysis.input.complete || analysis.stopped !== null || analysis.issues.length > 0) && <p role="status">{t("native_logs.cli.incomplete")}</p>}
     <RetainedNativeFailures evidence={analysis.evidence} report={analysis.report} importedDeadlocks={analysis.native_events?.deadlocks} />

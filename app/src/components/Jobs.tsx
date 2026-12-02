@@ -25,6 +25,7 @@ export function Jobs({ evidence: rawEvidence, report }: { evidence: JobsViewEvid
   const sources = observationRowsBySource(evidence.observations, (row) => row.key ?? "");
   const sameRead = sameJobRead(evidence, report);
   const header = resolveNativeJobsHeader(evidence, report.sources);
+  if (!header) return null;
   return <ObservationList collapseEntries source={header.source} report={report}
     scope={header.scope} entriesLabel={t("ui.jobs.inspect")}
     time={<>{t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })} {header.windowNote}</>}

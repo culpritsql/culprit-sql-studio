@@ -11,6 +11,8 @@ import type { TableStat } from "../gen/TableStat";
 import { ENGINES } from "../lib/engines";
 import { readsPerRun, resourceValue } from "../lib/query-measurements";
 import { partial } from "../test/fixtures";
+import { jobsEvidence, JOBS_SOURCE } from "../test/jobs";
+import { t } from "../lib/i18n";
 import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
@@ -53,7 +55,7 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     cleanupReads: [() => extractNativeCleanupReads(snapshot), []],
     cleanupFact: [() => matchNativeCleanupFact(), null],
     jobs: [() => extractNativeJobs(snapshot), null],
-    jobsHeader: [() => resolveNativeJobsHeader(null, []), { source: "", scope: "database-native scheduler points; worker ownership unverified", title: "Recorded TimescaleDB jobs" }],
+    jobsHeader: [() => resolveNativeJobsHeader(null, []), null],
     jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
     jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
     failures: [() => extractNativeFailures(snapshot), null],
@@ -67,6 +69,38 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     for (const [route, [call, expected]] of Object.entries(routes)) expect(call(), route).toEqual(expected);
   } finally {
     ENGINES.splice(0, ENGINES.length, ...roster);
+  }
+});
+
+test("registry lookup cannot alter published entries, product assets, panels or job sources", () => {
+  const entry = engineUi("postgres")!;
+  const logo = entry.logo;
+  const product = entry.productLogos!.timescale;
+  const sources = [...entry.views.jobSources!];
+  expect(Reflect.set(entry, "logo", "changed")).toBe(false);
+  expect(Reflect.set(entry.productLogos!, "timescale", "changed")).toBe(false);
+  expect(Reflect.set(entry.views, "extractJobs", undefined)).toBe(false);
+  expect(Reflect.set(entry.views.jobSources!, 0, "changed")).toBe(false);
+  expect(engineUi("postgres")?.logo).toBe(logo);
+  expect(engineUi("postgres")?.productLogos?.timescale).toBe(product);
+  expect(engineUi("postgres")?.views.jobSources).toEqual(sources);
+});
+
+test("an absent first registration leaves later jobs and resource rendering available", () => {
+  const evidence = jobsEvidence();
+  const snapshot = partial<Snapshot>({ observations: [{ source: JOBS_SOURCE, scope: "database", body: { kind: "engine", data: evidence.fact } }] });
+  const query = partial<QueryStat>({
+    executions: 1,
+    costs: { clickhouse: { bytes_read: 72n, max_memory_bytes: 38n, cpu_samples: 1n, total_cpu_us: 16n, latency_samples: 1n, p95_ms: 1, examples: [] } },
+  });
+  ENGINES.unshift(engine);
+  try {
+    expect(extractNativeJobs(snapshot)?.fact).toEqual(evidence.fact);
+    expect(resolveNativeJobsHeader(null, [])).toBeNull();
+    expect(resolveNativeJobsHeader(evidence, [])?.source).toBe(JOBS_SOURCE);
+    expect(renderToStaticMarkup(<NativeQueryWork query={query} target={null} />)).toContain(t("ui.clickhouse.resource_use"));
+  } finally {
+    ENGINES.shift();
   }
 });
 
