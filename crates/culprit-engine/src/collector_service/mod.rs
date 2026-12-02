@@ -63,7 +63,7 @@ impl ConfiguredAdapters {
     fn new(config: &CollectorConfig, mode: SourceMode, runtime: &CollectorRuntime) -> Result<Self> {
         let credentials: Arc<dyn culprit_auth::CredentialResolver> = match &runtime.credentials {
             Some(credentials) => credentials.clone(),
-            None => Arc::new(crate::credentials::ConfiguredCredentials::new(&config.credentials)?),
+            None => Arc::new(crate::credentials::ConfiguredCredentials::for_collector(&config.credentials)?),
         };
         Self::configured(config, mode, credentials, runtime)
     }

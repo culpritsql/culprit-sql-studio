@@ -1,6 +1,6 @@
 [package]
 name = "culprit-auth-aws"
-description = "AWS CLI and IAM database authentication"
+description = "Native AWS access keys, AWS CLI and IAM database authentication"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,14 @@ chrono.workspace = true
 culprit-auth.workspace = true
 culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
 async-trait.workspace = true
+form_urlencoded = "1.2.3"
+quick-xml = { version = "0.42.0", features = ["serialize"] }
+ureq.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
+tempfile.workspace = true
 tokio.workspace = true

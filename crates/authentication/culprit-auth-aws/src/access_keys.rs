@@ -1,5 +1,6 @@
 //! AWS credential resolution stays in the native authentication adapter. Exports never reach the CLI's user output.
 use super::*;
+use chrono::{DateTime, Utc};
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 use culprit_core::Secret;
 use serde::Deserialize;
@@ -7,7 +8,10 @@ use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
 const CACHE_LIFETIME: Duration = Duration::from_secs(300);
-const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+pub(super) const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+const WINDOWS_EPOCH_OFFSET_SECONDS: i64 = 11_644_473_600;
+const WINDOWS_TICKS_PER_SECOND: i64 = 10_000_000;
+const NANOS_PER_WINDOWS_TICK: u32 = 100;
 pub(super) struct CachedKeys {
     credential: AccessKeyCredential,
     refresh_at: SystemTime,
@@ -31,35 +35,60 @@ impl AccessKeyProvider for AwsCli {
         }
         let bytes = Zeroizing::new(self.run(&["configure", "export-credentials", "--format", "process"]).await?);
         let exported: ExportedKeys = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if exported.version != 1
-            || !valid_secret(exported.access_key_id.expose_secret())
-            || !valid_secret(exported.secret_access_key.expose_secret())
-            || exported.session_token.as_ref().is_some_and(|token| !valid_secret(token.expose_secret()))
-        {
+        if exported.version != 1 {
             return Err(invalid());
         }
-        let expires_at = exported
+        let mut credential = checked_keys(exported.access_key_id, exported.secret_access_key, exported.session_token)
+            .ok_or_else(invalid)?;
+        credential.expires_at = exported
             .expiration
             .as_deref()
-            .map(|text| text.parse::<chrono::DateTime<chrono::Utc>>().map(SystemTime::from).map_err(|_| invalid()))
+            .map(|text| text.parse::<DateTime<Utc>>().ok().and_then(system_expiry).ok_or_else(invalid))
             .transpose()?;
-        if expires_at.is_some_and(|expiry| expiry <= now + EXPIRY_MARGIN) {
+        if credential.expires_at.is_some_and(|expiry| expiry <= now + EXPIRY_MARGIN) {
             return Err(invalid());
         }
-        let refresh_at = expires_at
+        let refresh_at = credential
+            .expires_at
             .and_then(|expiry| expiry.checked_sub(EXPIRY_MARGIN))
             .map_or(now + CACHE_LIFETIME, |expiry| expiry.min(now + CACHE_LIFETIME));
-        let credential = AccessKeyCredential {
-            key_id: exported.access_key_id,
-            secret_key: exported.secret_access_key,
-            session_token: exported.session_token,
-            expires_at,
-        };
         *cached = Some(CachedKeys { credential: credential.copy_with_credentials(), refresh_at });
         Ok(credential)
     }
 }
-fn valid_secret(value: &str) -> bool {
+pub(super) fn checked_keys(
+    key_id: Secret,
+    secret_key: Secret,
+    session_token: Option<Secret>,
+) -> Option<AccessKeyCredential> {
+    let valid = [&key_id, &secret_key]
+        .into_iter()
+        .chain(session_token.as_ref())
+        .all(|value| valid_secret(value.expose_secret()));
+    valid.then_some(AccessKeyCredential { key_id, secret_key, session_token, expires_at: None })
+}
+
+pub(super) fn system_expiry(expiration: DateTime<Utc>) -> Option<SystemTime> {
+    let seconds = expiration.timestamp();
+    let nanos = expiration.timestamp_subsec_nanos();
+
+    // Apply the Windows SystemTime range on every host so signed extended years have the same verdict.
+    let windows_seconds = seconds.checked_add(WINDOWS_EPOCH_OFFSET_SECONDS)?;
+    if windows_seconds < 0 {
+        return None;
+    }
+    windows_seconds.checked_mul(WINDOWS_TICKS_PER_SECOND)?.checked_add(i64::from(nanos / NANOS_PER_WINDOWS_TICK))?;
+
+    if seconds < 0 {
+        SystemTime::UNIX_EPOCH
+            .checked_sub(Duration::from_secs(seconds.unsigned_abs()))?
+            .checked_add(Duration::from_nanos(u64::from(nanos)))
+    } else {
+        SystemTime::UNIX_EPOCH.checked_add(Duration::new(seconds as u64, nanos))
+    }
+}
+
+pub(super) fn valid_secret(value: &str) -> bool {
     !value.is_empty() && value.len() <= 16384 && value.bytes().all(|b| b.is_ascii_graphic())
 }
 fn invalid() -> Error {
@@ -129,6 +158,27 @@ mod tests {
             let error = AwsCli::new(commands).access_keys().await.err().unwrap();
             assert_eq!(error.code, ErrorCode::AuthFailed);
             assert!(!format!("{error:?}").contains("private-canary"));
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_expirations_outside_the_portable_range_return_the_fixed_error() {
+        for expiration in ["+100000-01-01T00:00:00Z", "1500-01-01T00:00:00Z"] {
+            let parsed = expiration.parse::<DateTime<Utc>>().expect("fixture should parse in Chrono");
+            assert!(system_expiry(parsed).is_none(), "fixture is outside the portable expiration range");
+            let body = serde_json::json!({
+                "Version": 1,
+                "AccessKeyId": "fixture-key",
+                "SecretAccessKey": "fixture-secret",
+                "Expiration": expiration,
+            });
+            let commands = Arc::new(Commands {
+                body: Secret::new(serde_json::to_vec(&body).unwrap()),
+                arguments: Mutex::new(vec![]),
+            });
+            let error = AwsCli::new(commands).access_keys().await.err().expect("unrepresentable expiry was accepted");
+            assert_eq!(error.code, ErrorCode::AuthFailed);
+            assert!(error.message == invalid().message, "CLI returned an unexpected diagnostic");
         }
     }
 }

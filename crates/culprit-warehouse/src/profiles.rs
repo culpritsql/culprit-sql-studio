@@ -34,7 +34,10 @@ enum ConfiguredProfile {
     #[cfg(feature = "auth-azure")]
     Azure(Arc<AzureCredential>),
     #[cfg(feature = "auth-aws")]
-    Aws(Arc<culprit_auth_aws::AwsCli>),
+    Aws {
+        access_keys: Arc<dyn culprit_auth::AccessKeyProvider>,
+        database: Arc<culprit_auth_aws::AwsCli>,
+    },
     PasswordEnvironment {
         username: String,
         variable: String,
@@ -52,8 +55,24 @@ impl ConfiguredCredentials {
         profiles: &BTreeMap<String, CredentialProfile>,
         aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
     ) -> Result<Self> {
+        Self::configure(profiles, aws_runner, false)
+    }
+
+    /// Use ambient AWS access keys for the collector's unnamed AWS profiles.
+    pub fn for_collector(
+        profiles: &BTreeMap<String, CredentialProfile>,
+        aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
+    ) -> Result<Self> {
+        Self::configure(profiles, aws_runner, true)
+    }
+
+    fn configure(
+        profiles: &BTreeMap<String, CredentialProfile>,
+        aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
+        native_aws_keys: bool,
+    ) -> Result<Self> {
         #[cfg(not(feature = "auth-aws"))]
-        let _ = &aws_runner;
+        let _ = (&aws_runner, native_aws_keys);
         if profiles.len() > MAX_PROFILES {
             return Err(invalid());
         }
@@ -74,10 +93,14 @@ impl ConfiguredCredentials {
                     #[cfg(feature = "auth-aws")]
                     CredentialProfile::Aws { profile } => {
                         let runner: Arc<dyn CommandRunner> = aws_runner.clone().ok_or_else(invalid)?;
-                        ConfiguredProfile::Aws(Arc::new(culprit_auth_aws::AwsCli::with_profile(
-                            runner,
-                            profile.clone(),
-                        )?))
+                        let database = Arc::new(culprit_auth_aws::AwsCli::with_profile(runner, profile.clone())?);
+                        let access_keys: Arc<dyn culprit_auth::AccessKeyProvider> =
+                            if native_aws_keys && profile.is_none() {
+                                Arc::new(culprit_auth_aws::NativeAccessKeys::default())
+                            } else {
+                                database.clone()
+                            };
+                        ConfiguredProfile::Aws { access_keys, database }
                     }
                     CredentialProfile::PasswordEnvironment { username, variable } => {
                         if username.is_empty()
@@ -108,7 +131,7 @@ impl CredentialResolver for ConfiguredCredentials {
     fn access_keys(&self, profile: &str) -> Result<Arc<dyn culprit_auth::AccessKeyProvider>> {
         match self.profile(profile)? {
             #[cfg(feature = "auth-aws")]
-            ConfiguredProfile::Aws(credential) => Ok(credential.clone()),
+            ConfiguredProfile::Aws { access_keys, .. } => Ok(access_keys.clone()),
             ConfiguredProfile::PasswordEnvironment { .. } => Err(invalid()),
             #[cfg(feature = "auth-azure")]
             ConfiguredProfile::Azure(_) => Err(invalid()),
@@ -120,7 +143,7 @@ impl CredentialResolver for ConfiguredCredentials {
             ConfiguredProfile::Azure(credential) => Ok(credential.clone()),
             ConfiguredProfile::PasswordEnvironment { .. } => Err(invalid()),
             #[cfg(feature = "auth-aws")]
-            ConfiguredProfile::Aws(_) => Err(invalid()),
+            ConfiguredProfile::Aws { .. } => Err(invalid()),
         }
     }
     fn database(&self, profile: &str) -> Result<Arc<dyn DatabaseTokenProvider>> {
@@ -128,7 +151,7 @@ impl CredentialResolver for ConfiguredCredentials {
             #[cfg(feature = "auth-azure")]
             ConfiguredProfile::Azure(credential) => Ok(credential.clone()),
             #[cfg(feature = "auth-aws")]
-            ConfiguredProfile::Aws(credential) => Ok(credential.clone()),
+            ConfiguredProfile::Aws { database, .. } => Ok(database.clone()),
             ConfiguredProfile::PasswordEnvironment { .. } => Err(invalid()),
         }
     }

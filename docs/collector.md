@@ -1099,16 +1099,36 @@ container, identity or endpoint fields. The built-in providers are `azure-blob` 
     "credential": "archive-aws"
   },
   "credentials": {
-    "archive-aws": {"kind": "aws", "profile": "culprit-archive"}
+    "archive-aws": {"kind": "aws"}
   }
 }
 ```
 
-Merge this profile with the other role profiles. The AWS adapter resolves the named AWS CLI profile with
-`aws configure export-credentials --format process`; that profile can use the AWS CLI's configured role or workload
-credential source. It refreshes expiring credentials through that profile alone. Culprit never runs `aws login`
-automatically or falls back to another identity. Credentials and session tokens stay out of configuration and errors.
-The source's AWS IAM profile can be a different profile from recovery's, even in the same fleet.
+For collector recovery, omit `profile` or set it to `null` to use the process's AWS identity. The collector reads
+the AWS credential environment variables at startup and keeps the selected source and any injected keys for the
+life of the provider. It tries these sources in order.
+
+1. Environment credentials from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` for
+   temporary keys supplied by the deployment. Set `AWS_CREDENTIAL_EXPIRATION` to the RFC 3339 expiration
+   timestamp for temporary keys. A deployment that injects temporary keys without that variable must replace
+   them before they expire.
+2. Web identity from `AWS_ROLE_ARN` and the projected token file at `AWS_WEB_IDENTITY_TOKEN_FILE`. On EKS, annotate
+   the pod's service account with `eks.amazonaws.com/role-arn` and configure the role to trust that service account's
+   OIDC identity. Without the EKS webhook, set both variables and mount a readable, rotating token with
+   the `sts.amazonaws.com` audience at the configured path. Keep the token on local storage such as a Kubernetes
+   projected volume, since a token path on a network filesystem can stall authentication. Set `AWS_REGION` or
+   `AWS_DEFAULT_REGION` to use a regional STS endpoint.
+3. The EC2 instance profile, when the container can reach the fixed IPv4 IMDSv2 address `169.254.169.254`.
+   Containers may require the instance's metadata response hop limit set to 2. Set
+   `AWS_EC2_METADATA_DISABLED=true` to disable this source.
+
+The chain advances when a source is unconfigured. A configured source that fails reports an authentication error.
+Web identity and instance credentials refresh in memory. An idle process keeps its last cached credential protected
+in memory until its next lookup or exit. Named AWS profiles and RDS IAM database tokens use the
+AWS CLI, which the stock collector image lacks. In that image, use an unnamed AWS profile for S3 recovery and a
+different authentication method for the database. Credentials and session tokens stay out of configuration and errors.
+Culprit's own programs install no logger, and embedding hosts must leave trace logging disabled for the HTTP client
+and its protocol crate because their trace output includes credentials.
 
 Provision the private bucket separately. Derived AWS endpoints require the expected 12-digit owner account and sign
 that constraint on every request. S3-compatible storage accepts an explicit trusted HTTPS origin through `endpoint`;

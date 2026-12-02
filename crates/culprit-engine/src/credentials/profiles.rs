@@ -8,11 +8,23 @@ pub struct ConfiguredCredentials(culprit_warehouse::profiles::ConfiguredCredenti
 
 impl ConfiguredCredentials {
     pub fn new(profiles: &BTreeMap<String, CredentialProfile>) -> Result<Self> {
-        #[cfg(feature = "auth-aws")]
-        let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> = Some(super::aws_commands());
-        #[cfg(not(feature = "auth-aws"))]
-        let aws_runner = None;
-        Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::with_aws_runner(profiles, aws_runner)?))
+        Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::with_aws_runner(profiles, aws_runner())?))
+    }
+
+    #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+    pub(crate) fn for_collector(profiles: &BTreeMap<String, CredentialProfile>) -> Result<Self> {
+        Ok(Self(culprit_warehouse::profiles::ConfiguredCredentials::for_collector(profiles, aws_runner())?))
+    }
+}
+
+fn aws_runner() -> Option<Arc<dyn culprit_auth::CommandRunner>> {
+    #[cfg(feature = "auth-aws")]
+    {
+        Some(super::aws_commands())
+    }
+    #[cfg(not(feature = "auth-aws"))]
+    {
+        None
     }
 }
 

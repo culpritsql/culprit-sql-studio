@@ -209,6 +209,104 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
     assert!(!config.state.exists());
 }
 
+#[cfg(all(feature = "auth-aws", feature = "recovery-s3"))]
+#[path = "../../../../tests/support/http.rs"]
+mod http_fixture;
+
+#[cfg(all(feature = "auth-aws", feature = "recovery-s3"))]
+#[tokio::test]
+async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli() {
+    use std::{io::Write, net::TcpListener, time::Duration};
+
+    const CHILD: &str = "CULPRIT_TEST_NATIVE_AWS_RECOVERY";
+    if std::env::var_os(CHILD).is_none() {
+        let bin = tempfile::tempdir().unwrap();
+        // Override system discovery paths so a developer's installed CLI cannot make this regression pass.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cli = bin.path().join("aws");
+            std::fs::write(&cli, "#!/bin/sh\nexit 91\n").unwrap();
+            std::fs::set_permissions(cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        #[cfg(windows)]
+        std::fs::write(bin.path().join("aws.cmd"), "@exit /b 91\r\n").unwrap();
+        let output = tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::process::test_child(
+                "collector_service::tests::collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli",
+            )
+            .env(CHILD, "1")
+            .env("PATH", bin.path())
+            .env("AWS_ACCESS_KEY_ID", "fixture-key")
+            .env("AWS_SECRET_ACCESS_KEY", "fixture-secret")
+            .env("AWS_SESSION_TOKEN", "fixture-session")
+            .env_remove("AWS_CREDENTIAL_EXPIRATION")
+            .env("AWS_EC2_METADATA_DISABLED", "true")
+            .kill_on_drop(true)
+            .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "collector recovery did not complete with the failing CLI fixture"
+        );
+        return;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    config.credentials.insert("recovery".into(), CredentialProfile::Aws { profile: None });
+    config.recovery = RecoveryConfig {
+        provider: "s3".into(),
+        credential: "recovery".into(),
+        options: serde_json::json!({"bucket":"fixture-bucket","prefix":"test/alpha","region":"us-east-1","endpoint":endpoint}),
+    };
+    let configured = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &CollectorRuntime::default())
+        .unwrap_or_else(|_| panic!("could not configure the local S3 fixture"));
+
+    let listener = tokio::net::TcpListener::from_std({
+        listener.set_nonblocking(true).unwrap();
+        listener
+    })
+    .unwrap();
+    let server = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            let mut socket = socket.into_std().unwrap();
+            socket.set_nonblocking(false).unwrap();
+            let request = culprit_core::Secret::new(
+                http_fixture::request(&mut socket).unwrap_or_else(|_| panic!("could not capture the local S3 request")),
+            );
+            socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            let request = std::str::from_utf8(request.expose_secret())
+                .unwrap_or_else(|_| panic!("local S3 request was not UTF-8"));
+            let normalized = culprit_core::Secret::new(request.to_ascii_lowercase());
+            assert!(
+                normalized.expose_secret().contains("authorization: aws4-hmac-sha256 credential=fixture-key/"),
+                "local S3 request lacked the fixture signing identity"
+            );
+            assert!(
+                normalized.expose_secret().contains("x-amz-security-token: fixture-session\r\n"),
+                "local S3 request lacked the fixture session token"
+            );
+        })
+        .await
+        .unwrap();
+    };
+    let get = async {
+        assert!(
+            configured.recovery.get("manifest.json").await.is_ok_and(|result| result.is_none()),
+            "local S3 returned an unexpected recovery result"
+        );
+    };
+    tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(server, get) }).await.unwrap();
+}
+
 #[test]
 fn invalid_routes_overlapping_state_and_unknown_configuration_fields_are_refused_offline() {
     let root = tempfile::tempdir().unwrap();

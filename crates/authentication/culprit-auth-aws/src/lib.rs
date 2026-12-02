@@ -2,8 +2,13 @@
 //! stored and IAM tokens only travel over verified TLS.
 
 mod access_keys;
+#[cfg(test)]
+#[path = "../../../../tests/support/http.rs"]
+mod http_fixture;
+mod native;
 use access_keys::CachedKeys;
 use culprit_auth::CommandRunner;
+pub use native::NativeAccessKeys;
 use std::sync::Arc;
 
 use culprit_core::{Engine, Error, ErrorCode, Result, aws_iam_host_allowed, t};
