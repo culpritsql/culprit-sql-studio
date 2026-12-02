@@ -1,10 +1,11 @@
 //! Bounded ownership bridge for blocking object transports. Native EOF is required before successful async EOF.
 use super::transport::ObjectRead;
-use culprit_core::error::{FailureClass, IoFailure};
+use culprit_core::error::{FailureClass, IoFailure, StorageCode};
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use std::{
     io,
+    path::Path,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -116,19 +117,20 @@ fn transport() -> culprit_core::Error {
     DeliveryProblem::Transport.error()
 }
 
+fn upload_io(error: culprit_core::Error, cause: &io::Error, path: &Path) -> culprit_core::Error {
+    let Some(code) = cause.raw_os_error() else { return error };
+    error
+        .with_class(FailureClass::Io { kind: IoFailure::from(cause.kind()), code: Some(StorageCode::Os(code)) })
+        .attach_storage_detail(cause.to_string(), Some(path))
+}
+
 /// Pin an exact regular file before the first asynchronous yield; a cancelled caller may remove its pathname.
-pub fn open_upload(path: &std::path::Path, bytes: u64) -> Result<std::fs::File> {
-    if !std::fs::symlink_metadata(path)
-        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?
-        .is_file()
-    {
+pub fn open_upload(path: &Path, bytes: u64) -> Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path).map_err(|io| upload_io(locate_error!(transport()), &io, path))?.is_file() {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_upload.path_type"));
     }
-    let file = std::fs::File::open(path)
-        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?;
-    let metadata = file
-        .metadata()
-        .map_err(|io| locate_error!(transport()).with_class(FailureClass::Io(IoFailure::from(io.kind()))))?;
+    let file = std::fs::File::open(path).map_err(|io| upload_io(locate_error!(transport()), &io, path))?;
+    let metadata = file.metadata().map_err(|io| upload_io(locate_error!(transport()), &io, path))?;
     if !metadata.is_file() || metadata.len() != bytes {
         return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_upload.opened_file_shape"));
     }
@@ -158,6 +160,19 @@ mod tests {
     }
 
     #[test]
+    fn an_invalid_upload_path_has_only_the_transport_error_and_locator() {
+        let path = Path::new("private-upload-path-canary\0");
+        let cause = std::fs::symlink_metadata(path).unwrap_err();
+        assert_eq!(cause.raw_os_error(), None);
+        let error = open_upload(path, 0).unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        let diagnostic = error.diagnostic().unwrap();
+        assert!(diagnostic.locator().is_some());
+        assert_eq!(diagnostic.class, None);
+        assert!(culprit_core::error::local_operation_error_detail(&error).is_none());
+    }
+
+    #[test]
     fn upload_distinguishes_a_missing_file_from_an_invalid_file_shape() {
         let executable = std::env::current_exe().unwrap();
         let directory = executable.parent().unwrap();
@@ -166,7 +181,15 @@ mod tests {
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Transport)));
         let diagnostic = error.diagnostic().unwrap();
         assert!(diagnostic.locator().is_some());
-        assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::NotFound)));
+        let cause = std::fs::symlink_metadata(&missing).unwrap_err();
+        assert_eq!(
+            diagnostic.class,
+            Some(FailureClass::Io { kind: IoFailure::NotFound, code: cause.raw_os_error().map(StorageCode::Os) })
+        );
+        let local = culprit_core::error::local_operation_error_detail(&error).unwrap();
+        assert!(local.contains(&cause.to_string()));
+        assert!(local.contains(&missing.display().to_string()));
+        assert!(!serde_json::to_string(&error).unwrap().contains(&missing.display().to_string()));
 
         let error = open_upload(directory, 0).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));

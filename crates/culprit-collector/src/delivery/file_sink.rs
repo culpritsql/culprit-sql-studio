@@ -1,7 +1,7 @@
 //! Persistent local analytical test destination. Network, cloud ingestion and cloud capacity need separate validation.
 use super::recovery::RecoveryStore;
 use super::sink::*;
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
 use culprit_core::locate_error;
@@ -27,13 +27,13 @@ pub struct FileTelemetrySink {
 impl FileTelemetrySink {
     pub fn create(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
         contract.validate()?;
-        durable_fs::create_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_file(&root.join("warehouse.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        durable_fs::create_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
+        let path = root.join("warehouse.sqlite3");
+        durable_fs::create_file(&path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(root.join("warehouse.sqlite3"))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let journal = Connection::open(path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
         journal
             .execute_batch(
@@ -50,7 +50,7 @@ impl FileTelemetrySink {
                 [serde_json::to_string(&contract).map_err(|_| locate_error!(storage()))?],
             )
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
         Ok(Self {
             contract,
             recovery,
@@ -59,10 +59,9 @@ impl FileTelemetrySink {
     }
     pub fn open(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
         contract.validate()?;
-        durable_fs::regular_file(&root.join("warehouse.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(root.join("warehouse.sqlite3"))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let path = root.join("warehouse.sqlite3");
+        durable_fs::regular_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
+        let journal = Connection::open(path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
         let value: String = journal
             .query_row("SELECT contract FROM identity", [], |row| row.get(0))

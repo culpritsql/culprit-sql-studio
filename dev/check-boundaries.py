@@ -1474,6 +1474,11 @@ NATIVE_DETAIL_SITES = {
         "crates/providers/culprit-sqlite/src/lib.rs": 1,
         "crates/providers/culprit-sqlite/src/read.rs": 1,
     },
+    "attach_storage_detail": {
+        NATIVE_ERROR_MODULE: 1,
+        "crates/culprit-collector/src/failure.rs": 2,
+        "crates/culprit-evidence/src/delivery/object_store/bridge.rs": 1,
+    },
     "native_detail_for_response": {},
     "with_native_detail": {},
     "local_operation_error_detail": {NATIVE_ERROR_MODULE: 1, "crates/culprit-cli/src/output/mod.rs": 1, "app/src-tauri/src/commands/operation_error.rs": 1},

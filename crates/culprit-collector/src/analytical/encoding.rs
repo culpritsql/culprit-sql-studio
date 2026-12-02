@@ -1,5 +1,5 @@
 //! One bounded temporary batch at a time. Only complete native EOF verification creates an upload capability.
-use crate::failure::{io_failure, ownership_failure};
+use crate::failure::{io_failure, io_failure_at, ownership_failure};
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
@@ -31,11 +31,12 @@ struct SpoolOwner {
 }
 impl SpoolOwner {
     fn open(directory: &Path) -> Result<Self> {
-        if !directory.try_exists().map_err(|io| io_failure(locate_error!(storage()), &io))? {
-            crate::durable_fs::create_directory(directory).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        if !directory.try_exists().map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))? {
+            crate::durable_fs::create_directory(directory)
+                .map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
         }
         if !fs::symlink_metadata(directory)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?
             .file_type()
             .is_dir()
         {
@@ -45,27 +46,40 @@ impl SpoolOwner {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
-                .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+                .map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
         }
         // One owner may clean its abandoned projection files. Native recovery artifacts never enter this directory.
         let lock_path = directory.join("projection-owner.lock");
         match crate::durable_fs::create_file(&lock_path) {
             Ok(_) => (),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
-            Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
+            Err(error) => return Err(io_failure_at(locate_error!(storage()), &error, &lock_path)),
         }
         let lock = crate::durable_fs::own_file(&lock_path)
-            .map_err(|cause| ownership_failure(locate_error!(storage()), &cause))?;
-        for entry in fs::read_dir(directory).map_err(|io| io_failure(locate_error!(storage()), &io))? {
+            .map_err(|cause| ownership_failure(locate_error!(storage()), &cause, &lock_path))?;
+        for entry in fs::read_dir(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))? {
             let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
             if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
-                if !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_file() {
+                if !entry
+                    .file_type()
+                    .map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?
+                    .is_file()
+                {
                     return Err(locate_error!(invalid()));
                 }
-                fs::remove_file(entry.path()).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+                let path = entry.path();
+                fs::remove_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
             }
         }
         Ok(Self { directory: directory.into(), _lock: lock })
+    }
+
+    fn create_batch(&self) -> Result<tempfile::NamedTempFile> {
+        // make_in retains the exclusive create's io::Error. Use its open handle for writing.
+        tempfile::Builder::new()
+            .prefix(TEMP_PREFIX)
+            .make_in(&self.directory, crate::durable_fs::create_file)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &self.directory))
     }
 }
 pub struct BatchEncoder {
@@ -112,12 +126,8 @@ impl BatchEncoder {
         }
         let schema = self.catalog.schema(batch.stream)?;
         let envelope = Envelope::committed(range, batch_id)?;
-        let temporary = tempfile::Builder::new()
-            .prefix(TEMP_PREFIX)
-            .tempfile_in(&self.spool.directory)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let mut file =
-            tokio::fs::File::from_std(temporary.reopen().map_err(|io| io_failure(locate_error!(storage()), &io))?);
+        let (file, path) = self.spool.create_batch()?.into_parts();
+        let mut file = tokio::fs::File::from_std(file);
         let mut rows = RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
         let mut digests = Vec::with_capacity(batch.rows.len());
         let mut bytes = 0u64;
@@ -142,7 +152,7 @@ impl BatchEncoder {
         let index_key = IndexKey::for_batch(range, batch_id, schema.digest())?;
         let sha256 = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
         Ok(EncodedBatch {
-            file: temporary,
+            path,
             table: schema.table().into(),
             batch_id: batch_id.into(),
             bytes,
@@ -156,7 +166,7 @@ impl BatchEncoder {
 }
 /// Its private constructor is reached only after source EOF, checksum, membership and projection validation.
 pub struct EncodedBatch {
-    file: tempfile::NamedTempFile,
+    path: tempfile::TempPath,
     pub table: String,
     pub batch_id: String,
     pub bytes: u64,
@@ -168,7 +178,7 @@ pub struct EncodedBatch {
 }
 impl EncodedBatch {
     pub fn path(&self) -> &Path {
-        self.file.path()
+        &self.path
     }
 }
 fn invalid() -> culprit_core::Error {
@@ -176,4 +186,26 @@ fn invalid() -> culprit_core::Error {
 }
 fn storage() -> culprit_core::Error {
     DeliveryProblem::Storage.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+
+    #[test]
+    fn a_failed_spool_file_create_keeps_the_native_error() {
+        let root = tempfile::tempdir().unwrap();
+        let mut spool = SpoolOwner::open(root.path()).unwrap();
+        spool.directory = root.path().join("private-spool-path-canary").join("missing");
+        let cause = crate::durable_fs::create_file(&spool.directory.join("batch")).unwrap_err();
+        let error = spool.create_batch().unwrap_err();
+        assert_eq!(
+            error.diagnostic().unwrap().class,
+            Some(FailureClass::Io { kind: IoFailure::NotFound, code: cause.raw_os_error().map(StorageCode::Os) })
+        );
+        let local = local_operation_error_detail(&error).unwrap();
+        assert!(local.contains("private-spool-path-canary"));
+        assert!(local.contains(&cause.to_string()));
+    }
 }

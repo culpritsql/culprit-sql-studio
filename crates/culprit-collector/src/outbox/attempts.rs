@@ -1,6 +1,6 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
 use super::{Files, artifacts, journal, problem, read_identity, storage};
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::path::Path;
@@ -81,7 +81,7 @@ pub(super) fn read_manifest_observed(
         Ok(metadata) if !metadata.file_type().is_dir() => return Err(locate_error!(integrity())),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
+        Err(error) => return Err(io_failure_at(locate_error!(storage()), &error, &directory)),
     }
     let Some((manifest, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
         if sealed_sha.is_some() {
@@ -116,7 +116,7 @@ fn validate_initial_manifest_absence(directory: &std::path::Path) -> Result<()> 
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
+        Err(error) => return Err(io_failure_at(locate_error!(storage()), &error, directory)),
     };
     // Streams are created only after the initial manifest is published. Their presence therefore proves loss
     // of an existing manifest. A failed initial publication may leave only its one unpublished temporary file.
@@ -124,7 +124,7 @@ fn validate_initial_manifest_absence(directory: &std::path::Path) -> Result<()> 
         let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
         if index != 0
             || entry.file_name() != ".manifest.json.new"
-            || !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_file()
+            || !entry.file_type().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.is_file()
         {
             return Err(locate_error!(integrity()));
         }

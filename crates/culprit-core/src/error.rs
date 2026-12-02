@@ -2,11 +2,12 @@ mod classification;
 mod locator;
 
 use crate::i18n::Message;
-pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure};
+pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure, StorageCode};
 pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +129,10 @@ impl Clone for ErrorLocalization {
     }
 }
 
-struct NativeErrorDetail(String);
+enum NativeErrorDetail {
+    Database(String),
+    Storage { sentence: String, path: Option<PathBuf> },
+}
 
 impl std::fmt::Debug for NativeErrorDetail {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -211,13 +215,31 @@ impl Error {
     /// Retain a database driver's text for an authorized, immediate operation response.
     pub fn attach_native_detail(mut self, text: String) -> Self {
         if matches!(self.diagnostic().and_then(|diagnostic| diagnostic.class), Some(FailureClass::Database { .. })) {
-            self.localization.get_or_insert_with(Default::default).native_detail = Some(NativeErrorDetail(text));
+            self.localization.get_or_insert_with(Default::default).native_detail =
+                Some(NativeErrorDetail::Database(text));
         }
         self
     }
 
-    fn native_detail(&self) -> Option<&str> {
-        self.localization.as_ref()?.native_detail.as_ref().map(|detail| detail.0.as_str())
+    /// Retain the system's sentence and any known path for an immediate local operation response.
+    pub fn attach_storage_detail(mut self, sentence: String, path: Option<&Path>) -> Self {
+        if matches!(self.diagnostic().and_then(|diagnostic| diagnostic.class), Some(FailureClass::Io { .. })) {
+            self.localization.get_or_insert_with(Default::default).native_detail =
+                Some(NativeErrorDetail::Storage { sentence, path: path.map(Path::to_path_buf) });
+        }
+        self
+    }
+
+    fn native_detail(&self) -> Option<&NativeErrorDetail> {
+        self.localization.as_ref()?.native_detail.as_ref()
+    }
+
+    /// Remove private presentation data before handing the error to a shared consumer.
+    pub fn without_native_detail(mut self) -> Self {
+        if let Some(localization) = &mut self.localization {
+            localization.native_detail = None;
+        }
+        self
     }
 
     /// Attach the diagnostic carried by a live operation result.
@@ -249,7 +271,18 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Present private diagnostics to the person who just ran a local operation.
 pub fn local_operation_error_detail(error: &Error) -> Option<String> {
-    error.native_detail().map(|detail| crate::t!("common.error.native_detail", detail = detail))
+    match (error.diagnostic()?.class?, error.native_detail()?) {
+        (FailureClass::Database { .. }, NativeErrorDetail::Database(detail)) => {
+            Some(crate::t!("common.error.native_detail", detail = detail))
+        }
+        (FailureClass::Io { .. }, NativeErrorDetail::Storage { sentence, path: None }) => {
+            Some(crate::t!("common.error.system_detail", detail = sentence))
+        }
+        (FailureClass::Io { .. }, NativeErrorDetail::Storage { sentence, path: Some(path) }) => {
+            Some(crate::t!("common.error.system_detail_at_path", detail = sentence, path = path.display().to_string()))
+        }
+        _ => None,
+    }
 }
 
 /// A query-granted route's failed operation. The evidence owns that exact error.
@@ -328,11 +361,11 @@ pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> se
         if let Some(code) = code {
             response["native_code"] = json!(code);
         }
-    }
-    if let Ok(admitted) = failure
-        && let Some(detail) = admitted.0.native_detail()
-    {
-        response["native_detail"] = json!(detail);
+        if failure.is_ok()
+            && let Some(NativeErrorDetail::Database(detail)) = error.native_detail()
+        {
+            response["native_detail"] = json!(detail);
+        }
     }
     response
 }
@@ -371,8 +404,8 @@ mod tests {
             located.diagnostic().unwrap().locator(),
             Some(format!("{}:{invocation_line}", module_path!()).as_str())
         );
-        let named =
-            crate::locate_error!(located, "snapshot.selection.shape").with_class(FailureClass::Io(IoFailure::Corrupt));
+        let named = crate::locate_error!(located, "snapshot.selection.shape")
+            .with_class(FailureClass::Io { kind: IoFailure::Corrupt, code: None });
         assert_eq!(named.diagnostic().unwrap().locator(), Some("snapshot.selection.shape"));
         assert_eq!(CollectionStop::from_error(&named), CollectionStop::InvalidPage);
         assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(original).unwrap());
@@ -396,6 +429,34 @@ mod tests {
         assert!(body.get("native_detail").is_none());
         let admitted = AdmittedQueryFailure(error());
         assert_eq!(mcp_operation_error(Ok(&admitted))["native_detail"], "private-driver-canary");
+    }
+
+    #[test]
+    fn an_admitted_storage_failure_keeps_its_detail_local() {
+        const MARKER: &str = "private-storage-path-canary";
+        const SENTENCE: &str = "private-system-sentence-canary";
+        let error = Error::internal("Storage failed")
+            .with_class(FailureClass::Io { kind: IoFailure::Other, code: Some(StorageCode::Os(24)) })
+            .attach_storage_detail(SENTENCE.into(), Some(Path::new(MARKER)));
+
+        let local = local_operation_error_detail(&error).unwrap();
+        assert!(local.contains(MARKER));
+        assert!(local.contains(SENTENCE));
+        assert!(local_operation_error_detail(&error.clone()).is_none());
+        assert_eq!(error.clone().diagnostic(), error.diagnostic());
+        let diagnostic = error.diagnostic().cloned();
+        let public_error = serde_json::to_value(&error).unwrap();
+        let admitted = AdmittedQueryFailure(error);
+        let mcp = mcp_operation_error(Ok(&admitted));
+        assert_eq!(mcp, serde_json::to_value(&admitted.0).unwrap());
+        for public in [mcp.to_string(), format!("{admitted:?}")] {
+            assert!(!public.contains(MARKER));
+            assert!(!public.contains(SENTENCE));
+        }
+        let stripped = admitted.0.without_native_detail();
+        assert_eq!(stripped.diagnostic(), diagnostic.as_ref());
+        assert_eq!(serde_json::to_value(&stripped).unwrap(), public_error);
+        assert!(local_operation_error_detail(&stripped).is_none());
     }
 
     #[test]

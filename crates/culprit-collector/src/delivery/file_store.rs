@@ -1,6 +1,6 @@
 //! Local protocol destination for executable recovery tests. It does not establish cloud durability guarantees.
 use super::recovery::*;
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
 use culprit_core::locate_error;
@@ -51,20 +51,25 @@ impl FileOwnership {
 impl RecoveryFiles {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        durable_fs::create_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_directory(&root.join("payloads")).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_directory(&root.join("diagnostic-originals"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_file(&root.join("owner.lock"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        durable_fs::create_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
+        let payloads = root.join("payloads");
+        durable_fs::create_directory(&payloads)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &payloads))?;
+        let originals = root.join("diagnostic-originals");
+        durable_fs::create_directory(&originals)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &originals))?;
+        let owner_path = root.join("owner.lock");
+        durable_fs::create_file(&owner_path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &owner_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_file(&root.join("recovery.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        let journal_path = root.join("recovery.sqlite3");
+        durable_fs::create_file(&journal_path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(root.join("recovery.sqlite3"))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let journal =
+            Connection::open(journal_path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
         journal.execute_batch("CREATE TABLE identity(id TEXT PRIMARY KEY,contract TEXT NOT NULL,epoch INTEGER NOT NULL,token TEXT NOT NULL,head TEXT,high_sequence INTEGER NOT NULL,pending TEXT NOT NULL,diagnostic_heads TEXT NOT NULL,original_groups TEXT NOT NULL);
           CREATE TABLE objects(object TEXT PRIMARY KEY,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
@@ -80,7 +85,7 @@ impl RecoveryFiles {
                 params![id, serde_json::to_string(&contract).map_err(|_| locate_error!(storage()))?],
             )
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
         Ok(Self {
             root: root.into(),
             id,
@@ -94,10 +99,11 @@ impl RecoveryFiles {
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        durable_fs::regular_file(&root.join("recovery.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let journal = Connection::open(root.join("recovery.sqlite3"))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let journal_path = root.join("recovery.sqlite3");
+        durable_fs::regular_file(&journal_path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &journal_path))?;
+        let journal =
+            Connection::open(journal_path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
         let (id, stored): (String, String) = journal
             .query_row("SELECT id,contract FROM identity", [], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -117,10 +123,11 @@ impl RecoveryFiles {
         })
     }
     pub fn acquire(&mut self) -> Result<FileOwnership> {
-        let lock = durable_fs::own_file(&self.root.join("owner.lock")).map_err(|error| match error {
+        let owner_path = self.root.join("owner.lock");
+        let lock = durable_fs::own_file(&owner_path).map_err(|error| match error {
             durable_fs::OwnershipError::InvalidFile => locate_error!(integrity()),
             durable_fs::OwnershipError::Contended => locate_error!(DeliveryProblem::Fenced.error()),
-            durable_fs::OwnershipError::Io(error) => io_failure(locate_error!(storage()), &error),
+            durable_fs::OwnershipError::Io(error) => io_failure_at(locate_error!(storage()), &error, &owner_path),
         })?;
         let token = durable_fs::random_id()?;
         let journal = &mut self.journal;
@@ -179,8 +186,9 @@ fn payload_path(root: &Path, batch: &PayloadObject) -> Result<PathBuf> {
     Ok(root.join(&batch.object))
 }
 fn verify_bytes(path: &Path, batch: &PayloadObject) -> Result<()> {
-    let mut input =
-        durable_fs::regular_file(path).map_err(|io| io_failure(locate_error!(storage()), &io))?.take(batch.bytes + 1);
+    let mut input = durable_fs::regular_file(path)
+        .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
+        .take(batch.bytes + 1);
     let mut hash = Sha256::new();
     let mut total = 0u64;
     let mut buffer = [0; COPY_BUFFER_BYTES];
@@ -201,16 +209,16 @@ fn verify_bytes(path: &Path, batch: &PayloadObject) -> Result<()> {
 impl RecoveryFiles {
     fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         let destination = payload_path(&self.root, batch)?;
-        if destination.try_exists().map_err(|io| io_failure(locate_error!(storage()), &io))? {
+        if destination.try_exists().map_err(|io| io_failure_at(locate_error!(storage()), &io, &destination))? {
             verify_bytes(&destination, batch)?;
         } else {
             let temporary = self.root.join("payloads").join(format!(".{}.part", durable_fs::random_id()?));
             let result = (|| {
                 let mut source = durable_fs::regular_file(path)
-                    .map_err(|io| io_failure(locate_error!(storage()), &io))?
+                    .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
                     .take(batch.bytes + 1);
-                let mut output =
-                    durable_fs::create_file(&temporary).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+                let mut output = durable_fs::create_file(&temporary)
+                    .map_err(|io| io_failure_at(locate_error!(storage()), &io, &temporary))?;
                 let copied =
                     std::io::copy(&mut source, &mut output).map_err(|io| io_failure(locate_error!(storage()), &io))?;
                 if copied != batch.bytes {
@@ -225,15 +233,16 @@ impl RecoveryFiles {
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                         verify_bytes(&destination, batch)?
                     }
-                    Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
+                    Err(error) => return Err(io_failure_at(locate_error!(storage()), &error, &destination)),
                 }
-                durable_fs::sync_directory(&self.root.join("payloads"))
-                    .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+                let payloads = self.root.join("payloads");
+                durable_fs::sync_directory(&payloads)
+                    .map_err(|io| io_failure_at(locate_error!(storage()), &io, &payloads))?;
                 Ok(())
             })();
             let cleanup = fs::remove_file(&temporary);
             result?;
-            cleanup.map_err(|io| io_failure(locate_error!(storage()), &io))?;
+            cleanup.map_err(|io| io_failure_at(locate_error!(storage()), &io, &temporary))?;
         }
         let journal = &self.journal;
         journal
@@ -412,10 +421,10 @@ impl RecoveryFiles {
             let hash = originals.observe(pointer)?;
             let path = self.root.join("diagnostic-originals").join(format!("{hash}.json"));
             let bytes = pointer.bytes()?;
-            if path.try_exists().map_err(|io| io_failure(locate_error!(storage()), &io))? {
+            if path.try_exists().map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))? {
                 let mut stored = Vec::new();
                 durable_fs::regular_file(&path)
-                    .map_err(|io| io_failure(locate_error!(storage()), &io))?
+                    .map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?
                     .take(culprit_evidence::delivery::originals::MAX_POINTER_BYTES as u64 + 1)
                     .read_to_end(&mut stored)
                     .map_err(|io| io_failure(locate_error!(storage()), &io))?;
@@ -425,7 +434,7 @@ impl RecoveryFiles {
             } else {
                 // Reuse the existing synced private artifact publication owner. A partial pointer never becomes
                 // reachable from the committed index and an existing contradictory object is never repaired.
-                durable_fs::publish(&path, &bytes).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+                durable_fs::publish(&path, &bytes).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
             }
         }
         let original_json = serde_json::to_string(&originals)
@@ -511,7 +520,7 @@ impl RecoveryFiles {
     }
     fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
         let path = payload_path(&self.root, batch)?;
-        let file = durable_fs::regular_file(&path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let file = durable_fs::regular_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
         Ok(Box::pin(tokio::fs::File::from_std(file)))
     }
 }
@@ -586,7 +595,7 @@ impl RecoveryStore for FileRecoveryStore {
                             let path = files.root.join("diagnostic-originals").join(format!("{hash}.json"));
                             let mut bytes = Vec::new();
                             durable_fs::regular_file(&path)
-                                .map_err(|io| io_failure(locate_error!(storage()), &io))?
+                                .map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?
                                 .take(culprit_evidence::delivery::originals::MAX_POINTER_BYTES as u64 + 1)
                                 .read_to_end(&mut bytes)
                                 .map_err(|io| io_failure(locate_error!(storage()), &io))?;

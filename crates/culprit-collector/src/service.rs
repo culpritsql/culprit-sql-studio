@@ -3,7 +3,7 @@ use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use crate::fleet::FleetRunner;
 use crate::lifecycle::with_background;
 use crate::outbox::Outbox;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -121,7 +121,7 @@ async fn source_lifetime<T>(
     work_limit: Option<u32>,
     work: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    let result = work.await;
+    let result = work.await.map_err(Error::without_native_detail);
     if let Err(error) = &result
         && matches!(
             error.detail,
@@ -133,7 +133,7 @@ async fn source_lifetime<T>(
     {
         // Source ownership is fenced permanently for this process. Keep archive delivery and probes alive;
         // acknowledging native quiescence requires an operator and a new source owner, never an automatic retry.
-        reporter.source_paused(error)?;
+        reporter.source_paused(error).map_err(Error::without_native_detail)?;
         if work_limit.is_none() {
             cancellation.cancelled().await;
         }

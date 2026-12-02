@@ -27,6 +27,91 @@ impl From<ErrorKind> for IoFailure {
     }
 }
 
+impl IoFailure {
+    /// Classify a storage result from SQLite's public result-code table (sqlite3.h).
+    pub fn from_sqlite_code(code: i32) -> Option<Self> {
+        const PERM: i32 = 3;
+        const BUSY: i32 = 5;
+        const LOCKED: i32 = 6;
+        const READONLY: i32 = 8;
+        const IOERR: i32 = 10;
+        const CORRUPT: i32 = 11;
+        const FULL: i32 = 13;
+        const CANTOPEN: i32 = 14;
+        const PROTOCOL: i32 = 15;
+        const NOLFS: i32 = 22;
+        const NOTADB: i32 = 26;
+        const READONLY_DBMOVED: i32 = 4;
+        const IOERR_DELETE_NOENT: i32 = 23;
+        const IOERR_AUTH: i32 = 28;
+        const IOERR_DATA: i32 = 32;
+        const IOERR_CORRUPTFS: i32 = 33;
+
+        // The low byte is the primary code. Only published extensions of these storage families qualify.
+        match (code & 0xff, code >> 8) {
+            (PERM, 0) | (READONLY, 0..=3 | 5..=6) | (IOERR, IOERR_AUTH) => Some(Self::Permission),
+            (FULL, 0) => Some(Self::Full),
+            (CORRUPT, 0..=3) | (NOTADB, 0) | (IOERR, IOERR_DATA | IOERR_CORRUPTFS) => Some(Self::Corrupt),
+            (IOERR, IOERR_DELETE_NOENT) => Some(Self::NotFound),
+            (BUSY, 0..=3)
+            | (LOCKED, 0..=2)
+            | (READONLY, READONLY_DBMOVED)
+            | (IOERR, 0..=36)
+            | (CANTOPEN, 0..=6)
+            | (PROTOCOL | NOLFS, 0) => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+/// A numeric storage error code. OS and SQLite codes belong to independent namespaces.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StorageCode {
+    Os(i32),
+    Sqlite(i32),
+}
+
+impl std::fmt::Display for StorageCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Os(code) => write!(formatter, "os.{code}"),
+            Self::Sqlite(code) => write!(formatter, "sqlite.{code}"),
+        }
+    }
+}
+
+fn deserialize_storage_failure<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(IoFailure, Option<StorageCode>), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum ReportedCode {
+        Valid(StorageCode),
+        Unknown(serde::de::IgnoredAny),
+    }
+
+    #[derive(Deserialize)]
+    struct Wire {
+        kind: IoFailure,
+        code: Option<ReportedCode>,
+    }
+
+    let Wire { kind, code } = Wire::deserialize(deserializer)?;
+    let code = match code {
+        // OS result numbers differ by platform. An event can come from another machine.
+        Some(ReportedCode::Valid(code @ StorageCode::Os(number))) if number > 0 => Some(code),
+        Some(ReportedCode::Valid(code @ StorageCode::Sqlite(number)))
+            if IoFailure::from_sqlite_code(number) == Some(kind) =>
+        {
+            Some(code)
+        }
+        _ => None,
+    };
+    Ok((kind, code))
+}
+
 /// A safe HTTP response class. The status text, headers and body are never retained.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -198,7 +283,13 @@ mod sql_state {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 pub enum FailureClass {
-    Io(IoFailure),
+    #[serde(deserialize_with = "deserialize_storage_failure")]
+    Io {
+        kind: IoFailure,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        code: Option<StorageCode>,
+    },
     Http(HttpFailure),
     Database {
         kind: DatabaseFailure,
@@ -209,14 +300,21 @@ pub enum FailureClass {
 }
 
 impl FailureClass {
+    pub fn storage_code(self) -> Option<StorageCode> {
+        match self {
+            Self::Io { code, .. } => code,
+            _ => None,
+        }
+    }
+
     /// A fixed label for health metrics. Retry durations stay out of metric labels.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Io(IoFailure::NotFound) => "io.not-found",
-            Self::Io(IoFailure::Permission) => "io.permission",
-            Self::Io(IoFailure::Full) => "io.full",
-            Self::Io(IoFailure::Corrupt) => "io.corrupt",
-            Self::Io(IoFailure::Other) => "io.other",
+            Self::Io { kind: IoFailure::NotFound, .. } => "io.not-found",
+            Self::Io { kind: IoFailure::Permission, .. } => "io.permission",
+            Self::Io { kind: IoFailure::Full, .. } => "io.full",
+            Self::Io { kind: IoFailure::Corrupt, .. } => "io.corrupt",
+            Self::Io { kind: IoFailure::Other, .. } => "io.other",
             Self::Http(HttpFailure::Authentication) => "http.authentication",
             Self::Http(HttpFailure::Throttled { .. }) => "http.throttled",
             Self::Http(HttpFailure::Server) => "http.server",
@@ -258,6 +356,60 @@ mod tests {
         ] {
             let error = std::io::Error::new(kind, "private path canary");
             assert_eq!(IoFailure::from(error.kind()), expected);
+        }
+    }
+
+    #[test]
+    fn storage_codes_round_trip_by_namespace_and_malformed_codes_leave_the_kind_intact() {
+        use serde_json::json;
+        for (kind, code, wire) in [
+            (IoFailure::Other, StorageCode::Os(13), json!({"os": 13})),
+            (IoFailure::Full, StorageCode::Sqlite(13), json!({"sqlite": 13})),
+            (IoFailure::Other, StorageCode::Sqlite(1032), json!({"sqlite": 1032})),
+        ] {
+            let class = FailureClass::Io { kind, code: Some(code) };
+            let wire = json!({"io": {"kind": kind, "code": wire}});
+            assert_eq!(serde_json::to_value(class).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<FailureClass>(wire).unwrap(), class);
+        }
+        for code in [
+            json!(null),
+            json!(13),
+            json!({"unknown": 13}),
+            json!({"os": "private-path-canary"}),
+            json!({"os": 13.0}),
+            json!({"os": 0}),
+            json!({"os": i32::MIN}),
+            json!({"os": i64::from(i32::MAX) + 1}),
+            json!({"sqlite": -1}),
+            json!({"sqlite": i64::from(i32::MAX) + 1}),
+            json!({"os": 13, "sqlite": 13}),
+        ] {
+            let decoded: crate::error::ErrorDiagnostic =
+                serde_json::from_value(json!({"class": {"io": {"kind": "other", "code": code}}})).unwrap();
+            assert_eq!(decoded.class, Some(FailureClass::Io { kind: IoFailure::Other, code: None }));
+        }
+    }
+
+    #[test]
+    fn incoming_sqlite_codes_must_name_a_storage_error_of_the_reported_kind() {
+        use serde_json::json;
+        for (code, kind) in [
+            (0, IoFailure::Full),
+            (100, IoFailure::Full),
+            (101, IoFailure::Full),
+            (i32::MAX, IoFailure::Full),
+            (37 << 8 | 10, IoFailure::Other), // Unknown IOERR extension.
+            (1 << 8 | 13, IoFailure::Full),   // FULL has no extensions.
+            (2067, IoFailure::Full),          // CONSTRAINT_UNIQUE.
+            (2067, IoFailure::Other),
+            (11, IoFailure::Full),
+            (14, IoFailure::NotFound),     // CANTOPEN has several causes.
+            (1032, IoFailure::Permission), // READONLY_DBMOVED is Other.
+        ] {
+            let decoded: crate::error::ErrorDiagnostic =
+                serde_json::from_value(json!({"class": {"io": {"kind": kind, "code": {"sqlite": code}}}})).unwrap();
+            assert_eq!(decoded.class, Some(FailureClass::Io { kind, code: None }), "SQLite code {code}");
         }
     }
 

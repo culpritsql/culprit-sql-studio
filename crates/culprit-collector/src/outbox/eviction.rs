@@ -1,7 +1,7 @@
 //! A durable deletion intent is written only after an exact remote commit. Source debt is never discarded.
 use super::*;
 use crate::delivery::evidence::PreparedRange;
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use rusqlite::params;
@@ -122,16 +122,19 @@ impl Files {
     }
     pub(super) fn remove_capture_files(&self, id: &str) -> Result<()> {
         let directory = self.directory(id);
-        if directory.try_exists().map_err(|io| io_failure(locate_error!(storage()), &io))? {
+        if directory.try_exists().map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))? {
             // The same bounded inventory validation used for recovery rejects unexpected files and links.
             measure(&directory)?;
-            for entry in fs::read_dir(&directory).map_err(|io| io_failure(locate_error!(storage()), &io))? {
-                fs::remove_file(entry.map_err(|io| io_failure(locate_error!(storage()), &io))?.path())
-                    .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+            for entry in
+                fs::read_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))?
+            {
+                let path = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?.path();
+                fs::remove_file(&path).map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?;
             }
-            fs::remove_dir(&directory).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-            durable_fs::sync_directory(&self.root.join("captures"))
-                .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+            fs::remove_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))?;
+            let captures = self.root.join("captures");
+            durable_fs::sync_directory(&captures)
+                .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
         }
         Ok(())
     }

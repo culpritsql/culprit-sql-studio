@@ -4,6 +4,7 @@
 mod native_logs;
 mod notify_output;
 mod said;
+mod storage_errors;
 mod workspace;
 
 #[test]

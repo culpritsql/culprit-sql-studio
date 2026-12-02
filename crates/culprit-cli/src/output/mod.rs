@@ -12,7 +12,7 @@ use clap::ValueEnum;
 use culprit_core::{
     AuthKind, CheckInfo, Engine, Environment, Error, Finding, LockedCheck, QueryStat, Report, ServerInfo,
     SessionActionOutcome, Severity,
-    error::{ErrorDiagnostic, FailureClass, HttpFailure},
+    error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
     format, t,
 };
 use culprit_engine::{ConnectionInfo, DiscoveryResult, ImportCandidate};
@@ -42,6 +42,10 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
     [
         locator.map(|locator| t!("cli.error.locator", locator = locator)),
         class.map(|class| t!("cli.error.class", class = class.label())),
+        class.and_then(FailureClass::storage_code).map(|code| match code {
+            StorageCode::Os(code) => t!("cli.error.os_code", code = code.to_string()),
+            StorageCode::Sqlite(code) => t!("cli.error.sqlite_code", code = code.to_string()),
+        }),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
     ]
     .into_iter()

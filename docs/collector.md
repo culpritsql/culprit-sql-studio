@@ -2139,9 +2139,14 @@ Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, 
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
 `[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
 not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
-When the collector has a rule or failure class, the CLI reports it with the event. The process counter
-`culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and `class`.
-Absent label values are empty. Each collector retains up to 2,048 labeled series. Attempts for new labels past that limit increment `culprit_collector_failure_diagnostics_overflow_total`. Recognized series keep counting.
+When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the
+numeric OS or SQLite result code when available. An immediate local CLI error can show the system's original
+message and any known path. Running service events carry the safe diagnostic.
+The process counter `culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and
+`class`. Storage codes add a `system_code` label such as `os.28` or `sqlite.13`, so different codes for the same
+operation, locator and class can have separate series. Missing locator and class values are empty, and an unavailable
+code omits `system_code`. Each collector retains up to 2,048 labeled series. Attempts for new labels past that limit
+increment `culprit_collector_failure_diagnostics_overflow_total`. Recognized series keep counting.
 An incomplete fleet capture carries its stop diagnostic in the live event. The sealed manifest retains its existing
 format and records the business status and per-stream results.
 

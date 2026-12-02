@@ -126,6 +126,56 @@ async fn a_wrong_native_pool_result_cannot_pin_or_advance_the_expected_subject()
 }
 
 #[tokio::test]
+async fn a_capture_file_failure_shares_its_os_code_without_its_path_or_sentence() {
+    use crate::collection_files::ObservationFiles;
+    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+
+    const MARKER: &str = "private-capture-directory-canary";
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational });
+    let job = job(&inventory);
+    let state = root.path().join("state");
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let (request, _) =
+        windows::request(&job.schedule, &job.subject, &journal.load(&job.key).await.unwrap(), now()).unwrap();
+    let directory = root.path().join(MARKER);
+    let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
+    let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
+    let manifest = directory.join("manifest.json");
+    let saved_manifest = std::fs::read(&manifest).unwrap();
+
+    let destination = directory.join(files.manifest.files[0].stream.file_name());
+    std::fs::create_dir(&destination).unwrap();
+    std::fs::write(destination.join("keep"), []).unwrap();
+    let error = files.seal(0).unwrap_err();
+    let cause = std::fs::rename(directory.join(&files.manifest.files[0].file), &destination).unwrap_err();
+    let code = cause.raw_os_error().unwrap();
+    let sentence = cause.to_string();
+    let class = FailureClass::Io { kind: IoFailure::from(cause.kind()), code: Some(StorageCode::Os(code)) };
+    assert_eq!(error.diagnostic().unwrap().class, Some(class));
+    let local = local_operation_error_detail(&error).unwrap();
+    assert!(local.contains(MARKER));
+    assert!(local.contains(&sentence));
+    let serialized_error = serde_json::to_string(&error).unwrap();
+
+    let stopped = work::capture_failure(&job, error, None, SourceWorkState::Quiescent).unwrap();
+    assert_eq!(stopped.event.status, CollectionStatus::Incomplete(CollectionStop::StorageFailed));
+    let wire = serde_json::to_value(&stopped.event).unwrap();
+    assert_eq!(wire["diagnostic"]["class"], serde_json::to_value(class).unwrap());
+    let health = crate::health::CollectorHealth::new(&inventory, "one").unwrap();
+    health.collection(&stopped.event).unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert!(metrics.contains(&format!("class=\"{}\",system_code=\"os.{code}\"}} 1\n", class.label())));
+
+    assert_eq!(std::fs::read(manifest).unwrap(), saved_manifest);
+    let saved = String::from_utf8(saved_manifest).unwrap();
+    for shared in [serialized_error, wire.to_string(), metrics, saved] {
+        assert!(!shared.contains(MARKER));
+        assert!(!shared.contains(&sentence));
+    }
+}
+
+#[tokio::test]
 async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_it() {
     let root = tempfile::tempdir().unwrap();
     let inventory = database_and_pool_inventory();

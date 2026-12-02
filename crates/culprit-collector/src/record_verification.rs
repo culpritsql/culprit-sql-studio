@@ -1,6 +1,6 @@
 //! One bounded canonical file proof shared by capture finalization, Outbox publication and replay.
 use crate::durable_fs;
-use crate::failure::io_failure;
+use crate::failure::{io_failure, io_failure_at};
 use culprit_core::locate_error;
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_evidence::collection_references::ObservationReferences;
@@ -84,8 +84,10 @@ pub(crate) fn verify_file(
         .as_ref()
         .ok_or_else(|| locate_error!((errors.integrity)(), "outbox.record_file.source_exists"))?;
     observer.check()?;
-    let input = durable_fs::regular_file(&directory.join(&file.file))
-        .map_err(|io| io_failure(locate_error!((errors.integrity)(), "outbox.record_file.open"), &io))?;
+    let input_path = directory.join(&file.file);
+    let input = durable_fs::regular_file(&input_path).map_err(|io| {
+        io_failure_at(locate_error!((errors.integrity)(), "outbox.record_file.open"), &io, &input_path)
+    })?;
     if input
         .metadata()
         .map_err(|io| io_failure(locate_error!((errors.storage)(), "outbox.record_file.metadata"), &io))?
@@ -97,8 +99,9 @@ pub(crate) fn verify_file(
     let mut input = BufReader::new(ObservedFile::new(input, u64::from(file.bytes), observer, errors));
     let mut output = destination
         .map(|path| {
-            durable_fs::create_file(&path.join(&file.file))
-                .map_err(|io| io_failure(locate_error!((errors.storage)()), &io))
+            let output_path = path.join(&file.file);
+            durable_fs::create_file(&output_path)
+                .map_err(|io| io_failure_at(locate_error!((errors.storage)()), &io, &output_path))
         })
         .transpose()?;
     let mut digest = Sha256::new();

@@ -1,11 +1,14 @@
 //! SQLite format checks must never open the main database for writing.
 use crate::{
     durable_fs,
-    failure::{io_failure, sqlite_failure},
+    failure::{io_failure, io_failure_at, sqlite_failure},
 };
 use culprit_core::{Error, Result, locate_error};
 use rusqlite::{Connection, OpenFlags};
-use std::{fs::File, path::Path};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
 
 /// Hold a shared owner lock for an idle inspection. When an owner is active, use SQLite's normal WAL reader.
 pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
@@ -18,7 +21,7 @@ pub(crate) fn inspection_lock(path: &Path) -> Option<File> {
 }
 
 pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Error) -> Result<Connection> {
-    durable_fs::regular_file(path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+    durable_fs::regular_file(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if owner_excluded && !has_journal(path, "-wal", storage)? && !has_journal(path, "-journal", storage)? {
         // With the owner excluded and no journal to replay, immutable mode avoids creating empty WAL sidecars.
@@ -39,18 +42,19 @@ pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Erro
     Connection::open_with_flags(path, flags).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
 }
 
-fn sidecar(path: &Path, suffix: &str) -> std::ffi::OsString {
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(suffix);
-    name
+    name.into()
 }
 
 fn has_journal(path: &Path, suffix: &str, storage: fn() -> Error) -> Result<bool> {
     // A symlink at this path cannot establish that the database is idle and journal-free.
-    match std::fs::symlink_metadata(sidecar(path, suffix)) {
+    let journal_path = sidecar(path, suffix);
+    match std::fs::symlink_metadata(&journal_path) {
         Ok(_) => Ok(true),
         Err(io) if io.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(io) => Err(io_failure(locate_error!(storage()), &io)),
+        Err(io) => Err(io_failure_at(locate_error!(storage()), &io, &journal_path)),
     }
 }
 

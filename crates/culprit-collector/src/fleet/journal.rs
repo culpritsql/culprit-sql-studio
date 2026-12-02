@@ -1,6 +1,6 @@
 //! One static owner and bounded durable job checkpoints. Blocking writes retain ownership if their caller retires.
 use super::{scheduler::state_failed, work::Checkpoint};
-use crate::failure::{io_failure, ownership_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, ownership_failure, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
@@ -82,18 +82,19 @@ impl Files {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => return Err(locate_error!(state_failed())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                durable_fs::create_directory(directory).map_err(|io| io_failure(locate_error!(state_failed()), &io))?;
+                durable_fs::create_directory(directory)
+                    .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, directory))?;
             }
-            Err(io) => return Err(io_failure(locate_error!(state_failed()), &io)),
+            Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, directory)),
         }
         let owner_path = directory.join("owner.lock");
         match durable_fs::create_file(&owner_path) {
             Ok(file) => file.sync_all().map_err(|io| io_failure(locate_error!(state_failed()), &io))?,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(io) => return Err(io_failure(locate_error!(state_failed()), &io)),
+            Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &owner_path)),
         }
         let owner = durable_fs::own_file(&owner_path)
-            .map_err(|cause| ownership_failure(locate_error!(state_failed()), &cause))?;
+            .map_err(|cause| ownership_failure(locate_error!(state_failed()), &cause, &owner_path))?;
         let path = directory.join("schedule.sqlite3");
         let created = match durable_fs::create_file(&path) {
             Ok(file) => {
@@ -101,10 +102,11 @@ impl Files {
                 true
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                durable_fs::regular_file(&path).map_err(|io| io_failure(locate_error!(state_failed()), &io))?;
+                durable_fs::regular_file(&path)
+                    .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, &path))?;
                 false
             }
-            Err(io) => return Err(io_failure(locate_error!(state_failed()), &io)),
+            Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &path)),
         };
         let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
@@ -131,7 +133,8 @@ impl Files {
                 .execute("INSERT INTO assignment VALUES(?1)", [assignment])
                 .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
             transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
-            durable_fs::sync_directory(directory).map_err(|io| io_failure(locate_error!(state_failed()), &io))?;
+            durable_fs::sync_directory(directory)
+                .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, directory))?;
         }
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))

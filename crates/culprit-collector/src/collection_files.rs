@@ -1,5 +1,5 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
-use crate::failure::io_failure;
+use crate::failure::{io_failure, io_failure_at};
 use crate::record_verification::NoObservation;
 use crate::record_verification::RecordFileErrors;
 use crate::record_verification::RecordVerification;
@@ -99,20 +99,23 @@ impl ObservationFiles {
             references: ObservationReferences::default(),
         };
         let initial_manifest = writer.manifest_bytes()?;
-        durable_fs::create_directory(directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+        durable_fs::create_directory(directory)
+            .map_err(|io| io_failure_at(locate_error!(file_error()), &io, directory))?;
         writer.publish_manifest(&initial_manifest)?;
         for &stream in streams {
+            let path = directory.join(format!("{}.part", stream.file_name()));
             writer.outputs.push(OutputFile {
                 handle: Some(
-                    durable_fs::create_file(&directory.join(format!("{}.part", stream.file_name())))
-                        .map_err(|io| io_failure(locate_error!(file_error()), &io))?,
+                    durable_fs::create_file(&path)
+                        .map_err(|io| io_failure_at(locate_error!(file_error()), &io, &path))?,
                 ),
                 digest: Sha256::new(),
                 seen_rows: HashSet::new(),
                 diagnostic: None,
             });
         }
-        durable_fs::sync_directory(directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+        durable_fs::sync_directory(directory)
+            .map_err(|io| io_failure_at(locate_error!(file_error()), &io, directory))?;
         Ok(writer)
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
@@ -266,9 +269,11 @@ impl ObservationFiles {
         }
         let file = &mut self.manifest.files[index];
         let name = file.stream.file_name();
-        fs::rename(self.directory.join(&file.file), self.directory.join(name))
-            .map_err(|io| io_failure(locate_error!(file_error()), &io))?;
-        durable_fs::sync_directory(&self.directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+        let destination = self.directory.join(name);
+        fs::rename(self.directory.join(&file.file), &destination)
+            .map_err(|io| io_failure_at(locate_error!(file_error()), &io, &destination))?;
+        durable_fs::sync_directory(&self.directory)
+            .map_err(|io| io_failure_at(locate_error!(file_error()), &io, &self.directory))?;
         file.file = name.into();
         file.sha256 = Some(output.digest.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect());
         file.status = CollectionStatus::Complete;
@@ -427,8 +432,8 @@ impl ObservationFiles {
         durable_fs::json_bytes(&self.manifest, MAX_MANIFEST_BYTES).map_err(|_| locate_error!(file_error()))
     }
     fn publish_manifest(&self, bytes: &[u8]) -> Result<()> {
-        durable_fs::publish(&self.directory.join("manifest.json"), bytes)
-            .map_err(|io| io_failure(locate_error!(file_error()), &io))
+        let path = self.directory.join("manifest.json");
+        durable_fs::publish(&path, bytes).map_err(|io| io_failure_at(locate_error!(file_error()), &io, &path))
     }
 }
 
@@ -471,7 +476,7 @@ mod tests {
 
     #[test]
     fn export_creation_keeps_the_io_class_without_exposing_the_path() {
-        use culprit_core::error::{FailureClass, IoFailure};
+        use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("private-path-canary").join("observation");
@@ -484,7 +489,14 @@ mod tests {
         assert_eq!(error.message, t!("collection.file_error"));
         assert_eq!(error.hint, None);
         let diagnostic = error.diagnostic().unwrap();
-        assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::NotFound)));
+        let cause = fs::create_dir(&directory).unwrap_err();
+        assert_eq!(
+            diagnostic.class,
+            Some(FailureClass::Io { kind: IoFailure::NotFound, code: cause.raw_os_error().map(StorageCode::Os) })
+        );
+        let local = local_operation_error_detail(&error).unwrap();
+        assert!(local.contains(&cause.to_string()));
+        assert!(local.contains(directory.to_str().unwrap()));
         let owner = module_path!().strip_suffix("::tests").unwrap();
         let line = diagnostic.locator().unwrap().strip_prefix(owner).unwrap().strip_prefix(':').unwrap();
         assert!(line.parse::<u32>().unwrap() > 0);

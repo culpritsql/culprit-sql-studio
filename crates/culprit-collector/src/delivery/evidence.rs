@@ -1,5 +1,5 @@
 //! Local sealed-file preparation; the shared crate owns immutable manifest and receipt semantics.
-use crate::failure::io_failure;
+use crate::failure::{io_failure, io_failure_at};
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::{contract::*, evidence::*};
@@ -32,8 +32,9 @@ impl PreparedRange {
         manifest.request.validate().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         manifest.investigation_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         let mut native_manifest_bytes = Vec::new();
-        crate::durable_fs::regular_file(&directory.join("manifest.json"))
-            .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?
+        let manifest_path = directory.join("manifest.json");
+        crate::durable_fs::regular_file(&manifest_path)
+            .map_err(|io| io_failure_at(locate_error!(DeliveryProblem::Storage.error()), &io, &manifest_path))?
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
             .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
@@ -47,9 +48,10 @@ impl PreparedRange {
         let mut batches = Vec::new();
         let mut total_rows = 0usize;
         for file in &manifest.files {
+            let path = directory.join(&file.file);
             let mut input = BufReader::new(
-                crate::durable_fs::regular_file(&directory.join(&file.file))
-                    .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?
+                crate::durable_fs::regular_file(&path)
+                    .map_err(|io| io_failure_at(locate_error!(DeliveryProblem::Storage.error()), &io, &path))?
                     .take(u64::from(file.bytes) + 1),
             );
             let mut rows = Vec::new();

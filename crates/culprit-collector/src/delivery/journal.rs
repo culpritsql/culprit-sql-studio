@@ -1,7 +1,7 @@
 //! Side effects have a durable intent. Notification cursors and the resulting work hints commit together.
 use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs, quarantine};
 use culprit_core::error::NamedRule;
 use culprit_core::locate_error;
@@ -132,18 +132,20 @@ struct Journal {
 impl Journal {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        durable_fs::create_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_file(&root.join("owner.lock"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        durable_fs::create_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
+        let owner_path = root.join("owner.lock");
+        durable_fs::create_file(&owner_path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &owner_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        durable_fs::create_file(&root.join("delivery.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        let path = root.join("delivery.sqlite3");
+        durable_fs::create_file(&path)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let mut connection = Connection::open(root.join("delivery.sqlite3"))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut connection =
+            Connection::open(path).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&connection)?;
         let tx = connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);
@@ -157,7 +159,7 @@ impl Journal {
         tx.pragma_update(None, "user_version", JOURNAL_VERSION)
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
         Ok(Self { contract, connection, _owner: owner })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
@@ -704,10 +706,11 @@ impl DeliveryJournal {
     }
 }
 fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
-    durable_fs::own_file(&root.join("owner.lock")).map_err(|error| match error {
+    let path = root.join("owner.lock");
+    durable_fs::own_file(&path).map_err(|error| match error {
         durable_fs::OwnershipError::InvalidFile => locate_error!(integrity()),
         durable_fs::OwnershipError::Contended => locate_error!(DeliveryProblem::Fenced.error()),
-        durable_fs::OwnershipError::Io(error) => io_failure(locate_error!(storage()), &error),
+        durable_fs::OwnershipError::Io(error) => io_failure_at(locate_error!(storage()), &error, &path),
     })
 }
 
@@ -861,11 +864,21 @@ mod quarantine_tests {
         let prepared = prepared(root.path(), 1);
         let id = &prepared.manifest().range_id;
         journal.register(&prepared).await.unwrap();
-        let error = locate_error!(integrity());
+        let failed_file = root.path().join("private-delivery-path-canary").join("missing");
+        let cause = std::fs::File::open(&failed_file).unwrap_err();
+        let error = io_failure_at(locate_error!(integrity()), &cause, &failed_file);
+        let detail = culprit_core::error::local_operation_error_detail(&error).unwrap();
+        assert!(detail.contains("private-delivery-path-canary"));
         let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
         assert!(line.contains(':'));
         let entry = journal.load(id).await.unwrap();
-        operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
+        let reported =
+            operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
+        assert_eq!(
+            reported.diagnostic().unwrap().class.and_then(culprit_core::error::FailureClass::storage_code),
+            cause.raw_os_error().map(culprit_core::error::StorageCode::Os)
+        );
+        assert!(culprit_core::error::local_operation_error_detail(&reported).is_none());
         assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
         let connection = Connection::open(path.join("delivery.sqlite3")).unwrap();
         let saved: String = connection.query_row("SELECT state FROM deliveries", [], |row| row.get(0)).unwrap();
@@ -874,6 +887,8 @@ mod quarantine_tests {
             serde_json::Value::Null
         );
         assert!(!saved.contains(&line));
+        assert!(!saved.contains("private-delivery-path-canary"));
+        assert!(!saved.contains(&cause.to_string()));
         connection.execute("UPDATE deliveries SET state=json_set(state,'$.quarantine_rule',?1)", [&line]).unwrap();
         assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
         assert!(journal.load(id).await.unwrap().state.quarantine_rule.is_none());

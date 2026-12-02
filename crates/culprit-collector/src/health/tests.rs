@@ -53,6 +53,29 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
 }
 
 #[test]
+fn storage_codes_separate_series_by_namespace_and_number() {
+    use culprit_core::error::{FailureClass, IoFailure, StorageCode};
+
+    let health = health();
+    let mut event = event(CollectionStatus::Incomplete(CollectionStop::StorageFailed));
+    for code in [StorageCode::Os(8), StorageCode::Sqlite(8), StorageCode::Os(8), StorageCode::Os(30)] {
+        let error = locate_error!(CollectionStop::StorageFailed.error(), "health.test.storage")
+            .with_class(FailureClass::Io { kind: IoFailure::Permission, code: Some(code) });
+        let wire = serde_json::to_value(error.diagnostic()).unwrap();
+        event.diagnostic = serde_json::from_value(wire).unwrap();
+        health.collection(&event).unwrap();
+    }
+
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    for (code, count) in [("os.8", 2), ("sqlite.8", 1), ("os.30", 1)] {
+        let line = format!(
+            "culprit_collector_failure_diagnostics_total{{operation=\"collection\",locator=\"health.test.storage\",class=\"io.permission\",system_code=\"{code}\"}} {count}"
+        );
+        assert!(metrics.lines().any(|sample| sample == line));
+    }
+}
+
+#[test]
 fn the_largest_supported_schedule_population_can_report_all_native_observations() {
     let health = health();
     let schedules = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES;
@@ -442,7 +465,15 @@ fn wire_locators_are_validated_and_failure_metrics_have_a_cardinality_cap() {
     health
         .with(|state| {
             state.failure_diagnostics.extend((0..MAX_FAILURE_DIAGNOSTICS - 3).map(|i| {
-                (FailureLabels { operation: "collection", locator: format!("fixture.seed{i}"), class: "" }, 1)
+                (
+                    FailureLabels {
+                        operation: "collection",
+                        locator: format!("fixture.seed{i}"),
+                        class: "",
+                        storage_code: None,
+                    },
+                    1,
+                )
             }));
         })
         .unwrap();

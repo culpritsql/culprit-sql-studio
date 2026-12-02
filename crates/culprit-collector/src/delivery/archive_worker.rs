@@ -55,7 +55,7 @@ impl ArchiveWorker<'_> {
         // The archive transaction may have survived a crash before its nonfatal quarantine reached the Outbox.
         if before.phase == DeliveryPhase::Quarantined && before.problem == Some(DeliveryProblem::Integrity) {
             self.quarantine_capture(&before).await?;
-            return report(None, Ok(before));
+            return report.emit(None, Ok(before));
         }
         let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(id, &self.fence, now).await;
         match result {
@@ -66,10 +66,10 @@ impl ArchiveWorker<'_> {
                     self.journal.forget_archive(&committed).await?;
                     self.committed.notify_one();
                 }
-                report(Some(&before), Ok(entry))
+                report.emit(Some(&before), Ok(entry))
             }
             Err(error) => {
-                report(Some(&before), Err(error.clone()))?;
+                report.emit(Some(&before), Err(error.clone()))?;
                 if fatal(&error) {
                     return Err(error);
                 }

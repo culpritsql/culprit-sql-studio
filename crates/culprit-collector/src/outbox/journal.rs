@@ -3,7 +3,7 @@ use super::{
     CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, artifacts::ValidatedCapture, problem,
     storage, valid_id, validate_limits,
 };
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{durable_fs, quarantine};
 use culprit_core::error::NamedRule;
 use culprit_core::locate_error;
@@ -66,7 +66,7 @@ impl Journal {
     }
     pub(super) fn create(path: &Path, id: &str, limits: OutboxLimits) -> Result<Self> {
         durable_fs::create_file(path)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let mut conn = open_writer(path)?;
@@ -106,8 +106,8 @@ impl Journal {
         tx.pragma_update(None, "user_version", JOURNAL_VERSION)
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        durable_fs::sync_directory(path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let directory = path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?;
+        durable_fs::sync_directory(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))?;
         Ok(Self { conn, id: id.into(), limits, _inspection_lock: None })
     }
     fn release_terminal_focus(tx: &Transaction<'_>, id: &str) -> Result<()> {

@@ -8,6 +8,7 @@ use crate::delivery::sink::*;
 use crate::delivery::worker::DeliveryJournals;
 use crate::delivery::worker::DeliveryWorker;
 use async_trait::async_trait;
+use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::*;
@@ -68,6 +69,104 @@ impl crate::service::ServiceReporter for Quiet {
     fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
         Ok(())
     }
+}
+
+enum WorkerFault {
+    CorruptAnalyticalManifest,
+    MissingArchiveCapture,
+}
+
+async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_core::Error, Vec<(bool, culprit_core::Error)>) {
+    use culprit_read::cancellation::CollectionCancellation;
+    use std::{fs, sync::Mutex, time::Duration};
+
+    let root = tempfile::tempdir().unwrap();
+    let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
+    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
+    let owner = store.acquire().await.unwrap();
+    let outbox_path = root.path().join("private-worker-artifact-canary");
+    let mut outbox = Outbox::create_remote(&outbox_path, OutboxLimits::default(), store.id()).unwrap();
+    outbox.recover().await.unwrap();
+    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    let manifest = complete(&mut outbox).await;
+    let observation = &manifest.capture.observation_id;
+    let analytical_path = root.path().join("analytical");
+    let mut analytical = DeliveryJournal::create(&analytical_path, contract.clone()).unwrap();
+    match fault {
+        WorkerFault::CorruptAnalyticalManifest => {
+            let prepared = outbox.delivery().prepare(observation, contract.clone(), vec![]).await.unwrap();
+            analytical.register(&prepared).await.unwrap();
+            drop(analytical);
+            let db = analytical_path.join("delivery.sqlite3");
+            let connection = rusqlite::Connection::open(&db).unwrap();
+            let page: u32 = connection
+                .query_row("SELECT rootpage FROM sqlite_schema WHERE name='delivery_manifests'", [], |row| row.get(0))
+                .unwrap();
+            let page_size: u32 = connection.pragma_query_value(None, "page_size", |row| row.get(0)).unwrap();
+            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+            drop(connection);
+            let mut bytes = fs::read(&db).unwrap();
+            bytes[((page - 1) * page_size) as usize] = 0;
+            fs::write(&db, bytes).unwrap();
+            analytical = DeliveryJournal::open(&analytical_path, contract.clone()).unwrap();
+        }
+        WorkerFault::MissingArchiveCapture => {
+            fs::remove_dir_all(outbox_path.join("captures").join(observation)).unwrap();
+        }
+    }
+
+    let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract.clone(), store.clone()).unwrap();
+    let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract.clone()).unwrap();
+    let mut worker = DeliveryWorker::new(
+        outbox.delivery(),
+        DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
+        store.as_ref(),
+        &sink,
+        owner.fence().clone(),
+        contract,
+        DeliveryPolicy::default(),
+    )
+    .unwrap();
+    let errors = Mutex::new(Vec::new());
+    let report = |previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        if let Err(error) = result {
+            assert!(local_operation_error_detail(&error).is_none());
+            errors.lock().unwrap().push((previous.is_some(), error));
+        }
+        Ok(())
+    };
+    let cancellation = CollectionCancellation::default();
+    let error = tokio::time::timeout(Duration::from_secs(60), worker.run(&cancellation, &report))
+        .await
+        .expect("worker exits on a fatal storage failure")
+        .unwrap_err();
+    assert!(local_operation_error_detail(&error).is_none());
+    (error, errors.into_inner().unwrap())
+}
+
+#[tokio::test]
+async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_worker_exit() {
+    let (error, reports) = run_worker_with_fault(WorkerFault::CorruptAnalyticalManifest).await;
+    let class =
+        FailureClass::Io { kind: IoFailure::Corrupt, code: Some(StorageCode::Sqlite(rusqlite::ffi::SQLITE_CORRUPT)) };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Storage)));
+    assert_eq!(error.diagnostic().unwrap().class, Some(class));
+    let (_, range_error) = reports.iter().find(|(range, _)| *range).expect("range-specific journal error");
+    assert_eq!(range_error.detail, error.detail);
+    assert_eq!(range_error.diagnostic(), error.diagnostic());
+}
+
+#[tokio::test]
+async fn a_removed_archive_artifact_keeps_its_os_code_after_the_worker_reports_and_exits() {
+    let (error, reports) = run_worker_with_fault(WorkerFault::MissingArchiveCapture).await;
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    assert!(matches!(
+        error.diagnostic().unwrap().class,
+        Some(FailureClass::Io { kind: IoFailure::NotFound, code: Some(StorageCode::Os(code)) }) if code > 0
+    ));
+    let (_, reported) = reports.iter().find(|(range, _)| !*range).expect("worker-wide archive error");
+    assert_eq!(reported.detail, error.detail);
+    assert_eq!(reported.diagnostic(), error.diagnostic());
 }
 
 #[tokio::test]

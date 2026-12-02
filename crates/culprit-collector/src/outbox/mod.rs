@@ -55,7 +55,7 @@ pub(crate) struct OutboxQuarantines {
 mod tests;
 
 use crate::durable_fs;
-use crate::failure::{io_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use culprit_core::locate_error;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use std::{
@@ -139,14 +139,16 @@ impl Files {
     }
     fn create_with_identity(path: &Path, limits: OutboxLimits, identity: Identity) -> Result<Self> {
         validate_limits(&limits)?;
-        durable_fs::create_directory(path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::create_directory(path).map_err(|io| io_failure_at(locate_error!(storage()), &io, path))?;
         let owner_path = path.join("owner.lock");
         durable_fs::create_file(&owner_path)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &owner_path))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = lock(&owner_path)?;
-        durable_fs::create_directory(&path.join("captures")).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let captures = path.join("captures");
+        durable_fs::create_directory(&captures)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?;
         let journal = journal::Journal::create(&path.join("journal.sqlite3"), &identity.id, limits)?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
             journal
@@ -154,11 +156,12 @@ impl Files {
                 .execute("UPDATE metadata SET original_history_complete=1", [])
                 .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
+        let identity_path = path.join("identity.json");
         durable_fs::publish(
-            &path.join("identity.json"),
+            &identity_path,
             &durable_fs::json_bytes(&identity, 4096).map_err(|_| locate_error!(storage()))?,
         )
-        .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        .map_err(|io| io_failure_at(locate_error!(storage()), &io, &identity_path))?;
         Ok(Self {
             root: path.into(),
             journal,
@@ -329,17 +332,19 @@ impl Files {
         if capture.state != OutboxCaptureState::Ready {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        durable_fs::create_directory(destination).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::create_directory(destination)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?;
         let validated = artifacts::validate(&path.join("captures").join(observation_id), &capture, Some(destination))?;
         journal.check_receipt(&capture, &validated)?;
-        durable_fs::publish(&destination.join("manifest.json"), &validated.manifest_bytes)
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let manifest_path = destination.join("manifest.json");
+        durable_fs::publish(&manifest_path, &validated.manifest_bytes)
+            .map_err(|io| io_failure_at(locate_error!(storage()), &io, &manifest_path))?;
         Ok(OutboxReplay {
             capture: capture.identity,
             batches: validated.manifest.files.len() as u32,
             bytes: validated.bytes,
             directory_synced: durable_fs::sync_directory(destination)
-                .map_err(|io| io_failure(locate_error!(storage()), &io))?,
+                .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?,
         })
     }
 
@@ -435,13 +440,14 @@ impl Files {
     fn check_inventory(&self) -> Result<()> {
         let known = self.journal.ids()?;
         let mut seen = 0;
-        for entry in fs::read_dir(self.root.join("captures")).map_err(|io| io_failure(locate_error!(storage()), &io))? {
+        let directory = self.root.join("captures");
+        for entry in fs::read_dir(&directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, &directory))? {
             seen += 1;
             if seen > self.journal.limits.max_captures {
                 return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }
             let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
-            if !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_dir()
+            if !entry.file_type().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.is_dir()
                 || !entry.file_name().to_str().is_some_and(|id| known.contains(id))
             {
                 return Err(locate_error!(problem(OutboxProblem::Integrity)));
@@ -531,35 +537,39 @@ fn measure(directory: &Path) -> Result<u64> {
         .flat_map(|stream| [stream.file_name().to_owned(), format!("{}.part", stream.file_name())])
         .chain(["manifest.json".into(), ".manifest.json.new".into()])
         .collect();
-    for entry in fs::read_dir(directory).map_err(|io| io_failure(locate_error!(storage()), &io))? {
+    for entry in fs::read_dir(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))? {
         count += 1;
         if count > TelemetryStream::ALL.len() * 2 + 2 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        if !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_file()
+        if !entry.file_type().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.is_file()
             || !entry.file_name().to_str().is_some_and(|name| names.contains(name))
         {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         bytes = bytes
-            .checked_add(entry.metadata().map_err(|io| io_failure(locate_error!(storage()), &io))?.len())
+            .checked_add(
+                entry.metadata().map_err(|io| io_failure_at(locate_error!(storage()), &io, entry.path()))?.len(),
+            )
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
     }
     Ok(bytes)
 }
 fn read_identity(root: &Path) -> Result<Identity> {
     use std::io::Read;
-    if !fs::symlink_metadata(root.join("captures"))
-        .map_err(|io| io_failure(locate_error!(storage()), &io))?
+    let captures = root.join("captures");
+    if !fs::symlink_metadata(&captures)
+        .map_err(|io| io_failure_at(locate_error!(storage()), &io, &captures))?
         .file_type()
         .is_dir()
     {
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     let mut bytes = Vec::new();
-    durable_fs::regular_file(&root.join("identity.json"))
-        .map_err(|io| io_failure(locate_error!(storage()), &io))?
+    let identity_path = root.join("identity.json");
+    durable_fs::regular_file(&identity_path)
+        .map_err(|io| io_failure_at(locate_error!(storage()), &io, &identity_path))?
         .take(4097)
         .read_to_end(&mut bytes)
         .map_err(|io| io_failure(locate_error!(storage()), &io))?;
@@ -583,7 +593,7 @@ fn lock(path: &Path) -> Result<durable_fs::ExclusiveFile> {
     durable_fs::own_file(path).map_err(|error| match error {
         durable_fs::OwnershipError::InvalidFile => locate_error!(problem(OutboxProblem::Integrity)),
         durable_fs::OwnershipError::Contended => locate_error!(problem(OutboxProblem::Locked)),
-        durable_fs::OwnershipError::Io(error) => io_failure(locate_error!(storage()), &error),
+        durable_fs::OwnershipError::Io(error) => io_failure_at(locate_error!(storage()), &error, path),
     })
 }
 fn valid_id(id: &str) -> bool {

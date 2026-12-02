@@ -1825,6 +1825,25 @@ class NativeFailureTextTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: local_operation_error_detail"):
                         BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
 
+    def test_storage_attachment_is_limited_to_the_collectors_two_mappers_and_the_upload_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            collector = root / "crates/culprit-collector/src/failure.rs"
+            uploader = root / "crates/culprit-evidence/src/delivery/object_store/bridge.rs"
+            for path in (collector, uploader):
+                path.parent.mkdir(parents=True)
+            attach = "error.attach_storage_detail(text, path);"
+            collector.write_text(f"fn example() {{ {attach} {attach} }}")
+            uploader.write_text(f"fn example() {{ {attach} }}")
+            BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            collector.write_text(f"fn example() {{ {attach} }}")
+            with self.assertRaisesRegex(RuntimeError, r"expected 2 native detail site\(s\) for attach_storage_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            collector.write_text(f"fn example() {{ {attach} {attach} }}")
+            uploader.with_name("other.rs").write_text(f"fn example() {{ {attach} }}")
+            with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: attach_storage_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+
     def test_mcp_presenter_rejects_function_items_and_duplicate_releases(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

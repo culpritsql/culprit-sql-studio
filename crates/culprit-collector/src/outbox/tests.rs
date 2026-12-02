@@ -195,8 +195,8 @@ async fn journal_fault(outbox: &Outbox, sql: &'static str) {
 }
 
 #[tokio::test]
-async fn outbox_reservation_reports_sqlite_permission_without_native_text_or_path() {
-    use culprit_core::error::{FailureClass, IoFailure};
+async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter() {
+    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private-path-canary");
@@ -222,11 +222,28 @@ async fn outbox_reservation_reports_sqlite_permission_without_native_text_or_pat
     assert_eq!(error.message, problem(OutboxProblem::Storage).message);
     assert_eq!(error.hint, None);
     let diagnostic = error.diagnostic().unwrap();
-    assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::Permission)));
+    assert_eq!(
+        diagnostic.class,
+        Some(FailureClass::Io {
+            kind: IoFailure::Permission,
+            code: Some(StorageCode::Sqlite(rusqlite::ffi::SQLITE_READONLY))
+        })
+    );
     assert!(diagnostic.locator().unwrap().starts_with("culprit_collector::outbox::journal:"));
-    let rendered = format!("{error:?}");
-    assert!(!rendered.contains(&native_text));
-    assert!(!rendered.contains("private-path-canary"));
+    let local = local_operation_error_detail(&error).unwrap();
+    assert!(local.contains(&native_text));
+    assert!(!local.contains("private-path-canary"));
+    for shared in [format!("{error:?}"), serde_json::to_string(&error).unwrap()] {
+        assert!(!shared.contains(&native_text));
+        assert!(!shared.contains("private-path-canary"));
+    }
+    let status = outbox.status(10, None).await.unwrap();
+    assert_eq!(status.captures, 0);
+    for saved in crate::journal_open::tests::sidecars(&path.join("journal.sqlite3")).into_iter().flatten() {
+        let text = String::from_utf8_lossy(&saved);
+        assert!(!text.contains(&native_text));
+        assert!(!text.contains("private-path-canary"));
+    }
 }
 
 #[tokio::test]

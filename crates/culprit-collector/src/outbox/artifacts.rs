@@ -1,6 +1,6 @@
 //! Streaming proof of the exact files a journal commit or replay will reference.
 use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
-use crate::failure::io_failure;
+use crate::failure::{io_failure, io_failure_at};
 use culprit_core::locate_error;
 mod read;
 use crate::durable_fs;
@@ -41,10 +41,11 @@ pub(super) fn manifest_observed(
     observer: &mut dyn VerificationObserver,
 ) -> Result<Option<(CollectionManifest, Vec<u8>)>> {
     observer.check()?;
-    let input = match durable_fs::regular_file(&directory.join("manifest.json")) {
+    let path = directory.join("manifest.json");
+    let input = match durable_fs::regular_file(&path) {
         Ok(input) => input,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(io) => return Err(io_failure(locate_error!(integrity(), "outbox.manifest.open"), &io)),
+        Err(io) => return Err(io_failure_at(locate_error!(integrity(), "outbox.manifest.open"), &io, &path)),
     };
     let length =
         input.metadata().map_err(|io| io_failure(locate_error!(storage(), "outbox.manifest.metadata"), &io))?.len();
@@ -83,7 +84,7 @@ pub(super) fn validate_observed(
     VALIDATION_COUNT.with(|count| count.set(count.get() + 1));
     observer.check()?;
     if !std::fs::symlink_metadata(directory)
-        .map_err(|io| io_failure(locate_error!(integrity(), "outbox.artifacts.directory_metadata"), &io))?
+        .map_err(|io| io_failure_at(locate_error!(integrity(), "outbox.artifacts.directory_metadata"), &io, directory))?
         .file_type()
         .is_dir()
     {
@@ -93,13 +94,15 @@ pub(super) fn validate_observed(
     let mut names: HashSet<String> = streams.iter().map(|stream| stream.file_name().into()).collect();
     names.insert("manifest.json".into());
     for entry in std::fs::read_dir(directory)
-        .map_err(|io| io_failure(locate_error!(storage(), "outbox.artifacts.directory_list"), &io))?
+        .map_err(|io| io_failure_at(locate_error!(storage(), "outbox.artifacts.directory_list"), &io, directory))?
     {
         let entry =
             entry.map_err(|io| io_failure(locate_error!(storage(), "outbox.artifacts.directory_entry"), &io))?;
         if !entry
             .file_type()
-            .map_err(|io| io_failure(locate_error!(storage(), "outbox.artifacts.entry_type_read"), &io))?
+            .map_err(|io| {
+                io_failure_at(locate_error!(storage(), "outbox.artifacts.entry_type_read"), &io, entry.path())
+            })?
             .is_file()
             || !entry.file_name().to_str().is_some_and(|name| names.remove(name))
         {

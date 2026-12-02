@@ -10,7 +10,7 @@ use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
 use crate::outbox::OutboxDelivery;
 use culprit_core::locate_error;
-use culprit_core::{Result, telemetry::*};
+use culprit_core::{Error, Result, telemetry::*};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_read::cancellation::CollectionCancellation;
@@ -21,7 +21,15 @@ const HISTORY_WORK_PAGE: u32 = WORK_PAGE / 2;
 const RECENT_WORK_PAGE: u32 = WORK_PAGE - HISTORY_WORK_PAGE;
 const UPDATE_POLL_MILLIS: i64 = 60_000;
 const TURN_DELAY: Duration = Duration::from_millis(250);
-pub(super) type Report<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
+type ReportDelivery<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
+
+pub(super) struct Report<'a>(&'a ReportDelivery<'a>);
+
+impl Report<'_> {
+    pub(super) fn emit(&self, before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
+        (self.0)(before, result.map_err(Error::without_native_detail)).map_err(Error::without_native_detail)
+    }
+}
 
 pub struct DeliveryJournals<'a> {
     pub archive: &'a mut DeliveryJournal,
@@ -84,12 +92,13 @@ impl<'a> DeliveryWorker<'a> {
             },
         })
     }
-    pub async fn run(&mut self, cancellation: &CollectionCancellation, report: &Report<'_>) -> Result<()> {
+    pub async fn run(&mut self, cancellation: &CollectionCancellation, report: &ReportDelivery<'_>) -> Result<()> {
+        let report = Report(report);
         let archive = async {
             while !cancellation.is_cancelled() {
                 let delay = handle_turn(
-                    self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, report).await,
-                    report,
+                    self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
+                    &report,
                     self.archive.policy.retry_delay_ms,
                 )?;
                 wait(cancellation, delay).await;
@@ -99,15 +108,15 @@ impl<'a> DeliveryWorker<'a> {
         let analytical = async {
             while !cancellation.is_cancelled() {
                 let delay = handle_turn(
-                    self.analytical.work_once(chrono::Utc::now().timestamp_millis(), cancellation, report).await,
-                    report,
+                    self.analytical.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
+                    &report,
                     self.analytical.policy.retry_delay_ms,
                 )?;
                 wait(cancellation, delay).await;
             }
             Ok(())
         };
-        with_background(cancellation, archive, analytical).await
+        with_background(cancellation, archive, analytical).await.map_err(Error::without_native_detail)
     }
     #[cfg(test)]
     pub(crate) async fn work_once(
@@ -117,9 +126,10 @@ impl<'a> DeliveryWorker<'a> {
         report: impl FnMut(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Send,
     ) -> Result<()> {
         let report = std::sync::Mutex::new(report);
-        let report = |before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
+        let callback = |before: Option<&DeliveryEntry>, result: Result<DeliveryEntry>| {
             report.lock().map_err(|_| DeliveryProblem::Storage.error())?(before, result)
         };
+        let report = Report(&callback);
         handle_turn(
             self.archive.work_once(now, cancellation, &report).await,
             &report,
@@ -168,7 +178,7 @@ impl AnalyticalWorker<'_> {
                 .step(&id, &self.fence, now)
                 .await;
             let error = result.as_ref().err().filter(|error| fatal(error)).cloned();
-            report(Some(&before), result)?;
+            report.emit(Some(&before), result)?;
             if let Some(error) = error {
                 return Err(error);
             }
@@ -179,7 +189,8 @@ impl AnalyticalWorker<'_> {
 }
 fn handle_turn(result: Result<()>, report: &Report<'_>, retry_delay_ms: u32) -> Result<Duration> {
     if let Err(error) = result {
-        report(None, Err(error.clone()))?;
+        let error = error.without_native_detail();
+        report.emit(None, Err(error.clone()))?;
         if fatal(&error) {
             return Err(error);
         }

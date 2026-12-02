@@ -2,8 +2,9 @@
 import type { DatabaseFailure } from "./DatabaseFailure";
 import type { HttpFailure } from "./HttpFailure";
 import type { IoFailure } from "./IoFailure";
+import type { StorageCode } from "./StorageCode";
 
 /**
  * A machine-readable cause independent of the error's business detail and prose.
  */
-export type FailureClass = { "io": IoFailure } | { "http": HttpFailure } | { "database": { kind: DatabaseFailure, code?: string | number, } };
+export type FailureClass = { "io": { kind: IoFailure, code?: StorageCode, } } | { "http": HttpFailure } | { "database": { kind: DatabaseFailure, code?: string | number, } };

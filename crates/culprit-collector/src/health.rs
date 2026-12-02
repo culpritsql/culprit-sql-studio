@@ -4,7 +4,11 @@ mod synthesis;
 #[cfg(test)]
 pub(crate) mod tests;
 use culprit_core::locate_error;
-use culprit_core::{Result, SourceState, error::ErrorDiagnostic, telemetry::*};
+use culprit_core::{
+    Result, SourceState,
+    error::{ErrorDiagnostic, FailureClass, StorageCode},
+    telemetry::*,
+};
 pub use http::HealthServer;
 use std::{
     collections::BTreeMap,
@@ -100,6 +104,7 @@ struct FailureLabels {
     operation: &'static str,
     locator: String,
     class: &'static str,
+    storage_code: Option<StorageCode>,
 }
 
 pub struct HealthReply {
@@ -312,12 +317,16 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
         }
         for (labels, count) in &state.failure_diagnostics {
-            let FailureLabels { operation, locator, class } = labels;
-            writeln!(
+            let FailureLabels { operation, locator, class, storage_code } = labels;
+            write!(
                 body,
-                "culprit_collector_failure_diagnostics_total{{operation=\"{operation}\",locator=\"{locator}\",class=\"{class}\"}} {count}"
+                "culprit_collector_failure_diagnostics_total{{operation=\"{operation}\",locator=\"{locator}\",class=\"{class}\""
             )
             .map_err(|_| locate_error!(metric_error()))?;
+            if let Some(code) = storage_code {
+                write!(body, ",system_code=\"{code}\"").map_err(|_| locate_error!(metric_error()))?;
+            }
+            writeln!(body, "}} {count}").map_err(|_| locate_error!(metric_error()))?;
         }
         if state.failure_diagnostics_overflow > 0 {
             writeln!(
@@ -381,6 +390,7 @@ impl State {
                 operation,
                 locator: diagnostic.locator().unwrap_or_default().into(),
                 class: diagnostic.class.map_or("", |class| class.label()),
+                storage_code: diagnostic.class.and_then(FailureClass::storage_code),
             };
             let full = self.failure_diagnostics.len() >= MAX_FAILURE_DIAGNOSTICS;
             let count = match self.failure_diagnostics.entry(labels) {

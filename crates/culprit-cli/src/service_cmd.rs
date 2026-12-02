@@ -2,12 +2,17 @@ use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quaran
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_collector::service::{DeliveryJournalRole, ServiceReporter};
-use culprit_core::{Result, telemetry::*};
+use culprit_core::{Error, Result, telemetry::*};
 use culprit_engine::collector_service;
 use culprit_engine::collector_service::SourceMode;
 use culprit_engine::collector_service::config::CollectorConfig;
 use culprit_read::cancellation::CollectionCancellation;
-use std::{collections::BTreeMap, io::Write, path::PathBuf, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 #[derive(Subcommand)]
 pub(crate) enum ServiceCommand {
@@ -34,34 +39,37 @@ pub(crate) enum ServiceCommand {
     },
 }
 pub(crate) async fn run(command: ServiceCommand, out: &Out) -> Result<u8> {
-    let path = match &command {
-        ServiceCommand::Validate { config } | ServiceCommand::Init { config } | ServiceCommand::Run { config, .. } => {
-            config
-        }
-    };
-    let config = CollectorConfig::from_file(path)?;
     match command {
-        ServiceCommand::Validate { .. } => {
-            collector_service::validate(&config)?;
+        ServiceCommand::Validate { config } => {
+            collector_service::validate(&CollectorConfig::from_file(&config)?)?;
             out.done(&culprit_core::t!("service.cli.valid"));
             Ok(0)
         }
-        ServiceCommand::Init { .. } => {
-            collector_service::initialize(&config).await?;
+        ServiceCommand::Init { config } => {
+            collector_service::initialize(&CollectorConfig::from_file(&config)?).await?;
             out.done(&culprit_core::t!("service.cli.initialized"));
             Ok(0)
         }
-        ServiceCommand::Run { max_work, delivery_only, .. } => {
+        ServiceCommand::Run { config, max_work, delivery_only, .. } => {
             let mode = if delivery_only { SourceMode::DeliveryOnly } else { SourceMode::Collect };
-            let cancellation = CollectionCancellation::default();
-            let summary = crate::collection_shutdown::run(
-                &cancellation,
-                collector_service::run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
-            )
-            .await?;
-            Ok(if summary.incomplete > 0 { 2 } else { 0 })
+            finish_service_run(run_service(&config, mode, max_work, out).await)
         }
     }
+}
+
+async fn run_service(path: &Path, mode: SourceMode, max_work: Option<u32>, out: &Out) -> Result<FleetSummary> {
+    let config = CollectorConfig::from_file(path)?;
+    let cancellation = CollectionCancellation::default();
+    crate::collection_shutdown::run(
+        &cancellation,
+        collector_service::run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
+    )
+    .await
+}
+
+fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
+    let summary = result.map_err(Error::without_native_detail)?;
+    Ok(if summary.incomplete > 0 { 2 } else { 0 })
 }
 struct Reporter<'a> {
     out: &'a Out,
@@ -89,6 +97,7 @@ struct DeliveryDiagnosis {
     detail: Option<culprit_core::ErrorDetail>,
     locator: Option<String>,
     class: Option<&'static str>,
+    storage_code: Option<culprit_core::error::StorageCode>,
 }
 
 impl DeliveryChanges {
@@ -121,6 +130,7 @@ impl DeliveryChanges {
                     detail: error.detail,
                     locator: diagnostic.locator().map(str::to_owned),
                     class: diagnostic.class.map(|class| class.label()),
+                    storage_code: diagnostic.class.and_then(culprit_core::error::FailureClass::storage_code),
                 };
                 if self.diagnosed.get(&key) == Some(&diagnosis) {
                     return false;
@@ -359,6 +369,43 @@ fn output_failed() -> culprit_core::Error {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+
+    #[test]
+    fn service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence() {
+        use super::*;
+        use std::{env, process::Command};
+
+        const CHILD: &str = "CULPRIT_TEST_PRIVATE_SERVICE_EXIT";
+        const MARKER: &str = "private-service-exit-path-canary";
+        let executable = env::current_exe().unwrap();
+        let path = executable.join(MARKER);
+        let native = std::fs::symlink_metadata(path.join("owner.lock")).unwrap_err();
+        if env::var_os(CHILD).is_some() {
+            let error = culprit_collector::outbox::Outbox::open(&path).err().unwrap();
+            let local = culprit_core::error::local_operation_error_detail(&error).unwrap();
+            assert!(local.contains(MARKER));
+            assert!(local.contains(&native.to_string()));
+            let error = finish_service_run(Err(error)).unwrap_err();
+            Out::new(Format::Text).operation_error(&error);
+            return;
+        }
+
+        let output = Command::new(executable)
+            .args([
+                "--exact",
+                "service_cmd::tests::service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains(&format!("OS error {}", native.raw_os_error().unwrap())));
+        assert!(!stderr.contains(MARKER));
+        assert!(!stderr.contains(&native.to_string()));
+    }
+
     #[test]
     fn normal_startup_requires_an_independent_source_quiescence_assertion() {
         let args = ["culprit", "collect", "service", "run", "--config", "collector.json"];
@@ -395,10 +442,13 @@ mod tests {
         assert!(!changes.changed(Some(&previous), &Err(diagnosed)));
         let changed = culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.other");
         assert!(changes.changed(Some(&previous), &Err(changed.clone())));
-        let class = culprit_core::error::FailureClass::Io(culprit_core::error::IoFailure::Other);
-        let classified = changed.with_class(class);
-        assert!(changes.changed(Some(&previous), &Err(classified.clone())));
-        assert!(!changes.changed(Some(&previous), &Err(classified)));
+        let classified = |code| {
+            use culprit_core::error::{FailureClass, IoFailure, StorageCode};
+            changed.clone().with_class(FailureClass::Io { kind: IoFailure::Other, code: Some(StorageCode::Os(code)) })
+        };
+        assert!(changes.changed(Some(&previous), &Err(classified(24))));
+        assert!(!changes.changed(Some(&previous), &Err(classified(24))));
+        assert!(changes.changed(Some(&previous), &Err(classified(23))));
         let throttled = |seconds| {
             DeliveryProblem::Transport.error().with_class(culprit_core::error::FailureClass::Http(
                 culprit_core::error::HttpFailure::Throttled { retry_after_seconds: Some(seconds) },
