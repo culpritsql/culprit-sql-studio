@@ -663,3 +663,6 @@ mod tests {
         assert!(!root.path().join("source-admission").exists());
     }
 }
+
+#[cfg(test)]
+mod typed_opt_in_pins;

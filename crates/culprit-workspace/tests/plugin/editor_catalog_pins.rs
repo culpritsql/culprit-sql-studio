@@ -1,0 +1,59 @@
+use super::*;
+
+struct NoEditorCatalog;
+
+#[async_trait]
+impl Provider for NoEditorCatalog {
+    fn engine(&self) -> Engine {
+        Engine::Postgres
+    }
+
+    fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
+        None
+    }
+
+    async fn probe(&self) -> Result<ServerInfo> {
+        unreachable!("refusal precedes a probe")
+    }
+
+    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+        unreachable!("refusal precedes a scan")
+    }
+
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        unreachable!("refusal precedes an explain")
+    }
+
+    async fn live(&self) -> Result<LiveState> {
+        unreachable!("refusal precedes sampling")
+    }
+
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        unreachable!("the plugin declined catalog queries")
+    }
+}
+
+#[tokio::test]
+async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open_in(dir.path()).with_provider(
+        Engine::Postgres,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap(),
+    );
+    workspace
+        .add_connection(NewConnection {
+            name: "no-editor-catalog".into(),
+            input: "postgres://reader@replay.invalid:5432/demo".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let error = workspace.catalog("no-editor-catalog").await.expect_err("explicit plugin refusal");
+    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+}

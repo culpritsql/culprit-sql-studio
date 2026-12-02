@@ -429,3 +429,5 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
 }
 
 mod global_variables;
+
+mod server_version_pins;

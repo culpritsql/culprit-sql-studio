@@ -173,3 +173,5 @@ fn a_saved_point_needs_the_same_outer_database_namespace_and_known_identity_with
     });
     assert!(!read.target.snapshot_namespace_comparison(&outer).allows_comparison());
 }
+
+mod profile_pins;

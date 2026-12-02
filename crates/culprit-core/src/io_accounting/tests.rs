@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(feature = "telemetry")]
 use crate::{FileIo, FileKind, FileScope};
 
+#[cfg(feature = "telemetry")]
 fn log(context: FileIoContext) -> FileIo {
     FileIo {
         name: "native-log".into(),
@@ -47,6 +49,7 @@ fn native_accounting_keys_and_direction_validation_are_explicit() {
     assert!(FileIoContext { replica_id: Some("native-replica:17".into()), ..FileIoContext::STORAGE }.is_valid());
 }
 
+#[cfg(feature = "telemetry")]
 #[test]
 fn logs_from_different_accounting_domains_or_replicas_never_merge() {
     let physical = log(FileIoContext::STORAGE);
@@ -67,6 +70,7 @@ fn logs_from_different_accounting_domains_or_replicas_never_merge() {
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[test]
 fn source_reference_identity_excludes_counters_but_keeps_native_period_and_replica() {
     let original = log(FileIoContext::STORAGE);
@@ -81,6 +85,7 @@ fn source_reference_identity_excludes_counters_but_keeps_native_period_and_repli
     assert!(serde_json::from_value::<FileIo>(changed).is_err(), "unknown old semantics are not upgraded to storage");
 }
 
+#[cfg(feature = "telemetry")]
 #[test]
 fn file_coverage_uses_its_own_period_and_localizes_independently_of_engine() {
     let fixture = include_str!("../../../../fixtures/mssql-demo.report.json");

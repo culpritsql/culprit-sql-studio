@@ -346,3 +346,6 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
     }
     current.server.engine.spec().compare_engine_observations(previous, current);
 }
+
+#[cfg(all(test, feature = "telemetry"))]
+mod sqlite_baseline_tests;

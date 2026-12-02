@@ -1,0 +1,33 @@
+use super::{explain, snapshot_with};
+use culprit_core::{Engine, LocalizedText, SourceOutcome, SourceState, WaitStat, source_id};
+
+#[test]
+fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settings() {
+    culprit_core::i18n::scope("en", || {
+        let mut snapshot = snapshot_with(Engine::Mssql);
+        snapshot.server.version = "13.0.6300.2".into();
+        snapshot.server.product = "SQL Server 2016".into();
+        snapshot.server.set_platform(None);
+        snapshot.waits =
+            vec![WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: 10.0, tasks: None }];
+        snapshot.sources = [("Recorded refusal.", SourceState::Unavailable), ("Later evidence.", SourceState::Empty)]
+            .into_iter()
+            .map(|(reason, state)| SourceOutcome {
+                source: source_id::QUERY_STORE_SETTINGS.to_ascii_uppercase(),
+                state,
+                reason: Some(LocalizedText::raw(reason)),
+            })
+            .collect();
+
+        let last_note = |snapshot: &_| explain(snapshot).unwrap().notes.pop().unwrap();
+        assert_eq!(
+            last_note(&snapshot),
+            "These are server totals since startup and can't be tied to queries. Recorded refusal."
+        );
+        snapshot.sources.remove(0);
+        assert_eq!(
+            last_note(&snapshot),
+            "These are server totals since startup and can't be tied to queries. Query Store on SQL Server 2016 doesn't record waits per query; SQL Server 2017 and later do."
+        );
+    });
+}

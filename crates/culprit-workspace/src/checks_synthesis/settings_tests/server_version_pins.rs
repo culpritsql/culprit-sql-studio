@@ -1,0 +1,27 @@
+use super::*;
+
+#[tokio::test]
+async fn retained_settings_keep_the_native_version_and_project_the_legacy_patch_version() {
+    let (mut source, records) = test_support::settings_finding_evidence(Case::Disabled);
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::Acquisition { execution, settings_context: Some(settings) }),
+        ..
+    } = &mut source.observation
+    else {
+        panic!("settings fixture must have an acquisition header");
+    };
+    settings.version = "90624".into();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut execution.partition else {
+        panic!("settings fixture must have a qualified local owner");
+    };
+    *epoch = Some(postgres_activity_epoch("7", "2019-01-01T00:00:00Z", 90624));
+
+    let capture = read(source, records, EvidenceFamily::SettingObservations).await;
+    let original = capture.verified_original().unwrap();
+    let retained =
+        crate::collected_evidence::analyze_settings_original(&original, &culprit_checks::Pipeline::builtin()).unwrap();
+    let snapshot = &retained.report.snapshot;
+    assert_eq!(snapshot.server.version, "9.6.24");
+    assert_eq!(snapshot.server.product, "PostgreSQL 9.6.24");
+    assert_eq!(culprit_core::facts::postgres::settings_read(snapshot).unwrap().settings_context.version, "90624");
+}

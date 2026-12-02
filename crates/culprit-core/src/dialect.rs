@@ -461,6 +461,9 @@ mod tests {
     }
 
     #[cfg(feature = "telemetry")]
+    mod native_definition_pins;
+
+    #[cfg(feature = "telemetry")]
     fn base_table(schema: &str, name: &str) -> TableStat {
         TableStat {
             schema: schema.into(),

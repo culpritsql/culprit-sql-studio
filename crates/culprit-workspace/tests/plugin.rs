@@ -1055,3 +1055,5 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     );
     let _ = std::fs::remove_dir_all(home);
 }
+
+mod editor_catalog_pins;

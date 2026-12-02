@@ -721,3 +721,8 @@ mod log_governance_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod period_pins;
+#[cfg(test)]
+mod query_store_note_pins;

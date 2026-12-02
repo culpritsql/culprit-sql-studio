@@ -847,3 +847,6 @@ memory-use | Memory allocated against its limit | Info | 7d selected; 60 minutes
         assert_eq!(p.signal("memory-grants-pending").unwrap().status, SignalStatus::Good);
     }
 }
+
+#[cfg(test)]
+mod label_pins;
