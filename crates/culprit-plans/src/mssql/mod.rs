@@ -7,9 +7,11 @@ use culprit_core::{
     Properties, Result,
 };
 use roxmltree::{Document, Node};
+use statement_input::StatementInput;
 
 #[cfg(feature = "telemetry")]
 mod cached_definitions;
+mod capture_input;
 pub mod deadlocks;
 pub mod events;
 mod hash_join;
@@ -24,15 +26,21 @@ mod relational_inputs;
 mod retained;
 mod scan_completion;
 mod statement;
-#[cfg(any(all(test, feature = "telemetry"), feature = "test-support"))]
+mod statement_input;
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod xel;
 #[cfg(feature = "telemetry")]
 pub use cached_definitions::{parse_cached_definition, parse_retained_definition};
+pub use capture_input::{
+    CachedInputContext, OriginalStatementEvidence, PlanInputOrigin, original_statement_evidence, parse_cached_statement,
+};
 pub use retained::clear_unrecorded_times;
 pub use statement::{native_statement_from_prefix, statement_from_prefix};
+#[cfg(test)]
+use test_support::test_read_context;
 #[cfg(all(test, feature = "telemetry"))]
-use test_support::{test_read_context, test_source};
+use test_support::test_source;
 
 /// RelOp children that describe the operator rather than being the operator itself.
 const RELOP_METADATA: &[&str] =
@@ -137,147 +145,36 @@ pub fn parse_native_statement(xml: &str, query_hash: Option<&str>) -> Result<Pla
     })
 }
 
-pub struct CachedInputContext<'a> {
-    pub statement: &'a culprit_core::telemetry::CachedStatementContext,
-    pub module_parameters: Option<&'a culprit_core::telemetry::MssqlModuleParameters>,
-    pub text: Option<&'a str>,
-    pub origin: PlanInputOrigin<'a>,
-}
-
-pub enum PlanInputOrigin<'a> {
-    /// Only the original acquisition can supply this namespace; a pooled probe or current connection cannot.
-    OriginalNative {
-        read: Option<&'a culprit_core::telemetry::NativeReadContext>,
-    },
-    #[cfg(feature = "telemetry")]
-    OriginalCapture {
-        source: &'a culprit_core::telemetry::CollectionDescription,
-    },
-    StoredRedacted {
-        proof: Option<&'a culprit_core::telemetry::MssqlRelationalInputProof>,
-    },
-}
-
-impl PlanInputOrigin<'_> {
-    fn native_read(&self) -> Option<&culprit_core::telemetry::NativeReadContext> {
-        match self {
-            Self::OriginalNative { read } => *read,
-            _ => None,
-        }
-    }
-
-    fn original_target(&self) -> Option<&culprit_core::telemetry::CollectionTarget> {
-        match self {
-            Self::OriginalNative { read: Some(read) } if read.has_qualified_local_owner() => Some(&read.target),
-            #[cfg(feature = "telemetry")]
-            Self::OriginalCapture { source }
-                if source.is_partition_qualified()
-                    && matches!(source.partition, culprit_core::telemetry::SourcePartition::InstanceLocal { .. }) =>
-            {
-                Some(&source.target)
-            }
-            _ => None,
-        }
-    }
-
-    fn retained_proof(&self) -> Option<&culprit_core::telemetry::MssqlRelationalInputProof> {
-        match self {
-            Self::StoredRedacted { proof } => *proof,
-            _ => None,
-        }
-    }
-}
-
-/// Parse once and qualify declarations while the exact native statement/scope still exists. A detached Plan tree
-/// or a variable-shaped display name cannot establish which module owns an input introduced by inlined code.
-pub fn parse_cached_statement(xml: &str, context: CachedInputContext<'_>) -> Result<Plan> {
-    if !context.is_valid() {
-        return Err(invalid_data());
-    }
+fn read_selected_statement(xml: &str, input: StatementInput<'_>) -> Result<Plan> {
     crate::xml::read(xml, |doc| {
         let doc = doc.map_err(unreadable)?;
-        let hash = context.statement.query_hash.as_deref();
-        read_statement(&doc, xml, StatementSelection::Native(hash), Some(context))
+        read_statement(&doc, xml, StatementSelection::Native(input.query_hash), Some(input))
     })
 }
 
-impl CachedInputContext<'_> {
-    fn matches_original_statement(&self, statement: Node<'_, '_>) -> bool {
-        statement.has_tag_name_local("StmtSimple")
-            && children(statement, "QueryPlan").take(2).count() == 1
-            && statement.attribute("StatementText").is_some_and(|native| self.matches_original_text(native))
-            && statement
-                .attribute("QueryHash")
-                .zip(self.statement.query_hash.as_deref())
-                .is_some_and(|(native, observed)| native.eq_ignore_ascii_case(observed))
-    }
-
-    fn matches_original_text(&self, native: &str) -> bool {
-        let Some(original) = self.text else {
-            return false;
-        };
-        if native.trim() == original.trim() {
-            return true;
-        }
-        // Some native last-known plans put the complete batch/module in StatementText. Only the held original
-        // scope and complete native UTF-16 offsets may select its statement; stored redacted text cannot rebind.
-        if self.origin.original_target().is_none() || !self.is_valid() {
-            return false;
-        }
-        native_statement_from_prefix(self.statement, Some(native)).is_ok_and(|selected| selected == original)
-    }
-
-    fn is_valid(&self) -> bool {
-        self.statement.is_valid()
-            && self.statement.identity.has_plan_handle()
-            && self.statement.identity.has_sql_handle()
-            && self.origin.native_read().is_none_or(|read| {
-                read.is_valid() && read.target.database().is_some() && read.target.engine() == Engine::Mssql
-            })
-            && match &self.origin {
-                #[cfg(feature = "telemetry")]
-                PlanInputOrigin::OriginalCapture { source } => {
-                    source.target.engine() == Engine::Mssql
-                        && source.target.database().is_some()
-                        && source.partition.is_valid_for(&source.target)
-                }
-                _ => true,
-            }
-    }
+struct StatementEvidence {
+    relational_inputs: Option<std::collections::BTreeMap<u32, culprit_core::plan_facts::RelationalInput>>,
+    parameter_context: Option<culprit_core::plan_facts::PlanParameterContext>,
 }
 
-/// Optional classification of already-retained native bodies. No source I/O, counters or plan display tree are
-/// acquired here; unsupported/ambiguous native scope keeps the payload but supplies no positive proof.
-pub struct OriginalStatementEvidence {
-    pub relational_inputs: Option<Vec<culprit_core::telemetry::MssqlRelationalInputBinding>>,
-    pub parameter_context: Option<culprit_core::plan_facts::PlanParameterContext>,
-}
-
-pub fn original_statement_evidence(xml: &str, context: CachedInputContext<'_>) -> Option<OriginalStatementEvidence> {
-    if !context.is_valid() || matches!(context.origin, PlanInputOrigin::StoredRedacted { .. }) {
-        return None;
-    }
+fn read_original_evidence(
+    xml: &str,
+    input: &StatementInput<'_>,
+    #[cfg(all(test, feature = "telemetry"))] on_statement_mismatch: impl FnOnce(Node<'_, '_>) + Send,
+) -> Option<StatementEvidence> {
     crate::xml::read(xml, |doc| {
         let doc = doc.ok()?;
-        let statement =
-            select_statement(&doc, StatementSelection::Native(context.statement.query_hash.as_deref())).ok()?;
-        let relational_inputs = relational_inputs::classify(statement, Some(&context))
-            .ok()
-            .filter(|bindings| !bindings.is_empty())
-            .map(|bindings| {
-                bindings
-                    .into_iter()
-                    .map(|(node_id, input)| culprit_core::telemetry::MssqlRelationalInputBinding { node_id, input })
-                    .collect()
-            });
-        let original_statement_matches = context.matches_original_statement(statement);
-        #[cfg(test)]
+        let statement = select_statement(&doc, StatementSelection::Native(input.query_hash)).ok()?;
+        let relational_inputs =
+            relational_inputs::classify(statement, Some(input)).ok().filter(|bindings| !bindings.is_empty());
+        let original_statement_matches = input.matches_original_statement(statement);
+        #[cfg(all(test, feature = "telemetry"))]
         if !original_statement_matches {
-            original_statement_diagnostics::report(statement, &context);
+            on_statement_mismatch(statement);
         }
         let parameter_context =
             original_statement_matches.then(|| query_plan_of(statement).and_then(parameters::read)).flatten();
-        Some(OriginalStatementEvidence { relational_inputs, parameter_context })
+        Some(StatementEvidence { relational_inputs, parameter_context })
     })
 }
 
@@ -358,7 +255,7 @@ fn read_statement(
     doc: &Document,
     xml: &str,
     selection: StatementSelection<'_>,
-    input: Option<CachedInputContext<'_>>,
+    input: Option<StatementInput<'_>>,
 ) -> Result<Plan> {
     let statement = select_statement(doc, selection)?;
     let query_plan = query_plan_of(statement).expect("selected on QueryPlan above");
@@ -435,10 +332,8 @@ fn read_statement(
     }
 
     let mut facts = statement_facts(statement, query_plan);
-    if input.as_ref().is_some_and(|context| {
-        !matches!(context.origin, PlanInputOrigin::StoredRedacted { .. })
-            && !context.matches_original_statement(statement)
-    }) && let Some(context) = &mut facts.parameter_context
+    if input.as_ref().is_some_and(|context| context.is_original() && !context.matches_original_statement(statement))
+        && let Some(context) = &mut facts.parameter_context
     {
         parameters::withhold_statement_binding(context);
     }

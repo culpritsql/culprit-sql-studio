@@ -22,5 +22,5 @@ pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

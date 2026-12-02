@@ -11,21 +11,12 @@ pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &Coll
     if !definition.is_valid() {
         return Err(crate::mssql::invalid_data());
     }
-    let DefinitionPayload::Available { text: xml, .. } = &definition.estimated_plan.payload else {
-        return Err(crate::mssql::invalid_data());
-    };
-    let statement = match &definition.statement.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.as_str()),
-        DefinitionPayload::Unavailable { .. } => None,
-    };
-    let mut plan = super::parse_cached_statement(
-        xml,
-        super::CachedInputContext {
-            statement: &definition.context,
-            module_parameters: definition.module_parameters.as_ref(),
-            text: statement,
-            origin: super::PlanInputOrigin::StoredRedacted { proof: definition.relational_input_proof.as_ref() },
-        },
+    let mut plan = parse_bound_plan(
+        &definition.context,
+        definition.module_parameters.as_ref(),
+        &definition.statement,
+        &definition.estimated_plan,
+        definition.relational_input_proof.as_ref(),
     )?;
     plan.facts_mut().current_type_schema = definition.current_type_schema.clone().map(Box::new);
     Ok(plan)
@@ -42,21 +33,12 @@ pub fn parse_retained_definition(
     if !definition.is_valid() {
         return Err(crate::mssql::invalid_data());
     }
-    let DefinitionPayload::Available { text: xml, .. } = &definition.batch_plan.payload else {
-        return Err(crate::mssql::invalid_data());
-    };
-    let statement = match &definition.statement.payload {
-        DefinitionPayload::Available { text, .. } => Some(text.as_str()),
-        DefinitionPayload::Unavailable { .. } => None,
-    };
-    let mut plan = super::parse_cached_statement(
-        xml,
-        super::CachedInputContext {
-            statement: &definition.context,
-            module_parameters: definition.module_parameters.as_ref(),
-            text: statement,
-            origin: super::PlanInputOrigin::StoredRedacted { proof: definition.relational_input_proof.as_ref() },
-        },
+    let mut plan = parse_bound_plan(
+        &definition.context,
+        definition.module_parameters.as_ref(),
+        &definition.statement,
+        &definition.batch_plan,
+        definition.relational_input_proof.as_ref(),
     )?;
     if let Some(proof) = &definition.parameter_context_proof {
         super::parameters::restore(&mut plan, &proof.context)?;
@@ -64,6 +46,31 @@ pub fn parse_retained_definition(
     plan.facts_mut().current_type_schema = definition.current_type_schema.clone().map(Box::new);
     crate::mssql::clear_unrecorded_times(&mut plan);
     Ok(plan)
+}
+
+fn parse_bound_plan(
+    statement: &CachedStatementContext,
+    module_parameters: Option<&MssqlModuleParameters>,
+    statement_payload: &MssqlCachedPayload,
+    plan_payload: &MssqlCachedPayload,
+    proof: Option<&MssqlRelationalInputProof>,
+) -> Result<Plan> {
+    let DefinitionPayload::Available { text: xml, .. } = &plan_payload.payload else {
+        return Err(crate::mssql::invalid_data());
+    };
+    let text = match &statement_payload.payload {
+        DefinitionPayload::Available { text, .. } => Some(text.as_str()),
+        DefinitionPayload::Unavailable { .. } => None,
+    };
+    super::parse_cached_statement(
+        xml,
+        super::CachedInputContext {
+            statement,
+            module_parameters,
+            text,
+            origin: super::PlanInputOrigin::StoredRedacted { proof },
+        },
+    )
 }
 
 fn require_source(source: &CollectionDescription, dataset: SnapshotDataset) -> Result<()> {

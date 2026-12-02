@@ -25,7 +25,7 @@ pub(super) fn withhold_statement_binding(context: &mut PlanParameterContext) {
     }
 }
 
-#[cfg(feature = "telemetry")]
+#[cfg(any(test, feature = "telemetry"))]
 pub(super) fn restore(plan: &mut culprit_core::Plan, context: &PlanParameterContext) -> culprit_core::Result<()> {
     let invalid = || culprit_core::telemetry::DeliveryProblem::Integrity.error();
     if !context.is_valid()
@@ -62,7 +62,7 @@ pub(super) fn restore(plan: &mut culprit_core::Plan, context: &PlanParameterCont
 }
 
 // Redaction may change Recorded to Redacted/Unqualified; it does not add or remove native value attributes.
-#[cfg(feature = "telemetry")]
+#[cfg(any(test, feature = "telemetry"))]
 fn attribute_presence_matches(original: State, reparsed: State) -> bool {
     (original == State::NotRecorded) == (reparsed == State::NotRecorded)
 }

@@ -30,6 +30,7 @@ pub fn test_read_context(database: &str) -> culprit_core::telemetry::NativeReadC
     }
 }
 
+#[cfg(feature = "telemetry")]
 pub fn test_source(
     dataset: culprit_core::telemetry::SnapshotDataset,
 ) -> culprit_core::telemetry::CollectionDescription {

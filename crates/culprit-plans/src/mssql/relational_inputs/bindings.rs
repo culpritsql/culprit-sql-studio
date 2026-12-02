@@ -1,18 +1,15 @@
 //! A closed original SQL/Object map. Expanded views, synonyms, functions and ambiguous access paths cannot supply
 //! another scope's variable kind merely because its Table or Alias has the same spelling.
 use super::{LocalName, Node};
-use culprit_core::{
-    sql::{
-        MssqlRelationName, MssqlRelationReference, identifier_parts, mssql_redacted_relational_references,
-        mssql_relational_references,
-    },
-    telemetry::CollectionTarget,
+use culprit_core::sql::{
+    MssqlRelationName, MssqlRelationReference, identifier_parts, mssql_redacted_relational_references,
+    mssql_relational_references,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) enum Namespace<'a> {
     Unknown,
-    Original(&'a CollectionTarget),
+    Original(&'a str),
     Retained,
 }
 
@@ -117,9 +114,7 @@ impl NativeObject {
 
     fn matches_database(&self, explicit: Option<&str>, namespace: &Namespace<'_>) -> bool {
         match namespace {
-            Namespace::Original(target) => explicit
-                .or_else(|| target.database().map(|database| database.database.as_str()))
-                .is_some_and(|database| self.database.as_deref() == Some(database)),
+            Namespace::Original(database) => self.database.as_deref() == Some(explicit.unwrap_or(database)),
             Namespace::Retained => self.database.is_some(),
             Namespace::Unknown => false,
         }

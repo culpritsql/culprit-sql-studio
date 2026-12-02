@@ -9,7 +9,10 @@ use culprit_core::{
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
-use super::LocalName;
+use super::{
+    LocalName,
+    statement_input::{ExpectedBindings, StatementInput, StatementOrigin},
+};
 mod bindings;
 
 pub(super) fn from_operator(operator: Node<'_, '_>) -> Option<RelationalInput> {
@@ -36,7 +39,7 @@ pub(super) fn from_operator(operator: Node<'_, '_>) -> Option<RelationalInput> {
 pub(super) fn qualify(
     root: &mut PlanNode,
     statement: Node<'_, '_>,
-    context: Option<&super::CachedInputContext<'_>>,
+    context: Option<&StatementInput<'_>>,
 ) -> Result<()> {
     let inputs = classify(statement, context)?;
     apply_inputs(root, &inputs);
@@ -45,15 +48,16 @@ pub(super) fn qualify(
 
 pub(super) fn classify(
     statement: Node<'_, '_>,
-    context: Option<&super::CachedInputContext<'_>>,
+    context: Option<&StatementInput<'_>>,
 ) -> Result<BTreeMap<u32, RelationalInput>> {
-    let proof = context.and_then(|context| context.origin.retained_proof());
-    let namespace = if proof.is_some() {
-        bindings::Namespace::Retained
-    } else if let Some(target) = context.and_then(|context| context.origin.original_target()) {
-        bindings::Namespace::Original(target)
-    } else {
-        bindings::Namespace::Unknown
+    let (namespace, expected) = match context.map(|input| &input.origin) {
+        Some(StatementOrigin::StoredRedacted { bindings: Some(expected) }) => {
+            (bindings::Namespace::Retained, Some(expected))
+        }
+        Some(StatementOrigin::Original { namespace: Some(original) }) => {
+            (bindings::Namespace::Original(original.database), None)
+        }
+        _ => (bindings::Namespace::Unknown, None),
     };
     let bound = direct_statement_scope(statement).then(|| bindings::parameters(statement, namespace)).flatten();
     let inputs: BTreeMap<_, _> = bound
@@ -61,22 +65,21 @@ pub(super) fn classify(
         .into_iter()
         .filter_map(|(id, name)| {
             let local = local_declaration(statement, &name);
-            let parameter = context.and_then(|context| module_parameter(statement, context, &name));
+            let parameter = context.and_then(|context| context.module_parameter(statement, &name));
             match (local, parameter) {
                 (Some(input), None) | (None, Some(input)) => Some((id, input)),
                 _ => None,
             }
         })
         .collect();
-    if let Some(proof) = proof {
-        let observed = inputs
-            .iter()
-            .map(|(node_id, input)| culprit_core::telemetry::MssqlRelationalInputBinding {
-                node_id: *node_id,
-                input: *input,
-            })
-            .collect::<Vec<_>>();
-        if !proof.is_valid() || proof.bindings != observed {
+    if let Some(expected) = expected {
+        let matches = match expected {
+            ExpectedBindings::Invalid => false,
+            ExpectedBindings::Checked(expected) => {
+                inputs.iter().map(|(&id, &input)| (id, input)).eq(expected.iter().copied())
+            }
+        };
+        if !matches {
             return Err(culprit_core::telemetry::DeliveryProblem::Integrity.error());
         }
     }
@@ -97,20 +100,6 @@ fn local_declaration(statement: Node<'_, '_>, name: &str) -> Option<RelationalIn
         .count();
     (declarations == 1)
         .then_some(RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration })
-}
-
-/// Original module proof remains useful without a reader namespace for a closed all-variable query. Namespace-
-/// sensitive named relations have already been refused by the shared binding pass when that context is absent.
-fn module_parameter(
-    statement: Node<'_, '_>,
-    context: &super::CachedInputContext<'_>,
-    name: &str,
-) -> Option<RelationalInput> {
-    let parameters = context.module_parameters?;
-    if !parameters.is_valid_for(context.statement) || !context.matches_original_statement(statement) {
-        return None;
-    }
-    parameters.input(context.statement, name)
 }
 
 fn apply_inputs(node: &mut PlanNode, inputs: &BTreeMap<u32, RelationalInput>) {

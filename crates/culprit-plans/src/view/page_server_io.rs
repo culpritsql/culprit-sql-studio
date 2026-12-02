@@ -32,5 +32,5 @@ fn metric(io: &PlanPageServerIo, metric: PlanPageServerMetric, key: culprit_core
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "telemetry"))]
 mod tests;

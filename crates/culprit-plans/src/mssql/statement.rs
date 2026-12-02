@@ -1,4 +1,5 @@
 //! A complete native batch prefix can supply only its own UTF-16 statement slice, never a hash representative.
+use super::statement_input::{BatchSlice, BatchSliceError};
 use culprit_core::{
     Engine,
     telemetry::{CachedStatementContext, DefinitionPayload, PayloadUnavailable},
@@ -23,26 +24,25 @@ pub fn native_statement_from_prefix(
     let Some(prefix) = prefix else {
         return unavailable(PayloadUnavailable::Missing);
     };
+    batch_slice(context)?.statement(prefix).map_err(|error| match error {
+        BatchSliceError::Empty => PayloadUnavailable::Missing,
+        BatchSliceError::Invalid => PayloadUnavailable::SourceUnavailable,
+    })
+}
+
+pub(super) fn batch_slice(context: &CachedStatementContext) -> Result<BatchSlice, PayloadUnavailable> {
     if !context.source_text_complete {
-        return unavailable(PayloadUnavailable::NotCollected);
+        return Err(PayloadUnavailable::NotCollected);
     }
-    let utf16 = prefix.encode_utf16().collect::<Vec<_>>();
-    if context.source_text_bytes.as_deref().and_then(|bytes| bytes.parse::<usize>().ok()) != Some(utf16.len() * 2) {
-        return unavailable(PayloadUnavailable::SourceUnavailable);
-    }
-    let start = context.identity.statement_start_bytes as usize / 2;
-    let end = match context.identity.statement_end_bytes {
-        -1 => utf16.len(),
-        offset if offset >= 0 && offset as usize <= utf16.len() * 2 => (offset as usize / 2 + 1).min(utf16.len()),
-        _ => return unavailable(PayloadUnavailable::SourceUnavailable),
-    };
-    let Some(selected) = utf16.get(start..end) else {
-        return unavailable(PayloadUnavailable::SourceUnavailable);
-    };
-    let Ok(statement) = String::from_utf16(selected) else {
-        return unavailable(PayloadUnavailable::SourceUnavailable);
-    };
-    if statement.trim().is_empty() { unavailable(PayloadUnavailable::Missing) } else { Ok(statement) }
+    Ok(BatchSlice {
+        source_bytes: context
+            .source_text_bytes
+            .as_deref()
+            .and_then(|bytes| bytes.parse().ok())
+            .ok_or(PayloadUnavailable::SourceUnavailable)?,
+        start_bytes: context.identity.statement_start_bytes,
+        end_bytes: context.identity.statement_end_bytes,
+    })
 }
 
 #[cfg(test)]

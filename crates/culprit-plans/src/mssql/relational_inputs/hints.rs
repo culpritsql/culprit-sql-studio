@@ -1,5 +1,6 @@
 //! Exercise the one cached-statement parser under real SQL hint syntax; syntax supplies no input-kind authority.
 use crate::mssql::{CachedInputContext, PlanInputOrigin, parse_cached_statement, test_read_context};
+#[cfg(feature = "telemetry")]
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{plan_facts::RelationalInputKind, telemetry::*};
 
@@ -83,6 +84,34 @@ fn accepted_hint_syntax_cannot_replace_native_readonly_namespace_alias_or_comple
     }
 }
 
+#[test]
+fn malformed_plan_text_takes_precedence_over_an_invalid_relational_proof() {
+    let statement = context(SQL);
+    let invalid =
+        MssqlRelationalInputProof { source_scope: String::new(), input_sha256: String::new(), bindings: vec![] };
+    let parse = |plan, proof| {
+        parse_cached_statement(
+            plan,
+            CachedInputContext {
+                statement: &statement,
+                module_parameters: None,
+                text: Some(SQL),
+                origin: PlanInputOrigin::StoredRedacted { proof },
+            },
+        )
+        .unwrap_err()
+    };
+    let expected = parse("<ShowPlanXML", None);
+    let actual = parse("<ShowPlanXML", Some(&invalid));
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+
+    let plan = xml(SQL, "app", "r");
+    let actual = parse(&plan, Some(&invalid));
+    let expected = DeliveryProblem::Integrity.error();
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+}
+
+#[cfg(feature = "telemetry")]
 fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
     let original = original_plan(SQL, "app", "r", true);
     let binding =
@@ -102,6 +131,7 @@ fn stored_definition(source: &CollectionDescription) -> MssqlCachedDefinition {
     definition
 }
 
+#[cfg(feature = "telemetry")]
 fn stored_payload(text: &str, redact: fn(&str, culprit_core::Engine) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((text.encode_utf16().count() * 2).to_string()),
@@ -110,6 +140,7 @@ fn stored_payload(text: &str, redact: fn(&str, culprit_core::Engine) -> Definiti
     }
 }
 
+#[cfg(feature = "telemetry")]
 #[test]
 fn exported_redacted_definition_reuses_exact_original_proof_and_missing_or_tampered_proof_cannot_rebind() {
     let source = crate::mssql::test_source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));

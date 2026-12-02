@@ -25,27 +25,23 @@ fn full_batch_binding_itself_requires_qualified_original_scope_and_never_rebinds
         source_text_complete: true,
     };
     let source = super::test_source(SnapshotDataset::RetainedPlans);
-    assert!(
-        input(&native, fragment, PlanInputOrigin::OriginalCapture { source: &source }).matches_original_text(&full)
-    );
-    assert!(!input(&native, fragment, PlanInputOrigin::StoredRedacted { proof: None }).matches_original_text(&full));
-    assert!(!input(&native, fragment, PlanInputOrigin::OriginalNative { read: None }).matches_original_text(&full));
+    assert!(matches_text(&native, fragment, PlanInputOrigin::OriginalCapture { source: &source }, &full));
+    assert!(!matches_text(&native, fragment, PlanInputOrigin::StoredRedacted { proof: None }, &full));
+    assert!(!matches_text(&native, fragment, PlanInputOrigin::OriginalNative { read: None }, &full));
     let read = NativeReadContext::from_snapshot(&source).unwrap();
-    assert!(
-        input(&native, fragment, PlanInputOrigin::OriginalNative { read: Some(&read) }).matches_original_text(&full)
-    );
+    assert!(matches_text(&native, fragment, PlanInputOrigin::OriginalNative { read: Some(&read) }, &full));
     let mut unknown = read;
     unknown.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+    assert!(!matches_text(&native, fragment, PlanInputOrigin::OriginalNative { read: Some(&unknown) }, &full));
     assert!(
-        !input(&native, fragment, PlanInputOrigin::OriginalNative { read: Some(&unknown) })
-            .matches_original_text(&full)
-    );
-    assert!(
-        input(&native, fragment, PlanInputOrigin::StoredRedacted { proof: None }).matches_original_text(fragment),
+        matches_text(&native, fragment, PlanInputOrigin::StoredRedacted { proof: None }, fragment),
         "the existing direct path is unchanged"
     );
 }
 
-fn input<'a>(native: &'a CachedStatementContext, text: &'a str, origin: PlanInputOrigin<'a>) -> CachedInputContext<'a> {
+fn matches_text(native: &CachedStatementContext, text: &str, origin: PlanInputOrigin<'_>, xml_text: &str) -> bool {
     CachedInputContext { statement: native, module_parameters: None, text: Some(text), origin }
+        .checked_statement()
+        .unwrap()
+        .matches_original_text(xml_text)
 }

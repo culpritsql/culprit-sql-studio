@@ -434,12 +434,15 @@ mod tests {
                 let reopened: Plan = serde_json::from_slice(&json).unwrap();
                 assert_eq!(reopened.nodes().len(), plan.nodes().len());
 
-                let mut report: culprit_core::Report =
-                    serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
-                report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
-                let json = serde_json::to_vec(&report).unwrap();
-                let reopened: culprit_core::Report = serde_json::from_slice(&json).unwrap();
-                assert!(reopened.snapshot.workload.unwrap().queries[0].plan.is_some());
+                #[cfg(feature = "telemetry")]
+                {
+                    let mut report: culprit_core::Report =
+                        serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+                    report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+                    let json = serde_json::to_vec(&report).unwrap();
+                    let reopened: culprit_core::Report = serde_json::from_slice(&json).unwrap();
+                    assert!(reopened.snapshot.workload.unwrap().queries[0].plan.is_some());
+                }
             })
             .unwrap()
             .join()

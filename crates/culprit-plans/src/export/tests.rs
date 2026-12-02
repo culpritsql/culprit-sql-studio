@@ -1,6 +1,7 @@
 use super::*;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
+#[cfg(feature = "telemetry")]
 #[test]
 fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
     let snapshot: culprit_core::Snapshot =
