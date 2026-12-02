@@ -258,10 +258,10 @@ fn database_originals_keep_native_pool_scope_with_or_without_elastic_membership(
             selection: crate::facts::MssqlFact::resource_pool_settings_selection(),
             budget: CollectionBudget::default(),
         };
-        assert!(original.matches_request(&request));
+        assert!(original.matches_request(&request).is_ok());
         let ordinary =
             CollectionRequest { selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings), ..request };
-        assert!(!original.matches_request(&ordinary));
+        assert!(original.matches_request(&ordinary).is_err());
         let CollectionTarget::Database(database) = &mut original.target else { panic!() };
         database.incarnation = Some("33333333-3333-3333-3333-333333333333".into());
         assert!(!setting("min_cpu", Some("0")).fits_source(&original));

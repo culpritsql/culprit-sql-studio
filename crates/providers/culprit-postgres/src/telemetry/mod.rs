@@ -481,8 +481,8 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
                 }
             },
         };
-        if !description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.instance = instance;
         self.memory_access = memory_access;

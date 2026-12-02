@@ -46,7 +46,7 @@ async fn actual_frozen_source_pages_and_finish_reuse_the_same_held_native_reader
         let trace = io.trace.clone();
         let mut source = Source::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
         let description = source.describe().await.unwrap();
-        assert!(description.matches_request(&request));
+        assert!(description.matches_request(&request).is_ok());
         assert_eq!(drain(&mut source).await.len(), 1);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 10);

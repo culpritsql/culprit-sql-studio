@@ -66,7 +66,7 @@ async fn the_real_frozen_adapter_pages_once_and_reuses_its_completed_native_fina
     let mut source = from_reader(reader, &request).unwrap();
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let captured_queries = source.query_count();
     assert_eq!(captured_queries, 9);
     let mut cursor = None;

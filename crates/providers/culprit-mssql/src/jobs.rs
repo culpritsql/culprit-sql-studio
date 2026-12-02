@@ -73,8 +73,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
             capture(&mut self.io, ReadSubject::Selected(&request.subject), &request.budget, &self.host, self.port)
                 .await?;
         let description = description(&captured);
-        if !description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(description.clone());
         Ok(FrozenObservation {

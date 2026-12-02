@@ -33,7 +33,7 @@ fn source(changed_final: bool) -> CompilerAdmissionSource<FakeRead> {
 async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completion() {
     let mut source = source(false);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -60,7 +60,7 @@ async fn a_final_owner_change_cannot_complete_and_a_generic_snapshot_cannot_repl
     let description = source.describe().await.unwrap();
     let mut generic = request();
     generic.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CompilerAdmission));
-    assert!(!description.matches_request(&generic));
+    assert!(description.matches_request(&generic).is_err());
     source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

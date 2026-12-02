@@ -178,11 +178,15 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
     snapshot.records = rows.len().try_into().unwrap();
     snapshot.sources[0].records = snapshot.records;
     result.peers = rows.iter().skip(1).map(|row| grant_observation(row).identity.clone()).collect();
-    assert!(source.matches_request(&CollectionRequest {
-        subject: fixture.intent.subject(),
-        selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.budget
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: fixture.intent.subject(),
+                selection: fixture.intent.selection().unwrap(),
+                budget: fixture.intent.budget
+            })
+            .is_ok()
+    );
     (source, rows)
 }
 

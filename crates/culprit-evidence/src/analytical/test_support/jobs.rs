@@ -181,11 +181,15 @@ pub fn jobs_evidence(case: JobsCase) -> (CollectionDescription, Vec<TelemetryRec
             culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(metadata) },
         ),
     };
-    assert!(source.matches_request(&CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
-        budget: CollectionBudget::default()
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),
+                budget: CollectionBudget::default()
+            })
+            .is_ok()
+    );
     assert!(TimescaleJobsSnapshot::from_source(&source, rows.clone()).unwrap().is_valid());
     (source, rows.into_iter().map(TelemetryRecord::Operational).collect())
 }

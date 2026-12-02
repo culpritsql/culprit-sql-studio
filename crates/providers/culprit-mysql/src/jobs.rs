@@ -104,8 +104,8 @@ impl<R: OwnedRead> ObservationReader for Reader<R> {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         let captured = events::capture(&mut self.io, &self.connector, &request.budget).await?;
         let description = description(&captured.snapshot);
-        if !description.matches_request(request) {
-            return Err(native::invalid());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(native::invalid().with_diagnostic_from(&mismatch));
         }
         self.context = Some(captured.context);
         Ok(FrozenObservation {

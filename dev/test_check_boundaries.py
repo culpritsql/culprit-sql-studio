@@ -1373,6 +1373,45 @@ class SecretBoundaryTests(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_explicit_error_locators_are_unique_across_production_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            crate = root / "crates/demo"
+            src = crate / "src"
+            src.mkdir(parents=True)
+            (crate / "tests").mkdir()
+            (crate / "Cargo.toml").write_text(
+                '[package]\nname = "demo"\n[[test]]\nname = "custom"\npath = "isolated.rs"\n'
+            )
+            (src / "lib.rs").write_text(
+                'fn refuse() { locate_error!(error, "demo.refusal"); }\n'
+                '#[cfg(test)] mod inline { fn also() { locate_error!(error, "demo.refusal"); } }\n'
+                '#[cfg(test)] mod external;\n'
+                '#[cfg(feature = "native")] mod native;\n'
+            )
+            repeated = 'fn sample() { locate_error!(error, "demo.refusal"); }\n'
+            (src / "external.rs").write_text(repeated)
+            (crate / "tests/integration.rs").write_text(repeated)
+            (crate / "isolated.rs").write_text(repeated)
+            native = src / "native.rs"
+            native.write_text('fn refuse() { locate_error!(error, "demo.native"); }\n')
+            BOUNDARIES.verify_error_locators(root)
+
+            other = root / "app/src-tauri/src"
+            other.mkdir(parents=True)
+            (other / "main.rs").write_text(repeated)
+            with self.assertRaisesRegex(RuntimeError, r'duplicate production error locator .*demo.refusal'):
+                BOUNDARIES.verify_error_locators(root)
+            (other / "main.rs").unlink()
+
+            for alias in ('r#"demo.refusal"#', r'"demo.\x72efusal"', r'"demo.\u{72}efusal"'):
+                with self.subTest(alias=alias):
+                    native.write_text(f'fn refuse() {{ locate_error!(error, {alias}); }}\n')
+                    with self.assertRaisesRegex(RuntimeError, r'duplicate production error locator .*demo.refusal') as error:
+                        BOUNDARIES.verify_error_locators(root)
+                    self.assertIn("lib.rs:1", str(error.exception))
+                    self.assertIn("native.rs:1", str(error.exception))
+
     def test_error_locator_rejects_runtime_values_outside_core(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

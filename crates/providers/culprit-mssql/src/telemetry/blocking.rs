@@ -78,8 +78,8 @@ impl<R: NativeRead> culprit_read::ObservationReader for BlockingReader<R> {
             return Err(CollectionStop::InvalidPage.error());
         };
         let observation = self.reader.capture_focused_blocking_with_profile(focus, self.profile.as_ref()).await?;
-        if !observation.description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = observation.description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(observation.description.clone());
         Ok(observation)

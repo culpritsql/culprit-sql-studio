@@ -209,7 +209,7 @@ async fn stricter_limits_and_close_ownership_are_preserved_through_the_existing_
     assert_eq!(source.query_count(), reads);
     let mut source = source::fixture_source(progress_reader(180_000, 0, Some(copy_progress(&[]))), &request());
     let descriptor = source.describe().await.unwrap();
-    assert!(descriptor.matches_request(&request()));
+    assert!(descriptor.matches_request(&request()).is_ok());
     let reads = source.query_count();
     let CollectionRead::Page { records, next_cursor: None, .. } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

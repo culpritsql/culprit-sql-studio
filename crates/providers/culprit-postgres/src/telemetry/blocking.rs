@@ -232,8 +232,8 @@ async fn capture_with_profile<R: NativeRead>(
             maintenance_progress,
         ),
     };
-    if !description.matches_request(request) {
-        return Err(CollectionStop::SourceChanged.error());
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();

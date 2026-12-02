@@ -12,19 +12,19 @@ use std::path::Path;
 mod page_writers;
 mod task_holders;
 
-struct CapturedInvestigation {
-    root: tempfile::TempDir,
-    store: FileRecoveryStore,
+pub(super) struct CapturedInvestigation {
+    pub(super) root: tempfile::TempDir,
+    pub(super) store: FileRecoveryStore,
     owner: FileOwnership,
-    contract: Contract,
-    episode: DiagnosticEpisode,
+    pub(super) contract: Contract,
+    pub(super) episode: DiagnosticEpisode,
     intent: DiagnosticInvestigationIntent,
-    native: RangeManifest,
+    pub(super) native: RangeManifest,
     original: DiagnosticEvidenceRef,
 }
 
 impl CapturedInvestigation {
-    async fn new(owned: bool) -> Self {
+    pub(super) async fn new(owned: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
@@ -331,4 +331,30 @@ async fn owned_report_rejects_replaced_lineage_even_when_native_payload_and_rece
     assert_eq!(capture_reference(&replaced).unwrap(), capture_reference(&fixture.native).unwrap());
     let error = authenticate_owned_report(&fixture.store, &replaced, &episode, &mut BTreeSet::new()).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
+
+#[tokio::test]
+async fn validation_precedence_staged_checks_receipt_before_missing_investigation_lineage() {
+    let mut locators = Vec::new();
+    for wrong_receipt in [false, true] {
+        let fixture = CapturedInvestigation::new(false).await;
+        let mut event = fixture.captured();
+        if wrong_receipt {
+            let DiagnosticInvestigationOutcome::Captured { capture } = &mut event.outcome else { unreachable!() };
+            capture.manifest_sha256 = digest(b"wrong native manifest");
+            event.attempt.as_mut().unwrap().manifest_sha256 = Some(capture.manifest_sha256.clone());
+        }
+        let error = fixture.commit(&fixture.revision(event)).await.err().unwrap();
+        assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+        locators.push(error.diagnostic().and_then(|diagnostic| diagnostic.locator()).unwrap().to_owned());
+        assert_eq!(fixture.store.checkpoint_head().await.unwrap(), Some(fixture.native.range_id.clone()));
+    }
+    assert_eq!(
+        locators,
+        [
+            "delivery.staged_diagnostics.investigation_lineage_matches",
+            "delivery.staged_diagnostics.investigation_receipt_matches",
+        ]
+    );
+    assert_eq!(locators.iter().collect::<BTreeSet<_>>().len(), locators.len());
 }

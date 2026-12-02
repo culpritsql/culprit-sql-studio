@@ -155,7 +155,7 @@ mod paging_tests {
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
             budget: CollectionBudget::default(),
         };
-        assert!(before.matches_request(&request));
+        assert!(before.matches_request(&request).is_ok());
         assert!(before.observation.accepts_snapshot_record(TelemetryStream::OperationalSamples, "fixture"));
         assert!(!before.observation.accepts_snapshot_record(TelemetryStream::OperationalSamples, "unexpected"));
         assert!(!before.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, "fixture"));

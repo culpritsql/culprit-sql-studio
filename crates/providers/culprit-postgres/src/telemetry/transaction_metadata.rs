@@ -242,8 +242,8 @@ async fn capture<R: NativeRead>(
         .transpose()?
         .into_iter()
         .collect();
-    if !description.matches_request(request) {
-        return Err(native::invalid());
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(native::invalid().with_diagnostic_from(&mismatch));
     }
     Ok(FrozenObservation { description, records })
 }

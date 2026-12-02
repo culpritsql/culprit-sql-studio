@@ -120,8 +120,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                 culprit_core::facts::PostgresFact::TimescaleJobsScope { metadata: Box::new(captured.metadata) },
             ),
         };
-        if !description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(description.clone());
         Ok(FrozenObservation {

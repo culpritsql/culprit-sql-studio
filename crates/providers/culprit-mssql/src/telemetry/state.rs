@@ -458,8 +458,8 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
                 return Err(invalid_data());
             };
             let captured = pool_operational::read(&mut self.io, resource, &self.request.budget).await?;
-            if !captured.read.source.matches_request(&self.request) {
-                return Err(invalid_data());
+            if let Err(mismatch) = captured.read.source.matches_request(&self.request) {
+                return Err(invalid_data().with_diagnostic_from(&mismatch));
             }
             let identity = subject::Identity::PoolNative(Box::new(captured.owner));
             if let Some(policy) = self.builtin_policy.as_ref().or_else(|| self.profile.as_ref()?.builtin_policy()) {
@@ -785,8 +785,8 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             );
             mssql_pool_current_authority(&description)?;
         }
-        if !description.matches_request(&self.request) {
-            return Err(invalid_data());
+        if let Err(mismatch) = description.matches_request(&self.request) {
+            return Err(invalid_data().with_diagnostic_from(&mismatch));
         }
         self.description = Some(description.clone());
         self.progress = Progress::Ready;

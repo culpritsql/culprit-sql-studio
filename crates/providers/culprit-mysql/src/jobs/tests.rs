@@ -24,7 +24,7 @@ async fn actual_event_source_constructor_is_idle_and_frozen_pages_keep_one_origi
     assert_eq!(original.close().await, SourceShutdown::Quiescent);
     let mut source = FrozenSource::new(reader(), &requested).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&requested));
+    assert!(description.matches_request(&requested).is_ok());
     assert_eq!(source.query_count(), 20);
     let mut next = None;
     let mut rows = vec![];

@@ -85,14 +85,24 @@ pub(super) async fn execute(
     if let Some(source) = &manifest.description {
         checkpoint.pin_target(&source.target)?;
     }
-    if manifest.request != request
-        || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&request))
-        || manifest.status == CollectionStatus::Complete && manifest.description.is_none()
-    {
+    if manifest.request != request {
         return failure(
             job,
             FleetWork::Capture,
             culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request"),
+            gap,
+        );
+    }
+    if let Some(source) = &manifest.description
+        && let Err(mismatch) = source.matches_request(&request)
+    {
+        return failure(job, FleetWork::Capture, mismatch, gap);
+    }
+    if manifest.status == CollectionStatus::Complete && manifest.description.is_none() {
+        return failure(
+            job,
+            FleetWork::Capture,
+            locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.completed_description_present"),
             gap,
         );
     }

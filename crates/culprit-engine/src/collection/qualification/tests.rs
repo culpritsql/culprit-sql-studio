@@ -26,7 +26,7 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
     registration.with_native_qualification_issuer(
         Arc::new(move |spec, request| {
             assert_eq!(spec.engine, Some(Engine::Mssql));
-            assert!(source.source.matches_request(request));
+            assert!(source.source.matches_request(request).is_ok());
             Ok(source.telemetry_source())
         }),
         Arc::new(move |evidence| issuer.assess(evidence)),

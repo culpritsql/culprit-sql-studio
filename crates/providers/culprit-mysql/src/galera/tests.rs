@@ -61,7 +61,7 @@ async fn explicit_real_factory_recipe_never_collects_during_construction_or_appr
 async fn original_native_point_pages_without_requery_and_final_owner_closes_the_same_reader() {
     let mut source = FrozenSource::new(reader(), &request()).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     assert!(galera_context(&description).unwrap().has_qualified_local_owner());
     let rows = records(&mut source).await;
     assert_eq!(rows.len(), 1);

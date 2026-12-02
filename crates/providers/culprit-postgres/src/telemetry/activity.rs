@@ -188,8 +188,8 @@ async fn capture_with_profile<R: crate::read::QueryRead>(
             coverage,
         }),
     };
-    if !description.matches_request(request) {
-        return Err(CollectionStop::SourceChanged.error());
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
     Ok(FrozenObservation { description, records: observations.into_iter().map(TelemetryRecord::from).collect() })
 }

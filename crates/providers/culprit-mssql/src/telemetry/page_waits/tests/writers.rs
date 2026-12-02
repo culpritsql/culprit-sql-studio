@@ -53,7 +53,7 @@ async fn writer_source_publishes_one_partial_aggregate_and_verifies_the_same_own
     replies.push(Ok(vec![context()]));
     let mut source = PageWaitSource::from_reader(reader(replies), &request).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let SourceObservation::Snapshot {
         snapshot,
         scope:

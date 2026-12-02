@@ -535,3 +535,74 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
         analyze_diagnostic_focus(&focused.0, &focused.1, &rows, &first.checkpoint, "2020-01-01T01:00:00Z").is_err()
     );
 }
+
+#[test]
+fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
+    let baseline = frame(1, vec![actor()], true);
+    let update = observe(&baseline, None);
+    let checkpoint = update.checkpoint;
+    let revision = update.revisions.into_iter().next().unwrap();
+    let mut part = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: checkpoint.controller_version,
+        target: checkpoint.target,
+        input: checkpoint.input,
+        part: 0,
+        parts: 1,
+        episodes: checkpoint.episodes,
+    };
+    part.id = part.expected_id().unwrap();
+    let episode_scope = &revision.episode.scope;
+    let header = DiagnosticCaptureDescription {
+        controller_version: part.controller_version,
+        parent: part.input.clone(),
+        step_id: digest(b"step"),
+        analyzed_at: revision.analyzed_at.clone(),
+        records: 1,
+        checkpoint_records: 1,
+        scope_bindings: [(episode_scope.key().unwrap(), episode_scope.clone())].into(),
+    };
+    let source = CollectionDescription {
+        source: DIAGNOSTICS_SOURCE.into(),
+        observation: SourceObservation::Diagnostics(header.clone()),
+        ..baseline.0.clone()
+    };
+    let altered =
+        |header| CollectionDescription { observation: SourceObservation::Diagnostics(header), ..source.clone() };
+    let foreign_target = CollectionDescription {
+        target: DatabaseIdentity::server(Engine::Mssql, "foreign", "fixture.invalid", 1433, None).into(),
+        ..source.clone()
+    };
+    let mut foreign_parent = header.clone();
+    foreign_parent.parent.manifest_sha256 = digest(b"another parent");
+    let foreign_parent = altered(foreign_parent);
+    let wrong_controller =
+        altered(DiagnosticCaptureDescription { controller_version: header.controller_version + 1, ..header.clone() });
+    let missing_scope = altered(DiagnosticCaptureDescription { scope_bindings: Default::default(), ..header });
+    let corrupt = DiagnosticCheckpointPart { id: String::new(), ..part.clone() };
+    let revision = TelemetryRecord::Operational(crate::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        crate::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ));
+    let checkpoint = TelemetryRecord::DiagnosticCheckpoint(part);
+    assert!(checkpoint.for_export(&source).is_ok());
+    assert!(revision.for_export(&source).is_ok());
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (record, source, expected) in [
+        (&TelemetryRecord::DiagnosticCheckpoint(corrupt), &foreign_target, "telemetry.export.checkpoint_valid"),
+        (&checkpoint, &foreign_target, "telemetry.export.checkpoint_target_matches"),
+        (&checkpoint, &foreign_parent, "telemetry.export.checkpoint_parent_matches"),
+        (&checkpoint, &wrong_controller, "telemetry.export.checkpoint_controller_matches"),
+        (&checkpoint, &missing_scope, "telemetry.export.checkpoint_scopes_match"),
+        (&revision, &wrong_controller, "telemetry.export.revision_controller_matches"),
+        (&revision, &foreign_target, "telemetry.export.revision_target_matches"),
+        (&revision, &missing_scope, "telemetry.export.revision_scope_matches"),
+    ] {
+        let error = record.for_export(source).err().unwrap();
+        let rule = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(rule, expected);
+        assert!(seen.insert(rule.to_owned()), "{rule}");
+    }
+}

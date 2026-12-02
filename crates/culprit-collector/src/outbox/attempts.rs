@@ -93,9 +93,11 @@ pub(super) fn read_manifest_observed(
     if manifest.format_version != EXPORT_FORMAT_VERSION
         || manifest.capture != capture.identity
         || manifest.request != capture.request
-        || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&capture.request))
     {
         return Err(locate_error!(integrity()));
+    }
+    if let Some(source) = &manifest.description {
+        source.matches_request(&capture.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     }
     let intent_key = manifest
         .investigation_intent()

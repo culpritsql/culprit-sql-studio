@@ -104,11 +104,14 @@ pub(super) async fn step(
     };
     if let Some(description) = &manifest.description {
         checkpoint.pin_target(&description.target)?;
-        if description.source != source
-            || description.partition != partition
-            || !description.matches_request(&request)
-            || description.query_history().is_none_or(|history| history.interval.native_id != interval.native_id)
-        {
+        if description.source != source || description.partition != partition {
+            return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::SourceChanged.error()), None);
+        }
+        if let Err(mismatch) = description.matches_request(&request) {
+            let error = CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch);
+            return work::failure(job, FleetWork::Capture, error, None);
+        }
+        if description.query_history().is_none_or(|history| history.interval.native_id != interval.native_id) {
             return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::SourceChanged.error()), None);
         }
     }

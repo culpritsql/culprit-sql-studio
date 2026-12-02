@@ -66,9 +66,9 @@ fn original_replication_header_admits_only_the_matching_bounded_snapshot_request
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Replication),
         budget: CollectionBudget { page_rows: 1, max_snapshot_rows: 1, ..Default::default() },
     };
-    assert!(original.matches_request(&request));
+    assert!(original.matches_request(&request).is_ok());
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Settings);
-    assert!(!original.matches_request(&request));
+    assert!(original.matches_request(&request).is_err());
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Replication);
     let mut foreign = original.clone();
     let SourceObservation::Snapshot {
@@ -80,9 +80,9 @@ fn original_replication_header_admits_only_the_matching_bounded_snapshot_request
         panic!()
     };
     scope.replica_id = REMOTE.into();
-    assert!(!foreign.matches_request(&request));
+    assert!(foreign.matches_request(&request).is_err());
     request.budget.max_snapshot_rows = 0;
-    assert!(!original.matches_request(&request));
+    assert!(original.matches_request(&request).is_err());
 }
 #[test]
 fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_original_header() {

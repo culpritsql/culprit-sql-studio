@@ -107,8 +107,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         ))
         .await?;
         let (description, record) = point.into_source_read(focus)?;
-        if !description.matches_request(request) {
-            return Err(crate::read::invalid_data());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(crate::read::invalid_data().with_diagnostic_from(&mismatch));
         }
         self.generation = self.activity.connection_generation();
         self.verified = Some(description.clone());

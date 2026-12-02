@@ -200,6 +200,14 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
         .to_rfc3339();
     assert!(different.is_valid(), "a valid header can still belong to a different acquisition");
     assert!(!authority.accepts_operational(&different, &row));
+    let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
+    let mut generic = original.clone();
+    generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
+    let error = TelemetryRecord::Operational(row).for_export(&generic).err().unwrap();
+    assert_eq!(
+        error.diagnostic().unwrap().locator(),
+        Some("telemetry.export.scoped_operational_fallback_excludes_pool")
+    );
 }
 #[test]
 fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_original_and_storage_contracts() {

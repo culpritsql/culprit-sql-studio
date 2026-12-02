@@ -184,4 +184,4 @@ impl ActivityBlockingFocusResult {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

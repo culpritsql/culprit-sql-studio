@@ -50,7 +50,7 @@ async fn page(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 async fn original_database_counter_state_uses_one_family_full_native_header_and_exact_final_owner() {
     let mut source = source(replies(), &request());
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     let context = database_performance_context(&description).unwrap();
     assert_eq!(context.database_writable, Some(true));
     assert!(context.target.database().unwrap().incarnation.is_none());

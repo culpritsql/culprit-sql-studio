@@ -58,7 +58,7 @@ async fn collected(outbox: &mut Outbox, factory: &dyn SourceFactory, request: Co
     lease.finish().await.unwrap();
     assert_eq!(outbox.verify(&identity.observation_id).await.unwrap().capture, identity);
     let source = manifest.description.unwrap();
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     let manifest_sha256 = digest(&std::fs::read(output.join("manifest.json")).unwrap());
     let mut rows = Vec::new();
     let mut references = Vec::new();

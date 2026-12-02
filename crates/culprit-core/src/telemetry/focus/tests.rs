@@ -316,16 +316,16 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
             }),
         ),
     };
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     assert!(original.participant.target.database().is_some(), "the original waiter stays in its application database");
     let mut wrong_subject = request.clone();
     let CollectionSubject::Shared { resource } = &mut wrong_subject.subject else { panic!() };
     resource.native.id = "another-native-member".into();
     assert!(wrong_subject.validate().is_err());
-    assert!(!source.matches_request(&wrong_subject));
+    assert!(source.matches_request(&wrong_subject).is_err());
     source.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
     assert!(!original.matches_capture_scope(&source));
-    assert!(!source.matches_request(&request));
+    assert!(source.matches_request(&request).is_err());
 }
 
 #[test]

@@ -128,10 +128,11 @@ impl Investigations {
                 return failed(job, error, attempt.map(|attempt| attempt.capture), source_work);
             }
         };
-        if manifest.request != request
-            || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&request))
-        {
+        if manifest.request != request {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        if let Some(source) = &manifest.description {
+            source.matches_request(&request)?;
         }
         let attempt = admitted.attempt()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let result = if manifest.status == CollectionStatus::Complete

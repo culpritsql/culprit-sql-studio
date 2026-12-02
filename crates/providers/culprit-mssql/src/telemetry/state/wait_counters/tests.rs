@@ -63,7 +63,7 @@ async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_an
     for edition in [2, 3, 4, 8] {
         let mut source = source(replies(edition), 8);
         let original = source.describe().await.unwrap();
-        assert!(original.matches_request(&request(8)));
+        assert!(original.matches_request(&request(8)).is_ok());
         assert_eq!(original.source, "shared-wait-counter-state");
         assert!(original.is_partition_qualified());
         let CollectionTarget::Shared(target) = &original.target else { panic!() };

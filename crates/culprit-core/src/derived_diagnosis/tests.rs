@@ -33,7 +33,7 @@ fn reference(id: &str) -> DiagnosticEvidenceRef {
         row_ordinal: 0,
     }
 }
-fn description() -> DerivedDiagnosisDescription {
+pub(crate) fn description() -> DerivedDiagnosisDescription {
     let mut description = DerivedDiagnosisDescription {
         analysis_id: String::new(),
         analyzer: ComponentVersion {
@@ -77,7 +77,7 @@ fn display() -> DerivedDisplayContext {
 fn database() -> DatabaseIdentity {
     DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, None)
 }
-fn incident() -> DerivedIncident {
+pub(crate) fn incident() -> DerivedIncident {
     let reference = reference("original");
     DerivedIncident {
         analysis_id: description().analysis_id,
@@ -267,6 +267,12 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
         )
         .is_ok()
     );
+    let mut wrong_analysis = row.clone();
+    wrong_analysis.analysis_id = digest(b"foreign analysis");
+    let mut wrong_id = row.clone();
+    wrong_id.entry.target_id = digest(b"foreign target");
+    let mut wrong_scope = row.clone();
+    wrong_scope.entry.target_scope = MeasurementScope::Server;
     row.database = Some(
         IncidentDatabaseSelector::from_route(&DatabaseIdentity::server(
             Engine::Mssql,
@@ -277,10 +283,21 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
         ))
         .unwrap(),
     );
-    assert!(
-        ExportedRecord::new(&source, &capture("derived").capture, TelemetryRecord::DerivedIncident(Box::new(row)))
-            .is_err()
-    );
+    let mut names = std::collections::BTreeSet::new();
+    for (row, expected) in [
+        (wrong_analysis, "telemetry.export.derived_incident_matches_description"),
+        (wrong_id, "telemetry.export.derived_incident_target_id_matches"),
+        (wrong_scope, "telemetry.export.derived_incident_target_scope_matches"),
+        (row, "telemetry.export.derived_incident_database_matches"),
+    ] {
+        let error =
+            ExportedRecord::new(&source, &capture("derived").capture, TelemetryRecord::DerivedIncident(Box::new(row)))
+                .err()
+                .unwrap();
+        let rule = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(rule, expected);
+        assert!(names.insert(rule.to_owned()), "{rule}");
+    }
 }
 #[test]
 fn change_export_redacts_direct_words_without_changing_original_event_identity_or_time() {

@@ -159,7 +159,7 @@ impl NativeQualificationSource for QualificationFixture {
 #[async_trait::async_trait]
 impl SourceFactory for QualificationFixture {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.source.matches_request(request));
+        assert!(self.source.matches_request(request).is_ok());
         Ok(self.telemetry_source())
     }
 }

@@ -330,14 +330,14 @@ impl RangeManifest {
             selection: intent.selection()?,
             budget: intent.budget.clone(),
         };
-        if !owner.matches_request(&request)
-            || !self.source.matches_request(&request)
-            || !intent.matches_result_source(&self.source)
-        {
-            return Err(locate_error!(
-                DeliveryProblem::Integrity.error(),
-                "evidence.range_manifest.investigation_binding"
-            ));
+        let invalid_binding =
+            || locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_binding");
+        if !owner.matches_request(&request) {
+            return Err(invalid_binding());
+        }
+        self.source.matches_request(&request).map_err(|mismatch| invalid_binding().with_diagnostic_from(&mismatch))?;
+        if !intent.matches_result_source(&self.source) {
+            return Err(invalid_binding());
         }
         Ok(())
     }

@@ -127,7 +127,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
     assert_eq!(source.inner.reader().io.starts, 0);
     assert_eq!(initial.partition, SourcePartition::Target);
     assert!(initial.observation.execution_context().unwrap().has_qualified_local_owner());
-    assert!(initial.matches_request(&request));
+    assert!(initial.matches_request(&request).is_ok());
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -148,7 +148,7 @@ async fn qualified_source_read_preserves_logical_namespace_and_existing_eight_qu
         final_source.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ));
-    assert!(final_source.matches_request(&request));
+    assert!(final_source.matches_request(&request).is_ok());
     let data = NativeReadContext::from_snapshot(&final_source).unwrap();
     assert_eq!(data.partition, SourcePartition::Target);
     assert_eq!(data.database_writable, None);

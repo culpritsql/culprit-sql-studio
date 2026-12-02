@@ -300,3 +300,81 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
 }
 
 mod postgres;
+
+pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDescription, CollectionRequest) {
+    let mut input = snapshot();
+    let focus = focus(&input, input.context.partition.clone());
+    input.result.focus = Some(Box::new(focus.clone()));
+    input.result.binding = FocusedRequestBinding::Matched;
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(focus)),
+        budget: CollectionBudget::default(),
+    };
+    (source(&input), request)
+}
+
+#[test]
+fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
+    use crate::{
+        Observation, ObservationBody,
+        facts::{EngineFact, PostgresFact},
+    };
+    let mut input = snapshot();
+    let source = source(&input);
+    let valid = TelemetryRecord::Operational(input.observations[0].clone());
+    assert!(valid.for_export(&source).is_ok());
+
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+        budget: CollectionBudget::default(),
+    };
+    let error = source.matches_request(&request).unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.history_request_bounds"));
+
+    let (focused_source, mut focused_request) = focused_snapshot_request_fixture();
+    assert!(focused_source.matches_request(&focused_request).is_ok());
+    let CollectionSelection::Snapshot { focus: Some(SnapshotSelectionFocus::Request(focus)), .. } =
+        &mut focused_request.selection
+    else {
+        unreachable!()
+    };
+    focus.parent.manifest_sha256 = digest(b"another admitted original");
+    let error = focused_source.matches_request(&focused_request).unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.focused_snapshot_focus_matches"));
+
+    let mut wrong_label = input.observations[0].clone();
+    wrong_label.source = "unlisted".into();
+    let wrong_kind = Observation::sample(
+        input.source.clone(),
+        "wrong-kind",
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope)),
+    );
+    let wrong_shape = Observation::sample(
+        input.source.clone(),
+        "wrong-shape",
+        ObservationBody::CounterSample(NativeCounterSample::gauge(
+            "fixture",
+            1,
+            CounterUnit::Count,
+            crate::MeasurementScope::Database,
+            "database",
+            "test metric",
+        )),
+    );
+    edit_mysql_row(&mut input, |point| point.database = "foreign".into());
+    let other_owner = input.observations.remove(0);
+    let mut seen = std::collections::BTreeSet::new();
+    for (row, expected) in [
+        (wrong_label, "telemetry.export.operational_stream_and_source_match"),
+        (wrong_shape, "telemetry.export.current_request_work_row_shape"),
+        (wrong_kind, "telemetry.export.current_request_work_fact_kind"),
+        (other_owner, "telemetry.export.current_request_work_matches_source"),
+    ] {
+        let error = TelemetryRecord::Operational(row).for_export(&source).err().unwrap();
+        let rule = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(rule, expected);
+        assert!(seen.insert(rule.to_owned()), "{rule}");
+    }
+}

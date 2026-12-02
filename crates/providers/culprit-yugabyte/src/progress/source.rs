@@ -71,8 +71,8 @@ impl<R: NativeRead + culprit_pgwire::NoticeRead> ObservationReader for Reader<R>
                 Box::new(captured.result),
             ),
         };
-        if !description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(description.clone());
         Ok(FrozenObservation { description, records })

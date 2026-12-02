@@ -333,11 +333,11 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     };
     let source = source(&[]);
     assert!(request.validate().is_ok());
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     let mut bare = source.clone();
     bare.observation = SourceObservation::plain_snapshot(source.observation.snapshot().unwrap().clone());
     assert!(!bare.observation.covers_request());
-    assert!(!bare.matches_request(&request));
+    assert!(bare.matches_request(&request).is_err());
     let mut oversized = source.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -351,7 +351,9 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
     snapshot.sources[1] = StateSourceCoverage::observed(TIMESCALE_JOB_RUNS_SOURCE.into(), snapshot.records, false);
     assert!(!oversized.observation.covers_request());
     assert!(
-        !oversized.matches_request(&CollectionRequest { budget: CollectionBudget::upper_limits(), ..request.clone() })
+        oversized
+            .matches_request(&CollectionRequest { budget: CollectionBudget::upper_limits(), ..request.clone() })
+            .is_err()
     );
     request.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
@@ -362,7 +364,7 @@ fn jobs_require_the_native_profile_subject_and_a_typed_header_even_for_empty_rea
         },
     };
     assert!(request.validate().is_ok(), "the closed native profile determines whether an instance subject applies");
-    assert!(!source.matches_request(&request));
+    assert!(source.matches_request(&request).is_err());
 }
 
 #[test]

@@ -112,12 +112,12 @@ async fn a_wrong_native_pool_result_cannot_pin_or_advance_the_expected_subject()
     let (inventory, event) = test_support::rejected_pool_capture().await;
     assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     let diagnostic = event.diagnostic.as_ref().unwrap();
-    assert_eq!(diagnostic.locator(), Some("fleet.capture.manifest_matches_request"));
+    assert_eq!(diagnostic.locator(), Some("telemetry.request.match_target_accepted"));
     let health = crate::health::CollectorHealth::new(&inventory, "one").unwrap();
     health.collection(&event).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert!(metrics.lines().any(|line| line ==
-        r#"culprit_collector_failure_diagnostics_total{operation="collection",locator="fleet.capture.manifest_matches_request",class=""} 1"#));
+        r#"culprit_collector_failure_diagnostics_total{operation="collection",locator="telemetry.request.match_target_accepted",class=""} 1"#));
     assert!(!metrics.contains("unrelated-pool"));
 }
 

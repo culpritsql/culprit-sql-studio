@@ -109,12 +109,10 @@ impl ObservationFiles {
         Ok(writer)
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
-        if !description.matches_request(&self.manifest.request) {
-            return Err(locate_error!(Error::new(
-                culprit_core::ErrorCode::QueryFailed,
-                t!("collection.invalid_source")
-            ))
-            .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        if let Err(mismatch) = description.matches_request(&self.manifest.request) {
+            return Err(Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
+                .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+                .with_diagnostic_from(&mismatch));
         }
         self.manifest.description = Some(description);
         self.persist()
@@ -257,9 +255,7 @@ impl ObservationFiles {
             self.invalidate(CollectionStop::SourceChanged);
             return Ok(());
         };
-        if !description.matches_request(&self.manifest.request) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
+        description.matches_request(&self.manifest.request)?;
         self.manifest.description = Some(description);
         self.source_rechecked = true;
         if !self

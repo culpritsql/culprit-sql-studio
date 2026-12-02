@@ -97,7 +97,7 @@ async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guar
     let mut source = frozen(scripted(&request, true), &request);
     let description = source.describe().await.unwrap();
     assert!(description.target.database().unwrap().incarnation.is_none());
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

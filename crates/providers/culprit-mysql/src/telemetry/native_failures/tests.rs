@@ -74,7 +74,7 @@ async fn frozen_native_rows_share_scan_decoder_and_never_requery_or_attach_curre
     let mut source = FrozenSource::new(reader(2), &request).unwrap();
     let description = source.describe().await.unwrap();
     assert_eq!(description.target, CollectionTarget::Shared(context_rows::resource()));
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let SourceObservation::Snapshot { snapshot, .. } = &description.observation else { panic!("native snapshot") };
     assert_eq!(snapshot.dataset, SnapshotDataset::NativeFailures);
     assert_eq!(snapshot.records, 2);

@@ -142,8 +142,9 @@ pub(super) fn validate_observed(
     }
     let source =
         manifest.description.as_ref().ok_or_else(|| locate_error!(integrity(), "outbox.manifest.source_exists"))?;
-    if !source.matches_request(&manifest.request) || !source.observation.covers_request() {
-        return Err(locate_error!(integrity(), "outbox.manifest.source_matches_request"));
+    source.matches_request(&manifest.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
+    if !source.observation.covers_request() {
+        return Err(locate_error!(integrity(), "outbox.manifest.observation_covers_request"));
     }
     if !source.observation.matches_file_counts(&manifest.files) {
         return Err(locate_error!(integrity(), "outbox.manifest.source_counts_match"));

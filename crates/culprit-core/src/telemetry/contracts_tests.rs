@@ -242,3 +242,202 @@ fn native_aggregate_precision_and_fractional_wait_units_are_preserved() {
     wait.unit = RuntimeMetricUnit::Count;
     assert!(!wait.is_valid());
 }
+
+#[test]
+fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instants() {
+    let source = CollectionDescription {
+        partition: SourcePartition::Target,
+        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        source: "fixture".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Settings,
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            observed_until: "2020-01-01T01:00:00Z".into(),
+            records: 0,
+            sources: vec![],
+        }),
+    };
+    let mut row = runtime();
+    row.first_execution_at = Some("invalid instant".into());
+    row.executions = "-1".into();
+    let invalid_time = row.canonicalize_instants().unwrap_err();
+    let error = TelemetryRecord::QueryRuntime(row).for_export(&source).err().unwrap();
+    assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+    assert_ne!(error.diagnostic(), invalid_time.diagnostic());
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
+}
+
+#[test]
+fn export_refusals_distinguish_payload_identity_and_normalized_row() {
+    let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
+    let source = CollectionDescription {
+        partition: SourcePartition::Target,
+        target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
+        source: "fixture".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::QueryHistory(QueryHistoryDescription {
+            interval: TelemetryInterval {
+                native_id: "interval".into(),
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T01:00:00Z".into(),
+            },
+            acquisition_owner: None,
+            population_binding: QueryHistoryPopulationBinding::Unknown,
+            population_catalog: None,
+            waits: None,
+            dimensions: Default::default(),
+            native_properties: Default::default(),
+        }),
+    };
+    let definition = QueryDefinition {
+        id: identity.definition_id(&source).unwrap(),
+        origin: StatementOrigin::Application,
+        monitoring_template_id: None,
+        identity,
+        variant_family: None,
+        context: Default::default(),
+        context_available: false,
+        source_text_bytes: None,
+        sql: DefinitionPayload::sql("select 1", crate::Engine::Postgres),
+    };
+    let mut corrupt = definition.clone();
+    let DefinitionPayload::Available { sha256, .. } = &mut corrupt.sql else { unreachable!() };
+    *sha256 = digest(b"other payload");
+    corrupt.id = digest(b"other query");
+    let wrong_identity = QueryDefinition { id: corrupt.id.clone(), ..definition.clone() };
+    let invalid_row = QueryDefinition {
+        monitoring_template_id: Some(digest(b"unexpected monitoring identity")),
+        ..definition.clone()
+    };
+    let plan_identity = NativePlanIdentity {
+        query: definition.identity.clone(),
+        plan_id: "plan".into(),
+        qualifiers: Default::default(),
+    };
+    let plan = PlanDefinition {
+        id: plan_identity.definition_id(&source).unwrap(),
+        identity: plan_identity,
+        query_definition_id: Some(definition.id.clone()),
+        engine_version: None,
+        native_properties: Default::default(),
+        source_text_bytes: None,
+        plan: DefinitionPayload::plan("plan", crate::Engine::Postgres),
+    };
+    let foreign_query = PlanDefinition { query_definition_id: Some(digest(b"other query")), ..plan.clone() };
+    let foreign_plan = PlanDefinition { id: digest(b"other plan"), ..foreign_query.clone() };
+
+    assert!(TelemetryRecord::QueryDefinition(definition).for_export(&source).is_ok());
+    assert!(TelemetryRecord::PlanDefinition(plan).for_export(&source).is_ok());
+    let mut invalid_instants = runtime();
+    invalid_instants.first_execution_at = Some("invalid instant".into());
+    let mut restricted_source = source.clone();
+    let SourceObservation::QueryHistory(restricted) = &mut restricted_source.observation else { unreachable!() };
+    restricted.dimensions.insert("node".into(), vec!["required".into()]);
+    let waits = WaitMeasurement {
+        key: runtime().key,
+        category: "native-io".into(),
+        unit: RuntimeMetricUnit::Seconds,
+        total: MeasurementValue::Real(0.1),
+        average: None,
+        minimum: None,
+        maximum: None,
+        last: None,
+        standard_deviation: None,
+        category_description: None,
+        outcome_description: None,
+    };
+    let mut rules = std::collections::BTreeSet::new();
+    for (record, source, rule) in [
+        (TelemetryRecord::QueryDefinition(corrupt), &source, "telemetry.export.definition_payloads_valid"),
+        (TelemetryRecord::QueryDefinition(wrong_identity), &source, "telemetry.export.query_definition_matches_source"),
+        (TelemetryRecord::QueryDefinition(invalid_row), &source, "telemetry.export.normalized_record_valid"),
+        (TelemetryRecord::PlanDefinition(foreign_plan), &source, "telemetry.export.plan_definition_id_matches"),
+        (TelemetryRecord::PlanDefinition(foreign_query), &source, "telemetry.export.plan_query_definition_id_matches"),
+        (
+            TelemetryRecord::QueryRuntime(invalid_instants),
+            &restricted_source,
+            "telemetry.export.runtime_instants_valid",
+        ),
+        (TelemetryRecord::QueryRuntime(runtime()), &restricted_source, "telemetry.export.runtime_measurement_matches"),
+        (TelemetryRecord::QueryWaits(waits), &restricted_source, "telemetry.export.waits_measurement_matches"),
+    ] {
+        let error = record.for_export(source).err().unwrap();
+        let actual = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(actual, rule);
+        assert!(rules.insert(actual.to_owned()), "{actual}");
+    }
+}
+
+#[test]
+fn export_checks_history_instants_before_native_history_membership() {
+    let source = CollectionDescription {
+        partition: SourcePartition::Target,
+        target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
+        source: "fixture".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::EventHistory {
+            history: EventHistoryDescription {
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-01T01:00:00Z".into(),
+                observed_at: "2020-01-01T01:00:00Z".into(),
+                retained_from: None,
+                history_complete: false,
+                unavailable_error: None,
+            },
+            scope: None,
+        },
+    };
+    let event = DeadlockEvent {
+        position: digest(b"native position"),
+        file_id: digest(b"native file"),
+        file_offset: "0".into(),
+        graph_ordinal: 0,
+        at: "2020-01-01T01:00:00Z".into(),
+        processes: vec![],
+        resources: vec![],
+        pattern: crate::deadlock::DeadlockPattern::Cycle,
+    };
+    let invalid_time = DeadlockEvent { at: "unparseable".into(), ..event.clone() };
+    let sample_source = CollectionDescription {
+        observation: SourceObservation::retained_samples(SampleHistoryDescription {
+            from: "2020-01-01T00:00:00Z".into(),
+            until: "2020-01-01T01:00:00Z".into(),
+            observed_at: "2020-01-01T01:00:00Z".into(),
+            available_from: None,
+            available_until: None,
+            expected_samples: 0,
+            nominal_period_ms: None,
+        }),
+        ..source.clone()
+    };
+    let sample = ResourceMeasurement {
+        mssql_managed_instance: None,
+        data_io_accounting: DataIoAccounting::Unknown,
+        at: "2020-01-01T02:00:00Z".into(),
+        replica_id: None,
+        replica_role: None,
+        metrics: vec![],
+    };
+    let invalid_sample_time = ResourceMeasurement { at: "unparseable".into(), ..sample.clone() };
+    let mut seen = std::collections::BTreeSet::new();
+    for (record, source, expected) in [
+        (TelemetryRecord::Deadlock(invalid_time), &source, "telemetry.export.deadlock_time_valid"),
+        (TelemetryRecord::Deadlock(event), &source, "telemetry.export.deadlock_matches_history"),
+        (
+            TelemetryRecord::ResourceSample(invalid_sample_time),
+            &sample_source,
+            "telemetry.export.resource_sample_time_valid",
+        ),
+        (
+            TelemetryRecord::ResourceSample(sample),
+            &sample_source,
+            "telemetry.export.retained_resource_sample_in_bounds",
+        ),
+    ] {
+        let error = record.for_export(source).err().unwrap();
+        let actual = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(actual, expected);
+        assert!(seen.insert(actual.to_owned()), "{actual}");
+    }
+}

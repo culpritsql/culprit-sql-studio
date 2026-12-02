@@ -92,14 +92,16 @@ async fn mapped_input(kind: &str) -> (Harness, DiagnosticInput) {
         panic!()
     };
     assert!(
-        source.matches_request(&CollectionRequest {
-            subject: CollectionSubject::Database,
-            selection: CollectionSelection::focused_wait_snapshot(
-                SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
-                result.focus.clone(),
-            ),
-            budget: CollectionBudget::default(),
-        }),
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection: CollectionSelection::focused_wait_snapshot(
+                    SnapshotDataset::Mssql(MssqlDataset::PageWaitTargets),
+                    result.focus.clone(),
+                ),
+                budget: CollectionBudget::default(),
+            })
+            .is_ok(),
         "the focused fixture must satisfy its real descriptor/request boundary before capture"
     );
     assert!(result.accepts_observation(page), "the independently retained page must match the original request");

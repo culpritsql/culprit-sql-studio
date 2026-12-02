@@ -1,0 +1,266 @@
+use super::*;
+use culprit_evidence::analytical::test_support::investigation_fixture;
+
+#[test]
+fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules() {
+    let fixture = investigation_fixture();
+    let parent = fixture.episode.first.capture_ref();
+    let mut description = DiagnosticCaptureDescription {
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        parent,
+        step_id: digest(b"step"),
+        analyzed_at: fixture.episode.first_seen_at.clone(),
+        records: 0,
+        checkpoint_records: 1,
+        scope_bindings: Default::default(),
+    };
+    let mut source = fixture.baseline_source.clone();
+    source.source = DIAGNOSTICS_SOURCE.into();
+    source.observation = SourceObservation::Diagnostics(description.clone());
+    let mut references = ObservationReferences::default();
+    let mut seen = BTreeSet::new();
+    let mut check = |error: culprit_core::Error, expected| {
+        let rule = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(rule, expected);
+        assert!(seen.insert(rule.to_owned()), "{rule}");
+    };
+
+    check(
+        validate_checkpoint(&references, &description, &source).err().unwrap(),
+        "delivery.staged_diagnostics.reference_coverage_complete",
+    );
+    // On the staged path, coverage rejects both failures before the defensive assembly checks.
+    check(
+        assemble_checkpoint(&references, &description).err().unwrap(),
+        "delivery.staged_diagnostics.checkpoint_present",
+    );
+    let mut part = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: description.controller_version,
+        target: source.target.clone(),
+        input: description.parent.clone(),
+        part: 0,
+        parts: 1,
+        episodes: vec![],
+    };
+    part.id = part.expected_id().unwrap();
+    references.record(&TelemetryRecord::DiagnosticCheckpoint(part));
+    assert!(validate_checkpoint(&references, &description, &source).is_ok());
+    description.parent.manifest_sha256 = digest(b"other parent");
+    check(
+        assemble_checkpoint(&references, &description).err().unwrap(),
+        "delivery.staged_diagnostics.checkpoint_parent_matches",
+    );
+
+    let manifests = BTreeMap::new();
+    for (role, capacity, missing) in [
+        (
+            ManifestUse::Investigation,
+            "delivery.staged_diagnostics.investigation_manifest_capacity",
+            "delivery.staged_diagnostics.investigation_manifest_present",
+        ),
+        (
+            ManifestUse::Report,
+            "delivery.staged_diagnostics.report_manifest_capacity",
+            "delivery.staged_diagnostics.report_manifest_present",
+        ),
+        (
+            ManifestUse::Recovery,
+            "delivery.staged_diagnostics.recovery_manifest_capacity",
+            "delivery.staged_diagnostics.recovery_manifest_present",
+        ),
+        (
+            ManifestUse::RecoveryParent,
+            "delivery.staged_diagnostics.recovery_parent_manifest_capacity",
+            "delivery.staged_diagnostics.recovery_parent_manifest_present",
+        ),
+        (
+            ManifestUse::Reference,
+            "delivery.staged_diagnostics.reference_manifest_capacity",
+            "delivery.staged_diagnostics.reference_manifest_present",
+        ),
+    ] {
+        assert!(role.check_capacity(MAX_DIAGNOSTIC_EPISODES - 1).is_ok());
+        let full = role.check_capacity(MAX_DIAGNOSTIC_EPISODES).unwrap_err();
+        assert_eq!(full.detail, DeliveryProblem::Capacity.error().detail);
+        check(full, capacity);
+        check(role.cached(&manifests, "absent").err().unwrap(), missing);
+    }
+
+    let before = fixture.episode;
+    let mut foreign_episode = before.clone();
+    foreign_episode.id = digest(b"another episode");
+    check(
+        validate_source_read_intent(&fixture.intent, &foreign_episode).unwrap_err(),
+        "delivery.staged_diagnostics.source_read_intent_matches_episode",
+    );
+    check(
+        validate_source_read_intent(&fixture.intent, &before).unwrap_err(),
+        "delivery.staged_diagnostics.source_read_intent_focus",
+    );
+    let mut wrong_namespace = source.clone();
+    wrong_namespace.target =
+        culprit_core::DatabaseIdentity::server(source.target.engine(), "other_database", "fixture.invalid", 1433, None)
+            .into();
+    check(
+        validate_foreign_parent_intent(&fixture.intent, &wrong_namespace).unwrap_err(),
+        "delivery.staged_diagnostics.foreign_parent_namespace_matches",
+    );
+    check(
+        validate_foreign_parent_intent(&fixture.intent, &source).unwrap_err(),
+        "delivery.staged_diagnostics.foreign_parent_execution_matches",
+    );
+
+    let current = DiagnosticRevision {
+        id: "revision".into(),
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        episode: before.clone(),
+        previous_revision: Some(before.revision.clone()),
+        inputs: vec![before.first.clone()],
+        analyzed_at: before.first_seen_at.clone(),
+        investigation: None,
+    };
+    assert!(validate_original_transition(&before, &current).is_ok());
+    type ChangeRevision = fn(&mut DiagnosticRevision);
+    let mutations: [(ChangeRevision, &str); 6] = [
+        (
+            |revision| revision.previous_revision = None,
+            "delivery.staged_diagnostics.original_previous_revision_matches",
+        ),
+        (|revision| revision.episode.id.clear(), "delivery.staged_diagnostics.original_episode_id_matches"),
+        (
+            |revision| revision.episode.first.manifest_sha256.clear(),
+            "delivery.staged_diagnostics.original_first_reference_matches",
+        ),
+        (|revision| revision.episode.scope.source.clear(), "delivery.staged_diagnostics.original_scope_matches"),
+        (
+            |revision| {
+                let key = revision.episode.signal.activity_key().unwrap().clone();
+                revision.episode.signal = DiagnosticSignal::LockWait { key };
+            },
+            "delivery.staged_diagnostics.original_signal_matches",
+        ),
+        (|revision| revision.episode.first_seen_at.clear(), "delivery.staged_diagnostics.original_first_seen_matches"),
+    ];
+    for (mutate, rule) in mutations {
+        let mut changed = current.clone();
+        mutate(&mut changed);
+        check(validate_original_transition(&before, &changed).unwrap_err(), rule);
+    }
+}
+
+fn assert_rule(error: culprit_core::Error, expected: &str) {
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some(expected));
+}
+
+#[test]
+fn original_history_lookups_report_the_missing_row_or_group() {
+    let fixture = investigation_fixture();
+    let row = &fixture.baseline_record.record;
+    let empty = BTreeMap::new();
+    assert_rule(
+        current_original_revision(row).err().unwrap(),
+        "delivery.staged_diagnostics.current_original_revision_present",
+    );
+    assert_rule(
+        prior_original_episode(row).err().unwrap(),
+        "delivery.staged_diagnostics.prior_original_revision_present",
+    );
+    assert_rule(
+        current_original_for_prior_group(&empty, "absent").err().unwrap(),
+        "delivery.staged_diagnostics.current_original_for_prior_group_present",
+    );
+    assert_rule(
+        validate_original_without_baseline(&empty, "absent").unwrap_err(),
+        "delivery.staged_diagnostics.current_original_for_missing_group_present",
+    );
+}
+
+#[test]
+fn original_history_cannot_advance_without_a_baseline_or_erase_an_enrolled_read() {
+    use culprit_evidence::analytical::test_support::transaction_metadata_original;
+
+    let fixture = transaction_metadata_original(TransactionMetadataWait::Subtransaction);
+    let before = fixture.episode.enroll_source_read(fixture.focus).unwrap();
+    let mut revision = DiagnosticRevision {
+        id: digest(b"next revision"),
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        previous_revision: Some(before.revision.clone()),
+        inputs: vec![before.first.clone()],
+        analyzed_at: before.last_seen_at.clone(),
+        investigation: None,
+        episode: before.clone(),
+    };
+    assert!(validate_original_transition(&before, &revision).is_ok());
+    revision.episode.source_reads = SourceReadStages::new();
+    assert_rule(
+        validate_original_transition(&before, &revision).unwrap_err(),
+        "delivery.staged_diagnostics.original_source_read_transition_valid",
+    );
+    let group = "original group";
+    assert_rule(
+        validate_original_without_baseline(&BTreeMap::from([(group.into(), &revision)]), group).unwrap_err(),
+        "delivery.staged_diagnostics.original_without_baseline_has_no_previous_revision",
+    );
+    revision.previous_revision = None;
+    assert!(validate_original_without_baseline(&BTreeMap::from([(group.into(), &revision)]), group).is_ok());
+}
+
+#[test]
+fn shared_recovery_requires_its_episode_and_cross_target_references_require_every_owner() {
+    use culprit_evidence::analytical::test_support::shared_investigation_fixture;
+
+    let fixture = shared_investigation_fixture();
+    let (intent, episode) = (&fixture.investigation.intent, &fixture.investigation.episode);
+    assert!(validate_shared_recovery_intent(Some(intent), episode).is_ok());
+    let mut other = episode.clone();
+    other.id = digest(b"unrelated episode");
+    assert_rule(
+        validate_shared_recovery_intent(Some(intent), &other).err().unwrap(),
+        "delivery.staged_diagnostics.shared_recovery_intent_matches_episode",
+    );
+
+    let reference = intent.focus.parent().key().unwrap();
+    let episodes = BTreeSet::from([episode.id.clone(), other.id.clone()]);
+    let mut authorized = BTreeMap::from([(episode.id.clone(), BTreeSet::from([reference.clone()]))]);
+    let remote = &fixture.owner_source.target;
+    let target = &fixture.investigation.baseline_source.target;
+    assert_ne!(remote.telemetry_id().unwrap(), target.telemetry_id().unwrap());
+    assert_rule(
+        validate_reference_target(remote, target, &episodes, &authorized, &reference).unwrap_err(),
+        "delivery.staged_diagnostics.reference_target_authorized",
+    );
+    authorized.insert(other.id, BTreeSet::from([reference.clone()]));
+    assert!(validate_reference_target(remote, target, &episodes, &authorized, &reference).is_ok());
+}
+
+#[tokio::test]
+async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_proof() {
+    use super::super::tests::CapturedInvestigation;
+    use crate::delivery::file_store::FileRecoveryStore;
+
+    let fixture = CapturedInvestigation::new(false).await;
+    let mut episode = fixture.episode.clone();
+    episode.recovery =
+        Some(DiagnosticRecoveryProof::CompleteScope { capture: capture_reference(&fixture.native).unwrap() });
+    let checkpoint = DiagnosticCheckpoint {
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        target: episode.scope.target.clone(),
+        input: episode.first.capture_ref(),
+        episodes: vec![episode],
+    };
+    let references = ObservationReferences::default();
+    let mut available = StagedDiagnostics::new(&fixture.store, &fixture.native);
+    assert_rule(
+        available.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err(),
+        "delivery.staged_diagnostics.recovery_proof_matches_source",
+    );
+
+    let missing = FileRecoveryStore::create(&fixture.root.path().join("missing"), fixture.contract.clone()).unwrap();
+    let expected = missing.load(&fixture.native.range_id).await.err().unwrap();
+    assert_eq!(expected.detail, DeliveryProblem::NotReady.error().detail);
+    let mut unavailable = StagedDiagnostics::new(&missing, &fixture.native);
+    let error = unavailable.authenticate_recovery_proofs(&references, &checkpoint).await.unwrap_err();
+    assert_eq!(error.detail, expected.detail);
+    assert_eq!(error.diagnostic(), expected.diagnostic());
+}

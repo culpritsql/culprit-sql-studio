@@ -32,7 +32,7 @@ fn source(changed_owner: bool) -> MemorySource<FakeRead> {
 async fn focused_memory_exports_exact_native_participation_once_with_the_original_question_and_final_owner_check() {
     let mut source = source(false);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     let Some((snapshot, result)) = description.observation.focused_request_memory_result() else { panic!() };
     assert_eq!(result.focus, original_focus());
     assert_eq!(snapshot.records, 1);
@@ -88,9 +88,9 @@ async fn a_bare_snapshot_or_another_native_question_cannot_substitute_for_the_fo
     let mut description = source.describe().await.unwrap();
     let mut manual = request();
     manual.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory));
-    assert!(!description.matches_request(&manual));
+    assert!(description.matches_request(&manual).is_err());
     let SourceObservation::Snapshot { snapshot, .. } = description.observation else { panic!() };
     description.observation = SourceObservation::plain_snapshot(snapshot);
-    assert!(!description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

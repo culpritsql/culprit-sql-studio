@@ -275,7 +275,7 @@ async fn exact_frozen_original_pages_and_finish_reuse_completed_final_proof_with
     let trace = io.trace.clone();
     let mut source = CurrentExecutionProfileSource::with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

@@ -104,7 +104,7 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
     )
     .unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let SourceObservation::Snapshot {
         snapshot,
         scope:
@@ -138,7 +138,7 @@ async fn focused_page_rows_and_parent_descriptor_have_exact_export_identity() {
     let request = focused_request();
     let mut source = PageWaitSource::from_reader(reader(supplied), &request).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert!(matches!(description.observation.range().unwrap(), TelemetryRange::Focused { .. }));
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -382,7 +382,7 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
         };
         assert_eq!(*database_writable, expected);
         assert_eq!(NativeReadContext::from_snapshot(&description).unwrap().database_writable, expected);
-        assert!(description.matches_request(&request()));
+        assert!(description.matches_request(&request()).is_ok());
         assert_eq!(snapshot.records, 0);
         assert!(!snapshot.sources[0].complete_scope);
         assert_eq!(source.query_count(), 3);
@@ -474,9 +474,9 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
             ..
         } if original == &activity
     ));
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert!(matches!(description.observation.range().unwrap(), TelemetryRange::Focused { .. }));
-    assert!(!description.matches_request(&super::tests::request()));
+    assert!(description.matches_request(&super::tests::request()).is_err());
     let mut other = request.clone();
     let CollectionSelection::Snapshot { target: Some(target), .. } = &mut other.selection else { panic!() };
     let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitTasksSelection {
@@ -486,7 +486,7 @@ async fn paired_task_population_echoes_the_original_capture_in_the_same_reader_w
         panic!()
     };
     activity.manifest_sha256 = digest(b"different-original-capture");
-    assert!(!description.matches_request(&other));
+    assert!(description.matches_request(&other).is_err());
     assert_eq!(source.query_count(), 3);
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -521,7 +521,7 @@ async fn known_empty_native_population_has_a_valid_partial_header_before_frozen_
     assert!(frame.records.is_empty());
     assert!(frame.description.partition_is_consistent(), "{:?}", frame.description);
     assert!(frame.description.observation.covers_request(), "{:?}", frame.description);
-    assert!(frame.description.matches_request(&request()), "{:?}", frame.description);
+    assert!(frame.description.matches_request(&request()).is_ok(), "{:?}", frame.description);
     assert_eq!(owner.reader.query_count(), 3);
     assert!(culprit_read::ObservationReader::verify(&mut owner, &frame.description).await.unwrap());
     assert_eq!(owner.reader.query_count(), 4);

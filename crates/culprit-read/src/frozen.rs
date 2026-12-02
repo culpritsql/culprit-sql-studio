@@ -72,8 +72,8 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.progress.describing()?;
         let frame = self.reader.observe(&self.request).await?;
-        if !frame.description.matches_request(&self.request) {
-            return Err(invalid_source());
+        if let Err(mismatch) = frame.description.matches_request(&self.request) {
+            return Err(invalid_source().with_diagnostic_from(&mismatch));
         }
         let mut streams: Vec<_> = self
             .request

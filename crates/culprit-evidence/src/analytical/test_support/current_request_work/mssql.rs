@@ -150,11 +150,18 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             }),
         ),
     };
-    assert!(source.matches_request(&CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, Box::new(focus)),
-        budget: CollectionBudget::default()
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection: CollectionSelection::focused_request_snapshot(
+                    SnapshotDataset::CurrentRequestWork,
+                    Box::new(focus)
+                ),
+                budget: CollectionBudget::default()
+            })
+            .is_ok()
+    );
     for record in &records {
         ExportedRecord::new(
             &source,

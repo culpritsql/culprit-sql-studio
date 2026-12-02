@@ -358,8 +358,8 @@ fn freeze(
         continuity: SourceContinuity::Unverified,
         observation,
     };
-    if !description.matches_request(request) {
-        return Err(CollectionStop::SourceChanged.error());
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
     }
     let rows = observed
         .frame

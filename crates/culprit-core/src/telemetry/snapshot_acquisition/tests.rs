@@ -62,11 +62,11 @@ fn completion(writable: bool) -> SourceCompletion {
 fn ordinary_snapshot_retains_its_actual_read_owner_without_rebinding_the_data_namespace() {
     for writable in [true, false] {
         let source = source(writable);
-        assert!(source.matches_request(&request()));
+        assert!(source.matches_request(&request()).is_ok());
         assert!(!source.observation.covers_request());
         assert!(source.observation.snapshot_acquisition_context().is_none());
         let completed = source.completed(completion(writable)).unwrap().unwrap();
-        assert!(completed.matches_request(&request()));
+        assert!(completed.matches_request(&request()).is_ok());
         assert!(completed.observation.covers_request());
         assert_eq!(completed.target, source.target);
         assert_eq!(completed.partition, SourcePartition::Target);
@@ -139,7 +139,7 @@ fn only_the_declared_ordinary_settings_shape_and_exact_native_target_can_use_thi
             _ => unreachable!(),
         }
         assert!(!changed.partition_is_consistent(), "{case}");
-        assert!(!changed.matches_request(&request()), "{case}");
+        assert!(changed.matches_request(&request()).is_err(), "{case}");
         assert!(changed.completed(completion(true)).is_err(), "{case}");
     }
 }
@@ -299,4 +299,27 @@ fn settings_decoder_metadata_is_required_originally_and_exact_on_the_final_nativ
     let mut old = serde_json::to_value(&completed.observation).unwrap();
     old["data"]["header"]["data"].as_object_mut().unwrap().remove("settings_context").unwrap();
     assert!(serde_json::from_value::<SourceObservation>(old).is_err(), "no legacy omitted-field default");
+}
+
+#[test]
+fn validation_precedence_request_rejects_invalid_request_and_source_before_snapshot_matching() {
+    let source = source(true);
+    let request = request();
+    assert!(source.matches_request(&request).is_ok());
+
+    let mut unnamed = source.clone();
+    unnamed.source.clear();
+
+    let mut invalid_request = request.clone();
+    invalid_request.budget.max_snapshot_rows = 0;
+    let unnamed_source = "telemetry.request.match_source_named";
+    let invalid_budget = "telemetry.request.match_request_valid";
+    for (source, request, expected) in [
+        (&unnamed, &request, unnamed_source),
+        (&source, &invalid_request, invalid_budget),
+        (&unnamed, &invalid_request, invalid_budget),
+    ] {
+        let error = source.matches_request(request).unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().locator(), Some(expected));
+    }
 }

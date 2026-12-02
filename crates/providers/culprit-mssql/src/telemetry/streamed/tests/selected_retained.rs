@@ -108,7 +108,7 @@ async fn consume(source: &mut StreamedSnapshot<RetainedPlans, StreamingRead>) ->
 async fn selected_original_uses_one_native_payload_and_binding_reader_with_exact_parameters_and_no_azure_shortcut() {
     let (mut source, request, selected) = fixture(13, Failure::None).await;
     let initial = source.describe().await.unwrap();
-    assert!(initial.matches_request(&request));
+    assert!(initial.matches_request(&request).is_ok());
     let records = consume(&mut source).await.unwrap();
     assert_eq!(records.len(), 1);
     let completion = source.finish().await.expect("selected retained source final native proof");

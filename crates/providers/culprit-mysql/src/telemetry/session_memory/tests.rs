@@ -79,7 +79,7 @@ async fn collection_uses_the_same_native_projection_as_scan_then_freezes_rows_wi
     let expected = session_memory::capture(&mut scan, 128, None).await.unwrap().snapshot.observations.remove(0);
     let mut source = FrozenSource::new(reader(), &request()).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     assert_eq!(description.target, CollectionTarget::Shared(instance_rows::resource()));
     let SourceObservation::Snapshot { snapshot: state, .. } = description.observation else { panic!("snapshot") };
     assert_eq!(state.dataset, SnapshotDataset::Mysql(MysqlDataset::SessionMemory));

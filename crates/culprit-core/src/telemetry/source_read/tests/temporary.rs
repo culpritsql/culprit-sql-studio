@@ -538,12 +538,12 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         budget: CollectionBudget::default(),
     };
-    assert!(original.source.matches_request(&request));
+    assert!(original.source.matches_request(&request).is_ok());
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::TaskSpace));
-    assert!(!original.source.matches_request(&request));
+    assert!(original.source.matches_request(&request).is_err());
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup);
     request.budget.max_snapshot_rows = 0;
-    assert!(!original.source.matches_request(&request));
+    assert!(original.source.matches_request(&request).is_err());
     request.budget = CollectionBudget::default();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let mut foreign = original.source;
@@ -553,7 +553,10 @@ fn local_resource_headers_match_only_their_exact_bounded_snapshot_request() {
         panic!()
     };
     snapshot.dataset = SnapshotDataset::Operational;
-    assert!(!foreign.matches_request(&request), "a local role header cannot qualify an unrelated source family");
+    assert!(
+        foreign.matches_request(&request).is_err(),
+        "a local role header cannot qualify an unrelated source family"
+    );
 }
 
 #[test]

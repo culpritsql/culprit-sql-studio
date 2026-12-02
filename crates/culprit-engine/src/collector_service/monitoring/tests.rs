@@ -45,7 +45,7 @@ struct NativeProvider {
 }
 impl culprit_core::TelemetryProvider for NativeProvider {
     fn telemetry_source(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.fixture.source.matches_request(request));
+        assert!(self.fixture.source.matches_request(request).is_ok());
         Ok(self.fixture.telemetry_source())
     }
 }
@@ -149,7 +149,7 @@ fn registration(
     let issuer = fixture.clone();
     registration = registration.with_native_qualification_issuer(
         Arc::new(move |_, request| {
-            assert!(source.source.matches_request(request));
+            assert!(source.source.matches_request(request).is_ok());
             Ok(source.telemetry_source())
         }),
         Arc::new(move |evidence| issuer.assess(evidence)),

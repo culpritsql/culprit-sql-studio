@@ -135,7 +135,7 @@ async fn held_source_keeps_real_native_flag_and_separate_shared_counters_without
     let closes = io.closes.clone();
     let mut source = frozen(io, &request);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert!(description.partition_is_consistent());
     assert_eq!(description.partition, SourcePartition::Target);
     assert!(description.observation.execution_context().unwrap().has_qualified_local_owner());
@@ -386,7 +386,7 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     let request = continuation_request().await;
     let mut source = frozen(scripted_at(SECOND_AT), &request);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

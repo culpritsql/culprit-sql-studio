@@ -46,7 +46,7 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
         let requested = request();
         let mut source = source(responses(major), &requested);
         let original = source.describe().await.unwrap();
-        assert!(original.matches_request(&requested));
+        assert!(original.matches_request(&requested).is_ok());
         assert!(original.target.database().unwrap().incarnation.is_none());
         let context = NativeReadContext::from_snapshot(&original).unwrap();
         assert!(context.has_qualified_local_owner());

@@ -55,7 +55,7 @@ fn exact_holder_source_selection_and_export_preserve_original_receipts_and_all_s
     let (focus, context, row) = fixture();
     let source = description(&focus, &context);
     let request = request(&focus);
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     assert!(source.observation.covers_request());
     assert_eq!(NativeReadContext::from_snapshot(&source).unwrap(), context);
     let question = DiagnosticFocus::from_selection(&request.selection).unwrap();
@@ -86,7 +86,7 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
     let mut plain = request(&focus);
     plain.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::PageTaskHolders));
     assert!(plain.validate().is_err());
-    assert!(!source.matches_request(&plain));
+    assert!(source.matches_request(&plain).is_err());
     assert!(!RecipeSelector::Collection(request(&focus).collection()).matches(&request(&focus)));
     for field in ["target", "member", "epoch", "role", "complete", "count", "clock", "native-source", "generic"] {
         let mut changed = source.clone();
@@ -134,7 +134,7 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
                 }
             }
         }
-        assert!(!changed.matches_request(&request(&focus)), "{field}");
+        assert!(changed.matches_request(&request(&focus)).is_err(), "{field}");
         assert!(export(&changed, row.clone()).is_err(), "{field}");
     }
 }
@@ -145,7 +145,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     let mut holder_source = description(&focus, &context);
     holder_source.source = "logical-holder-recipe".into();
     assert!(holder_source.partition_is_consistent());
-    assert!(holder_source.matches_request(&request(&focus)));
+    assert!(holder_source.matches_request(&request(&focus)).is_ok());
     let exported = export(&holder_source, row.clone()).unwrap();
     let TelemetryRecord::Operational(native) = &exported.record else { panic!("native holder row") };
     assert_eq!(native.source, holder_source.observation.snapshot().unwrap().sources[0].source);

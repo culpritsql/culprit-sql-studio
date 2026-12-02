@@ -121,7 +121,7 @@ async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final
     let mut source = ManagedInstanceResourceSource::with_io(reader, &request).unwrap();
     assert_eq!(source.query_count(), 0);
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert_eq!(description.partition, SourcePartition::Target);
     assert_eq!(description.continuity, SourceContinuity::Unverified);
     assert_eq!(history(&description).coverage.records, 2);

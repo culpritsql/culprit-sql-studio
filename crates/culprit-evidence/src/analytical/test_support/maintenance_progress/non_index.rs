@@ -137,11 +137,18 @@ fn evidence(
             }),
         ),
     };
-    assert!(source.matches_request(&CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(focus)),
-        budget: CollectionBudget::default(),
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection: CollectionSelection::focused_request_snapshot(
+                    SnapshotDataset::MaintenanceProgress,
+                    Box::new(focus)
+                ),
+                budget: CollectionBudget::default(),
+            })
+            .is_ok()
+    );
     let record = TelemetryRecord::Operational(point.into_observation(native_source).unwrap());
     ExportedRecord::new(&source, &fixture().0.capture, record.clone()).unwrap();
     (source, vec![record])

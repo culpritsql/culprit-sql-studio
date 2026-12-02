@@ -30,7 +30,7 @@ fn label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Bounds one redacted analytical row before the canonical destination envelope is added.
 pub const MAX_DERIVED_RECORD_BYTES: usize = 256 * 1024;

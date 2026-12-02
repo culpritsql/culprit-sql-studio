@@ -42,6 +42,7 @@ mod diagnostic_observation;
 mod diagnostics;
 mod discovery;
 mod events;
+mod export;
 mod fleet;
 mod focus;
 mod focused_request;
@@ -635,6 +636,14 @@ impl From<ActivityObservation> for TelemetryRecord {
     }
 }
 
+fn invalid_page() -> Error {
+    CollectionStop::InvalidPage.error()
+}
+
+fn require_rule(valid: bool, refusal: impl FnOnce() -> Error) -> Result<()> {
+    valid.then_some(()).ok_or_else(refusal)
+}
+
 impl TelemetryRecord {
     pub fn operational(&self) -> Option<&crate::Observation> {
         match self {
@@ -650,230 +659,6 @@ impl TelemetryRecord {
         }
     }
 
-    fn for_export(&self, source: &CollectionDescription) -> Result<Self> {
-        if !source.observation.collection().streams().contains(&self.stream())
-            || !self.definition_payloads().all(|field| field.payload.is_valid())
-        {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let mut record = self.clone();
-        let valid_identity = match &mut record {
-            Self::QueryDefinition(row) => {
-                if let DefinitionPayload::Available { text, .. } = &row.sql {
-                    row.sql = DefinitionPayload::sql(text, source.target.engine());
-                }
-                row.matches_source(source)?
-            }
-            Self::PlanDefinition(row) => {
-                if let DefinitionPayload::Available { text, .. } = &row.plan {
-                    row.plan = DefinitionPayload::plan(text, source.target.engine());
-                }
-                row.id == row.identity.definition_id(source)?
-                    && row
-                        .query_definition_id
-                        .as_ref()
-                        .is_none_or(|id| row.identity.query.definition_id(source).is_ok_and(|expected| *id == expected))
-            }
-            Self::ResourceSample(row) => {
-                row.at = canonical_time(&row.at)?;
-                match &source.observation {
-                    SourceObservation::SampleHistory { header, scope: Some(scope) } => {
-                        scope.accepts_resource_sample(source, header, row)
-                    }
-                    SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(_), scope: None } => {
-                        row.mssql_managed_instance.is_none() && source.observation.accepts_sample(&row.at)
-                    }
-                    _ => false,
-                }
-            }
-            Self::Activity(row) => {
-                row.redact(source.target.engine());
-                source.observation.activity().is_some()
-                    && row.native_locks_fit_source(source)
-                    && match &source.observation {
-                        SourceObservation::Activity {
-                            header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
-                            ..
-                        } => result.accepts_row(row),
-                        SourceObservation::Activity {
-                            header: Some(ActivityCaptureHeader::SourceRead(_)),
-                            scope: Some(scope),
-                            ..
-                        } => scope.accepts_activity_row(row),
-                        SourceObservation::Activity { header: None, scope: None, .. } => true,
-                        _ => false,
-                    }
-                    && row.fits_source_scope(source)
-            }
-            Self::DiagnosticCheckpoint(row) => match &source.observation {
-                SourceObservation::Diagnostics(description) => {
-                    row.is_valid()
-                        && row.target == source.target
-                        && row.input == description.parent
-                        && row.controller_version == description.controller_version
-                        && row.episodes.iter().all(|episode| description.accepts_scope(&episode.scope))
-                }
-                _ => false,
-            },
-            Self::Deadlock(row) => {
-                row.at = canonical_time(&row.at)?;
-                row.redact(source.target.engine());
-                source.observation.events().is_some_and(|history| history.accepts(&row.at))
-            }
-            Self::Operational(row) => {
-                use crate::ObservationBody;
-                row.body.redact_sample(source.target.engine());
-                if !source.observation.accepts_snapshot_record(row.stream(), &row.source) {
-                    false
-                } else {
-                    match (&source.observation, &row.body) {
-                        (
-                            SourceObservation::Diagnostics(description),
-                            ObservationBody::DiagnosticRevision(revision),
-                        ) => {
-                            revision.controller_version == description.controller_version
-                                && revision.episode.scope.target.telemetry_id()? == source.target.telemetry_id()?
-                                && description.accepts_scope(&revision.episode.scope)
-                        }
-                        (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => false,
-                        (
-                            SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                                        profile: Some(_),
-                                        ..
-                                    })),
-                                scope: None,
-                                ..
-                            },
-                            ObservationBody::Engine(fact),
-                        ) => fact.is_current_request_work() && fact.fits_current_request_work_source(source),
-                        (
-                            SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                                        profile: Some(_),
-                                        ..
-                                    })),
-                                ..
-                            },
-                            _,
-                        ) => false,
-                        (
-                            SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                                        profile: None, ..
-                                    })),
-                                scope: None,
-                                ..
-                            },
-                            ObservationBody::Engine(fact),
-                        ) => fact.is_maintenance_progress_sample() && fact.fits_maintenance_progress_source(source),
-                        (
-                            SourceObservation::Snapshot {
-                                header:
-                                    Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader {
-                                        profile: None, ..
-                                    })),
-                                ..
-                            },
-                            _,
-                        ) => false,
-                        (
-                            SourceObservation::Snapshot {
-                                snapshot: StateSnapshotDescription { dataset, .. },
-                                header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                                ..
-                            }
-                            | SourceObservation::PagedSnapshot {
-                                snapshot: PagedSnapshotDescription { dataset, .. },
-                                header: Some(PagedCaptureHeader::SourceRead(header)),
-                                ..
-                            },
-                            _,
-                        ) => match source.observation.source_read_question() {
-                            Some(question) if question.accepts_dataset(*dataset) => {
-                                question.accepts_operational(source, row, &header.execution)?
-                            }
-                            _ => false,
-                        },
-                        (SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) }, _) => {
-                            match scope.accepts_scoped_operational_row(source, snapshot, row)? {
-                                Some(valid) => valid,
-                                None => {
-                                    !mssql_pool_operational_candidate(source)
-                                        && unscoped_operational_row_fits(row, source)?
-                                }
-                            }
-                        }
-                        (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
-                        | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => false,
-                        (
-                            SourceObservation::Snapshot {
-                                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Mssql(dataset), .. },
-                                header: None,
-                                scope: None,
-                            },
-                            _,
-                        ) => !mssql_pool_operational_candidate(source) && dataset.accepts_unscoped_row(row, source)?,
-                        _ => !mssql_pool_operational_candidate(source) && unscoped_operational_row_fits(row, source)?,
-                    }
-                }
-            }
-            Self::ObjectDefinition(row) => {
-                *row = row.for_export(source.target.engine())?;
-                source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source)
-                    && match &row.fact {
-                        ObjectDefinitionFact::Statement(statement) => statement.matches_source(source)?,
-                        _ => true,
-                    }
-                    && row.fact.native_plan_proofs_match(source)
-            }
-            Self::WaitCounter(row) => {
-                row.fits_source(source)
-                    && row.is_valid_for(source.target.engine())
-                    && source.observation.accepts_snapshot_record(TelemetryStream::WaitCounterSamples, &row.source)
-            }
-            Self::Replication(row) => {
-                source.observation.accepts_snapshot_record(TelemetryStream::ReplicationSamples, &row.source)
-                    && row.fits_source(source)
-            }
-            Self::Setting(row) => {
-                source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &row.source)
-                    && row.fits_source(source)
-            }
-            Self::Tuning(row) => {
-                row.fact.redact(source.target.engine());
-                source.observation.accepts_snapshot_record(TelemetryStream::TuningObservations, &row.source)
-            }
-            Self::QueryRuntime(row) => {
-                row.canonicalize_instants()?;
-                source.accepts_measurement(&row.key) && row.page_server_reads_match_source(source)
-            }
-            Self::QueryWaits(row) => source.accepts_measurement(&row.key),
-            Self::CollectorConnection(row) => row.fits_source(source),
-            Self::DerivedIncident(row) => {
-                row.redact(source.target.engine());
-                matches!(&source.observation, SourceObservation::DerivedDiagnosis(header)
-                    if row.fits_description(header) && row.entry.target_id == source.target.telemetry_id()?
-                        && row.entry.target_scope == source.target.measurement_scope()
-                        && IncidentDatabaseSelector::matches_target(&row.database, &source.target))
-            }
-            Self::DerivedFinding(row) => {
-                row.redact(source.target.engine());
-                matches!(&source.observation, SourceObservation::DerivedDiagnosis(header) if row.fits_description(header) && IncidentDatabaseSelector::matches_target(&row.database, &source.target))
-            }
-            Self::DerivedChange(row) => {
-                row.redact(source.target.engine());
-                matches!(&source.observation, SourceObservation::DerivedDiagnosis(header) if row.fits_description(header) && IncidentDatabaseSelector::matches_target(&row.database, &source.target))
-            }
-        };
-        if !valid_identity || !record.is_valid() {
-            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(record)
-    }
     pub fn native_identity(&self) -> NativeRecordIdentity {
         match self {
             Self::CollectorConnection(row) => {
@@ -1137,8 +922,8 @@ impl CollectionManifest {
             .as_ref()
             .map(|lineage| {
                 let intent = lineage.intent_for_request(&self.request)?;
-                if self.description.as_ref().is_some_and(|source| !source.matches_request(&self.request)) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
+                if let Some(source) = &self.description {
+                    source.matches_request(&self.request)?;
                 }
                 Ok(intent)
             })

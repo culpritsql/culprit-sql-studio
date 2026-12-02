@@ -395,8 +395,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                         )],
                     }),
                 };
-                if !description.matches_request(request) {
-                    return Err(invalid_data());
+                if let Err(mismatch) = description.matches_request(request) {
+                    return Err(invalid_data().with_diagnostic_from(&mismatch));
                 }
                 let records = to_operational_records(batch.observations)?;
                 self.state = Some(VerifiedOwner::SystemHealth { instance, target });
@@ -409,8 +409,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                 }
                 let database = database_identity::read_azure(&mut self.io).await?;
                 let captured = read_database_session(&mut self.io, &database, &self.host, self.port, limit).await?;
-                if !captured.description.matches_request(request) {
-                    return Err(invalid_data());
+                if let Err(mismatch) = captured.description.matches_request(request) {
+                    return Err(invalid_data().with_diagnostic_from(&mismatch));
                 }
                 self.state = Some(VerifiedOwner::DatabaseSession {
                     database,

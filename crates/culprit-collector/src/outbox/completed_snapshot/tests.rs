@@ -21,7 +21,7 @@ struct FixtureSource {
 #[async_trait::async_trait]
 impl SourceFactory for FixtureSource {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.source.matches_request(request));
+        assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
     }
 }
@@ -85,7 +85,7 @@ impl Fixture {
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)),
             budget: CollectionBudget::default(),
         };
-        assert!(source.matches_request(&request));
+        assert!(source.matches_request(&request).is_ok());
         let mut lease = outbox.reserve("owned-source", &request).await.unwrap();
         let directory = lease.directory().to_owned();
         let capture = lease.identity().clone();

@@ -151,10 +151,14 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             },
         ),
     };
-    assert!(source.matches_request(&CollectionRequest {
-        subject: fixture.intent.subject(),
-        selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.budget
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: fixture.intent.subject(),
+                selection: fixture.intent.selection().unwrap(),
+                budget: fixture.intent.budget
+            })
+            .is_ok()
+    );
     (source, records)
 }

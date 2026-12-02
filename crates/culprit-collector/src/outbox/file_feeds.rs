@@ -119,7 +119,8 @@ impl Files {
         let capture = &reservation.entry;
         let range =
             source.observation.file_feed_range().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        if !source.matches_request(&capture.request) || capture.request.collection().streams().len() != 1 {
+        source.matches_request(&capture.request)?;
+        if capture.request.collection().streams().len() != 1 {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;

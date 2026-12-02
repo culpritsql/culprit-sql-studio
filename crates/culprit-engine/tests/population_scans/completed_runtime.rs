@@ -28,7 +28,7 @@ struct CapturedRows {
 #[async_trait]
 impl SourceFactory for CapturedRows {
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-        assert!(self.source.matches_request(request));
+        assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
     }
 }

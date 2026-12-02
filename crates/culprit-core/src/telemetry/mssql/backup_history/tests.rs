@@ -320,12 +320,12 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::BackupHistory)),
         budget: CollectionBudget { max_snapshot_rows: 1, ..Default::default() },
     };
-    assert!(original.matches_request(&request));
+    assert!(original.matches_request(&request).is_ok());
     let wrong = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Cleanup),
         ..request.clone()
     };
-    assert!(!original.matches_request(&wrong));
+    assert!(original.matches_request(&wrong).is_err());
     let mut too_many = original.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -338,7 +338,7 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
     snapshot.records = 2;
     snapshot.sources[0].records = 2;
     assert!(too_many.partition_is_consistent());
-    assert!(!too_many.matches_request(&request));
+    assert!(too_many.matches_request(&request).is_err());
     let mut bare = original;
     let SourceObservation::Snapshot {
         snapshot,
@@ -349,5 +349,5 @@ fn specialized_backup_header_matches_only_its_declared_snapshot_request_and_orig
         unreachable!()
     };
     bare.observation = SourceObservation::plain_snapshot(snapshot);
-    assert!(!bare.matches_request(&request), "a generic header cannot establish the original backup scope");
+    assert!(bare.matches_request(&request).is_err(), "a generic header cannot establish the original backup scope");
 }

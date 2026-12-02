@@ -95,6 +95,15 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
         definition.current_type_schema.as_mut().unwrap().observed_at = clock.into();
         assert!(proof.matches_cached(&source, &definition));
         assert!(!definition.native_plan_proofs_match(&source), "outside collection: {clock}");
+        let row = ObjectDefinitionRecord::new(
+            "native-cache".into(),
+            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
+                crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition.clone())),
+            )),
+        )
+        .unwrap();
+        let error = TelemetryRecord::ObjectDefinition(row).for_export(&source).err().unwrap();
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.object_native_plan_proofs_match"));
     }
 }
 

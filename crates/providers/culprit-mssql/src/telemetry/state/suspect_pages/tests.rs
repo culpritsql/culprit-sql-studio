@@ -51,7 +51,7 @@ async fn page(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 async fn selected_history_uses_existing_one_native_aggregate_and_original_final_owner() {
     let mut source = source(replies());
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     let rows = page(&mut source).await;
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(

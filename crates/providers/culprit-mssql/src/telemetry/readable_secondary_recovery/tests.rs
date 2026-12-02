@@ -19,7 +19,7 @@ async fn frozen_redo_source_pages_and_finishes_the_exact_original_native_context
     let trace = io.trace.clone();
     let mut source = with_io(io, &request, "fixture.invalid".into(), 1433).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert!(description.target.database().unwrap().incarnation.is_none());
     assert_eq!(
         description.observation.snapshot().unwrap().coverage_state().unwrap(),

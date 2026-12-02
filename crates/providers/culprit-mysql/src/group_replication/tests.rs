@@ -63,7 +63,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
     let mut source = FrozenSource::new(source_reader(), &request()).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request()));
+    assert!(description.matches_request(&request()).is_ok());
     assert!(group_replication_context(&description).unwrap().has_qualified_local_owner());
     let rows = pages(&mut source).await;
     assert_eq!(rows.len(), 2);

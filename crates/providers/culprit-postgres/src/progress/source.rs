@@ -70,8 +70,8 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
         )
         .await?;
         let frozen = export(captured.progress)?;
-        if !frozen.description.matches_request(request) {
-            return Err(CollectionStop::SourceChanged.error());
+        if let Err(mismatch) = frozen.description.matches_request(request) {
+            return Err(CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch));
         }
         self.verified = Some(frozen.description.clone());
         Ok(frozen)

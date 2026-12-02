@@ -313,8 +313,8 @@ impl<R: NativeRead> TelemetrySource for EventSource<R> {
             }),
             continuity: SourceContinuity::Unverified,
         };
-        if !value.matches_request(&self.request) {
-            return Err(invalid_data());
+        if let Err(mismatch) = value.matches_request(&self.request) {
+            return Err(invalid_data().with_diagnostic_from(&mismatch));
         }
         self.initial_at = Some(initial_from);
         self.owner = Some(owner);
@@ -528,7 +528,7 @@ mod tests {
         )
         .unwrap();
         let description = source.describe().await.unwrap();
-        assert!(description.matches_request(&request()));
+        assert!(description.matches_request(&request()).is_ok());
         assert!(!description.observation.events().unwrap().history_complete);
         let CollectionRead::Page { records, next_cursor } =
             source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()

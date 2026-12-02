@@ -178,10 +178,8 @@ impl DiagnosticInvestigationIntent {
                         && source.partition == *self.qualification.scope().partition()
                 }
             }
-            && source.matches_request(&CollectionRequest {
-                subject: self.subject(),
-                selection,
-                budget: self.budget.clone(),
-            })
+            && source
+                .matches_request(&CollectionRequest { subject: self.subject(), selection, budget: self.budget.clone() })
+                .is_ok()
     }
 }

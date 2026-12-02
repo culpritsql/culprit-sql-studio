@@ -122,7 +122,7 @@ fn focused_source(
             _ => panic!(),
         }
     }
-    assert!(source.matches_request(request));
+    assert!(source.matches_request(request).is_ok());
     (source, records)
 }
 

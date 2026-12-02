@@ -224,9 +224,12 @@ impl<R: SnapshotReader> TelemetrySource for SnapshotSource<R> {
         }
         self.progress = Progress::Failed;
         let description = self.reader.describe(&self.request).await?;
-        if declaration(&description).is_err() || !description.matches_request(&self.request) {
+        if declaration(&description).is_err() {
             return Err(invalid_source());
         }
+        description
+            .matches_request(&self.request)
+            .map_err(|mismatch| invalid_source().with_diagnostic_from(&mismatch))?;
         self.description = Some(description.clone());
         self.progress = Progress::Ready;
         Ok(description)

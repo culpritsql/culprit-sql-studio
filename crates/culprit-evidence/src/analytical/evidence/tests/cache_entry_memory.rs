@@ -158,7 +158,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         budget: CollectionBudget::default(),
         selection: culprit_core::facts::MssqlFact::cache_entry_memory_selection(focus.clone()),
     };
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     for mutation in 0..3 {
         let mut changed = source.clone();
         let SourceObservation::Snapshot {
@@ -186,7 +186,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
             }
         }
         assert!(focus.is_valid());
-        assert!(!changed.matches_request(&request));
+        assert!(changed.matches_request(&request).is_err());
         assert!(ExportedRecord::new(&changed, &capture, records[0].clone()).is_err());
     }
     let bare_request = CollectionRequest {
@@ -194,7 +194,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         ..request
     };
     assert!(bare_request.validate().is_err());
-    assert!(!source.matches_request(&bare_request));
+    assert!(source.matches_request(&bare_request).is_err());
     let (empty, no_records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Empty);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), empty, no_records, 270_003);
     let mut manifest = recovery.manifest.clone();
@@ -208,7 +208,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         panic!()
     };
     manifest.source.observation = SourceObservation::plain_snapshot(snapshot.clone());
-    assert!(!manifest.source.matches_request(&bare_request));
+    assert!(manifest.source.matches_request(&bare_request).is_err());
     assert!(manifest.validate().is_err());
 }
 

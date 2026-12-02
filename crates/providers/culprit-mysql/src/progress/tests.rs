@@ -252,7 +252,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     let mut source =
         FrozenSource::new(Reader { io, connector: connector(), verified: None, generation: None }, &request).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let count = source.query_count();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

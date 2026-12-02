@@ -119,10 +119,27 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
         selection: CollectionSelection::focused_blocking(Box::new(result.focus.clone())),
         budget: CollectionBudget::default(),
     };
-    assert!(source.matches_request(&request));
-    assert!(
-        !source.matches_request(&CollectionRequest { selection: CollectionSelection::plain_activity(), ..request })
-    );
+    assert!(source.matches_request(&request).is_ok());
+    let mut bounded = request.clone();
+    bounded.budget.max_snapshot_rows = 1;
+    let mut foreign_focus = result.focus.clone();
+    foreign_focus.parent.manifest_sha256 = digest(b"foreign admitted original");
+    let foreign = CollectionRequest {
+        selection: CollectionSelection::focused_blocking(Box::new(foreign_focus)),
+        ..bounded.clone()
+    };
+    let unrequested = CollectionRequest { selection: CollectionSelection::plain_activity(), ..request };
+    let mut rules = std::collections::BTreeSet::new();
+    for (request, expected) in [
+        (foreign, "telemetry.request.focused_blocking_focus_matches"),
+        (bounded, "telemetry.request.focused_blocking_observation_limit"),
+        (unrequested, "telemetry.request.history_request_bounds"),
+    ] {
+        let refusal = source.matches_request(&request).unwrap_err();
+        let name = refusal.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(name, expected);
+        assert!(rules.insert(name.to_owned()), "{name}");
+    }
     for row in &rows {
         assert!(
             ExportedRecord::new(

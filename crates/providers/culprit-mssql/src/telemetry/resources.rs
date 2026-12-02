@@ -294,8 +294,8 @@ impl<R: NativeRead, S: ResourceScope + Sync> TelemetrySource for ResourceSource<
             observation,
             continuity: SourceContinuity::Unverified,
         };
-        if !description.matches_request(&self.request) {
-            return Err(decode::malformed());
+        if let Err(mismatch) = description.matches_request(&self.request) {
+            return Err(decode::malformed().with_diagnostic_from(&mismatch));
         }
         self.context = Some(context);
         self.coverage_stop = inventory.history.coverage_stop();

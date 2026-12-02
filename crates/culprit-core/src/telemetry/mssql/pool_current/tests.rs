@@ -63,11 +63,15 @@ fn row() -> WaitCounterObservation {
 fn original_membership_brackets_current_data_without_claiming_process_incarnation_or_reset() {
     let source = source();
     assert!(source.partition_is_consistent() && source.observation.covers_request());
-    assert!(source.matches_request(&CollectionRequest {
-        subject: CollectionSubject::Shared { resource: point("2026-11-21T00:00:00Z").pool },
-        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
-        budget: Default::default(),
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Shared { resource: point("2026-11-21T00:00:00Z").pool },
+                selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters)),
+                budget: Default::default(),
+            })
+            .is_ok()
+    );
     let read = WaitCounterSnapshot::from_source(&source, vec![row()], true).unwrap();
     assert!(read.is_valid_for(Engine::Mssql));
     let context = read.context.as_ref().unwrap().native().unwrap();

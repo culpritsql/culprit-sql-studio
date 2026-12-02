@@ -14,7 +14,7 @@ fn original(files: &mut Files, case: DiagnosticOriginalCase) -> DiagnosticInput 
         selection: CollectionSelection::plain_snapshot(source.observation.snapshot().unwrap().dataset),
         budget: CollectionBudget { page_bytes: 512 * 1024, total_bytes: 4 * 1024 * 1024, ..Default::default() },
     };
-    assert!(source.matches_request(&request), "the capture subject must retain the original native scope");
+    assert!(source.matches_request(&request).is_ok(), "the capture subject must retain the original native scope");
     let reservation = files.reserve("fixture", &request).unwrap();
     let identity = reservation.entry.identity.clone();
     files.journal.source_work(&reservation.entry, SourceWorkState::Active).unwrap();

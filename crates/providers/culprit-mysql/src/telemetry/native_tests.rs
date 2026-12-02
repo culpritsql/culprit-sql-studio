@@ -1042,7 +1042,7 @@ async fn session_allocations_are_shared_bounded_and_context_only() {
         budget: crate::session_memory::budget(),
     };
     let (description, records, queries) = capture_requested(&provider, &request).await;
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert!(queries <= request.budget.max_queries);
     assert!(records.iter().all(|record| matches!(record,
         TelemetryRecord::Operational(culprit_core::Observation {

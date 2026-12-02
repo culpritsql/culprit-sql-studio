@@ -389,7 +389,7 @@ mod tests {
         let records = output.into_inner().unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["kind"], "collection");
-        assert_eq!(records[0]["event"]["diagnostic"]["locator"], "fleet.capture.manifest_matches_request");
+        assert_eq!(records[0]["event"]["diagnostic"]["locator"], "telemetry.request.match_target_accepted");
     }
 
     #[test]

@@ -77,7 +77,7 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
     let request = request().await;
     let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     let SourceObservation::Snapshot {
         snapshot,
         scope:

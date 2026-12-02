@@ -108,11 +108,18 @@ fn evidence(
             }),
         ),
     };
-    assert!(source.matches_request(&CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::focused_request_snapshot(SnapshotDataset::MaintenanceProgress, Box::new(focus)),
-        budget: CollectionBudget::default(),
-    }));
+    assert!(
+        source
+            .matches_request(&CollectionRequest {
+                subject: CollectionSubject::Database,
+                selection: CollectionSelection::focused_request_snapshot(
+                    SnapshotDataset::MaintenanceProgress,
+                    Box::new(focus)
+                ),
+                budget: CollectionBudget::default(),
+            })
+            .is_ok()
+    );
     (source, records)
 }
 

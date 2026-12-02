@@ -236,8 +236,8 @@ async fn capture<R: NativeRead>(
         after,
     };
     let (description, record) = point.into_source_read(focus)?;
-    if !description.matches_request(request) {
-        return Err(native::invalid());
+    if let Err(mismatch) = description.matches_request(request) {
+        return Err(native::invalid().with_diagnostic_from(&mismatch));
     }
     Ok(FrozenObservation { description, records: vec![record] })
 }

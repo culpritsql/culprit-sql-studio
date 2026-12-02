@@ -241,12 +241,12 @@ fn unavailable_original_header_retains_known_database_and_never_establishes_zero
         )),
         budget: CollectionBudget::default(),
     };
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     assert_eq!(
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters).streams(),
         &[TelemetryStream::OperationalSamples]
     );
     let mut wrong = request;
     wrong.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(!source.matches_request(&wrong));
+    assert!(source.matches_request(&wrong).is_err());
 }

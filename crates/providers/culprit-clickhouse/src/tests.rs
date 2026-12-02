@@ -113,7 +113,7 @@ async fn disposable_http_source() {
         .unwrap();
     let mut source = provider.telemetry_source_for_safety(&request, &admission).unwrap();
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert_eq!(diagnostic_original_source_kind(&description), Some(DiagnosticSourceKind::ClickHouseOperational));
     let mut cursor = None;
     let mut failures = 0;
@@ -256,7 +256,7 @@ async fn disposable_http_source() {
     .unwrap();
     let mut focused = provider.telemetry_source_for_safety(&request, &profile).unwrap();
     let detail = focused.describe().await.unwrap();
-    assert!(detail.matches_request(&request));
+    assert!(detail.matches_request(&request).is_ok());
     let CollectionRead::Page { records, .. } =
         focused.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

@@ -71,7 +71,7 @@ async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_orig
     let request = output_request();
     let mut source = source(&request, replies(vec![output()], true));
     let description = source.describe().await.unwrap();
-    assert!(description.matches_request(&request));
+    assert!(description.matches_request(&request).is_ok());
     assert_eq!(description.partition, SourcePartition::Target);
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
         &description.observation

@@ -409,7 +409,7 @@ async fn source_question_reuses_native_task_reader_on_a_known_readable_member_wi
         let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
         let (mut source, trace) = self::source(FakeRead::new(with_native_role(replies(3, 16), Some(role))), &request);
         let description = source.describe().await.unwrap();
-        assert!(description.matches_request(&request));
+        assert!(description.matches_request(&request).is_ok());
         assert_eq!(description.observation.execution_context().unwrap().database_writable, Some(writable));
         assert_eq!(drain(&mut source).await.len(), 2);
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

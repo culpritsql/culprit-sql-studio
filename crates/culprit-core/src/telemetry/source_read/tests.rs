@@ -348,6 +348,20 @@ fn description(original: &Original, until: &str) -> CollectionDescription {
     }
 }
 
+pub(in crate::telemetry) fn snapshot_request_fixture() -> (CollectionDescription, CollectionRequest) {
+    let original = original();
+    let source = description(&original, "2020-01-01T12:00:03Z");
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        budget: CollectionBudget::default(),
+        selection: CollectionSelection::SourceRead {
+            focus: Box::new(original.focus),
+            execution: Box::new(original.execution.into()),
+        },
+    };
+    (source, request)
+}
+
 #[test]
 fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_updateability() {
     let original = original();
@@ -360,29 +374,48 @@ fn typed_result_keeps_logical_counter_scope_separate_from_qualified_execution_up
             execution: Box::new(original.execution.clone().into()),
         },
     };
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     assert!(source.observation.covers_request());
     let dataset_context = NativeReadContext::from_snapshot(&source).unwrap();
     assert_eq!(dataset_context.partition, SourcePartition::Target);
     assert_eq!(dataset_context.database_writable, None);
     assert!(!dataset_context.has_qualified_local_owner());
     assert!(original.execution.matches_context(source.observation.execution_context().unwrap()));
-    let mut wrong = source.clone();
-    wrong.partition = original.execution.partition.clone();
-    assert!(!wrong.matches_request(&request), "execution scope cannot replace query-global data namespace");
-    let mut wrong = source.clone();
+    let mut wrong_partition = source.clone();
+    wrong_partition.partition = original.execution.partition.clone();
+    let mut wrong_context = source.clone();
+    let mut wrong_key = source.clone();
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
         ..
-    } = &mut wrong.observation
+    } = &mut wrong_context.observation
     else {
-        panic!()
+        unreachable!()
     };
     execution.database_writable = Some(false);
-    assert!(!wrong.matches_request(&request));
+    let SourceObservation::Snapshot {
+        header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, .. })),
+        ..
+    } = &mut wrong_key.observation
+    else {
+        unreachable!()
+    };
+    *focus_key = digest(b"another question's exact focus");
     let mut ordinary = source;
     ordinary.observation = SourceObservation::plain_snapshot(ordinary.observation.snapshot().unwrap().clone());
-    assert!(!ordinary.matches_request(&request), "an ordinary snapshot cannot impersonate an admitted result");
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (description, rule) in [
+        (wrong_partition, "telemetry.request.match_partition_consistent"),
+        (wrong_context, "telemetry.request.snapshot_read_execution_context_matches"),
+        (wrong_key, "telemetry.request.snapshot_read_focus_key_matches"),
+        (ordinary, "telemetry.request.snapshot_read_shape"),
+    ] {
+        let error = description.matches_request(&request).unwrap_err();
+        let actual = error.diagnostic().unwrap().locator().unwrap();
+        assert_eq!(actual, rule);
+        assert!(seen.insert(actual.to_owned()), "{actual}");
+    }
 }
 
 #[test]

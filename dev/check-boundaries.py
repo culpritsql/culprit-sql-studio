@@ -1359,7 +1359,59 @@ def verify_rust_source_includes(root):
             remaining.remove(key)
 
 
-def verify_error_locators(root):
+def explicit_error_locators(rel, body, syntax):
+    for call in LOCATE_ERROR.finditer(syntax):
+        end = after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1])
+        args = [(left, right) for left, right in locator_arguments(syntax, call.end(), end - 1)
+                if body[left:right].strip()]
+        if len(args) > 1:
+            left, right = args[1]
+            literal = body[left:right].strip()
+            if not (literal.startswith(('"', 'r')) and RUST_TOKENS.fullmatch(literal)):
+                site = location(rel, body, left, "locate_error!")
+                raise RuntimeError(f"nonliteral error locator forbidden at {site}; use a string literal")
+            yield literal, left
+
+
+def error_locator_spelling(literal):
+    if literal.startswith("r"):
+        return literal.split('"', 1)[1].rsplit('"', 1)[0]
+
+    # The Rust macro limits named locators to ASCII identifiers and dots.
+    # Decode the Rust escapes that can spell those characters and skip escaped line endings.
+    def decode(match):
+        if digits := match[1] or match[2]:
+            return chr(int(digits.replace("_", ""), 16))
+        return "" if match[0][1:].startswith(("\n", "\r\n")) else match[0]
+
+    return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|\r?\n[ \t\r\n]*|.)",
+                  decode, literal[1:-1])
+
+
+def verify_unique_production_error_locators(root, rust):
+    # Load production targets and their external modules. The source walk keeps possible
+    # feature branches and masks test-only items without shifting source line numbers.
+    for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}):
+        rust.load_crate(crate)
+    app = root / "app/src-tauri"
+    if (app / "Cargo.toml").is_file() or (app / "src").is_dir():
+        rust.load_crate(app)
+
+    seen = {}
+    for path in sorted(rust.modules):
+        body = rust.read(path).code
+        if "locate_error" not in body:
+            continue
+        rel = path.relative_to(root)
+        for literal, offset in explicit_error_locators(rel, body, mask_tokens(body, literals=True)):
+            name = error_locator_spelling(literal)
+            site = location(rel, body, offset, "locate_error!")
+            if name in seen:
+                raise RuntimeError(f"duplicate production error locator {name!r} at {site}; first used at {seen[name]}")
+            seen[name] = site
+
+
+def verify_error_locators(root, *, rust=None):
     for path in boundary_source_files(root):
         body = path.read_text()
         if "locate_error" not in body and "__new_code_rule_locator" not in body:
@@ -1376,16 +1428,10 @@ def verify_error_locators(root):
                 continue
             site = location(rel, body, constructor.start(), constructor[0])
             raise RuntimeError(f"locator constructor is reserved for locate_error! at {site}")
-        for call in LOCATE_ERROR.finditer(syntax):
-            end = after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1])
-            args = [(left, right) for left, right in locator_arguments(syntax, call.end(), end - 1)
-                    if body[left:right].strip()]
-            if len(args) > 1:
-                left, right = args[1]
-                literal = body[left:right].strip()
-                if not (literal.startswith(('"', 'r')) and RUST_TOKENS.fullmatch(literal)):
-                    site = location(rel, body, left, "locate_error!")
-                    raise RuntimeError(f"nonliteral error locator forbidden at {site}; use a string literal")
+        for _ in explicit_error_locators(rel, body, syntax):
+            pass
+    verify_unique_production_error_locators(root, rust if rust is not None else RustSources(root))
+
 
 
 NATIVE_ERROR_SINK = re.compile(
@@ -1527,7 +1573,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
-    verify_error_locators(root)
+    verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_ceilings(root, rust=rust)
 

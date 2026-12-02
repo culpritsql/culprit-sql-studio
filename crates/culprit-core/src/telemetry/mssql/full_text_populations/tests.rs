@@ -247,7 +247,7 @@ fn a_selected_runtime_recipe_cannot_be_invoked_by_an_unqualified_broad_snapshot_
         budget: CollectionBudget::default(),
     };
     assert!(request.validate().is_ok());
-    assert!(source.matches_request(&request));
+    assert!(source.matches_request(&request).is_ok());
     let mut broad = request.clone();
     broad.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations));
     assert!(broad.validate().is_err());

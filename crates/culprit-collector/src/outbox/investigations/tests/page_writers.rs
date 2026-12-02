@@ -96,7 +96,7 @@ impl WriterInvestigation {
             original_focus.clone(),
         ));
         assert!(
-            page_source.matches_request(&page_request),
+            page_source.matches_request(&page_request).is_ok(),
             "the focused native result and header retain the same read bounds"
         );
         let page = seal(&mut files, page_request, page_source, fixture.page_rows, None);

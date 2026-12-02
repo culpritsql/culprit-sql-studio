@@ -237,7 +237,7 @@ async fn native_member_process_and_updateability_are_retained_from_both_original
         assert_eq!(member.namespace.id, "42");
         assert_eq!(native.epoch.as_ref(), Some(epoch));
         assert!(native.epoch.is_some());
-        assert!(capture.description.matches_request(&request(500)));
+        assert!(capture.description.matches_request(&request(500)).is_ok());
         let context = NativeReadContext {
             target: capture.description.target.clone(),
             partition: capture.description.partition.clone(),
