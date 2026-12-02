@@ -20,6 +20,7 @@ use crate::delivery::recovery::RecoveryStore;
 use crate::outbox::DiagnosticInput;
 use crate::outbox::DiagnosticUpdate;
 use crate::outbox::Outbox;
+use culprit_core::locate_error;
 use culprit_core::{Error, ErrorCode, ErrorDetail, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -40,7 +41,7 @@ impl DiagnosticPolicies {
         subject.validate()?;
         policy.validate()?;
         if connection.is_empty() || connection.len() > 256 || connection.chars().any(char::is_control) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             assignments: vec![DiagnosticAssignment { connection: connection.into(), subject, policy, recipes: None }],
@@ -79,7 +80,7 @@ impl DiagnosticPolicies {
     /// No declaration authorizes native work or identifies the resource behind a saved route.
     pub fn with_recipes(mut self, connection: &str, recipes: Vec<RecipeDescriptor>) -> Result<Self> {
         if !recipe_catalog_is_valid(&recipes) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let recipes = planning::canonical_catalog(recipes)?;
         let mut matched = false;
@@ -88,7 +89,7 @@ impl DiagnosticPolicies {
             matched = true;
         }
         if !matched {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(self)
     }
@@ -118,7 +119,7 @@ pub async fn analyze_pending(
     recovery: Option<&dyn RecoveryStore>,
 ) -> Result<u32> {
     if limit == 0 || limit > MAX_DIAGNOSTIC_INPUTS as u32 {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut processed = 0;
     while processed < limit && !cancellation.is_cancelled() {
@@ -169,7 +170,7 @@ async fn analyze_input(
             return Ok(false);
         };
         if !intent.matches_shared_owner(&source, &row) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }
     let mut update = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
@@ -248,10 +249,10 @@ async fn verify_focus_parent(
         return Ok(false);
     };
     let TelemetryRecord::Activity(original) = &row.record else {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     if !focus.matches_parent(&source, original, &focus.parent) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(true)
 }
@@ -276,7 +277,7 @@ pub(crate) async fn resolve_evidence(
                 return Err(error);
             };
             if outbox.recovery_store_id() != Some(recovery.id()) {
-                return Err(DeliveryProblem::DestinationChanged.error());
+                return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
             }
             if reference.stream == TelemetryStream::ActivityObservations {
                 let Some(recovered) =
@@ -318,7 +319,7 @@ async fn recover_activity_evidence(
     let advertised_digest = advertised.digest()?;
     let recovered = diagnostic_recovery::load_diagnostic_input(recovery, &advertised.range_id).await?;
     if recovered.range().manifest_digest() != advertised_digest {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     diagnostic_recovery::verify_reference(recovered.range().manifest(), reference)?;
     Ok(recovered)
@@ -332,8 +333,8 @@ async fn read_recovery<T>(
     tokio::select! { biased;
         _ = cancellation.cancelled() => Ok(None),
         result = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read) =>
-            result.map_err(|_| Error::new(ErrorCode::Timeout, culprit_core::t!("delivery.storage"))
-                .with_detail(ErrorDetail::Delivery(DeliveryProblem::Storage)))?.map(Some),
+            result.map_err(|_| locate_error!(Error::new(ErrorCode::Timeout, culprit_core::t!("delivery.storage"))
+                .with_detail(ErrorDetail::Delivery(DeliveryProblem::Storage))))?.map(Some),
     }
 }
 
@@ -348,7 +349,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                     TelemetryRecord::Activity(observation) => {
                         Ok(DiagnosticActivityRow { reference: &row.reference, observation })
                     }
-                    _ => Err(CollectionStop::InvalidPage.error()),
+                    _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
                 })
                 .collect::<Result<Vec<_>>>()?;
             let update = observe_diagnostic_activity(
@@ -379,7 +380,8 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             .as_ref()
             .is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) =>
         {
-            let mut checkpoint = input.checkpoint.clone().ok_or_else(|| DeliveryProblem::Conflict.error())?;
+            let mut checkpoint =
+                input.checkpoint.clone().ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
             checkpoint.input = input.parent.clone();
             (Vec::new(), checkpoint)
         }
@@ -391,7 +393,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
                 .observe(input.checkpoint.as_ref(), &input.historical_episodes, analyzed_at)?;
             (update.revisions, update.checkpoint)
         }
-        _ => return Err(CollectionStop::InvalidPage.error()),
+        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
     let step_id = digest(
         &serde_json::to_vec(&(
@@ -404,7 +406,7 @@ fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, analyzed_at: &str) 
             matches!(input.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
                 .then_some(policy),
         ))
-        .map_err(|_| CollectionStop::InvalidPage.error())?,
+        .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     Ok(DiagnosticUpdate {
         step_id,

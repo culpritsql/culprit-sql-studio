@@ -1,4 +1,6 @@
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 mod rows;
 pub(super) use rows::RowSelection;
 use rows::referenced_rows;
@@ -76,7 +78,7 @@ impl Files {
         controller_version: u32,
     ) -> Result<DiagnosticInputState> {
         if !reference.is_valid() || controller_version == 0 {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let stored = self.journal.conn.query_row(
             "SELECT parent_json,source_json,controller_version,acknowledged,evidence_only,lineage_json FROM diagnostic_inputs WHERE observation_id=?1",
@@ -86,7 +88,7 @@ impl Files {
                 acknowledged: row.get(3)?, evidence_only: row.get(4)?,
                 investigation: row.get(5)?,
             }),
-        ).optional().map_err(storage)?;
+        ).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let Some(stored) = stored else {
             return Ok(DiagnosticInputState::Missing);
         };
@@ -96,10 +98,10 @@ impl Files {
         if parent != *reference
             || stored.controller_version != controller_version
             || stored.evidence_only && !stored.acknowledged
-            || source.captured_range().map_err(|_| integrity())?.scope_id != parent.source_scope_id
+            || source.captured_range().map_err(|_| locate_error!(integrity()))?.scope_id != parent.source_scope_id
             || !eligible_source(&source, investigation.as_ref())? && !stored.evidence_only
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(if stored.evidence_only {
             DiagnosticInputState::EvidenceOnly
@@ -116,7 +118,7 @@ impl Files {
     ) -> Result<Option<DiagnosticInput>> {
         let id: Option<String> = self.journal.conn.query_row(
             "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",
-            [controller_version], |row| row.get(0)).optional().map_err(storage)?;
+            [controller_version], |row| row.get(0)).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         id.map(|id| self.diagnostic_input(&id, controller_version)).transpose()
     }
     pub(in crate::outbox) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
@@ -159,7 +161,7 @@ impl Files {
         let ids = {
             let mut query = self.journal.conn.prepare(
                 "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND observation_id<>?2 ORDER BY observation_id LIMIT ?3"
-            ).map_err(storage)?;
+            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             query
                 .query_map(
                     params![
@@ -169,12 +171,12 @@ impl Files {
                     ],
                     |row| row.get::<_, String>(0),
                 )
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
                 .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
         };
         if ids.len() > max_count as usize {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect()
     }
@@ -184,7 +186,7 @@ impl Files {
             .into_iter()
             .map(|original| {
                 ReplicationPressureFrame::from_rows(&original.source, &original.parent, &original.original_rows())?
-                    .ok_or_else(integrity)
+                    .ok_or_else(|| locate_error!(integrity()))
             })
             .collect()
     }
@@ -195,7 +197,7 @@ impl Files {
             .map(|original| {
                 let evidence =
                     DiagnosticOriginalEvidence::new(&original.source, &original.parent, &original.original_rows())?;
-                evidence.counter_frame().cloned().ok_or_else(integrity)
+                evidence.counter_frame().cloned().ok_or_else(|| locate_error!(integrity()))
             })
             .collect()
     }
@@ -214,8 +216,8 @@ impl Files {
             [id], |row| Ok(DiagnosticInputContents {
                 parent: row.get(0)?, source: row.get(1)?, connection: row.get(2)?, version: row.get(3)?,
                 restored: row.get(4)?, checksum: row.get(5)?, investigation: row.get(6)?, original_history: row.get(7)?,
-            })).optional().map_err(storage)?
-            .ok_or_else(|| DeliveryProblem::Conflict.error())?;
+            })).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
         let parent: DiagnosticCaptureRef = decode(&stored.parent)?;
         let source: CollectionDescription = decode(&stored.source)?;
         let investigation = decode_investigation(stored.investigation.as_deref())?;
@@ -224,7 +226,7 @@ impl Files {
             || stored.version != controller_version
             || source.captured_range()?.scope_id != parent.source_scope_id
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let rows = if let Some(original) = original {
             if original.parent != parent
@@ -232,7 +234,7 @@ impl Files {
                 || encode_investigation(original.investigation.as_ref())?
                     != encode_investigation(investigation.as_ref())?
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             rows::select_diagnostic_references(&source, investigation.as_ref(), &original.rows)?
         } else if let Some(restored) = stored.restored {
@@ -240,7 +242,7 @@ impl Files {
                 || stored.checksum.as_deref()
                     != Some(restored_checksum(&parent, &source, investigation.as_ref(), &restored)?.as_str())
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             positioned_references(&parent, &source, decode(&restored)?, investigation.as_ref())?
         } else {
@@ -250,7 +252,7 @@ impl Files {
                 || encode_investigation(validated.manifest.investigation.as_ref())?
                     != encode_investigation(investigation.as_ref())?
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             referenced_rows(&parent, &source, rows, investigation.as_ref())?
         };
@@ -264,12 +266,12 @@ impl Files {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let (expected_head, checkpoint) = match head {
             Some((capture, json)) => {
                 let checkpoint: DiagnosticCheckpoint = decode(&json)?;
                 if !checkpoint.is_valid() || checkpoint.key()? != key {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 (Some(capture), Some(checkpoint))
             }
@@ -312,33 +314,34 @@ impl Files {
         purpose: ReferenceUse,
     ) -> Result<(CollectionDescription, ExportedRecord)> {
         if !reference.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let DiagnosticReferenceRows { parent, source, rows, .. } =
             self.diagnostic_reference_rows(&reference.capture.observation_id)?;
         if parent != reference.capture_ref() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
-        let position = rows.iter().position(|row| row.reference == *reference).ok_or_else(integrity)?;
+        let position =
+            rows.iter().position(|row| row.reference == *reference).ok_or_else(|| locate_error!(integrity()))?;
         if matches!(purpose, ReferenceUse::ActivityAuthority) {
             let NativeRecordIdentity::Activity(key) = &reference.native_key else {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             };
             let original = rows
                 .iter()
                 .map(|row| {
                     let TelemetryRecord::Activity(observation) = &row.row.record else {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     };
                     Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
                 })
                 .collect::<Result<Vec<_>>>()?;
             let frame = ActivityFrameEvidence::new(&source, &original, true)?;
             if !frame.has_session_generation_authority(&key.session) {
-                return Err(CollectionStop::SourceChanged.error());
+                return Err(locate_error!(CollectionStop::SourceChanged.error()));
             }
         }
-        rows.into_iter().nth(position).map(|row| (source, row.row)).ok_or_else(integrity)
+        rows.into_iter().nth(position).map(|row| (source, row.row)).ok_or_else(|| locate_error!(integrity()))
     }
 
     pub(super) fn diagnostic_reference_rows(&mut self, id: &str) -> Result<DiagnosticReferenceRows> {
@@ -354,14 +357,14 @@ impl Files {
                 }),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let (parent, source, investigation, rows) =
             if let Some(stored) = restored.filter(|stored| stored.restored.is_some()) {
                 #[cfg(test)]
                 {
                     REFERENCE_BODY_READS.set(REFERENCE_BODY_READS.get() + 1);
                 }
-                let restored = stored.restored.as_deref().ok_or_else(integrity)?;
+                let restored = stored.restored.as_deref().ok_or_else(|| locate_error!(integrity()))?;
                 let parent = decode::<DiagnosticCaptureRef>(&stored.parent)?;
                 let source = decode::<CollectionDescription>(&stored.source)?;
                 let investigation = decode_investigation(stored.investigation.as_deref())?;
@@ -369,7 +372,7 @@ impl Files {
                     || stored.checksum.as_deref()
                         != Some(restored_checksum(&parent, &source, investigation.as_ref(), restored)?.as_str())
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 let rows = positioned_references(&parent, &source, decode(restored)?, investigation.as_ref())?;
                 (parent, source, investigation, rows)
@@ -390,7 +393,7 @@ impl Files {
             manifest_sha256: validated.manifest_sha.clone(),
             source_scope_id: validated.range()?.scope_id,
         };
-        let source = validated.manifest.description.ok_or_else(integrity)?;
+        let source = validated.manifest.description.ok_or_else(|| locate_error!(integrity()))?;
         let investigation = validated.manifest.investigation;
         let rows = referenced_rows(&parent, &source, rows, None)?;
         Ok(DiagnosticReferenceRows { parent, source, investigation, rows })
@@ -399,10 +402,10 @@ impl Files {
     pub(in crate::outbox) fn verify_focus_parent(&mut self, focus: &ActivityRequestFocus) -> Result<()> {
         let (source, row) = self.diagnostic_reference_for(&focus.parent, ReferenceUse::ActivityAuthority)?;
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         };
         if !focus.matches_parent(&source, original, &focus.parent) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(())
     }
@@ -417,13 +420,13 @@ impl Files {
         activity: &DiagnosticCaptureRef,
     ) -> Result<(DiagnosticInput, NativeReadContext, Vec<ActivityRequestSelector>)> {
         if !activity.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let original = self.diagnostic_input(&activity.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         if original.parent != *activity
             || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let frame = original.activity_frame()?;
         let context = frame.context();
@@ -434,10 +437,10 @@ impl Files {
             || original.source.target.engine() != culprit_core::Engine::Mssql
             || original.source.source != culprit_core::source_id::SESSIONS
         {
-            return Err(culprit_core::Error::new(
+            return Err(locate_error!(culprit_core::Error::new(
                 culprit_core::ErrorCode::Unsupported,
                 culprit_core::message!("collection.unsupported"),
-            ));
+            )));
         }
         let requests = frame.page_wait_task_requests()?;
         Ok((original, context, requests))
@@ -445,18 +448,21 @@ impl Files {
 
     pub(in crate::outbox) fn verify_page_task_holder_focus(&mut self, focus: &PageTaskHolderFocus) -> Result<()> {
         if !focus.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let parent =
             self.diagnostic_input(&focus.participant.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let frame = parent.activity_frame()?;
         let (source, row) = self.diagnostic_reference(&focus.page)?;
-        focus.authenticates_originals(&source, &row.record, &frame).then_some(()).ok_or_else(integrity)
+        focus
+            .authenticates_originals(&source, &row.record, &frame)
+            .then_some(())
+            .ok_or_else(|| locate_error!(integrity()))
     }
 
     pub(super) fn page_writer_contexts(&mut self, focus: &PageWaitWriterFocus) -> Result<Vec<DiagnosticEvidenceRef>> {
         if !focus.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let original = &focus.waiter.participant;
         let parent = self.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
@@ -470,7 +476,7 @@ impl Files {
         execution: &SourceReadExecutionScope,
     ) -> Result<()> {
         if !focus.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let purpose = if focus.basis.stream == TelemetryStream::ActivityObservations {
             ReferenceUse::ActivityAuthority
@@ -479,13 +485,15 @@ impl Files {
         };
         let (source, row) = self.diagnostic_reference_for(&focus.basis, purpose)?;
         if !focus.matches_basis(&source, &row, execution) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let Some(prerequisite) = focus.prerequisite.observation() else {
             return Ok(());
         };
         let context = self.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)?;
-        if let Some(participant) = focus.prerequisite.activity_participant(&context.source).map_err(|_| integrity())? {
+        if let Some(participant) =
+            focus.prerequisite.activity_participant(&context.source).map_err(|_| locate_error!(integrity()))?
+        {
             self.verify_focus_parent(participant)?;
         }
         let rows = context
@@ -493,13 +501,13 @@ impl Files {
             .iter()
             .map(|row| match &row.row.record {
                 TelemetryRecord::Operational(native) => Ok((&row.reference, native)),
-                _ => Err(integrity()),
+                _ => Err(locate_error!(integrity())),
             })
             .collect::<Result<Vec<_>>>()?;
         if context.parent != prerequisite.capture_ref()
             || !focus.matches_prerequisite_input(&source, &row, &context.source, rows)
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(())
     }
@@ -508,28 +516,29 @@ impl Files {
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<()> {
         if !intent.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         match &intent.focus {
             DiagnosticFocus::Mssql(focus) => self.verify_mssql_focus(focus, intent)?,
             DiagnosticFocus::SourceRead { focus } => {
                 let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 };
                 self.verify_source_read_parent(focus, execution)?;
             }
             DiagnosticFocus::RecordedExecution { focus } => {
                 let (source, row) = self.diagnostic_reference(&focus.parent)?;
                 if !intent.matches_parent_record(&source, &row) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
-            _ => self.verify_focus_parent(intent.focus.activity_participant().ok_or_else(integrity)?)?,
+            _ => self
+                .verify_focus_parent(intent.focus.activity_participant().ok_or_else(|| locate_error!(integrity()))?)?,
         }
         if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
             let (source, row) = self.diagnostic_reference(owner)?;
             if !intent.matches_shared_owner(&source, &row) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
         }
         Ok(())
@@ -541,9 +550,9 @@ impl Files {
     ) -> Result<Option<(DiagnosticEvidenceRef, CollectionDescription, ExportedRecord)>> {
         let (validated, rows) = self.validated_rows(&identity.observation_id, RowSelection::SharedOwner)?;
         if validated.manifest.capture != *identity {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
-        let source = validated.manifest.description.clone().ok_or_else(integrity)?;
+        let source = validated.manifest.description.clone().ok_or_else(|| locate_error!(integrity()))?;
         if !matches!(source.target, CollectionTarget::Shared(_)) {
             return Ok(None);
         }
@@ -580,7 +589,7 @@ impl Files {
         generation: i64,
     ) -> Result<()> {
         if super::retirement::generation(&self.journal.conn)? != generation {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         self.restore_diagnostic_input(input)
     }
@@ -590,14 +599,14 @@ impl Files {
     fn install_diagnostic_input(&mut self, input: RestoredInput, installation: InputInstallation) -> Result<()> {
         if !matches!(&self.authority,super::super::RevisionAuthority::Recovery {store_id} if *store_id==input.store_id)
         {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         if !input.parent.is_valid()
             || input.connection.is_empty()
             || input.connection.len() > 256
             || input.connection.chars().any(char::is_control)
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let investigation = encode_investigation(input.investigation.as_ref())?;
         let accepted = match installation {
@@ -605,23 +614,23 @@ impl Files {
             InputInstallation::EvidenceOnly => evidence_cache_source(&input.source, input.investigation.as_ref())?,
         };
         if !accepted {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let rows =
             positioned_references(&input.parent, &input.source, input.rows.clone(), input.investigation.as_ref())?;
         if rows.iter().any(|row| !row.row.record.is_valid()) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if input.source.observation.is_source_read_result()
             && !source_read_retains_rows(&input.source, input.investigation.as_ref())?
             && !input.rows.is_empty()
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let encoded = encode(&input.rows)?;
         let checksum = restored_checksum(&input.parent, &input.source, input.investigation.as_ref(), &encoded)?;
         if encoded.len() > MAX_RESTORED_INPUT_BYTES {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         let existing: Option<StoredDiagnosticInput> = self
             .journal
@@ -641,25 +650,29 @@ impl Files {
                 }),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(stored) = &existing {
             if decode::<DiagnosticCaptureRef>(&stored.parent)? != input.parent
                 || decode::<CollectionDescription>(&stored.source)? != input.source
                 || stored.investigation != investigation
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if let Some(existing_rows) = &stored.restored {
                 if existing_rows != &encoded || stored.checksum.as_deref() != Some(checksum.as_str()) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 if installation == InputInstallation::Pending && stored.evidence_only {
-                    let tx = self.journal.conn.transaction().map_err(storage)?;
+                    let tx = self
+                        .journal
+                        .conn
+                        .transaction()
+                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                     tx.execute(
                         "UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1",
                         [&input.parent.capture.observation_id],
                     )
-                    .map_err(storage)?;
+                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                     tx.execute(
                         "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
                         params![
@@ -667,14 +680,14 @@ impl Files {
                             input.parent.capture.observation_id
                         ],
                     )
-                    .map_err(storage)?;
+                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                     pin_restored_focus(&tx, &input)?;
-                    tx.commit().map_err(storage)?;
+                    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                 }
                 return Ok(());
             }
         } else if self.epoch.is_some() && installation == InputInstallation::Pending {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let parent_json = encode(&input.parent)?;
         let source_json = encode(&input.source)?;
@@ -692,26 +705,27 @@ impl Files {
                 investigation.as_deref(),
             )?,
         };
-        let charge =
-            metadata_charge.checked_add(encoded.len() as u64).ok_or_else(|| problem(OutboxProblem::Capacity))?;
+        let charge = metadata_charge
+            .checked_add(encoded.len() as u64)
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))?;
         let previous_charge = existing
             .as_ref()
             .map(|stored| super::super::journal::bytes_from_sql(stored.charged_bytes))
             .transpose()?
             .unwrap_or(0);
-        let additional_charge = charge.checked_sub(previous_charge).ok_or_else(integrity)?;
+        let additional_charge = charge.checked_sub(previous_charge).ok_or_else(|| locate_error!(integrity()))?;
         let status = self.journal.status(1, None)?;
         if status.charged_bytes.checked_add(additional_charge).is_none_or(|total| total > self.journal.limits.max_bytes)
         {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let tx = self.journal.conn.transaction().map_err(storage)?;
+        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if existing.is_some() {
             tx.execute(
                 "UPDATE diagnostic_inputs SET restored_json=?1,charged_bytes=?2,restored_sha=?4 WHERE observation_id=?3",
                 params![encoded, super::super::journal::bytes_to_sql(charge)?, input.parent.capture.observation_id,checksum],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         } else {
             tx.execute(
                 "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json) VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10)",
@@ -728,20 +742,20 @@ impl Files {
                     investigation
                 ],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         if installation == InputInstallation::Pending {
-            tx.execute("UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",[&input.parent.capture.observation_id]).map_err(storage)?;
+            tx.execute("UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",[&input.parent.capture.observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?2 AND acknowledged=0)",
             params![format!("input:{}", input.parent.capture.observation_id), input.parent.capture.observation_id],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if installation == InputInstallation::Pending {
             pin_restored_focus(&tx, &input)?;
         }
-        tx.commit().map_err(storage)
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
 }
 
@@ -750,7 +764,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
             params![format!("focus:{}",input.parent.capture.observation_id),activity.capture.observation_id,input.parent.capture.observation_id],
-        ).map_err(storage)?;
+        ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     }
     let saved_focus = investigation_intent(&input.source, input.investigation.as_ref())?.map(|intent| intent.focus);
     if let Some(focus) = saved_focus.or_else(|| input.source.observation.diagnostic_focus()) {
@@ -759,7 +773,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
             tx.execute(
                 "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
                 params![format!("focus:{}",input.parent.capture.observation_id),capture,input.parent.capture.observation_id],
-            ).map_err(storage)?;
+            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())?
             && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
@@ -767,7 +781,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
             tx.execute(
                 "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
                 params![format!("focus:{}",input.parent.capture.observation_id),owner.capture.observation_id,input.parent.capture.observation_id],
-            ).map_err(storage)?;
+            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
     }
     Ok(())
@@ -779,19 +793,19 @@ impl Files {
         recovered: crate::delivery::diagnostic_recovery::RecoveredDiagnosticCheckpoint,
     ) -> Result<()> {
         if self.epoch.is_some() {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let (range, checkpoint) = recovered.into_parts();
         if !matches!(&self.authority,super::super::RevisionAuthority::Recovery {store_id} if *store_id==range.store_id())
         {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let reference = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
         if !checkpoint.is_valid()
             || checkpoint.target != range.manifest().source.target
             || encode(&checkpoint)?.len() > MAX_CHECKPOINT_BYTES
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let key = checkpoint.key()?;
         let existing: Option<(String, String)> = self
@@ -803,50 +817,51 @@ impl Files {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some((receipt, json)) = existing {
             let before: DiagnosticCaptureRef = decode(&receipt)?;
             let previous: DiagnosticCheckpoint = decode(&json)?;
             if !before.is_valid() || !previous.is_valid() || previous.key()? != key {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
-            let prior = before.capture.revision.as_ref().ok_or_else(integrity)?;
-            let current = reference.capture.revision.as_ref().ok_or_else(integrity)?;
+            let prior = before.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+            let current = reference.capture.revision.as_ref().ok_or_else(|| locate_error!(integrity()))?;
             if prior.outbox_id != current.outbox_id {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             let rank = |revision: &CaptureRevision| -> Result<(u64, u64)> {
                 Ok((
-                    revision.owner_epoch.parse().map_err(|_| integrity())?,
-                    revision.sequence.parse().map_err(|_| integrity())?,
+                    revision.owner_epoch.parse().map_err(|_| locate_error!(integrity()))?,
+                    revision.sequence.parse().map_err(|_| locate_error!(integrity()))?,
                 ))
             };
             match rank(current)?.cmp(&rank(prior)?) {
                 std::cmp::Ordering::Less => return Ok(()),
                 std::cmp::Ordering::Equal => {
                     if before != reference || previous != checkpoint {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     return Ok(());
                 }
                 std::cmp::Ordering::Greater => {}
             }
         }
-        let tx = self.journal.conn.transaction().map_err(storage)?;
+        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute(
             "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
             params![key,checkpoint.controller_version, reference.capture.observation_id, encode(&checkpoint)?,encode(&reference)?],
         )
-        .map_err(storage)?;
-        tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&key]).map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&key])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         for episode in &checkpoint.episodes {
             tx.execute(
                 "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
                 params![key, episode.id, episode.revision, encode(episode)?],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
-        tx.commit().map_err(storage)
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
 }
 
@@ -858,24 +873,26 @@ impl Files {
         limit: u32,
     ) -> Result<DiagnosticCheckpointPage> {
         if version == 0 || !(1..=128).contains(&limit) {
-            return Err(problem(OutboxProblem::InvalidLimits));
+            return Err(locate_error!(problem(OutboxProblem::InvalidLimits)));
         }
         let after = match cursor {
             Some(value) if valid_digest(value) => value,
             None => "",
-            _ => return Err(integrity()),
+            _ => return Err(locate_error!(integrity())),
         };
-        let mut query=self.journal.conn.prepare("SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2").map_err(storage)?;
-        let mut rows = query.query(params![after, limit + 1, version]).map_err(storage)?;
+        let mut query=self.journal.conn.prepare("SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut rows = query
+            .query(params![after, limit + 1, version])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut checkpoints = Vec::new();
         let mut last = None;
         let mut more = false;
-        while let Some(row) = rows.next().map_err(storage)? {
-            let key: String = row.get(0).map_err(storage)?;
-            let json: String = row.get(1).map_err(storage)?;
+        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            let key: String = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             let checkpoint: DiagnosticCheckpoint = decode(&json)?;
             if json.len() > MAX_CHECKPOINT_BYTES || !checkpoint.is_valid() || checkpoint.key()? != key {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if checkpoints.len() == limit as usize {
                 more = true;

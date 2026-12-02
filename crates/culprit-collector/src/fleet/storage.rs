@@ -1,5 +1,6 @@
 //! Capture ownership and exact committed-range receipts, independent of provider connections.
 use crate::{delivery::recovery::RecoveryStore, outbox::Outbox};
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{CapturedRange, DeliveryProblem},
@@ -17,7 +18,7 @@ impl<'a> CaptureStorage<'a> {
         if let Some(expected) = self.outbox.recovery_store_id()
             && self.recovery.is_none_or(|store| store.id() != expected)
         {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         Ok(())
     }

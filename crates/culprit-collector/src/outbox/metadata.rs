@@ -6,6 +6,8 @@ use super::{
     completed_capture::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead, ReadRequest},
     journal, problem, read_identity,
 };
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 use std::path::Path;
 
@@ -62,7 +64,7 @@ impl Outbox {
             })
         })
         .await
-        .map_err(|_| problem(OutboxProblem::Storage))?
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
 }
 impl OutboxDelivery {
@@ -91,13 +93,13 @@ fn inspect(
 ) -> Result<Option<InspectedCaptureManifest>> {
     read.check()?;
     let ReadRequest::SourceOverhead { connection, observation_id } = &read.request else {
-        return Err(DeliveryProblem::InvalidContract.error());
+        return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
     };
     let connection = connection.clone();
     let observation_id = observation_id.clone();
     let before = journal.capture(&observation_id)?;
     if before.connection != connection {
-        return Err(problem(OutboxProblem::MissingCapture));
+        return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
     }
     let before_seal = manifest_seal(journal, &observation_id)?;
     let original = attempts::read_manifest_observed(root, journal, &before, read)?;
@@ -109,7 +111,7 @@ fn inspect(
             if before_seal.as_deref().is_some_and(|sha| sha != original.sha256)
                 || original.sealed != before_seal.is_some()
             {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             Ok(InspectedCaptureManifest {
                 connection,
@@ -137,7 +139,7 @@ fn recheck(
         || before.source_work != after.source_work
         || before_seal != after_seal.as_deref()
     {
-        return Err(DeliveryProblem::Conflict.error());
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     Ok(())
 }
@@ -145,7 +147,7 @@ fn manifest_seal(journal: &journal::Journal, id: &str) -> Result<Option<String>>
     journal
         .conn
         .query_row("SELECT manifest_sha FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(super::storage)
+        .map_err(|sqlite| sqlite_failure(locate_error!(super::storage()), &sqlite))
 }
 #[cfg(test)]
 mod tests;

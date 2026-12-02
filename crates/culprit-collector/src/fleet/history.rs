@@ -10,6 +10,7 @@ use super::work::Checkpoint;
 use super::work::WorkResult;
 use super::work::parse_time;
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
@@ -59,19 +60,25 @@ pub(super) async fn step(
         });
         journal.save(&job.key, checkpoint).await?;
     }
-    let scan = checkpoint.history.as_ref().ok_or_else(state_failed)?;
+    let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     scan.validate(job, checkpoint.target.as_ref().and_then(CollectionTarget::database), &policy)?;
     if scan.pending.is_empty() {
         if cancellation.is_cancelled() {
-            return work::failure(job, FleetWork::DiscoverIntervals, CollectionStop::Cancelled.error(), None);
+            return work::failure(
+                job,
+                FleetWork::DiscoverIntervals,
+                locate_error!(CollectionStop::Cancelled.error()),
+                None,
+            );
         }
         return discover(backend, journal, job, checkpoint).await;
     }
-    let interval = scan.pending.front().ok_or_else(state_failed)?.clone();
-    let database = checkpoint.target.as_ref().and_then(CollectionTarget::database).ok_or_else(state_failed)?;
-    let source = scan.source.as_ref().ok_or_else(state_failed)?.clone();
-    let partition = scan.partition.as_ref().ok_or_else(state_failed)?.clone();
-    let cutoff = parse_time(scan.observed_at.as_deref().ok_or_else(state_failed)?)?
+    let interval = scan.pending.front().ok_or_else(|| locate_error!(state_failed()))?.clone();
+    let database =
+        checkpoint.target.as_ref().and_then(CollectionTarget::database).ok_or_else(|| locate_error!(state_failed()))?;
+    let source = scan.source.as_ref().ok_or_else(|| locate_error!(state_failed()))?.clone();
+    let partition = scan.partition.as_ref().ok_or_else(|| locate_error!(state_failed()))?.clone();
+    let cutoff = parse_time(scan.observed_at.as_deref().ok_or_else(|| locate_error!(state_failed()))?)?
         - TimeDelta::seconds(i64::from(policy.reconcile_seconds));
     let captured = if parse_time(&interval.until)? < cutoff {
         match storage.captured(&CapturedRange::native_interval(database, &source, &partition, &interval)?).await {
@@ -102,11 +109,11 @@ pub(super) async fn step(
             || !description.matches_request(&request)
             || description.query_history().is_none_or(|history| history.interval.native_id != interval.native_id)
         {
-            return work::failure(job, FleetWork::Capture, CollectionStop::SourceChanged.error(), None);
+            return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::SourceChanged.error()), None);
         }
     }
     if manifest.request != request || manifest.status == CollectionStatus::Complete && manifest.description.is_none() {
-        return work::failure(job, FleetWork::Capture, CollectionStop::InvalidPage.error(), None);
+        return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::InvalidPage.error()), None);
     }
     let more = if manifest.status == CollectionStatus::Complete { advance(checkpoint)? } else { true };
     journal.save(&job.key, checkpoint).await?;
@@ -119,7 +126,7 @@ impl Scan {
             || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
             || until - from != TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds))
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         if !self.discovered {
             if !self.pending.is_empty()
@@ -128,20 +135,20 @@ impl Scan {
                 || self.partition.is_some()
                 || self.observed_at.is_some()
             {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
         } else {
             let page = IntervalDiscoveryPage {
-                database: database.ok_or_else(state_failed)?.clone(),
-                source: self.source.clone().ok_or_else(state_failed)?,
-                partition: self.partition.clone().ok_or_else(state_failed)?,
-                observed_at: self.observed_at.clone().ok_or_else(state_failed)?,
+                database: database.ok_or_else(|| locate_error!(state_failed()))?.clone(),
+                source: self.source.clone().ok_or_else(|| locate_error!(state_failed()))?,
+                partition: self.partition.clone().ok_or_else(|| locate_error!(state_failed()))?,
+                observed_at: self.observed_at.clone().ok_or_else(|| locate_error!(state_failed()))?,
                 metadata_from: None,
                 intervals: self.pending.iter().cloned().collect(),
                 next_cursor: None,
             };
             if !page.matches_request(&self.request) {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
         }
         Ok(())
@@ -153,9 +160,9 @@ async fn discover(
     job: &Job,
     checkpoint: &mut Checkpoint,
 ) -> Result<WorkResult> {
-    let scan = checkpoint.history.as_ref().ok_or_else(state_failed)?;
+    let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     if scan.discovered && scan.request.cursor.is_none() {
-        return Err(state_failed());
+        return Err(locate_error!(state_failed()));
     }
     let page = match backend.discover(&job.connection, &scan.request).await {
         Ok(page) => page,
@@ -166,10 +173,15 @@ async fn discover(
         || scan.partition.as_ref().is_some_and(|partition| partition != &page.partition)
         || scan.observed_at.as_ref().is_some_and(|at| at != &page.observed_at)
     {
-        return work::failure(job, FleetWork::DiscoverIntervals, CollectionStop::InvalidPage.error(), None);
+        return work::failure(
+            job,
+            FleetWork::DiscoverIntervals,
+            locate_error!(CollectionStop::InvalidPage.error()),
+            None,
+        );
     }
     checkpoint.pin_target(&CollectionTarget::Database(page.database.clone()))?;
-    let scan = checkpoint.history.as_mut().ok_or_else(state_failed)?;
+    let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
     scan.source = Some(page.source);
     scan.partition = Some(page.partition);
     scan.observed_at = Some(page.observed_at);
@@ -184,8 +196,8 @@ async fn discover(
     Ok(metadata_result(job, FleetWork::DiscoverIntervals, more))
 }
 fn advance(checkpoint: &mut Checkpoint) -> Result<bool> {
-    let scan = checkpoint.history.as_mut().ok_or_else(state_failed)?;
-    scan.pending.pop_front().ok_or_else(state_failed)?;
+    let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
+    scan.pending.pop_front().ok_or_else(|| locate_error!(state_failed()))?;
     let more = !scan.pending.is_empty() || scan.request.cursor.is_some();
     if !more {
         checkpoint.history = None;

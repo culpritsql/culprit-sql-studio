@@ -10,6 +10,7 @@ mod tests;
 mod writer;
 
 use super::{Files, artifacts::ValidatedCapture, problem, storage};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::{BTreeMap, BTreeSet};
@@ -88,10 +89,10 @@ impl DiagnosticInput {
                 TelemetryRecord::Activity(observation) => {
                     Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
                 }
-                _ => Err(integrity()),
+                _ => Err(locate_error!(integrity())),
             })
             .collect::<Result<Vec<_>>>()?;
-        ActivityFrameEvidence::new(&self.source, &rows, true).map_err(|_| integrity())
+        ActivityFrameEvidence::new(&self.source, &rows, true).map_err(|_| locate_error!(integrity()))
     }
 }
 
@@ -111,12 +112,12 @@ impl DiagnosticUpdate {
             || !self.checkpoint.is_valid()
             || !self.revisions.iter().all(DiagnosticRevision::is_valid)
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let revision_ids = self.revisions.iter().map(|revision| &revision.id).collect::<Vec<_>>();
         Ok(digest(
             &serde_json::to_vec(&(&self.step_id, &self.checkpoint, &self.historical_episodes, revision_ids))
-                .map_err(|_| integrity())?,
+                .map_err(|_| locate_error!(integrity()))?,
         ))
     }
 }
@@ -206,7 +207,10 @@ fn investigation_intent(
     investigation: Option<&DiagnosticInvestigationLineage>,
 ) -> Result<Option<DiagnosticInvestigationIntent>> {
     let Some(investigation) = investigation else { return Ok(None) };
-    investigation.intent_for_source(source).map(Some).map_err(|_| integrity())
+    investigation
+        .intent_for_source(source)
+        .map(Some)
+        .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))
 }
 
 fn controller_target<'a>(
@@ -214,10 +218,10 @@ fn controller_target<'a>(
     investigation: Option<&'a DiagnosticInvestigationLineage>,
 ) -> Result<&'a CollectionTarget> {
     if !eligible_source(source, investigation)? && source.observation.page_wait_targets().is_none() {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(match &source.observation {
-        obs if obs.is_source_read_result() => investigation.ok_or_else(integrity)?.focus.target(),
+        obs if obs.is_source_read_result() => investigation.ok_or_else(|| locate_error!(integrity()))?.focus.target(),
         SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
             &result.focus.target
         }
@@ -247,14 +251,14 @@ fn encode(value: &impl serde::Serialize) -> Result<String> {
     super::journal::encode(value)
 }
 fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Result<T> {
-    serde_json::from_str(text).map_err(|_| integrity())
+    serde_json::from_str(text).map_err(|_| locate_error!(integrity()))
 }
 fn encode_investigation(investigation: Option<&DiagnosticInvestigationLineage>) -> Result<Option<String>> {
     investigation
         .map(|investigation| {
             let encoded = encode(investigation)?;
             if encoded.len() > MAX_INVESTIGATION_BYTES {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             Ok(encoded)
         })
@@ -264,7 +268,7 @@ fn decode_investigation(encoded: Option<&str>) -> Result<Option<DiagnosticInvest
     encoded
         .map(|encoded| {
             if encoded.len() > MAX_INVESTIGATION_BYTES {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             decode(encoded)
         })
@@ -297,7 +301,7 @@ fn positioned_references(
     investigation: Option<&DiagnosticInvestigationLineage>,
 ) -> Result<Vec<DiagnosticInputRow>> {
     if !parent.is_valid() || source.captured_range()?.scope_id != parent.source_scope_id {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     let focus = if investigation.is_some() { source_read_result_focus(source, investigation)? } else { None };
     let selected = focus.is_some_and(SourceReadFocus::selects_result_rows);
@@ -305,15 +309,15 @@ fn positioned_references(
     rows.into_iter()
         .map(|(ordinal, row)| {
             if row.capture != parent.capture || focus.is_some_and(|focus| !focus.retains_result_record(&row.record)) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let previous = positions.get(&row.batch_id).copied();
             if selected {
                 if previous.is_some_and(|previous| ordinal <= previous) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             } else if ordinal != previous.map_or(0, |previous| previous + 1) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             positions.insert(row.batch_id.clone(), ordinal);
             let reference = DiagnosticEvidenceRef::from_export(source, &parent.manifest_sha256, &row, ordinal)?;
@@ -330,11 +334,14 @@ pub(crate) fn source_read_result_focus<'a>(
     if !source.observation.is_source_read_result() {
         return Ok(None);
     }
-    let intent = investigation_intent(source, investigation)?.ok_or_else(integrity)?;
-    let lineage = investigation.ok_or_else(integrity)?;
-    let DiagnosticFocus::SourceRead { focus } = &lineage.focus else { return Err(integrity()) };
+    let intent = investigation_intent(source, investigation)?
+        .ok_or_else(|| locate_error!(integrity(), "outbox.source_read.intent_present"))?;
+    let lineage = investigation.ok_or_else(|| locate_error!(integrity(), "outbox.source_read.lineage_present"))?;
+    let DiagnosticFocus::SourceRead { focus } = &lineage.focus else {
+        return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
+    };
     if intent.focus != lineage.focus {
-        return Err(integrity());
+        return Err(locate_error!(integrity(), "outbox.source_read.focus_matches_intent"));
     }
     Ok(focus.retains_result_rows().then_some(focus.as_ref()))
 }

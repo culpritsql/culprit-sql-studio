@@ -6,6 +6,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{artifacts, completed_capture::ReadControl};
+use culprit_core::locate_error;
 mod mssql;
 use culprit_core::{Error, Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
@@ -56,7 +57,7 @@ impl CompletedSnapshot {
     }
     pub fn reference(&self, index: usize) -> Result<DiagnosticEvidenceRef> {
         let position = self.original_position(index)?.clone();
-        let row = self.records.get(index).ok_or_else(integrity)?;
+        let row = self.records.get(index).ok_or_else(|| locate_error!(integrity()))?;
         // Select the unchanged original position; the shared validator checks its source and canonical body.
         let original = CapturedSnapshotOrigin {
             capture: self.original.capture.clone(),
@@ -65,9 +66,9 @@ impl CompletedSnapshot {
         };
         original
             .references(&self.source, [row.record.clone()], false)
-            .map_err(|_| integrity())?
+            .map_err(|_| locate_error!(integrity()))?
             .pop()
-            .ok_or_else(integrity)
+            .ok_or_else(|| locate_error!(integrity()))
     }
 
     /// Retain the whole original Operational dataset, including unrelated source rows and coverage.
@@ -78,7 +79,7 @@ impl CompletedSnapshot {
             .snapshot()
             .is_some_and(|header| header.dataset.stream() == TelemetryStream::OperationalSamples)
         {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         self.validate_original_positions()?;
         let observations = operational_observations(self.records)?;
@@ -88,21 +89,21 @@ impl CompletedSnapshot {
             observations,
             read_complete: true,
         };
-        read.is_valid().then_some(read).ok_or_else(integrity)
+        read.is_valid().then_some(read).ok_or_else(|| locate_error!(integrity()))
     }
 
     fn original_position(&self, index: usize) -> Result<&CapturedSnapshotPosition> {
-        let position = self.original_positions()?.get(index).ok_or_else(integrity)?;
-        let row = self.records.get(index).ok_or_else(integrity)?;
+        let position = self.original_positions()?.get(index).ok_or_else(|| locate_error!(integrity()))?;
+        let row = self.records.get(index).ok_or_else(|| locate_error!(integrity()))?;
         if self.row_ordinals[index] != position.row_ordinal || row.payload_sha256()? != position.payload_sha256 {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(position)
     }
 
     fn original_positions(&self) -> Result<&[CapturedSnapshotPosition]> {
         if self.records.len() != self.row_ordinals.len() || self.records.len() != self.original.positions.len() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(&self.original.positions)
     }
@@ -117,7 +118,7 @@ impl CompletedSnapshot {
 
     fn from_completed(completed: CompletedCapture) -> Result<Self> {
         if completed.records.len() != completed.row_ordinals.len() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         // Still inside the canonical read worker: bind its verified original once, before any projection.
         // Conversion moves this proof unchanged rather than hashing a later body or repairing its descriptor.
@@ -228,7 +229,7 @@ fn operational_observations(records: Vec<ExportedRecord>) -> Result<Vec<culprit_
         .into_iter()
         .map(|row| match row.record {
             TelemetryRecord::Operational(row) => Ok(row),
-            _ => Err(integrity()),
+            _ => Err(locate_error!(integrity())),
         })
         .collect()
 }

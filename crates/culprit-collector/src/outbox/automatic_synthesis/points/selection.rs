@@ -1,5 +1,6 @@
 //! Finite endpoint selection follows exact native owner/clock/role checks. Ties stay explicitly ambiguous.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelection> {
     let Some(database_scope) = scope(&anchor.context)? else {
@@ -12,7 +13,7 @@ pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelectio
     {
         let mut shared = anchor.context.clone();
         shared.target = CollectionTarget::Shared(member.clone());
-        let shared_scope = scope(&shared)?.ok_or_else(integrity)?;
+        let shared_scope = scope(&shared)?.ok_or_else(|| locate_error!(integrity()))?;
         let found = heads::select(conn, &shared_scope)?;
         validate_scope(&found, &shared_scope)?;
         candidates.extend(found);
@@ -27,10 +28,10 @@ pub(super) fn select(conn: &Connection, anchor: &Anchor) -> Result<PointSelectio
     let mut grouped = BTreeMap::<String, Vec<heads::Hint>>::new();
     let mut outside_window = false;
     for hint in candidates {
-        let dataset = dataset(&hint.source).ok_or_else(integrity)?;
-        let context = native(&hint.source).ok_or_else(integrity)?;
+        let dataset = dataset(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
+        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         if !owner_matches(&context, &anchor.context) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if !near(&context, anchor) {
             outside_window = true;
@@ -67,9 +68,9 @@ fn add_issue(issues: &mut Vec<SynthesisContextIssue>, issue: SynthesisContextIss
 }
 pub(super) fn validate_scope(hints: &[heads::Hint], expected: &str) -> Result<()> {
     for hint in hints {
-        let context = native(&hint.source).ok_or_else(integrity)?;
+        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
         if scope(&context)?.as_deref() != Some(expected) || family(&hint.source)? != hint.family {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
     }
     Ok(())
@@ -84,9 +85,9 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
     let mut after = None;
     let mut overlap = None;
     for (index, hint) in hints.iter().enumerate() {
-        let context = native(&hint.source).ok_or_else(integrity)?;
-        let from = instant(&context.observed_from).ok_or_else(integrity)?;
-        let until = instant(&context.observed_until).ok_or_else(integrity)?;
+        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
+        let from = instant(&context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
+        let until = instant(&context.observed_until).ok_or_else(|| locate_error!(integrity()))?;
         if until <= anchor.at {
             update(&mut before, index, until, true);
         } else if from >= anchor.at {
@@ -114,13 +115,13 @@ fn choose(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hi
 fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut Vec<heads::Hint>) -> Result<bool> {
     let mut by_time = Vec::with_capacity(hints.len());
     for hint in hints {
-        let context = native(&hint.source).ok_or_else(integrity)?;
-        let until = instant(&context.observed_until).ok_or_else(integrity)?;
-        let from = instant(&context.observed_from).ok_or_else(integrity)?;
+        let context = native(&hint.source).ok_or_else(|| locate_error!(integrity()))?;
+        let until = instant(&context.observed_until).ok_or_else(|| locate_error!(integrity()))?;
+        let from = instant(&context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
         by_time.push((until, from, hint));
     }
     by_time.sort_by_key(|(until, ..)| std::cmp::Reverse(*until));
-    let mut cutoff = instant(&anchor.context.observed_from).ok_or_else(integrity)?;
+    let mut cutoff = instant(&anchor.context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
     let mut candidates = by_time.into_iter().peekable();
     for _ in 1..STATEMENT_COMPARISON_CAPTURES {
         let Some((until, from, hint)) = candidates.next() else { break };

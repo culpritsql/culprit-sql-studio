@@ -6,6 +6,7 @@ use super::recovery::RecoveryStore;
 use super::sink::*;
 use super::verification::PageVerification;
 use super::verification::VerificationProgress;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryEntry, DeliveryPhase, DeliveryProblem},
@@ -51,7 +52,7 @@ impl DeliveryPolicy {
             || self.request_timeout_ms > 900_000
             || self.max_attempts == 0
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Ok(())
     }
@@ -100,14 +101,18 @@ impl<'a> DeliveryDriver<'a> {
             }
             DeliveryPhase::DispatchPending => {
                 let committed = self.committed(entry).await?;
-                let attempt = entry.state.attempt.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+                let attempt = entry.state.attempt.as_ref().ok_or_else(|| {
+                    locate_error!(DeliveryProblem::Integrity.error(), "delivery.dispatch.attempt_exists")
+                })?;
                 let batch = entry
                     .manifest
                     .batches
                     .iter()
                     .filter(|batch| batch.delivery_required)
                     .nth(entry.state.dispatched_batches)
-                    .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+                    .ok_or_else(|| {
+                        locate_error!(DeliveryProblem::Integrity.error(), "delivery.dispatch.batch_exists")
+                    })?;
                 match self.sink.dispatch(&committed, attempt, &batch.batch_id).await? {
                     Submission::Accepted | Submission::Unknown => {
                         entry.state.dispatched_batches += 1;
@@ -120,7 +125,12 @@ impl<'a> DeliveryDriver<'a> {
                         self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, completed_at(now, started))
                             .await?
                     }
-                    Submission::Rejected => return Err(DeliveryProblem::Integrity.error()),
+                    Submission::Rejected => {
+                        return Err(locate_error!(
+                            DeliveryProblem::Integrity.error(),
+                            "delivery.dispatch.submission_accepted"
+                        ));
+                    }
                 }
             }
             DeliveryPhase::AwaitingData => {
@@ -146,11 +156,15 @@ impl<'a> DeliveryDriver<'a> {
                 } else {
                     match self.verify_page(entry, &committed, now).await {
                         Ok(Some(verified)) => {
-                            let attempt =
-                                entry.state.attempt.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+                            let attempt = entry.state.attempt.as_ref().ok_or_else(|| {
+                                locate_error!(DeliveryProblem::Integrity.error(), "delivery.publication.attempt_exists")
+                            })?;
                             let result = self.sink.publish(&verified, attempt).await?;
                             if result != publication {
-                                return Err(DeliveryProblem::Integrity.error());
+                                return Err(locate_error!(
+                                    DeliveryProblem::Integrity.error(),
+                                    "delivery.publication.result_matches"
+                                ));
                             }
                             self.begin_visibility_wait(
                                 entry,
@@ -201,7 +215,9 @@ impl<'a> DeliveryDriver<'a> {
         if entry.state.verification.as_ref().is_none_or(|progress| !progress.uses(self.policy.verification)) {
             entry.state.verification = Some(VerificationProgress::new(range, self.policy.verification)?);
         }
-        let progress = entry.state.verification.as_mut().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let progress = entry.state.verification.as_mut().ok_or_else(|| {
+            locate_error!(DeliveryProblem::Integrity.error(), "delivery.verification.progress_exists")
+        })?;
         match progress.step(self.sink, range).await? {
             PageVerification::Pending => {
                 entry.state.retry_at_ms = now;
@@ -233,7 +249,10 @@ impl<'a> DeliveryDriver<'a> {
         self.transition(entry, phase, now.saturating_add(i64::from(self.policy.visibility_delay_ms))).await
     }
     async fn retry_visibility(&mut self, entry: &mut PendingRange, resend: DeliveryPhase, now: i64) -> Result<()> {
-        let deadline = entry.state.visibility_deadline_ms.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let deadline = entry
+            .state
+            .visibility_deadline_ms
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "delivery.visibility.deadline_exists"))?;
         if now >= deadline {
             return self.attempt(entry, resend, now).await;
         }
@@ -248,7 +267,7 @@ impl<'a> DeliveryDriver<'a> {
         let ordinal = entry.state.attempt.as_ref().map_or(1, |attempt| attempt.ordinal.saturating_add(1));
         if ordinal > self.policy.max_attempts {
             entry.state.phase = DeliveryPhase::Quarantined;
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.attempt.limit"));
         }
         entry.state.attempt = Some(DeliveryAttempt::new(ordinal)?);
         self.transition(entry, phase, now).await
@@ -261,7 +280,7 @@ impl<'a> DeliveryDriver<'a> {
             self.sink.poll_updates(cursor.as_deref(), 128),
         )
         .await
-        .map_err(|_| DeliveryProblem::Transport.error())??;
+        .map_err(|_| locate_error!(DeliveryProblem::Transport.error()))??;
         self.journal.apply_updates(updates).await?;
         self.journal.reconcile_expired(128).await?;
         Ok(())

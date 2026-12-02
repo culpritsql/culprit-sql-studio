@@ -1,5 +1,6 @@
 //! Stable catalog deadlines may yield briefly to admitted focused work; live observations remain hard.
 use super::*;
+use culprit_core::locate_error;
 
 const MAX_CATALOG_GRACE: Duration = Duration::from_secs(300);
 
@@ -22,5 +23,5 @@ pub(super) fn grace(schedule: &FleetSchedule) -> Duration {
 }
 
 pub(super) fn deadline(schedule: &FleetSchedule, due: Duration) -> Result<Duration> {
-    due.checked_add(grace(schedule)).ok_or_else(state_failed)
+    due.checked_add(grace(schedule)).ok_or_else(|| locate_error!(state_failed()))
 }

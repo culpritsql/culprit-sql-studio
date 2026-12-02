@@ -3,6 +3,7 @@ use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 
 /// Closed native-history selection; this changes retained analysis rows, never artifact authentication.
@@ -33,7 +34,7 @@ impl CompletedQueryHistory {
 
     pub fn into_fragment_read(self, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
         if !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits) {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let original = self.completed;
         let selected = original
@@ -41,7 +42,7 @@ impl CompletedQueryHistory {
             .iter()
             .find(|selected| selected.stream == stream)
             .cloned()
-            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error()))?;
         let read = CapturedReadRef::new(
             &original.source,
             original.capture.capture,
@@ -98,7 +99,9 @@ impl CompletedQueryHistory {
             .map(|(row, ordinal)| {
                 Ok(culprit_core::collected_analysis::CollectedAnalysisRecord {
                     batch_id: row.batch_id.clone(),
-                    row_ordinal: ordinal.checked_add(1).ok_or_else(|| DeliveryProblem::Integrity.error())?,
+                    row_ordinal: ordinal
+                        .checked_add(1)
+                        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
                     native_payload_sha256: row.payload_sha256()?,
                     row,
                 })

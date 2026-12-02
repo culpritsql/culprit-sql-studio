@@ -1,5 +1,7 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::originals::original_revision;
 
 const ORIGINAL_INDEX_CHARGE: u32 = 128;
@@ -12,9 +14,9 @@ impl Files {
             .query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if generation < 0 {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(crate::outbox::OriginalHistoryWitness { complete, generation })
     }
@@ -55,7 +57,7 @@ impl Files {
         if archived
             .is_some_and(|entries| entries.len() != keys.len() || keys.iter().any(|key| !entries.contains_key(key)))
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let mut captures = BTreeMap::<String, OriginalCaptureRequests>::new();
         for key in keys {
@@ -68,7 +70,7 @@ impl Files {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             if let Some((capture, ordinal)) = hint {
                 captures.entry(capture).or_default().local.push((key.clone(), ordinal));
             }
@@ -90,7 +92,7 @@ impl Files {
                 self.canonical_diagnostic_reference_rows(&capture)?
             };
             if original.source.source != DIAGNOSTICS_SOURCE {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             for (key, ordinal) in requested.local {
                 let row = original
@@ -100,14 +102,18 @@ impl Files {
                         row.reference.stream == TelemetryStream::OperationalSamples
                             && row.reference.row_ordinal == ordinal
                     })
-                    .ok_or_else(integrity)?;
+                    .ok_or_else(|| locate_error!(integrity()))?;
                 select_original(&mut selected, &key, &row.reference, &row.row)?;
             }
             for (key, reference) in requested.archived {
                 if original.parent != reference.capture_ref() {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
-                let row = original.rows.iter().find(|row| row.reference == reference).ok_or_else(integrity)?;
+                let row = original
+                    .rows
+                    .iter()
+                    .find(|row| row.reference == reference)
+                    .ok_or_else(|| locate_error!(integrity()))?;
                 select_original(&mut selected, &key, &reference, &row.row)?;
             }
         }
@@ -126,7 +132,7 @@ impl Files {
         // This whole method runs under the same serialized Files owner. No archive acknowledgement or
         // newly committed group can interleave between this check, refreshing hints and the transaction.
         if self.original_history_witness()? != witness {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let mut input = self.diagnostic_input_base(observation, DIAGNOSTIC_CONTROLLER_VERSION)?;
         let keys = original_keys(&input.source, &input.parent, &input.rows)?;
@@ -140,7 +146,7 @@ impl Files {
                     .as_ref()
                     .is_some_and(|checkpoint| checkpoint.episodes.iter().any(|active| active.id == episode.id))
         }) {
-            return Err(DeliveryProblem::NotReady.error());
+            return Err(locate_error!(DeliveryProblem::NotReady.error()));
         }
         input.original_history = Some(reconciled.clone());
         input.historical_episodes = historical
@@ -154,7 +160,7 @@ impl Files {
             .collect();
         let json = encode(&reconciled)?;
         if json.len() > MAX_RESTORED_INPUT_BYTES {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         let previous: Option<String> = self
             .journal
@@ -164,29 +170,29 @@ impl Files {
                 [observation],
                 |row| row.get(0),
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(previous) = previous {
             if previous != json {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             return Ok(input);
         }
-        let charged_bytes = u32::try_from(json.len()).map_err(|_| problem(OutboxProblem::Capacity))?;
+        let charged_bytes = u32::try_from(json.len()).map_err(|_| locate_error!(problem(OutboxProblem::Capacity)))?;
         let status = self.journal.status(1, None)?;
         if status
             .charged_bytes
             .checked_add(u64::from(charged_bytes))
             .is_none_or(|bytes| bytes > self.journal.limits.max_bytes)
         {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let tx = self.journal.conn.transaction().map_err(storage)?;
+        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute("UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2 WHERE observation_id=?3",
-            params![json,charged_bytes,observation]).map_err(storage)?;
+            params![json,charged_bytes,observation]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         for reference in reconciled.values().flatten() {
             super::journal::pin(&tx, &format!("original-history:{observation}"), &reference.capture.observation_id)?;
         }
-        tx.commit().map_err(storage)?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(input)
     }
 }
@@ -207,12 +213,12 @@ fn select_original(
     reference: &DiagnosticEvidenceRef,
     row: &ExportedRecord,
 ) -> Result<()> {
-    let revision = original_revision(&row.record).ok_or_else(integrity)?;
+    let revision = original_revision(&row.record).ok_or_else(|| locate_error!(integrity()))?;
     let episode = &revision.episode;
     if revision.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
         || episode.original_group_key()?.as_deref() != Some(key)
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     if let Some((_, before)) = selected.get(key) {
         if episode.id != before.id
@@ -221,12 +227,12 @@ fn select_original(
             || episode.scope != before.scope
             || episode.first_seen_at != before.first_seen_at
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let now = revision_number(&episode.revision)?;
         let previous = revision_number(&before.revision)?;
         if now == previous && episode != before {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if now <= previous {
             return Ok(());
@@ -256,9 +262,10 @@ pub(super) fn record_original_groups(
     let mut changed = false;
     for (ordinal, revision) in revisions.iter().enumerate() {
         let Some(key) = revision.episode.original_group_key()? else { continue };
-        tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-group:{key}")]).map_err(storage)?;
+        tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-group:{key}")])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
-            params![key,capture.observation_id,ordinal as u32,ORIGINAL_INDEX_CHARGE]).map_err(storage)?;
+            params![key,capture.observation_id,ordinal as u32,ORIGINAL_INDEX_CHARGE]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         super::journal::pin(tx, &format!("original-group:{key}"), &capture.observation_id)?;
         changed = true;
     }
@@ -269,5 +276,5 @@ pub(super) fn record_original_groups(
 }
 
 fn revision_number(text: &str) -> Result<u64> {
-    text.parse::<u64>().ok().filter(|number| *number > 0).ok_or_else(integrity)
+    text.parse::<u64>().ok().filter(|number| *number > 0).ok_or_else(|| locate_error!(integrity()))
 }

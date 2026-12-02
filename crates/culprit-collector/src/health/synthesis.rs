@@ -1,6 +1,7 @@
 //! Analysis health stays distinct from source, archive and analytical transport health.
 use super::*;
 use crate::synthesis::{SynthesisBacklog, SynthesisDeferral, SynthesisFailureWatermark, SynthesisTurn};
+use culprit_core::locate_error;
 use std::io::Write;
 
 #[derive(Clone, Default)]
@@ -43,22 +44,22 @@ impl CollectorHealth {
             .map(|oldest| {
                 chrono::DateTime::parse_from_rfc3339(&oldest.queued_at)
                     .map(|at| at.with_timezone(&chrono::Utc))
-                    .map_err(|_| DeliveryProblem::Integrity.error())
+                    .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
             })
             .transpose()?;
         if (backlog.pending > 0) != oldest_queued_at.is_some() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         if !backlog.failure_watermark.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        let mut state = self.state.lock().map_err(|_| DeliveryProblem::Storage.error())?;
+        let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         let synthesis = state.synthesis.get_or_insert_default();
         let previous = &synthesis.failure_watermark;
         if backlog.failure_watermark.total < previous.total
             || backlog.failure_watermark.total == previous.total && backlog.failure_watermark != *previous
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         synthesis.pending = backlog.pending;
         synthesis.failed = backlog.failed;
@@ -92,26 +93,28 @@ impl SynthesisHealth {
             ("durable_failed_analyses_total", self.failure_watermark.total),
             ("pending_retirement_total", self.retirement_pending),
         ] {
-            writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(metric_error)?;
+            writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(oldest) = self.oldest_queued_at {
             let elapsed = (chrono::Utc::now() - oldest).num_seconds();
             writeln!(body, "culprit_collector_synthesis_oldest_pending_queue_clock_ahead {}", u8::from(elapsed < 0))
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_synthesis_oldest_pending_queue_age_seconds {}", elapsed.max(0))
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(latest) = &self.failure_watermark.latest {
             let at = chrono::DateTime::parse_from_rfc3339(&latest.failed_at)
-                .map_err(|_| DeliveryProblem::Integrity.error())?;
+                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
             let elapsed = (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds();
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_clock_ahead {}", u8::from(elapsed < 0))
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_age_seconds {}", elapsed.max(0))
-                .map_err(metric_error)?;
-            let code = serde_json::to_value(latest.code).map_err(|_| DeliveryProblem::Integrity.error())?;
-            let code = code.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            writeln!(body, "culprit_collector_synthesis_last_failure{{code=\"{code}\"}} 1").map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
+            let code =
+                serde_json::to_value(latest.code).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+            let code = code.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+            writeln!(body, "culprit_collector_synthesis_last_failure{{code=\"{code}\"}} 1")
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(reason) = self.deferred {
             let reason = match reason {
@@ -120,7 +123,8 @@ impl SynthesisHealth {
                 SynthesisDeferral::PolicyMismatch => "policy-mismatch",
                 SynthesisDeferral::LocalBudget => "local-budget",
             };
-            writeln!(body, "culprit_collector_synthesis_deferred{{reason=\"{reason}\"}} 1").map_err(metric_error)?;
+            writeln!(body, "culprit_collector_synthesis_deferred{{reason=\"{reason}\"}} 1")
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         Ok(())
     }

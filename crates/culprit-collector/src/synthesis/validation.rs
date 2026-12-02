@@ -1,5 +1,6 @@
 //! The existing canonical worker authenticates inputs; this binds every emitted row reference to those inputs.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeSet;
 
 impl SynthesisInput {
@@ -21,7 +22,7 @@ impl SynthesisInput {
                     })
             })
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let mut authenticated_rows = BTreeSet::new();
         for capture in self.captures() {
@@ -31,7 +32,7 @@ impl SynthesisInput {
         }
         let selected = |reference: &DiagnosticEvidenceRef| -> Result<()> {
             if !authenticated_rows.contains(&reference.key()?) {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             Ok(())
         };

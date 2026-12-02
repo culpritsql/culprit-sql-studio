@@ -1,6 +1,7 @@
 //! Durable, bounded verification pages. A private progress record is never an externally deserializable proof.
 use super::sink::TelemetrySink;
 use super::sink::VerificationBudget;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, MAX_CURSOR_BYTES},
@@ -55,7 +56,7 @@ impl VerificationBudget {
             || self.max_physical_rows == 0
             || self.max_physical_rows > MAX_PHYSICAL_ROWS
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(())
     }
@@ -65,7 +66,7 @@ impl VerificationProgress {
         budget.validate()?;
         let rows = range.manifest().expected_receipts().count();
         if rows > budget.max_physical_rows as usize {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(Self {
             manifest: range.manifest_digest().into(),
@@ -84,7 +85,7 @@ impl VerificationProgress {
     pub(crate) async fn step(&mut self, sink: &dyn TelemetrySink, range: &CommittedRange) -> Result<PageVerification> {
         self.validate(range)?;
         if self.pages == self.budget.max_pages {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         sink.validate_contract(&range.manifest().contract).await?;
         let page = sink.receipts(range, self.cursor.as_deref(), self.budget.page_rows).await?;
@@ -115,22 +116,22 @@ impl VerificationProgress {
             || self.cursor.as_ref().is_some_and(|cursor| !self.visited.contains(cursor))
             || (self.cursor.is_none() && self.pages != 0)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.verification.progress_matches_range"));
         }
         if !rows.is_multiple_of(8) && self.seen.last().is_some_and(|byte| byte >> (rows % 8) != 0) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.verification.unused_bits_clear"));
         }
         Ok(())
     }
     fn accept(&mut self, range: &CommittedRange, page: ReceiptPage) -> Result<Option<VerifiedRange>> {
         if page.rows.len() > self.budget.page_rows as usize || !page.complete {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.receipt.page_complete_and_bounded"));
         }
         self.physical_rows = self
             .physical_rows
             .checked_add(page.rows.len() as u32)
             .filter(|rows| *rows <= self.budget.max_physical_rows)
-            .ok_or_else(|| DeliveryProblem::Capacity.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
         let expected = range
             .manifest()
             .expected_receipts()
@@ -138,7 +139,10 @@ impl VerificationProgress {
             .map(|(ordinal, row)| (&row.key, (ordinal, row)))
             .collect::<BTreeMap<_, _>>();
         for actual in page.rows {
-            let (ordinal, wanted) = expected.get(&actual.key).copied().ok_or_else(invalid)?;
+            let (ordinal, wanted) = expected
+                .get(&actual.key)
+                .copied()
+                .ok_or_else(|| locate_error!(invalid(), "delivery.receipt.key_in_manifest"))?;
             if *wanted != actual {
                 return Err(culprit_core::locate_error!(invalid(), "delivery.receipt.matches_manifest"));
             }
@@ -155,15 +159,15 @@ impl VerificationProgress {
                 if !cursor.is_empty() && cursor.len() <= MAX_CURSOR_BYTES && self.visited.insert(cursor.clone()) =>
             {
                 if self.visited.iter().map(String::len).sum::<usize>() > MAX_CURSOR_HISTORY_BYTES {
-                    return Err(DeliveryProblem::Capacity.error());
+                    return Err(locate_error!(DeliveryProblem::Capacity.error()));
                 }
                 self.cursor = Some(cursor);
                 Ok(None)
             }
-            Some(_) => Err(invalid()),
+            Some(_) => Err(locate_error!(invalid(), "delivery.receipt.cursor_advances")),
             None => {
                 if self.seen_rows as usize != expected.len() {
-                    return Err(DeliveryProblem::NotReady.error());
+                    return Err(locate_error!(DeliveryProblem::NotReady.error()));
                 }
                 Ok(Some(VerifiedRange { range: range.clone(), receipts_digest: range.manifest().receipts_digest()? }))
             }

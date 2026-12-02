@@ -1,5 +1,6 @@
 use super::*;
 use crate::diagnostics::planning::{declared_issue, rebuild_revisions, source_read};
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlFocusedRecipeKind;
 
 pub(in crate::diagnostics) fn qualify(
@@ -55,7 +56,7 @@ fn qualify_writer_question(
     }
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-writer-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     rebuild_revisions(input, update)
 }
@@ -83,7 +84,7 @@ fn qualify_task_questions(
     }
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-task-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     rebuild_revisions(input, update)
 }

@@ -1,6 +1,7 @@
 //! Compact scheduler metadata references one immutable, independently validated diagnostic intent.
 use super::*;
 use chrono::{DateTime, Utc};
+use culprit_core::locate_error;
 use serde::{Deserialize, Serialize};
 
 pub(in crate::fleet) const MAX_FOCUSED_JOBS: usize = 256;
@@ -26,7 +27,7 @@ pub(in crate::fleet) struct FocusedJob {
 impl FocusedJob {
     pub fn new(intent: &DiagnosticInvestigationIntent, target: &FleetTarget, cooldown_seconds: u32) -> Result<Self> {
         if !intent.is_valid() || target.subject != intent.subject() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         let job = Self {
             key: intent.key()?,
@@ -43,7 +44,7 @@ impl FocusedJob {
             cooldown_seconds,
         };
         if !job.is_valid() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         Ok(job)
     }
@@ -177,13 +178,13 @@ impl Scheduler {
     pub fn enqueue_focus(&mut self, job: FocusedJob, now: Duration, wall: DateTime<Utc>) -> Result<FocusEnrollment> {
         self.require_idle()?;
         if !job.is_valid() || !self.matches_route(&job) {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         if let Some(existing) = self.focused.get(&job.key) {
             return if existing.job == job {
                 Ok(FocusEnrollment::Existing { key: job.key })
             } else {
-                Err(state_failed())
+                Err(locate_error!(state_failed()))
             };
         }
         if let Some(existing) = self.focused.values().find(|pending| {
@@ -196,7 +197,7 @@ impl Scheduler {
         {
             return Ok(FocusEnrollment::Capacity);
         }
-        let next_sequence = self.sequence.checked_add(1).ok_or_else(state_failed)?;
+        let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let mut family = self.focused_families.get(&job.family).cloned().unwrap_or_else(|| FocusFamilyAdmission {
             target: job.target.clone(),
             recipe_id: job.recipe_id.clone(),
@@ -230,11 +231,11 @@ impl Scheduler {
     /// The caller proves this stage is no longer needed; its source owner must already have settled native work.
     pub fn cancel_focused(&mut self, key: &str, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
         self.require_idle()?;
-        let pending = self.focused.get(key).ok_or_else(state_failed)?;
+        let pending = self.focused.get(key).ok_or_else(|| locate_error!(state_failed()))?;
         if pending.status != FocusStatus::Pending
             || !matches!(pending.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         self.remove_focus(key, now, wall)
     }
@@ -249,13 +250,13 @@ impl Scheduler {
         wall: DateTime<Utc>,
     ) -> Result<ScheduleUpdate> {
         self.require_idle()?;
-        let mut pending = self.focused.get(key).cloned().ok_or_else(state_failed)?;
+        let mut pending = self.focused.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         if !result.is_valid()
             || pending.status != FocusStatus::Pending
             || pending.attempts == 0
             || !matches!(pending.source_work, SourceWorkState::Quiescent | SourceWorkState::Unconfirmed)
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         pending.status = FocusStatus::Completed { result: result.clone() };
         pending.failures = 0;
@@ -263,8 +264,8 @@ impl Scheduler {
         pending.source_work = SourceWorkState::Quiescent;
         let mut update = self.focus_update(
             &pending,
-            self.focused_families.get(&pending.job.family).ok_or_else(state_failed)?,
-            self.resources.get(&pending.job.resource).ok_or_else(state_failed)?,
+            self.focused_families.get(&pending.job.family).ok_or_else(|| locate_error!(state_failed()))?,
+            self.resources.get(&pending.job.resource).ok_or_else(|| locate_error!(state_failed()))?,
             now,
             wall,
         )?;
@@ -277,7 +278,7 @@ impl Scheduler {
     pub fn retire_focused(&mut self, key: &str, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
         self.require_idle()?;
         if !matches!(self.focused.get(key).map(|pending| &pending.status), Some(FocusStatus::Completed { .. })) {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         self.remove_focus(key, now, wall)
     }
@@ -294,7 +295,7 @@ impl Scheduler {
         if family.due > now || self.focused.values().any(|pending| pending.job.family == key) {
             return Ok(None);
         }
-        let route = self.routes.get(&family.target).ok_or_else(state_failed)?;
+        let route = self.routes.get(&family.target).ok_or_else(|| locate_error!(state_failed()))?;
         let mut update = self.metadata_update(&route.resource, now, wall)?;
         update.focused_family = Some(FocusFamilyMutation::Remove { key: key.into() });
         self.advance_metadata_sequence(&mut update)?;
@@ -303,7 +304,7 @@ impl Scheduler {
     }
 
     fn remove_focus(&mut self, key: &str, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
-        let pending = self.focused.get(key).ok_or_else(state_failed)?;
+        let pending = self.focused.get(key).ok_or_else(|| locate_error!(state_failed()))?;
         let mut update = self.metadata_update(&pending.job.resource, now, wall)?;
         update.focused = Some(FocusMutation::Remove { key: key.into() });
         self.advance_metadata_sequence(&mut update)?;
@@ -312,7 +313,7 @@ impl Scheduler {
     }
 
     fn advance_metadata_sequence(&mut self, update: &mut ScheduleUpdate) -> Result<()> {
-        let next = self.sequence.checked_add(1).ok_or_else(state_failed)?;
+        let next = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         update.clock.sequence = next;
         self.sequence = next;
         Ok(())
@@ -322,7 +323,7 @@ impl Scheduler {
         if self.active.is_some()
             || self.clock.as_ref().is_none_or(|clock| clock.pending_job.is_some() || clock.sequence != self.sequence)
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         Ok(())
     }
@@ -338,7 +339,7 @@ impl Scheduler {
             .max(self.focused_families.get(&pending.job.family).map_or(Duration::ZERO, |family| family.due))
     }
     pub(super) fn focus_completion(&self, key: &str, now: Duration, outcome: &Outcome) -> Result<FocusCompletion> {
-        let mut pending = self.focused.get(key).cloned().ok_or_else(state_failed)?;
+        let mut pending = self.focused.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         match outcome {
             Outcome::FocusedComplete { result } if result.is_valid() => {
                 pending.status = FocusStatus::Completed { result: result.clone() };
@@ -361,18 +362,20 @@ impl Scheduler {
                 pending.last_attempt = None;
                 pending.source_work = SourceWorkState::Unconfirmed;
             }
-            _ => return Err(state_failed()),
+            _ => return Err(locate_error!(state_failed())),
         }
-        pending.attempts = pending.attempts.checked_add(1).ok_or_else(state_failed)?;
+        pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         pending.failures = if matches!(outcome.kind(), OutcomeKind::Failed | OutcomeKind::Pressure) {
-            pending.failures.checked_add(1).ok_or_else(state_failed)?
+            pending.failures.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?
         } else {
             0
         };
-        let mut family = self.focused_families.get(&pending.job.family).cloned().ok_or_else(state_failed)?;
+        let mut family =
+            self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
-        pending.due =
-            now.checked_add(failure_delay(family.cooldown_seconds, pending.failures)).ok_or_else(state_failed)?;
+        pending.due = now
+            .checked_add(failure_delay(family.cooldown_seconds, pending.failures))
+            .ok_or_else(|| locate_error!(state_failed()))?;
         family.due = pending.due;
         let resource = self.resource_completion(
             &pending.job.resource,
@@ -390,14 +393,14 @@ impl Scheduler {
         Ok(())
     }
     fn resource_for(&self, key: &str) -> Result<&ResourceAdmission> {
-        self.resources.get(key).ok_or_else(state_failed)
+        self.resources.get(key).ok_or_else(|| locate_error!(state_failed()))
     }
 }
 
 pub(super) fn focus_family_key(target: &str, recipe: &str) -> Result<String> {
     serde_json::to_vec(&("diagnostic-focus-family-v1", target, recipe))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| state_failed())
+        .map_err(|_| locate_error!(state_failed()))
 }
 pub(super) fn identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)

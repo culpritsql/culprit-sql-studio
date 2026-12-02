@@ -15,6 +15,7 @@ use super::{
     scheduler::{FocusedJob, Job},
     work::WorkResult,
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 
 pub(super) struct Investigations {
@@ -59,7 +60,7 @@ impl Investigations {
             && let Some((owner, verified, _)) = outbox.diagnostic_owner(capture).await?
         {
             if verified != *source {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             self.bindings.observe_shared(&job.target, source, owner, revision)?;
         }

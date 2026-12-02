@@ -1,5 +1,6 @@
 //! A second native question starts from the sealed page and original actor frame, never a later same-ID actor.
 use super::*;
+use culprit_core::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn focus(
@@ -34,7 +35,7 @@ impl EvidencePlanner<'_> {
                 .map(|focus| Box::new(DiagnosticFocus::RecordedExecution { focus: Box::new(focus) })));
         }
         let TelemetryRecord::Activity(original) = &row.record else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         Ok(ready(episode.plan_focus(&source, original, reference)?))
     }
@@ -52,10 +53,10 @@ impl EvidencePlanner<'_> {
             return Ok(None);
         };
         let Some(result) = source.observation.focused_page_wait() else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let Some(page) = row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let original = &result.focus.participant;
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.
@@ -69,7 +70,7 @@ impl EvidencePlanner<'_> {
         let parent =
             outbox.diagnostic_input(&original.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
         if parent.parent != original.parent.capture_ref() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let frame = parent.activity_frame()?;
         match episode.plan_page_wait_writers(&source, page, reference, &result.focus, &frame)? {

@@ -1,5 +1,6 @@
 //! One bounded canonical verification pass owns local lookup, file reads and provisional row retention.
 use super::{Files, OutboxDelivery, artifacts, problem, valid_id};
+use culprit_core::locate_error;
 use culprit_core::{Error, ErrorDetail, Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -39,7 +40,7 @@ impl CompletedCaptureBudget {
             || self.timeout.is_zero()
             || self.timeout > MAX_TIMEOUT
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(self)
     }
@@ -60,14 +61,18 @@ impl ReadControl {
     pub fn check(&self) -> Result<()> {
         match self {
             Self::Collection { cancellation, .. } if cancellation.is_cancelled() => {
-                Err(CollectionStop::Cancelled.error())
+                Err(locate_error!(CollectionStop::Cancelled.error()))
             }
-            Self::Collection { deadline, .. } if Instant::now() >= *deadline => Err(CollectionStop::TimedOut.error()),
-            Self::Operation { operation, .. } if operation.is_cancelled() => Err(CollectionStop::Cancelled.error()),
+            Self::Collection { deadline, .. } if Instant::now() >= *deadline => {
+                Err(locate_error!(CollectionStop::TimedOut.error()))
+            }
+            Self::Operation { operation, .. } if operation.is_cancelled() => {
+                Err(locate_error!(CollectionStop::Cancelled.error()))
+            }
             Self::Operation { operation, deadline }
                 if operation.remaining().is_zero() || Instant::now() >= *deadline =>
             {
-                Err(CollectionStop::TimedOut.error())
+                Err(locate_error!(CollectionStop::TimedOut.error()))
             }
             _ => Ok(()),
         }
@@ -77,12 +82,12 @@ impl ReadControl {
         match self {
             Self::Collection { cancellation, deadline } => tokio::select! {
                 biased;
-                _ = cancellation.cancelled() => CollectionStop::Cancelled.error(),
-                _ = tokio::time::sleep_until(*deadline) => CollectionStop::TimedOut.error(),
+                _ = cancellation.cancelled() => locate_error!(CollectionStop::Cancelled.error()),
+                _ = tokio::time::sleep_until(*deadline) => locate_error!(CollectionStop::TimedOut.error()),
             },
             Self::Operation { deadline, .. } => {
                 tokio::time::sleep_until(*deadline).await;
-                self.check().err().unwrap_or_else(|| CollectionStop::TimedOut.error())
+                self.check().err().unwrap_or_else(|| locate_error!(CollectionStop::TimedOut.error()))
             }
         }
     }
@@ -153,9 +158,11 @@ impl CompletedCaptureRead {
         validate_connection(connection)?;
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() || collection.is_local_output() {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
-        let deadline = Instant::now().checked_add(budget.timeout).ok_or_else(|| CollectionStop::TimedOut.error())?;
+        let deadline = Instant::now()
+            .checked_add(budget.timeout)
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let request = ReadRequest::Qualification { connection: connection.into(), attempt, collection };
         Ok(Self::new(request, ReadControl::Collection { cancellation, deadline }, budget))
     }
@@ -200,9 +207,11 @@ impl CompletedCaptureRead {
         validate_connection(connection)?;
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
-        let deadline = Instant::now().checked_add(budget.timeout).ok_or_else(|| CollectionStop::TimedOut.error())?;
+        let deadline = Instant::now()
+            .checked_add(budget.timeout)
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let request = ReadRequest::ResourceSamples {
             connection: connection.into(),
             observation_id: attempt.capture.observation_id.clone(),
@@ -246,7 +255,7 @@ impl CompletedCaptureRead {
         self.check()?;
         validate_connection(connection)?;
         if !reference.is_valid() || !valid_id(&reference.capture.observation_id) {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         self.request = ReadRequest::ActivityReference { connection: connection.into(), reference };
         Ok(())
@@ -260,7 +269,7 @@ impl CompletedCaptureRead {
         validate_synthesis_reference(&reference)?;
         let deadline = Instant::now()
             .checked_add(budget.timeout.min(operation.remaining()))
-            .ok_or_else(|| CollectionStop::TimedOut.error())?;
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         Ok(Self::new(
             ReadRequest::SynthesisReference { reference },
             ReadControl::Operation { operation, deadline },
@@ -294,9 +303,11 @@ impl CompletedCaptureRead {
     ) -> Result<Self> {
         let budget = budget.validate()?;
         if !attempt.is_valid() || attempt.manifest_sha256.is_none() {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
-        let deadline = Instant::now().checked_add(budget.timeout).ok_or_else(|| CollectionStop::TimedOut.error())?;
+        let deadline = Instant::now()
+            .checked_add(budget.timeout)
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         Ok(Self::new(
             ReadRequest::Snapshot { attempt, dataset },
             ReadControl::Collection { cancellation, deadline },
@@ -328,13 +339,13 @@ impl CompletedCaptureRead {
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
-        let Some(first) = datasets.first() else { return Err(DeliveryProblem::InvalidContract.error()) };
+        let Some(first) = datasets.first() else { return Err(locate_error!(DeliveryProblem::InvalidContract.error())) };
         if datasets
             .iter()
             .enumerate()
             .any(|(index, dataset)| dataset.streams() != first.streams() || datasets[..index].contains(dataset))
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Self::lookup(
             ReadRequest::SnapshotLookup {
@@ -373,11 +384,11 @@ impl CompletedCaptureRead {
         let budget = budget.validate()?;
         validate_connection(lookup.connection)?;
         if !valid_id(lookup.observation_id) {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let deadline = Instant::now()
             .checked_add(budget.timeout.min(operation.remaining()))
-            .ok_or_else(|| CollectionStop::TimedOut.error())?;
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         Ok(Self::new(request, ReadControl::Operation { operation, deadline }, budget))
     }
 
@@ -407,39 +418,42 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
     }
     fn allowance(&self, requested: usize) -> Result<usize> {
         self.check()?;
-        let remaining = self.budget.max_bytes.checked_sub(self.bytes_read).ok_or_else(capacity)?;
+        let remaining = self.budget.max_bytes.checked_sub(self.bytes_read).ok_or_else(|| locate_error!(capacity()))?;
         Ok(requested.min(usize::try_from(remaining).unwrap_or(usize::MAX)))
     }
     fn charged(&mut self, bytes: usize) -> Result<()> {
-        self.bytes_read = self.bytes_read.checked_add(bytes as u64).ok_or_else(capacity)?;
+        self.bytes_read = self.bytes_read.checked_add(bytes as u64).ok_or_else(|| locate_error!(capacity()))?;
         self.check()
     }
     fn manifest(&mut self, manifest: &CollectionManifest) -> Result<()> {
         self.check()?;
-        let source = manifest.description.as_ref().ok_or_else(unsupported)?;
+        let source = manifest.description.as_ref().ok_or_else(|| locate_error!(unsupported()))?;
         let rows = match &self.request {
             ReadRequest::SynthesisReference { .. } => {
                 if source.observation.collection() == TelemetryCollection::DerivedDiagnosis {
-                    return Err(unsupported());
+                    return Err(locate_error!(unsupported()));
                 }
                 manifest
                     .files
                     .iter()
                     .filter(|file| self.request.retains(file.stream))
-                    .try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(capacity))?
+                    .try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(|| locate_error!(capacity())))?
             }
             ReadRequest::Qualification { collection, .. } => {
                 if manifest.request.collection() != *collection || source.observation.collection() != *collection {
-                    return Err(unsupported());
+                    return Err(locate_error!(unsupported()));
                 }
-                manifest.files.iter().try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(capacity))?
+                manifest
+                    .files
+                    .iter()
+                    .try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(|| locate_error!(capacity())))?
             }
             ReadRequest::SnapshotLookup { datasets, .. } => {
                 source
                     .observation
                     .snapshot()
                     .filter(|header| datasets.contains(&header.dataset))
-                    .ok_or_else(unsupported)?
+                    .ok_or_else(|| locate_error!(unsupported()))?
                     .records
             }
             ReadRequest::Snapshot { dataset, .. } => {
@@ -447,34 +461,41 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
                     .observation
                     .snapshot()
                     .filter(|header| header.dataset == *dataset)
-                    .ok_or_else(unsupported)?
+                    .ok_or_else(|| locate_error!(unsupported()))?
                     .records
             }
-            ReadRequest::ResourceSamples { .. } => source.resource_sample_records().ok_or_else(unsupported)?,
+            ReadRequest::ResourceSamples { .. } => {
+                source.resource_sample_records().ok_or_else(|| locate_error!(unsupported()))?
+            }
             ReadRequest::QueryHistory { .. } if source.query_history().is_some() => manifest
                 .files
                 .iter()
                 .filter(|file| self.request.retains(file.stream))
-                .try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(capacity))?,
+                .try_fold(0u32, |sum, file| sum.checked_add(file.rows).ok_or_else(|| locate_error!(capacity())))?,
             ReadRequest::DiagnosticsLookup { .. } => match &source.observation {
                 SourceObservation::Diagnostics(header) if header.is_valid() => header.records,
-                _ => return Err(unsupported()),
+                _ => return Err(locate_error!(unsupported())),
             },
             ReadRequest::ActivityLookup { .. } | ReadRequest::ActivityReference { .. } => {
-                source.observation.activity().filter(|frame| frame.is_valid()).ok_or_else(unsupported)?.observations
+                source
+                    .observation
+                    .activity()
+                    .filter(|frame| frame.is_valid())
+                    .ok_or_else(|| locate_error!(unsupported()))?
+                    .observations
             }
-            _ => return Err(unsupported()),
+            _ => return Err(locate_error!(unsupported())),
         };
-        self.selected_rows = self.selected_rows.checked_add(rows).ok_or_else(capacity)?;
+        self.selected_rows = self.selected_rows.checked_add(rows).ok_or_else(|| locate_error!(capacity()))?;
         if self.selected_rows > self.budget.max_rows {
-            return Err(capacity());
+            return Err(locate_error!(capacity()));
         }
         Ok(())
     }
     fn row(&mut self, row: &ExportedRecord, ordinal: u32) -> Result<()> {
         self.check()?;
         if self.request.retains(row.record.stream()) && !self.rows.retain(row, ordinal) {
-            return Err(capacity());
+            return Err(locate_error!(capacity()));
         }
         Ok(())
     }
@@ -564,7 +585,7 @@ impl Files {
         let started_bytes = read.bytes_read;
         let capture = self.journal.capture(read.request.observation_id())?;
         if read.required_connection.as_ref().is_some_and(|connection| capture.connection != *connection) {
-            return Err(problem(OutboxProblem::MissingCapture));
+            return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
         match &read.request {
             ReadRequest::ResourceSamples { attempt: Some(attempt), .. }
@@ -572,12 +593,12 @@ impl Files {
             | ReadRequest::Qualification { attempt, .. }
                 if capture.identity != attempt.capture =>
             {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             ReadRequest::ActivityReference { reference, .. } | ReadRequest::SynthesisReference { reference }
                 if capture.identity != reference.capture =>
             {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             ReadRequest::Qualification { connection, .. }
             | ReadRequest::SnapshotLookup { connection, .. }
@@ -588,12 +609,12 @@ impl Files {
             | ReadRequest::ActivityReference { connection, .. }
                 if capture.connection != *connection =>
             {
-                return Err(problem(OutboxProblem::MissingCapture));
+                return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
             }
             _ => (),
         }
         if capture.state != OutboxCaptureState::Ready || capture.source_work != SourceWorkState::Quiescent {
-            return Err(problem(OutboxProblem::SourceUnconfirmed));
+            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         let validated = self.validated_observed(&capture.identity.observation_id, read)?;
         read.check()?;
@@ -602,10 +623,10 @@ impl Files {
         | ReadRequest::ResourceSamples { attempt: Some(attempt), .. } = &read.request
             && attempt.manifest_sha256.as_deref() != Some(&validated.manifest_sha)
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let manifest = validated.manifest;
-        let source = manifest.description.ok_or_else(integrity)?;
+        let source = manifest.description.ok_or_else(|| locate_error!(integrity()))?;
         let connection = capture.connection;
         let capture = DiagnosticCaptureRef {
             capture: manifest.capture,
@@ -613,13 +634,13 @@ impl Files {
             source_scope_id: source.captured_range()?.scope_id,
         };
         if !capture.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if let ReadRequest::ActivityReference { reference, .. } | ReadRequest::SynthesisReference { reference } =
             &read.request
             && reference != &capture
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let streams = manifest
             .files
@@ -638,8 +659,8 @@ impl Files {
             streams,
             references: manifest.references,
             collected_from: manifest.started_at,
-            collected_until: manifest.finished_at.ok_or_else(integrity)?,
-            bytes_read: read.bytes_read.checked_sub(started_bytes).ok_or_else(integrity)?,
+            collected_until: manifest.finished_at.ok_or_else(|| locate_error!(integrity()))?,
+            bytes_read: read.bytes_read.checked_sub(started_bytes).ok_or_else(|| locate_error!(integrity()))?,
         })
     }
 }
@@ -656,14 +677,14 @@ fn integrity() -> Error {
 
 fn validate_connection(connection: &str) -> Result<()> {
     if connection.is_empty() || connection.len() > 512 {
-        return Err(DeliveryProblem::InvalidContract.error());
+        return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
     }
     Ok(())
 }
 
 fn validate_synthesis_reference(reference: &DiagnosticCaptureRef) -> Result<()> {
     if !reference.is_valid() || !valid_id(&reference.capture.observation_id) {
-        return Err(DeliveryProblem::InvalidContract.error());
+        return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
     }
     Ok(())
 }

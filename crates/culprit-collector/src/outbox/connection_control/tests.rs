@@ -394,7 +394,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
     let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
     let id = original.observation_id.clone();
     outbox.files.run(||move|files| {
-        files.journal.conn.execute_batch(&format!("CREATE TRIGGER fail_empty_expiry BEFORE DELETE ON captures WHEN OLD.observation_id='{id}' BEGIN SELECT RAISE(FAIL,'expiry-stop'); END")).map_err(storage)?;Ok(())
+        files.journal.conn.execute_batch(&format!("CREATE TRIGGER fail_empty_expiry BEFORE DELETE ON captures WHEN OLD.observation_id='{id}' BEGIN SELECT RAISE(FAIL,'expiry-stop'); END")).map_err(|_| storage())?;Ok(())
     }).await.unwrap();
     assert!(outbox.delivery().mark_archived(&committed).await.is_err());
     assert!(!root.path().join("outbox/captures").join(&original.observation_id).exists());
@@ -402,7 +402,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
         .files
         .run(|| {
             |files| {
-                files.journal.conn.execute_batch("DROP TRIGGER fail_empty_expiry").map_err(storage)?;
+                files.journal.conn.execute_batch("DROP TRIGGER fail_empty_expiry").map_err(|_| storage())?;
                 Ok(())
             }
         })

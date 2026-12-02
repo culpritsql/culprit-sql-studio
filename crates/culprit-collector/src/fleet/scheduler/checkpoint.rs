@@ -1,6 +1,7 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 use super::*;
 use chrono::{DateTime, Datelike, Utc};
+use culprit_core::locate_error;
 use serde::{Deserialize, Serialize};
 
 pub(in crate::fleet) const MAX_SCHEDULED_JOBS: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULES * 2;
@@ -26,7 +27,7 @@ impl Delay {
         let remaining = due.saturating_sub(now);
         // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
         let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
-        Ok(Self { observed_at: wall, remaining_ms: millis.try_into().map_err(|_| state_failed())? })
+        Ok(Self { observed_at: wall, remaining_ms: millis.try_into().map_err(|_| locate_error!(state_failed()))? })
     }
     pub(super) fn restore(
         &self,
@@ -40,15 +41,16 @@ impl Delay {
             || self.observed_at > clock.wall
             || Duration::from_millis(self.remaining_ms) > maximum
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         // A rollback cannot earn elapsed cooldown, even for a row written before the most recent admission.
         let elapsed = if !pending && wall >= clock.wall {
-            (wall - self.observed_at).to_std().map_err(|_| state_failed())?
+            (wall - self.observed_at).to_std().map_err(|_| locate_error!(state_failed()))?
         } else {
             Duration::ZERO
         };
-        now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed)).ok_or_else(state_failed)
+        now.checked_add(Duration::from_millis(self.remaining_ms).saturating_sub(elapsed))
+            .ok_or_else(|| locate_error!(state_failed()))
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,7 +87,7 @@ impl JobState {
             || protected_remaining < due_remaining
             || protected_remaining - due_remaining > grace
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         let maximum = maximum_job_delay(&job.job);
         job.due = self.delay.restore(clock, now, wall, maximum, pending)?;
@@ -110,7 +112,11 @@ impl ResourceState {
             delay: Delay::new(resource.due, now, wall)?,
             pressure_failures: resource.pressure_failures,
             attempts: resource.attempts,
-            max_reservation_ms: resource.max_reservation.as_millis().try_into().map_err(|_| state_failed())?,
+            max_reservation_ms: resource
+                .max_reservation
+                .as_millis()
+                .try_into()
+                .map_err(|_| locate_error!(state_failed()))?,
         })
     }
 }
@@ -163,7 +169,7 @@ impl FocusState {
             source_work: focus.source_work,
         };
         if !state.is_valid() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         Ok(state)
     }
@@ -180,7 +186,7 @@ pub(in crate::fleet) struct FocusFamilyState {
 impl FocusFamilyState {
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         focus_family_key(&self.target, &self.recipe_id)
     }
@@ -198,7 +204,7 @@ impl FocusFamilyState {
             delay: Delay::new(family.due, now, wall)?,
         };
         if !state.is_valid() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         Ok(state)
     }
@@ -248,7 +254,7 @@ impl Scheduler {
             || !self.focused.is_empty()
             || !self.focused_families.is_empty()
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         let clock = self.checkpoint_clock(wall, 0)?;
         Ok(ScheduleState {
@@ -273,8 +279,9 @@ impl Scheduler {
         })
     }
     pub fn admission_checkpoint(&self, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
-        let active = self.active.as_ref().ok_or_else(state_failed)?;
-        let completion_at = now.checked_add(self.work(active)?.reservation()).ok_or_else(state_failed)?;
+        let active = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+        let completion_at =
+            now.checked_add(self.work(active)?.reservation()).ok_or_else(|| locate_error!(state_failed()))?;
         let mut update = match active {
             WorkKey::Scheduled { key } => {
                 let completion = self.completion(self.static_index(key)?, completion_at, &Outcome::Failed)?;
@@ -292,32 +299,32 @@ impl Scheduler {
     }
     /// Rebase the interrupted reservation durably before another admission can replace its marker.
     pub fn resumed_admission_checkpoint(&self, now: Duration, wall: DateTime<Utc>) -> Result<Option<ScheduleUpdate>> {
-        match &self.clock.as_ref().ok_or_else(state_failed)?.pending_job {
+        match &self.clock.as_ref().ok_or_else(|| locate_error!(state_failed()))?.pending_job {
             Some(_) => self.completion_checkpoint(now, wall).map(Some),
             None => Ok(None),
         }
     }
     pub fn completion_checkpoint(&self, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
         if self.active.is_some() {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
-        match self.completed.as_ref().ok_or_else(state_failed)? {
+        match self.completed.as_ref().ok_or_else(|| locate_error!(state_failed()))? {
             WorkKey::Scheduled { key } => {
                 let pending = &self.jobs[self.static_index(key)?];
                 self.static_update(
                     pending,
-                    self.resources.get(&pending.job.resource).ok_or_else(state_failed)?,
+                    self.resources.get(&pending.job.resource).ok_or_else(|| locate_error!(state_failed()))?,
                     self.families.get(&pending.job.family).copied(),
                     now,
                     wall,
                 )
             }
             WorkKey::Focused { key } => {
-                let pending = self.focused.get(key).ok_or_else(state_failed)?;
+                let pending = self.focused.get(key).ok_or_else(|| locate_error!(state_failed()))?;
                 self.focus_update(
                     pending,
-                    self.focused_families.get(&pending.job.family).ok_or_else(state_failed)?,
-                    self.resources.get(&pending.job.resource).ok_or_else(state_failed)?,
+                    self.focused_families.get(&pending.job.family).ok_or_else(|| locate_error!(state_failed()))?,
+                    self.resources.get(&pending.job.resource).ok_or_else(|| locate_error!(state_failed()))?,
                     now,
                     wall,
                 )
@@ -335,7 +342,9 @@ impl Scheduler {
         let mut update = self.metadata_update(&pending.job.resource, now, wall)?;
         update.job = Some((pending.job.key.clone(), JobState::new(pending, now, update.clock.wall)?));
         update.resource.1 = ResourceState::new(resource, now, update.clock.wall)?;
-        let due = family_due.or_else(|| self.families.get(&pending.job.family).copied()).ok_or_else(state_failed)?;
+        let due = family_due
+            .or_else(|| self.families.get(&pending.job.family).copied())
+            .ok_or_else(|| locate_error!(state_failed()))?;
         update.family = Some((pending.job.family.clone(), Delay::new(due, now, update.clock.wall)?));
         Ok(update)
     }
@@ -360,13 +369,18 @@ impl Scheduler {
         Ok(update)
     }
     pub(super) fn metadata_update(&self, resource: &str, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
-        let previous = self.clock.as_ref().ok_or_else(state_failed)?;
-        let clock = self.checkpoint_clock(wall, previous.revision.checked_add(1).ok_or_else(state_failed)?)?;
+        let previous = self.clock.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+        let clock = self
+            .checkpoint_clock(wall, previous.revision.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?)?;
         Ok(ScheduleUpdate {
             job: None,
             resource: (
                 resource.into(),
-                ResourceState::new(self.resources.get(resource).ok_or_else(state_failed)?, now, clock.wall)?,
+                ResourceState::new(
+                    self.resources.get(resource).ok_or_else(|| locate_error!(state_failed()))?,
+                    now,
+                    clock.wall,
+                )?,
             ),
             family: None,
             focused: None,
@@ -376,7 +390,7 @@ impl Scheduler {
     }
     fn checkpoint_clock(&self, wall: DateTime<Utc>, revision: u64) -> Result<ScheduleClock> {
         if !valid_wall(wall) {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         Ok(ScheduleClock {
             revision,
@@ -393,7 +407,7 @@ impl Scheduler {
             || self.clock.as_ref().is_some_and(|previous| clock.wall < previous.wall)
             || clock.pending_job.as_ref() != self.active.as_ref()
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         self.clock = Some(clock);
         Ok(())

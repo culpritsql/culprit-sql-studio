@@ -1,5 +1,6 @@
 //! Paired populations name their exact original frame in the authenticated source manifest before acquisition.
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -17,22 +18,25 @@ pub(crate) async fn resolve_original_activity(
         == crate::outbox::DiagnosticInputState::Missing
     {
         let Some(recovery) = recovery else {
-            return Err(Error::new(ErrorCode::NotFound, culprit_core::message!("collection.invalid_source"))
-                .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+            return Err(locate_error!(Error::new(
+                ErrorCode::NotFound,
+                culprit_core::message!("collection.invalid_source")
+            ))
+            .with_detail(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
         };
         if outbox.recovery_store_id() != Some(recovery.id()) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let read = async {
             let advertised = recovery.capture_manifest(&reference.capture).await?;
             if culprit_evidence::delivery::heads::capture_reference(&advertised)? != *reference {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             let recovered = diagnostic_recovery::load_diagnostic_input(recovery, &advertised.range_id).await?;
             if recovered.range().manifest_digest() != advertised.digest()?
                 || culprit_evidence::delivery::heads::capture_reference(recovered.range().manifest())? != *reference
             {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             Ok(recovered)
         };
@@ -43,7 +47,7 @@ pub(crate) async fn resolve_original_activity(
     if original.parent != *reference
         || !matches!(original.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     original.activity_frame()?;
     Ok(Some(original))
@@ -56,10 +60,10 @@ pub(super) fn analyze(
 ) -> Result<DiagnosticUpdate> {
     let Some(activity) = input.source.observation.page_wait_targets().and_then(|capture| capture.original_activity)
     else {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     if original.parent != *activity {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let frame = original.activity_frame()?;
     let mut checkpoint = input.checkpoint.clone().unwrap_or_else(|| DiagnosticCheckpoint {
@@ -70,11 +74,11 @@ pub(super) fn analyze(
     });
     let mut revisions = Vec::new();
     if input.rows.len() > MAX_DIAGNOSTIC_INPUTS {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for row in &input.rows {
         let Some(point) = row.row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         if point.task_wait.is_none() {
             continue;
@@ -88,7 +92,7 @@ pub(super) fn analyze(
         if !matches!(intent.focus, DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { .. }))
             || !intent.matches_result_source(&input.source)
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         // Completing a bounded population read does not complete the original request's explanation. Only
         // actual task rows create their independent point episodes; missing tasks never resolve the trigger.
@@ -114,7 +118,7 @@ pub(super) fn analyze(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
                 *trigger = revision.episode.clone();
                 revisions.push(revision);
@@ -123,7 +127,7 @@ pub(super) fn analyze(
     }
     checkpoint.input = input.parent.clone();
     if !checkpoint.is_valid() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let step_id = digest(
         &serde_json::to_vec(&(
@@ -133,7 +137,7 @@ pub(super) fn analyze(
             activity,
             &input.checkpoint,
         ))
-        .map_err(|_| CollectionStop::InvalidPage.error())?,
+        .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     Ok(DiagnosticUpdate {
         historical_episodes: vec![],

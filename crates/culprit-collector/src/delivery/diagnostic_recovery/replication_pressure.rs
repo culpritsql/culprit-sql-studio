@@ -1,5 +1,6 @@
 //! Rebuild all three opening measurements from the original capture bodies, including their scopes and clocks.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) async fn authenticate_opening(
     store: &dyn RecoveryRead,
@@ -12,7 +13,12 @@ pub(super) async fn authenticate_opening(
         ids.push(original_participant_id(store, manifest, &point.reference, originals).await?);
     }
     let frame = |index: usize| {
-        originals.get(&ids[index]).and_then(DiagnosticOriginalEvidence::replication_frame).ok_or_else(invalid)
+        originals.get(&ids[index]).and_then(DiagnosticOriginalEvidence::replication_frame).ok_or_else(|| {
+            locate_error!(invalid(), "delivery.diagnostic_replication.opening.participant_frame_present")
+        })
     };
-    frame(2)?.authenticates_opening(frame(0)?, frame(1)?, trigger)?.then_some(()).ok_or_else(invalid)
+    frame(2)?
+        .authenticates_opening(frame(0)?, frame(1)?, trigger)?
+        .then_some(())
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_replication.opening.frames_authenticate"))
 }

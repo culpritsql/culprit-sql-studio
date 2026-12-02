@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 impl CompletedSnapshot {
     /// Move the original rows once into the shared model; no fake native read or warehouse wrapper is introduced.
@@ -9,7 +10,7 @@ impl CompletedSnapshot {
             .snapshot()
             .is_some_and(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime))
         {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         self.validate_original_positions()?;
         let origin = CachedRuntimeReadOrigin::Captured {
@@ -20,7 +21,7 @@ impl CompletedSnapshot {
         let observations = operational_observations(self.records)?;
         let read = CachedRuntimeRead { origin, description: self.source, observations, read_complete: true };
         if !read.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(read)
     }
@@ -32,7 +33,7 @@ impl CompletedSnapshot {
             .into_iter()
             .map(|row| match row.record {
                 TelemetryRecord::Setting(value) => Ok(value),
-                _ => Err(DeliveryProblem::UnsupportedSchema.error()),
+                _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;
         let read = culprit_core::telemetry::CapturedPoolSettingsRead {
@@ -42,7 +43,7 @@ impl CompletedSnapshot {
             read_complete: true,
         };
         if !read.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(read)
     }

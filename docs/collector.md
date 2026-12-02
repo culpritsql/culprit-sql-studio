@@ -2142,6 +2142,10 @@ not proof that current database telemetry is fresh: use the archived native cove
 When the collector has a rule or failure class, the CLI reports it with the event. The process counter
 `culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and `class`.
 Absent label values are empty. Each collector retains up to 2,048 labeled series. Attempts for new labels past that limit increment `culprit_collector_failure_diagnostics_overflow_total`. Recognized series keep counting.
+Outbox recovery returns a count of quarantined captures. `culprit outbox recover` displays that count.
+Service startup uses the source debt count to decide whether to pause native collection and omits the quarantine
+count from its output. A fatal Outbox finalization error goes directly to the CLI as the service exits, bypassing
+the health counter. Quarantine rules reported during delivery are visible for the lifetime of the collector process.
 Incoming fleet events validate locators before rendering them. An invalid locator reads as `unknown`.
 HTTP retry delays in CLI diagnostics are capped at one day. Notification retry policy owns its wait independently.
 

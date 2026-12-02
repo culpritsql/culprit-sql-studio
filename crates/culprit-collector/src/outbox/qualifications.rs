@@ -3,6 +3,7 @@ use super::completed_capture::ReadControl;
 use super::{CompletedCaptureBudget, CompletedQualificationOriginal, Outbox, OutboxDelivery, problem, storage};
 use crate::capture;
 use crate::capture::SourceFactory;
+use culprit_core::locate_error;
 use culprit_core::{
     RecipeQualificationGap, RecipeQualificationState, RecipeQualificationSummary, Result, telemetry::*,
 };
@@ -80,7 +81,7 @@ impl Binding {
             || self.revision == 0
             || !self.receipt.is_valid()
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         serde_json::to_vec(&(
             "local-native-qualification-v2",
@@ -91,7 +92,7 @@ impl Binding {
             self.revision,
         ))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| integrity())
+        .map_err(|_| locate_error!(integrity()))
     }
 }
 
@@ -187,7 +188,7 @@ impl Outbox {
     ) -> Result<NativeQualificationOutcome> {
         validate_input(&input)?;
         if input.cancellation.is_cancelled() {
-            return Err(CollectionStop::Cancelled.error());
+            return Err(locate_error!(CollectionStop::Cancelled.error()));
         }
         let mut lease = self.reserve(input.connection, &input.request).await?;
         let identity = lease.identity().clone();
@@ -212,7 +213,7 @@ impl Outbox {
             return Ok(NativeQualificationOutcome { summary, issued: None });
         }
         let attempt = self.attempt_receipt(&identity, None).await?;
-        let description = manifest.description.as_ref().ok_or_else(integrity)?;
+        let description = manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
         let collection = description.observation.collection();
         let captured = self
             .delivery()
@@ -246,7 +247,7 @@ impl Outbox {
             .run(|| {
                 move |files| {
                     if cancellation.is_cancelled() {
-                        return Err(CollectionStop::Cancelled.error());
+                        return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
                     files.install_qualification(binding, captured)
                 }
@@ -277,7 +278,9 @@ impl OutboxDelivery {
         budget.validate()?;
         let control = ReadControl::Collection {
             cancellation: cancellation.clone(),
-            deadline: Instant::now().checked_add(budget.timeout).ok_or_else(|| CollectionStop::TimedOut.error())?,
+            deadline: Instant::now()
+                .checked_add(budget.timeout)
+                .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?,
         };
         control.check()?;
         let access = tokio::select! {
@@ -306,7 +309,7 @@ fn validate_input(input: &NativeQualificationRequest<'_>) -> Result<()> {
         || !input.recipe.subjects.iter().any(|subject| subject.accepts(&input.request.subject))
         || input.request.budget.intersection(&input.recipe.budget) != input.request.budget
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(())
 }
@@ -321,15 +324,15 @@ fn validate_receipt(
         || manifest.read_metrics.as_ref() != Some(&receipt.read_metrics)
         || manifest.request.budget != receipt.tested_budget
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     let index = captured
         .row_ordinals()
         .iter()
         .position(|ordinal| *ordinal == receipt.evidence.row_ordinal)
-        .ok_or_else(integrity)?;
+        .ok_or_else(|| locate_error!(integrity()))?;
     if captured.reference(index)? != receipt.evidence {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Bounded retained catalog heads are acquisition-time context, never proof of a historical executor or DDL continuity.
 use super::*;
 use crate::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
+use culprit_core::locate_error;
 use rusqlite::{Connection, Transaction};
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
@@ -56,8 +57,8 @@ pub(super) fn retain(
 /// then checks these exact native scope and acquisition bounds before providing it to the pure analyzer.
 pub(super) fn select(conn: &Connection, primary: &SynthesisCapture) -> Result<CatalogSelection> {
     let Some(scope_key) = scope(primary.source())? else { return Ok(CatalogSelection::UnknownScope) };
-    let as_of = canonical_time(primary.collected_from()).map_err(|_| integrity())?;
-    let as_of = chrono::DateTime::parse_from_rfc3339(&as_of).map_err(|_| integrity())?;
+    let as_of = canonical_time(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
+    let as_of = chrono::DateTime::parse_from_rfc3339(&as_of).map_err(|_| locate_error!(integrity()))?;
     let candidates = heads::select(conn, &scope_key)?;
     let mut selected = Vec::new();
     let mut families = std::collections::BTreeMap::<String, u32>::new();
@@ -69,13 +70,13 @@ pub(super) fn select(conn: &Connection, primary: &SynthesisCapture) -> Result<Ca
             || source.captured_range()?.scope_id != capture.source_scope_id
             || ObservationBounds::new(&from, &until).is_none()
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
-        let until_time = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| integrity())?;
+        let until_time = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| locate_error!(integrity()))?;
         if until_time > as_of || capture.capture == primary.original().capture {
             continue;
         }
-        let family = capture_journal::encode(&dataset(&source).ok_or_else(integrity)?)?;
+        let family = capture_journal::encode(&dataset(&source).ok_or_else(|| locate_error!(integrity()))?)?;
         let count = families.entry(family).or_default();
         if *count >= MAX_SYNTHESIS_RETAINED_VERSIONS {
             continue;

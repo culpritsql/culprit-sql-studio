@@ -1,5 +1,6 @@
 //! Diagnostic recovery retains the entire working set and exact original receipt references, not one latest episode.
 use super::recovery::RecoveryStore;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::evidence::range_id_for;
@@ -47,7 +48,10 @@ impl RecoveredDiagnosticEvidence {
         self.cached_rows.is_some()
     }
     pub(crate) fn into_cached_input(self) -> Result<RecoveredDiagnosticInput> {
-        Ok(RecoveredDiagnosticInput { range: self.range, rows: self.cached_rows.ok_or_else(invalid)? })
+        Ok(RecoveredDiagnosticInput {
+            range: self.range,
+            rows: self.cached_rows.ok_or_else(|| locate_error!(invalid()))?,
+        })
     }
 }
 
@@ -57,14 +61,14 @@ pub async fn load_diagnostic_evidence(
     reference: &DiagnosticEvidenceRef,
 ) -> Result<RecoveredDiagnosticEvidence> {
     if !reference.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.reference_valid"));
     }
     let advertised = store.capture_manifest(&reference.capture).await?;
     verify_reference(&advertised, reference)?;
     let advertised_digest = advertised.digest()?;
     let range = culprit_evidence::delivery::recovery::reopen(store, &advertised.range_id).await?;
     if range.manifest_digest() != advertised_digest || capture_reference(range.manifest())? != reference.capture_ref() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.reopened_capture_matches"));
     }
     let cacheable =
         crate::outbox::evidence_cache_source(&range.manifest().source, range.manifest().investigation.as_ref())?;
@@ -77,7 +81,7 @@ pub async fn load_diagnostic_evidence(
         .iter()
         .find(|(ordinal, row)| row.batch_id == reference.batch_id && *ordinal == reference.row_ordinal)
         .map(|(_, row)| row.clone())
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.receipt_position_present"))?;
     let candidate = DiagnosticEvidenceRef::from_export(
         &range.manifest().source,
         &reference.manifest_sha256,
@@ -85,7 +89,7 @@ pub async fn load_diagnostic_evidence(
         reference.row_ordinal,
     )?;
     if candidate != *reference {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.evidence.exported_row_matches_reference"));
     }
     Ok(RecoveredDiagnosticEvidence { range, record, cached_rows: cacheable.then_some(rows) })
 }
@@ -99,7 +103,7 @@ impl RecoveredDiagnosticInput {
     pub(crate) fn record(&self, reference: &DiagnosticEvidenceRef) -> Result<&ExportedRecord> {
         let manifest = self.range.manifest();
         if capture_reference(manifest)? != reference.capture_ref() {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.input_row.capture_matches_reference"));
         }
         verify_reference(manifest, reference)?;
         let row = self
@@ -107,7 +111,9 @@ impl RecoveredDiagnosticInput {
             .iter()
             .find(|(ordinal, row)| *ordinal == reference.row_ordinal && row.batch_id == reference.batch_id)
             .map(|(_, row)| row)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| {
+                locate_error!(invalid(), "delivery.diagnostic_recovery.input_row.receipt_position_present")
+            })?;
         let observed = DiagnosticEvidenceRef::from_export(
             &manifest.source,
             &manifest.capture_manifest_sha256,
@@ -115,7 +121,10 @@ impl RecoveredDiagnosticInput {
             reference.row_ordinal,
         )?;
         if observed != *reference {
-            return Err(invalid());
+            return Err(locate_error!(
+                invalid(),
+                "delivery.diagnostic_recovery.input_row.exported_row_matches_reference"
+            ));
         }
         Ok(row)
     }
@@ -141,7 +150,7 @@ pub(super) fn validate_pending_input(
     controller_version: u32,
 ) -> Result<()> {
     if controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
+        return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
     }
     if capture_reference(manifest)? != *input
         || !crate::outbox::diagnostic_manifest_eligible(
@@ -150,7 +159,7 @@ pub(super) fn validate_pending_input(
             &manifest.reference_coverage,
         )?
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }
@@ -161,14 +170,18 @@ pub async fn load_diagnostic_input(store: &dyn RecoveryRead, range_id: &str) -> 
         range.manifest().investigation.as_ref(),
         &range.manifest().reference_coverage,
     )? {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.input.manifest_eligible"));
     }
     if matches!(
         range.manifest().source.observation,
         SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::SourceRead(_)), scope: Some(_), .. }
     ) {
-        let intent =
-            range.manifest().investigation.as_ref().ok_or_else(invalid)?.intent_for_source(&range.manifest().source)?;
+        let intent = range
+            .manifest()
+            .investigation
+            .as_ref()
+            .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.input.source_read_lineage_present"))?
+            .intent_for_source(&range.manifest().source)?;
         source_reads::authenticate(store, &intent).await?;
         // A control input attests the committed capture pointer. It neither loads nor interprets history rows.
         if !crate::outbox::source_read_retains_rows(&range.manifest().source, range.manifest().investigation.as_ref())?
@@ -184,7 +197,7 @@ async fn input_body(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Resul
     let focus = crate::outbox::source_read_result_focus(&manifest.source, manifest.investigation.as_ref())?;
     let (rows, references) = read_positions(store, manifest, None, focus).await?;
     if !references.coverage(true, Some(&manifest.source)).complete {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.input.reference_coverage_complete"));
     }
     Ok(rows)
 }
@@ -195,7 +208,7 @@ pub async fn load_diagnostic_checkpoint(
     head.validate()?;
     let range = culprit_evidence::delivery::recovery::reopen(store, &head.range_id).await?;
     if range.manifest_digest() != head.manifest_digest || capture_reference(range.manifest())? != head.capture {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let checkpoint = read_checkpoint(store, range.manifest()).await?;
     if checkpoint.key()? != head.controller_key
@@ -203,7 +216,7 @@ pub async fn load_diagnostic_checkpoint(
         || checkpoint.target != head.target
         || checkpoint.controller_version != head.controller_version
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(RecoveredDiagnosticCheckpoint { range, checkpoint })
 }
@@ -221,11 +234,11 @@ pub(super) async fn validate_staged(
         references.record(&row.record);
     }
     if !references.coverage(true, Some(&manifest.source)).complete {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let checkpoint = references.diagnostic_checkpoint().ok_or_else(invalid)?;
+    let checkpoint = references.diagnostic_checkpoint().ok_or_else(|| locate_error!(invalid()))?;
     if checkpoint.input != description.parent {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut manifests = BTreeMap::new();
     let mut authenticated = BTreeSet::new();
@@ -240,19 +253,19 @@ pub(super) async fn validate_staged(
         let range_id = range_id_for(&manifest.contract, &capture.capture)?;
         if !manifests.contains_key(&range_id) {
             if manifests.len() >= MAX_DIAGNOSTIC_EPISODES {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             // Focused row results require verified EOF. Typed SourceRead control inputs authenticate a committed
             // capture pointer and its originals; their history bodies remain independently loaded evidence.
             let recovered = load_diagnostic_input(store, &range_id).await?;
             manifests.insert(range_id.clone(), recovered.range().manifest().clone());
         }
-        let native = manifests.get(&range_id).ok_or_else(invalid)?;
+        let native = manifests.get(&range_id).ok_or_else(|| locate_error!(invalid()))?;
         if capture_reference(native)? != *capture
             || event.intent.focus.target().telemetry_id()? != manifest.source.target.telemetry_id()?
             || !event.intent.matches_result_source(&native.source)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         // Capture-level paired headers retain their full admitted question in immutable owner lineage.
         // Reuse that exact reconstruction after authenticating the source and complete native body above.
@@ -262,7 +275,7 @@ pub(super) async fn validate_staged(
                 .as_ref()
                 .is_none_or(|owner| !owner.matches_intent(&event.intent.focus, &event.intent))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let mut authenticated_tasks = BTreeSet::new();
@@ -280,16 +293,16 @@ pub(super) async fn validate_staged(
             )
             .await?;
             if capture_reference(native.manifest())? != *capture {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let intent = native
                 .manifest()
                 .investigation
                 .as_ref()
-                .ok_or_else(invalid)?
+                .ok_or_else(|| locate_error!(invalid()))?
                 .intent_for_source(&native.manifest().source)?;
             if !intent.matches_episode(episode) || !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             source_reads::authenticate(store, &intent).await?;
         }
@@ -297,12 +310,12 @@ pub(super) async fn validate_staged(
         let range_id = range_id_for(&manifest.contract, &report.evidence().capture)?;
         if !manifests.contains_key(&range_id) {
             if manifests.len() >= MAX_DIAGNOSTIC_EPISODES {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             manifests.insert(range_id.clone(), store.load(&range_id).await?);
         }
-        let native = manifests.get(&range_id).ok_or_else(invalid)?;
-        let report_key = digest(&serde_json::to_vec(&(&episode.id, report)).map_err(|_| invalid())?);
+        let native = manifests.get(&range_id).ok_or_else(|| locate_error!(invalid()))?;
+        let report_key = digest(&serde_json::to_vec(&(&episode.id, report)).map_err(|_| locate_error!(invalid()))?);
         if authenticated_reports.insert(report_key) {
             authenticate_report_participants(store, native, episode, &mut original_sources).await?;
         }
@@ -327,13 +340,13 @@ pub(super) async fn validate_staged(
         let key = range_id_for(&manifest.contract, &proof.capture().capture)?;
         if !manifests.contains_key(&key) {
             if manifests.len() >= MAX_DIAGNOSTIC_EPISODES {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             manifests.insert(key.clone(), store.load(&key).await?);
         }
-        let capture = manifests.get(&key).ok_or_else(invalid)?;
+        let capture = manifests.get(&key).ok_or_else(|| locate_error!(invalid()))?;
         if capture_reference(capture)? != *proof.capture() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let intent = native_intent(capture)?;
         if matches!(capture.source.target, CollectionTarget::Shared(_))
@@ -341,11 +354,11 @@ pub(super) async fn validate_staged(
         {
             let recovered = load_diagnostic_input(store, &capture.range_id).await?;
             if recovered.range().manifest_digest() != capture.digest()? {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
-            let intent = intent.as_ref().ok_or_else(invalid)?;
+            let intent = intent.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             if !intent.matches_episode(&episode) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             authenticate_investigation_intent(store, &capture.contract, intent, &mut authenticated).await?;
             authorize_shared_owner(&mut shared_references, intent)?;
@@ -355,23 +368,23 @@ pub(super) async fn validate_staged(
             None => proof.matches_source(&episode, &capture.source, proof.capture()),
         };
         if !matches_source {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. }) {
             let original = original_source_evidence(store, capture, &mut original_sources).await?;
             if original.recovery_proof(&episode).as_ref() != Some(proof) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
             let parent_key = range_id_for(&manifest.contract, &parent.capture)?;
             if !manifests.contains_key(&parent_key) {
                 if manifests.len() >= MAX_DIAGNOSTIC_EPISODES {
-                    return Err(DeliveryProblem::Capacity.error());
+                    return Err(locate_error!(DeliveryProblem::Capacity.error()));
                 }
                 manifests.insert(parent_key.clone(), store.load(&parent_key).await?);
             }
-            verify_reference(manifests.get(&parent_key).ok_or_else(invalid)?, parent)?;
+            verify_reference(manifests.get(&parent_key).ok_or_else(|| locate_error!(invalid()))?, parent)?;
         }
     }
     let mut exact_refs = BTreeMap::new();
@@ -404,31 +417,31 @@ pub(super) async fn validate_staged(
         let range_id = range_id_for(&manifest.contract, &reference.capture)?;
         if !manifests.contains_key(&range_id) {
             if manifests.len() >= MAX_DIAGNOSTIC_EPISODES {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             manifests.insert(range_id.clone(), store.load(&range_id).await?);
         }
-        let referenced = manifests.get(&range_id).ok_or_else(invalid)?;
+        let referenced = manifests.get(&range_id).ok_or_else(|| locate_error!(invalid()))?;
         if referenced.source.target.telemetry_id()? != manifest.source.target.telemetry_id()?
             && !episodes
                 .iter()
                 .all(|episode| shared_references.get(episode).is_some_and(|allowed| allowed.contains(&reference_key)))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         verify_reference(referenced, &reference)?;
     }
     // The capture digest is an attestation from preparation, not independently recovered raw manifest.json bytes.
     let parent = store.load(&range_id_for(&manifest.contract, &description.parent.capture)?).await?;
     if capture_reference(&parent)? != description.parent {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if parent.source.target != manifest.source.target {
         let recovered = load_diagnostic_input(store, &parent.range_id).await?;
         if recovered.range().manifest_digest() != parent.digest()? {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let intent = native_intent(&parent)?.ok_or_else(invalid)?;
+        let intent = native_intent(&parent)?.ok_or_else(|| locate_error!(invalid()))?;
         let matches_original_namespace =
             intent.focus.target().telemetry_id()? == manifest.source.target.telemetry_id()?;
         if !matches_original_namespace
@@ -437,7 +450,7 @@ pub(super) async fn validate_staged(
                 DiagnosticExecutionBinding::Shared { .. } | DiagnosticExecutionBinding::NativeRead { .. }
             )
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         authenticate_investigation_intent(store, &parent.contract, &intent, &mut authenticated).await?;
     }
@@ -449,9 +462,9 @@ pub(super) async fn validate_staged(
             continue;
         }
         if let Some(pointer) = OriginalHistoryPointer::from_record(manifest, row, ordinal)? {
-            let current = original_revision(&row.record).ok_or_else(invalid)?;
+            let current = original_revision(&row.record).ok_or_else(|| locate_error!(invalid()))?;
             if current_originals.insert(pointer.group_key.clone(), current).is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             original_heads.push(pointer);
         }
@@ -464,8 +477,10 @@ pub(super) async fn validate_staged(
         for pointers in lookup.captures()? {
             let prior = Box::pin(authenticate_original_capture(store, &pointers)).await?;
             for pointer in pointers {
-                let before = &original_revision(&prior.record(&pointer.reference)?.record).ok_or_else(invalid)?.episode;
-                let current = current_originals.get(&pointer.group_key).ok_or_else(invalid)?;
+                let before = &original_revision(&prior.record(&pointer.reference)?.record)
+                    .ok_or_else(|| locate_error!(invalid()))?
+                    .episode;
+                let current = current_originals.get(&pointer.group_key).ok_or_else(|| locate_error!(invalid()))?;
                 let next = &current.episode;
                 if current.previous_revision.as_ref() != Some(&before.revision)
                     || next.id != before.id
@@ -475,13 +490,15 @@ pub(super) async fn validate_staged(
                     || next.first_seen_at != before.first_seen_at
                     || !before.accepts_source_read_transition(next)
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
             }
         }
         for (key, pointer) in lookup.entries() {
-            if pointer.is_none() && current_originals.get(key).ok_or_else(invalid)?.previous_revision.is_some() {
-                return Err(invalid());
+            if pointer.is_none()
+                && current_originals.get(key).ok_or_else(|| locate_error!(invalid()))?.previous_revision.is_some()
+            {
+                return Err(locate_error!(invalid()));
             }
         }
     }
@@ -490,7 +507,10 @@ pub(super) async fn validate_staged(
 
 fn native_intent(manifest: &RangeManifest) -> Result<Option<DiagnosticInvestigationIntent>> {
     let Some(owner) = &manifest.investigation else { return Ok(None) };
-    owner.intent_for_source(&manifest.source).map(Some).map_err(|_| invalid())
+    owner
+        .intent_for_source(&manifest.source)
+        .map(Some)
+        .map_err(|_| locate_error!(invalid(), "delivery.diagnostic_recovery.intent.lineage_matches_source"))
 }
 
 fn input_rows(input: &RecoveredDiagnosticInput) -> Result<Vec<(DiagnosticEvidenceRef, &ExportedRecord)>> {
@@ -513,11 +533,14 @@ async fn original_source_evidence<'a>(
 ) -> Result<&'a DiagnosticOriginalEvidence> {
     if !originals.contains_key(&manifest.range_id) {
         if originals.len() >= MAX_DIAGNOSTIC_EPISODES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let input = load_diagnostic_input(store, &manifest.range_id).await?;
         if input.range().manifest_digest() != manifest.digest()? {
-            return Err(invalid());
+            return Err(locate_error!(
+                invalid(),
+                "delivery.diagnostic_recovery.original_source.manifest_digest_matches"
+            ));
         }
         let rows = input_rows(&input)?;
         let originals_rows = rows
@@ -528,7 +551,9 @@ async fn original_source_evidence<'a>(
             DiagnosticOriginalEvidence::new(&manifest.source, &capture_reference(manifest)?, &originals_rows)?;
         originals.insert(manifest.range_id.clone(), evidence);
     }
-    originals.get(&manifest.range_id).ok_or_else(invalid)
+    originals
+        .get(&manifest.range_id)
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.original_source.cached_evidence_present"))
 }
 
 async fn original_participant_id(
@@ -542,7 +567,10 @@ async fn original_participant_id(
     if !originals.contains_key(&id) {
         let captured = store.load(&id).await?;
         if capture_reference(&captured)? != parent {
-            return Err(invalid());
+            return Err(locate_error!(
+                invalid(),
+                "delivery.diagnostic_recovery.original_participant.capture_matches_reference"
+            ));
         }
         original_source_evidence(store, &captured, originals).await?;
     }
@@ -555,7 +583,10 @@ async fn authenticate_report_participants(
     episode: &DiagnosticEpisode,
     originals: &mut BTreeMap<String, DiagnosticOriginalEvidence>,
 ) -> Result<()> {
-    let report = episode.report.as_ref().ok_or_else(invalid)?;
+    let report = episode
+        .report
+        .as_ref()
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_present"))?;
     if matches!(report, DiagnosticReport::OriginalObservation { .. }) {
         if let Some(trigger) = episode.signal.replication_pressure() {
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
@@ -567,24 +598,46 @@ async fn authenticate_report_participants(
             };
             let earlier = original_participant_id(store, manifest, interval.before(), originals).await?;
             let later = original_participant_id(store, manifest, interval.after(), originals).await?;
-            let later = originals.get(&later).ok_or_else(invalid)?;
-            let earlier = originals.get(&earlier).ok_or_else(invalid)?;
-            let baseline = baseline.as_ref().map(|id| originals.get(id).ok_or_else(invalid)).transpose()?;
+            let later = originals.get(&later).ok_or_else(|| {
+                locate_error!(invalid(), "delivery.diagnostic_recovery.counter_interval.later_original_present")
+            })?;
+            let earlier = originals.get(&earlier).ok_or_else(|| {
+                locate_error!(invalid(), "delivery.diagnostic_recovery.counter_interval.earlier_original_present")
+            })?;
+            let baseline = baseline
+                .as_ref()
+                .map(|id| {
+                    originals.get(id).ok_or_else(|| {
+                        locate_error!(
+                            invalid(),
+                            "delivery.diagnostic_recovery.counter_interval.baseline_original_present"
+                        )
+                    })
+                })
+                .transpose()?;
             if !interval.authenticates_with_baseline(baseline, earlier, later)? {
-                return Err(invalid());
+                return Err(locate_error!(
+                    invalid(),
+                    "delivery.diagnostic_recovery.counter_interval.originals_authenticate"
+                ));
             }
         }
         let original = original_source_evidence(store, manifest, originals).await?;
-        return original.matches_episode(episode).then_some(()).ok_or_else(invalid);
+        return original.matches_episode(episode).then_some(()).ok_or_else(|| {
+            locate_error!(invalid(), "delivery.diagnostic_recovery.participant.original_matches_episode")
+        });
     }
     let input = load_diagnostic_input(store, &manifest.range_id).await?;
     if input.range().manifest_digest() != manifest.digest()? {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.participant.manifest_digest_matches"));
     }
     let rows = input_rows(&input)?;
-    let primary = rows.iter().find(|(reference, _)| reference == report.evidence()).ok_or_else(invalid)?;
+    let primary = rows
+        .iter()
+        .find(|(reference, _)| reference == report.evidence())
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_row_present"))?;
     if !report.matches_observation(episode, &manifest.source, primary.1) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.participant.report_matches_observation"));
     }
     let originals = rows
         .iter()
@@ -613,15 +666,19 @@ async fn authenticate_owned_report(
     episode: &DiagnosticEpisode,
     authenticated: &mut BTreeSet<String>,
 ) -> Result<DiagnosticInvestigationIntent> {
-    let report = episode.report.as_ref().ok_or_else(invalid)?;
+    let report = episode
+        .report
+        .as_ref()
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.report_present"))?;
     let recovered = load_diagnostic_evidence(store, report.evidence()).await?;
     if recovered.manifest_digest() != manifest.digest()? {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.manifest_digest_matches"));
     }
-    let intent = native_intent(manifest)?.ok_or_else(invalid)?;
+    let intent = native_intent(manifest)?
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.intent_present"))?;
     if !intent.matches_episode(episode) || !report.matches_observation(episode, recovered.source(), recovered.record())
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.intent_and_observation_match"));
     }
     authenticate_investigation_intent(store, &manifest.contract, &intent, authenticated).await?;
     Ok(intent)
@@ -658,12 +715,12 @@ async fn authenticate_investigation_intent(
         return Ok(());
     }
     if authenticated.len() >= MAX_DIAGNOSTIC_EPISODES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     if recorded {
         let original = load_diagnostic_evidence(store, intent.focus.parent()).await?;
         if !intent.matches_parent_record(original.source(), original.record()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.intent.recorded_parent_matches"));
         }
     }
     if source_read {
@@ -675,11 +732,11 @@ async fn authenticate_investigation_intent(
     if let Some(owner) = shared {
         let parent = load_diagnostic_evidence(store, intent.focus.parent()).await?;
         if !intent.matches_parent_record(parent.source(), parent.record()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.intent.shared_parent_matches"));
         }
         let recovered_owner = load_diagnostic_evidence(store, owner).await?;
         if !intent.matches_shared_owner(recovered_owner.source(), recovered_owner.record()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.intent.shared_owner_matches"));
         }
     }
     authenticated.insert(key);
@@ -705,7 +762,7 @@ fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) ->
     rows.iter()
         .map(|(reference, row)| match &row.record {
             TelemetryRecord::Activity(observation) => Ok(ActivityFrameRow { observation, reference: Some(reference) }),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid(), "delivery.diagnostic_recovery.activity_rows.record_type")),
         })
         .collect()
 }
@@ -713,37 +770,40 @@ fn activity_rows<'a>(rows: &'a [(DiagnosticEvidenceRef, &'a ExportedRecord)]) ->
 pub fn verify_reference(manifest: &RangeManifest, reference: &DiagnosticEvidenceRef) -> Result<()> {
     manifest.validate()?;
     if !reference.is_valid() || capture_reference(manifest)? != reference.capture_ref() {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.reference.valid_for_capture"));
     }
     let batch = manifest
         .batches
         .iter()
         .find(|batch| batch.stream == reference.stream && batch.batch_id == reference.batch_id)
-        .ok_or_else(invalid)?;
-    let receipt = batch.rows.get(reference.row_ordinal as usize).ok_or_else(invalid)?;
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.reference.batch_present"))?;
+    let receipt = batch
+        .rows
+        .get(reference.row_ordinal as usize)
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.reference.row_ordinal_present"))?;
     if receipt.record_id.as_ref() != Some(&reference.record_id)
         || receipt.key.row_ordinal.checked_sub(1) != Some(reference.row_ordinal)
         || receipt.payload_digest != reference.payload_sha256
         || receipt.key.representation_version != reference.representation_version
         || receipt.native_key != reference.native_key
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.reference.receipt_matches"));
     }
     Ok(())
 }
 async fn read_checkpoint(store: &dyn RecoveryRead, manifest: &RangeManifest) -> Result<DiagnosticCheckpoint> {
     let SourceObservation::Diagnostics(description) = &manifest.source.observation else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let rows = read_rows(store, manifest, Some(TelemetryStream::DiagnosticCheckpoints)).await?;
     if rows.len() != description.checkpoint_records as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let parts = rows
         .into_iter()
         .map(|row| match row.record {
             TelemetryRecord::DiagnosticCheckpoint(part) => Ok(part),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
     let checkpoint = DiagnosticCheckpointPart::assemble(parts)?;
@@ -751,7 +811,7 @@ async fn read_checkpoint(store: &dyn RecoveryRead, manifest: &RangeManifest) -> 
         || checkpoint.input != description.parent
         || checkpoint.controller_version != description.controller_version
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(checkpoint)
 }
@@ -777,7 +837,7 @@ async fn read_positions(
     if batches.iter().map(|batch| batch.bytes).sum::<u64>() > MAX_DIAGNOSTIC_RECOVERY_BYTES
         || batches.iter().map(|batch| batch.rows.len()).sum::<usize>() > MAX_DIAGNOSTIC_EPISODES * 2
     {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let mut output = vec![];
     let mut references = culprit_evidence::collection_references::ObservationReferences::default();
@@ -788,12 +848,16 @@ async fn read_positions(
             batch.validate_row(&manifest.source, &manifest.capture, ordinal + 1, &row)?;
             references.record(&row.record);
             if focus.is_none_or(|focus| focus.retains_result_record(&row.record)) {
-                output.push((u32::try_from(ordinal).map_err(|_| invalid())?, row));
+                output.push((
+                    u32::try_from(ordinal)
+                        .map_err(|_| locate_error!(invalid(), "delivery.diagnostic_recovery.positions.ordinal_fits"))?,
+                    row,
+                ));
             }
             ordinal += 1;
         }
         if ordinal != batch.rows.len() {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.positions.row_count_matches"));
         }
     }
     Ok((output, references))

@@ -1,6 +1,7 @@
 //! Transport acknowledgement is a hint; publication requires exact distinct row membership and valid projections.
 pub use super::verification::{VerifiedRange, verify};
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::receipts::ReceiptPage;
@@ -16,13 +17,13 @@ pub struct DeliveryAttempt {
 impl DeliveryAttempt {
     pub fn validate(&self) -> Result<()> {
         if self.ordinal == 0 || self.id.len() != 32 || !self.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.attempt.identity_shape"));
         }
         Ok(())
     }
     pub fn new(ordinal: u32) -> Result<Self> {
         if ordinal == 0 {
-            return Err(DeliveryProblem::NotReady.error());
+            return Err(locate_error!(DeliveryProblem::NotReady.error()));
         }
         Ok(Self { id: crate::durable_fs::random_id()?, ordinal })
     }
@@ -52,7 +53,7 @@ pub async fn read_publication(sink: &dyn TelemetrySink, range: &CommittedRange) 
     let publication =
         Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() };
     if !sink.publication_visible(&publication, range).await? {
-        return Err(DeliveryProblem::NotReady.error());
+        return Err(locate_error!(DeliveryProblem::NotReady.error()));
     }
     Ok(PublishedRange { range: range.clone() })
 }

@@ -4,6 +4,7 @@ use super::{
     work::{Checkpoint, parse_time},
 };
 use chrono::{DateTime, TimeDelta, Utc};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 
 pub(super) fn request(
@@ -18,14 +19,14 @@ pub(super) fn request(
             || request.budget != schedule.budget
             || &request.subject != subject
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         match &schedule.collection {
             ScheduledCollection::ResourceHistory { window_seconds, overlap_seconds }
             | ScheduledCollection::DeadlockHistory { window_seconds, overlap_seconds } => {
                 let (from, until) = request.bounds()?;
                 if until - from > TimeDelta::seconds(i64::from(window_seconds + overlap_seconds)) {
-                    return Err(state_failed());
+                    return Err(locate_error!(state_failed()));
                 }
             }
             _ => {}
@@ -47,7 +48,7 @@ pub(super) fn request(
                 boundary = earliest;
             }
             if boundary >= now {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             let from = (boundary - overlap).to_rfc3339();
             let until = (boundary + window).min(now).to_rfc3339();
@@ -57,7 +58,7 @@ pub(super) fn request(
                 CollectionSelection::DeadlockHistory { from, until }
             }
         }
-        ScheduledCollection::QueryHistory { .. } => return Err(state_failed()),
+        ScheduledCollection::QueryHistory { .. } => return Err(locate_error!(state_failed())),
     };
     let request = CollectionRequest { subject: subject.clone(), selection, budget: schedule.budget.clone() };
     request.validate()?;

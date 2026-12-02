@@ -6,6 +6,7 @@
 //! `FleetInventory::validate_assignments` and `MonitoringPolicy::Standard` never split shared-host
 //! admission across independent collector processes.
 
+use culprit_core::locate_error;
 use culprit_core::{
     AuthKind, Engine, Environment, Error, Result, t,
     telemetry::{
@@ -148,7 +149,7 @@ pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOp
         || prefix.is_empty()
         || prefix != options.shard_prefix
     {
-        return Err(Error::invalid(t!("onboarding.invalid_options")));
+        return Err(locate_error!(Error::invalid(t!("onboarding.invalid_options"))));
     }
 
     let mut skipped_production = 0u32;
@@ -164,7 +165,7 @@ pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOp
         sorted.push(candidate);
     }
     if sorted.is_empty() {
-        return Err(Error::invalid(t!("onboarding.no_targets")));
+        return Err(locate_error!(Error::invalid(t!("onboarding.no_targets"))));
     }
 
     sorted.sort_by(|a, b| {
@@ -251,7 +252,7 @@ pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOp
     }
 
     if total_targets == 0 {
-        return Err(Error::invalid(t!("onboarding.no_targets")));
+        return Err(locate_error!(Error::invalid(t!("onboarding.no_targets"))));
     }
 
     let monitoring = if options.explicit_query_history {

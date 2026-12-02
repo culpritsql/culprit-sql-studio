@@ -1,4 +1,5 @@
 //! Fresh native observations bind a saved route only for this runner activation.
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::{collections::BTreeMap, sync::Mutex};
 
@@ -151,7 +152,7 @@ impl RouteBindings {
             || revision.len() > 256
             || revision.chars().any(char::is_control)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.routes.insert(
             target.into(),
@@ -168,7 +169,7 @@ impl RouteBindings {
         revision: &str,
     ) -> Result<()> {
         let CollectionTarget::Shared(resource) = &source.target else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
         let scope = RecipeCostScope::SharedResource {
             target: resource.clone(),
@@ -183,7 +184,7 @@ impl RouteBindings {
             || revision.len() > 256
             || revision.chars().any(char::is_control)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.routes.insert(
             target.into(),

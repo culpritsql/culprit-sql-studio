@@ -41,12 +41,12 @@ async fn owners(outbox: &Outbox, id: &str) -> Vec<String> {
                     .journal
                     .conn
                     .prepare("SELECT owner FROM diagnostic_pins WHERE observation_id=?1 ORDER BY owner")
-                    .map_err(storage)?;
+                    .map_err(|_| storage())?;
                 statement
                     .query_map([id], |row| row.get(0))
-                    .map_err(storage)?
+                    .map_err(|_| storage())?
                     .collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(storage)
+                    .map_err(|_| storage())
             }
         })
         .await
@@ -58,7 +58,7 @@ async fn reclaimable(outbox: &Outbox, id: &str) -> bool {
 }
 async fn fault(outbox: &Outbox, sql: &str) {
     let sql = sql.to_owned();
-    outbox.files.run(|| move |files| files.journal.conn.execute_batch(&sql).map_err(storage)).await.unwrap();
+    outbox.files.run(|| move |files| files.journal.conn.execute_batch(&sql).map_err(|_| storage())).await.unwrap();
 }
 
 #[tokio::test]
@@ -119,9 +119,9 @@ async fn revoke_fences_an_already_verified_restore_before_publication_and_releas
         .files
         .run(|| {
             move |files| {
-                let tx = files.journal.conn.transaction().map_err(storage)?;
+                let tx = files.journal.conn.transaction().map_err(|_| storage())?;
                 crate::outbox::investigations::journal::pin(&tx, "independent-investigation", &pinned)?;
-                tx.commit().map_err(storage)
+                tx.commit().map_err(|_| storage())
             }
         })
         .await

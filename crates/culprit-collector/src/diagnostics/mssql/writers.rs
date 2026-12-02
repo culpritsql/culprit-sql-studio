@@ -1,5 +1,6 @@
 //! Paired page questions authenticate their original Activity and page receipts before a later result is used.
 use super::*;
+use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) async fn verify_parents(
@@ -22,7 +23,7 @@ pub(super) async fn verify_parents(
         return Ok(false);
     };
     let Some(point) = row.record.operational().and_then(|row| row.body.page_wait()) else {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     };
     let Some(original) =
         tasks::resolve_original_activity(outbox, connection, &parent.capture_ref(), recovery, cancellation).await?
@@ -40,7 +41,7 @@ pub(super) async fn verify_parents(
         _ => false,
     };
     if !matches {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     Ok(true)
 }

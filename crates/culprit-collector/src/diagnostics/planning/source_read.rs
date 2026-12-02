@@ -1,5 +1,6 @@
 //! Original incident evidence can owe independent finite questions, even after its wait is quiet.
 use super::*;
+use culprit_core::locate_error;
 
 pub(in crate::diagnostics) fn qualify(
     input: &DiagnosticInput,
@@ -13,7 +14,7 @@ pub(in crate::diagnostics) fn qualify(
     }
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-source-read-policy-v2", &update.step_id, &assignment.recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     rebuild_revisions(input, update)
 }
@@ -72,7 +73,7 @@ fn nominated_focus(
             SourceReadFocus::from_followup_input(question, episode, &input.source, &row.reference, &row.row)?
         {
             if selected.is_some() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             selected = Some(focus);
         }

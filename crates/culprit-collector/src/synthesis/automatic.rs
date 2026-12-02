@@ -1,5 +1,6 @@
 //! Host registration and bounded, source-free automatic work. None of these values admits native SQL.
 use super::*;
+use culprit_core::locate_error;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ impl SynthesisRegistration {
             || !label(&self.rules_version)
             || self.context_policy != SYNTHESIS_CONTEXT_POLICY_VERSION
         {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Ok(())
     }
@@ -70,7 +71,7 @@ impl AutomaticSynthesis {
     }
     pub(crate) fn analyzer(&self) -> Result<Arc<dyn Synthesizer>> {
         if !self.registration.matches(self.synthesizer.as_ref()) {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         Ok(self.synthesizer.clone())
     }

@@ -9,6 +9,7 @@ use super::recovery::RecoveryStore;
 use super::sink::TelemetrySink;
 use crate::lifecycle::with_background;
 use crate::outbox::OutboxDelivery;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
@@ -55,7 +56,7 @@ impl<'a> DeliveryWorker<'a> {
         contract.validate()?;
         policy.validate()?;
         if fence.store_id() != recovery.id() || outbox.recovery_store_id() != Some(recovery.id()) {
-            return Err(DeliveryProblem::Fenced.error());
+            return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
         let committed = Arc::new(Notify::new());
         Ok(Self {

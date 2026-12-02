@@ -11,6 +11,7 @@ use crate::fleet::journal::FocusedStage;
 use crate::fleet::scheduler::FocusedJob;
 use crate::outbox::DiagnosticInput;
 use crate::outbox::Outbox;
+use culprit_core::locate_error;
 use culprit_core::{ComponentVersion, ErrorCode, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{
@@ -79,7 +80,7 @@ pub(super) async fn prepare(
         return Ok(Vec::new());
     }
     if targets.len() > MAX_FLEET_TARGETS {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let stopped = CollectionCancellation::default();
     let finished = CollectionCancellation::default();
@@ -298,7 +299,10 @@ fn primary_questions(episode: &DiagnosticEpisode) -> [Option<RecipeSelector>; MA
 }
 
 fn route_key(target: &FleetTarget, selector: &RecipeSelector) -> Result<(String, Vec<u8>)> {
-    Ok((target.id.clone(), serde_json::to_vec(selector).map_err(|_| CollectionStop::InvalidPage.error())?))
+    Ok((
+        target.id.clone(),
+        serde_json::to_vec(selector).map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
+    ))
 }
 
 fn select_route(
@@ -314,7 +318,7 @@ fn select_route(
         return Ok(None);
     };
     if !recipe_catalog_is_valid(&recipes) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     if selector.requires_original_population()
         && crate::diagnostics::long_running_question(&recipes, &target.subject).as_ref() != Some(selector)
@@ -352,8 +356,10 @@ impl EvidencePlanner<'_> {
             return Ok(None);
         };
         let proposed = if let DiagnosticFocus::SourceRead { focus } = focus {
-            let execution =
-                self.execution_owners.get(&focus.key()?).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            let execution = self
+                .execution_owners
+                .get(&focus.key()?)
+                .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             DiagnosticInvestigationIntent::new_source_read(
                 episode,
                 &route.recipe,
@@ -369,7 +375,7 @@ impl EvidencePlanner<'_> {
                 return Ok(None);
             };
             if owner_source != binding.source {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             DiagnosticInvestigationIntent::new_shared(
                 episode,

@@ -1,5 +1,7 @@
 //! The existing manifest attests an allocated attempt independently of native success or diagnostic consumption.
 use super::{Files, artifacts, journal, problem, read_identity, storage};
+use crate::failure::{io_failure, sqlite_failure};
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::path::Path;
 
@@ -11,20 +13,20 @@ impl Files {
     ) -> Result<DiagnosticAttemptReceipt> {
         let mut receipt = DiagnosticAttemptReceipt { capture: identity.clone(), manifest_sha256: None };
         if !receipt.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let capture = self.journal.capture(&identity.observation_id)?;
         if capture.identity != *identity {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if investigation.is_some_and(|owner| !owner.matches_request(&capture.request)) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let Some(recorded) = read_manifest(&self.root, &self.journal, &capture)? else {
             return Ok(receipt);
         };
         if recorded.intent_key != investigation.map(|owner| owner.intent_key.clone()) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         receipt.manifest_sha256 = Some(recorded.sha256);
         Ok(receipt)
@@ -62,7 +64,7 @@ pub(super) fn read_manifest_observed(
     observer: &mut dyn artifacts::VerificationObserver,
 ) -> Result<Option<RecordedManifest>> {
     observer.check()?;
-    capture.request.validate().map_err(|_| integrity())?;
+    capture.request.validate().map_err(|_| locate_error!(integrity()))?;
     let sealed_sha: Option<String> = journal
         .conn
         .query_row(
@@ -70,20 +72,20 @@ pub(super) fn read_manifest_observed(
             [&capture.identity.observation_id],
             |row| row.get(0),
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     if capture.state == OutboxCaptureState::Ready && sealed_sha.is_none() {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     let directory = root.join("captures").join(&capture.identity.observation_id);
     match std::fs::symlink_metadata(&directory) {
-        Ok(metadata) if !metadata.file_type().is_dir() => return Err(integrity()),
+        Ok(metadata) if !metadata.file_type().is_dir() => return Err(locate_error!(integrity())),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(storage(error)),
+        Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
     }
     let Some((manifest, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
         if sealed_sha.is_some() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         validate_initial_manifest_absence(&directory)?;
         return Ok(None);
@@ -93,17 +95,17 @@ pub(super) fn read_manifest_observed(
         || manifest.request != capture.request
         || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&capture.request))
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     let intent_key = manifest
         .investigation_intent()
-        .map_err(|_| integrity())?
+        .map_err(|_| locate_error!(integrity()))?
         .map(|intent| intent.key())
         .transpose()
-        .map_err(|_| integrity())?;
+        .map_err(|_| locate_error!(integrity()))?;
     let sha = digest(&bytes);
     if sealed_sha.as_ref().is_some_and(|sealed| sealed != &sha) {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(Some(RecordedManifest { manifest, sha256: sha, intent_key, sealed: sealed_sha.is_some() }))
 }
@@ -112,14 +114,17 @@ fn validate_initial_manifest_absence(directory: &std::path::Path) -> Result<()> 
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(storage(error)),
+        Err(error) => return Err(io_failure(locate_error!(storage()), &error)),
     };
     // Streams are created only after the initial manifest is published. Their presence therefore proves loss
     // of an existing manifest. A failed initial publication may leave only its one unpublished temporary file.
     for (index, entry) in entries.take(2).enumerate() {
-        let entry = entry.map_err(storage)?;
-        if index != 0 || entry.file_name() != ".manifest.json.new" || !entry.file_type().map_err(storage)?.is_file() {
-            return Err(integrity());
+        let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        if index != 0
+            || entry.file_name() != ".manifest.json.new"
+            || !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_file()
+        {
+            return Err(locate_error!(integrity()));
         }
     }
     Ok(())

@@ -1,4 +1,5 @@
 //! Existing fenced recovery writer, composed over the sole immutable recovery reader.
+use culprit_core::locate_error;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 pub mod provider;
 mod recovery;
@@ -40,7 +41,7 @@ impl ObjectRecoveryStore {
         let root = Root::new(contract.clone())?;
         let bytes = encode(&root, MAX_ROOT_BYTES)?;
         if !matches!(transport.put(ROOT_KEY, bytes, WriteCondition::Absent).await?, ObjectWrite::Written) {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         Ok(Self {
             reader: ObjectRecoveryReader::from_namespace(transport.clone(), contract, root.store_id)?,
@@ -53,13 +54,13 @@ impl ObjectRecoveryStore {
         let bytes = encode(root, MAX_ROOT_BYTES)?;
         match self.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(etag)).await? {
             ObjectWrite::Written => Ok(()),
-            ObjectWrite::ConditionNotMet => Err(DeliveryProblem::Conflict.error()),
+            ObjectWrite::ConditionNotMet => Err(locate_error!(DeliveryProblem::Conflict.error())),
         }
     }
     /// Call once during explicit owner startup. There is no lease-expiry takeover or automatic reacquisition.
     pub async fn acquire(&self) -> Result<Fence> {
         let (mut root, etag) = self.root().await?;
-        root.epoch = root.epoch.checked_add(1).ok_or_else(integrity)?;
+        root.epoch = root.epoch.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
         let token = crate::durable_fs::random_id()?;
         root.token = Some(token.clone());
         self.replace_root(&root, &etag).await?;
@@ -74,10 +75,14 @@ impl ObjectRecoveryStore {
         match self.transport.put(key, bytes, WriteCondition::Absent).await? {
             ObjectWrite::Written => Ok(()),
             ObjectWrite::ConditionNotMet => {
-                let value = self.transport.get(key).await?.ok_or_else(integrity)?;
+                let value = self
+                    .transport
+                    .get(key)
+                    .await?
+                    .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.immutable.object_exists"))?;
                 let existing = read_bytes(value, count).await?;
                 if existing.len() != count || digest(&existing) != expected {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity(), "delivery.object_store.immutable.contents_match"));
                 }
                 Ok(())
             }
@@ -85,25 +90,32 @@ impl ObjectRecoveryStore {
     }
     async fn verify_payload(&self, batch: &PayloadObject) -> Result<()> {
         validate_payload(batch)?;
-        let value = self.transport.get(&batch.object).await?.ok_or_else(integrity)?;
+        let value = self
+            .transport
+            .get(&batch.object)
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.payload.exists"))?;
         if value.bytes != batch.bytes {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.object_store.payload.advertised_size_matches"));
         }
         let mut reader = value.body;
         let mut hash = Sha256::new();
         let mut total = 0u64;
         let mut buffer = vec![0u8; culprit_evidence::delivery::object::RECOVERY_CHUNK_BYTES];
         loop {
-            let count = reader.read(&mut buffer).await.map_err(|_| transport_error())?;
+            let count = reader.read(&mut buffer).await.map_err(|_| locate_error!(transport_error()))?;
             if count == 0 {
                 break;
             }
-            total = total.checked_add(count as u64).filter(|total| *total <= batch.bytes).ok_or_else(integrity)?;
+            total = total
+                .checked_add(count as u64)
+                .filter(|total| *total <= batch.bytes)
+                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.payload.read_size_bounded"))?;
             hash.update(&buffer[..count]);
         }
         let hash = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         if total != batch.bytes || hash != batch.sha256 {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.object_store.payload.bytes_and_digest_match"));
         }
         Ok(())
     }
@@ -126,7 +138,10 @@ impl ObjectRecoveryStore {
         match self.transport.put(&key, bytes, WriteCondition::Absent).await? {
             ObjectWrite::Written => Ok(()),
             ObjectWrite::ConditionNotMet => {
-                let existing = self.index(&key, root).await?.ok_or_else(integrity)?;
+                let existing = self
+                    .index(&key, root)
+                    .await?
+                    .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.coverage.index_exists"))?;
                 self.capture_for_index(&existing, &range, root).await.map(|_| ())
             }
         }

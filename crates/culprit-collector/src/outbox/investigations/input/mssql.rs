@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 impl Files {
     pub(super) fn verify_mssql_focus(
@@ -19,10 +20,11 @@ impl Files {
                         if intent.focus.matches_parent(&original.source, observation, &row.reference))
                     })
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
-            _ => self.verify_focus_parent(intent.focus.activity_participant().ok_or_else(integrity)?)?,
+            _ => self
+                .verify_focus_parent(intent.focus.activity_participant().ok_or_else(|| locate_error!(integrity()))?)?,
         }
         Ok(())
     }

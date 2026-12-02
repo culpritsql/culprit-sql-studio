@@ -2,6 +2,7 @@
 mod blocking_state;
 pub mod capture;
 mod collection_files;
+mod failure;
 use culprit_read::durable_fs;
 pub mod outbox;
 mod record_verification;

@@ -1,11 +1,13 @@
 //! Queued investigation parents share the existing capture pin owner; they never authorize native work.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 
 const OWNER_PREFIX: &str = "investigation:";
 
 fn owner(key: &str) -> Result<String> {
     if !valid_digest(key) {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(format!("{OWNER_PREFIX}{key}"))
 }
@@ -18,13 +20,13 @@ pub(super) fn pin_source_read_result(
     result: &CaptureIdentity,
 ) -> Result<()> {
     if !intent.is_valid() || !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     tx.execute(
         "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
         params![owner(&intent.key()?)?, result.observation_id],
     )
-    .map_err(storage)?;
+    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     Ok(())
 }
 
@@ -44,24 +46,28 @@ impl Files {
         if let Some(evidence) = intent.qualification.cost_evidence() {
             expected.insert(evidence.capture.observation_id.clone());
         }
-        let query_limit =
-            expected.len().checked_add(1).and_then(|limit| i64::try_from(limit).ok()).ok_or_else(integrity)?;
-        let transaction = self.journal.conn.transaction().map_err(storage)?;
+        let query_limit = expected
+            .len()
+            .checked_add(1)
+            .and_then(|limit| i64::try_from(limit).ok())
+            .ok_or_else(|| locate_error!(integrity()))?;
+        let transaction =
+            self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let parents = {
             let mut query = transaction
                 .prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1 LIMIT ?2")
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             query
                 .query_map(params![owner, query_limit], |row| row.get::<_, String>(0))
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
         };
         if !parents.is_empty() {
             if parents == expected {
                 return Ok(());
             }
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let pins: u32 = transaction
             .query_row(
@@ -69,16 +75,16 @@ impl Files {
                 [],
                 |row| row.get(0),
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if pins >= MAX_DIAGNOSTIC_EPISODES as u32 {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         for parent in expected {
             transaction
                 .execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
-        transaction.commit().map_err(storage)
+        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
 
     pub(in crate::outbox) fn investigation_parent_keys(&self) -> Result<Vec<String>> {
@@ -88,27 +94,33 @@ impl Files {
             .prepare(
                 "SELECT DISTINCT owner FROM diagnostic_pins WHERE owner LIKE 'investigation:%' ORDER BY owner LIMIT ?1",
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let owners = query
             .query_map([(MAX_DIAGNOSTIC_EPISODES + 1) as u32], |row| row.get::<_, String>(0))
-            .map_err(storage)?
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if owners.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         let mut keys = BTreeSet::new();
         for owner in owners {
-            let key = owner.strip_prefix(OWNER_PREFIX).filter(|key| valid_digest(key)).ok_or_else(integrity)?;
+            let key = owner
+                .strip_prefix(OWNER_PREFIX)
+                .filter(|key| valid_digest(key))
+                .ok_or_else(|| locate_error!(integrity()))?;
             if !keys.insert(key.to_owned()) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
         }
         Ok(keys.into_iter().collect())
     }
 
     pub(in crate::outbox) fn release_investigation_parent(&mut self, key: &str) -> Result<()> {
-        self.journal.conn.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(key)?]).map_err(storage)?;
+        self.journal
+            .conn
+            .execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(key)?])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(())
     }
 }

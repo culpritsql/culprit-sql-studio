@@ -1,5 +1,6 @@
 //! Authentication remains with the original local canonical recovery owner.
 use super::*;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 /// Authentication reuses the current recovery reader, complete original row receipt and native scope checks.
 /// This does not authorize source work and never labels an absent/partial lookup healthy or recovered.
@@ -9,7 +10,7 @@ pub async fn authenticate_original_history(
     pointer: &OriginalHistoryPointer,
 ) -> Result<Box<RecoveredDiagnosticEvidence>> {
     if pointer.group_key != key {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let input = Box::pin(authenticate_original_capture(store, &[pointer])).await?;
     let record = input.record(&pointer.reference)?.clone();
@@ -23,7 +24,9 @@ pub(crate) async fn authenticate_original_capture(
     store: &dyn RecoveryRead,
     pointers: &[&OriginalHistoryPointer],
 ) -> Result<Box<RecoveredDiagnosticInput>> {
-    let first = pointers.first().ok_or_else(invalid)?;
+    let first = pointers
+        .first()
+        .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_originals.capture.pointer_present"))?;
     validate_original_group_keys(&pointers.iter().map(|pointer| pointer.group_key.clone()).collect::<Vec<_>>())?;
     for pointer in pointers {
         pointer.validate()?;
@@ -31,7 +34,7 @@ pub(crate) async fn authenticate_original_capture(
             || pointer.manifest_digest != first.manifest_digest
             || pointer.reference.capture_ref() != first.reference.capture_ref()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_originals.capture.pointers_agree"));
         }
     }
     // Diagnostic revisions are evidence-only prerequisites, not native input obligations. Preserve the existing
@@ -41,12 +44,14 @@ pub(crate) async fn authenticate_original_capture(
     if input.range.manifest_digest() != first.manifest_digest
         || capture_reference(input.range.manifest())? != first.reference.capture_ref()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_originals.capture.committed_evidence_matches"));
     }
     for pointer in pointers {
-        let revision = original_revision(&input.record(&pointer.reference)?.record).ok_or_else(invalid)?;
+        let revision = original_revision(&input.record(&pointer.reference)?.record).ok_or_else(|| {
+            locate_error!(invalid(), "delivery.diagnostic_originals.capture.original_revision_present")
+        })?;
         if revision.episode.original_group_key()?.as_deref() != Some(pointer.group_key.as_str()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.diagnostic_originals.capture.group_key_matches"));
         }
     }
     Ok(input)

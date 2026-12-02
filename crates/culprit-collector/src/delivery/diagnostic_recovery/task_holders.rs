@@ -1,5 +1,6 @@
 //! Cold verification reloads the exact paired original captures, never a current baseline or native reader.
 use super::*;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 
 pub(super) async fn authenticate_episode(
@@ -7,20 +8,22 @@ pub(super) async fn authenticate_episode(
     contract: &culprit_evidence::delivery::contract::Contract,
     episode: &DiagnosticEpisode,
 ) -> Result<()> {
-    let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else { return Err(invalid()) };
+    let DiagnosticSignal::PageTaskWait { parent, page, .. } = &episode.signal else {
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.signal_variant"));
+    };
     let (original, page_source, point) = originals(store, contract, parent, page).await?;
     if !matches!(page_source.observation.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == parent.capture_ref()
     ) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.original_activity_matches"));
     }
     let rows = input_rows(&original)?;
     let activity = activity_rows(&rows)?;
     let frame = ActivityFrameEvidence::new(&original.range().manifest().source, &activity, true)?;
     let DiagnosticFocusPlan::Ready(focus) = plan_page_task_holder_focus(&page_source, &point, page, &frame)? else {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.focus_available"));
     };
     if !episode.matches_focus(&focus) || episode.scope != DiagnosticScope::from_source(frame.source())? {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.focus_and_scope_match"));
     }
     Ok(())
 }
@@ -35,7 +38,7 @@ pub(super) async fn authenticate_focus(
     let activity = activity_rows(&rows)?;
     let frame = ActivityFrameEvidence::new(&original.range().manifest().source, &activity, true)?;
     if !focus.matches_activity_frame(&frame) || !focus.matches_page(&source, &point, &focus.page) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.focus.authenticated_originals_match"));
     }
     Ok(())
 }
@@ -52,17 +55,17 @@ async fn originals(
         original.range().manifest().source.observation,
         SourceObservation::Activity { header: None, scope: None, .. }
     ) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.activity_family"));
     }
     let recovered = load_diagnostic_evidence(store, page).await?;
     let Some(original_activity) = recovered.source().observation.page_wait_targets() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.page_wait_capture_present"));
     };
     if original_activity.original_activity.is_some_and(|activity| *activity != parent.capture_ref()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.activity_binding_matches"));
     }
     let Some(point) = recovered.record().record.operational().and_then(|row| row.body.page_wait()) else {
-        return Err(invalid());
+        return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.originals.page_wait_row_present"));
     };
     Ok((original, recovered.source().clone(), point.clone()))
 }

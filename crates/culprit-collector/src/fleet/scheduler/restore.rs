@@ -2,6 +2,7 @@
 use super::checkpoint::{maximum_focus_delay, maximum_job_delay, valid_wall};
 use super::*;
 use chrono::{DateTime, Utc};
+use culprit_core::locate_error;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -11,7 +12,7 @@ struct ResourceLimit {
 }
 impl ResourceLimit {
     fn include(&mut self, attempts: u32, reservation: Duration) -> Result<()> {
-        self.attempts = self.attempts.checked_add(u64::from(attempts)).ok_or_else(state_failed)?;
+        self.attempts = self.attempts.checked_add(u64::from(attempts)).ok_or_else(|| locate_error!(state_failed()))?;
         if attempts > 0 {
             self.reservation = self.reservation.max(reservation);
         }
@@ -34,7 +35,7 @@ impl Scheduler {
             || state.focused.len() > MAX_FOCUSED_JOBS
             || state.focused_families.len() > MAX_FOCUSED_FAMILIES
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         let interrupted = self.interrupted_work(&state)?;
         let mut turns = BTreeSet::new();
@@ -43,10 +44,10 @@ impl Scheduler {
         let mut family_limits: BTreeMap<String, Duration> = BTreeMap::new();
         let mut jobs = self.jobs.clone();
         for pending in &mut jobs {
-            let saved = state.jobs.get(&pending.job.key).ok_or_else(state_failed)?;
+            let saved = state.jobs.get(&pending.job.key).ok_or_else(|| locate_error!(state_failed()))?;
             validate_turn(saved.turn, &state.clock, &mut turns)?;
             if saved.failures > saved.attempts {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
             let pending_native = matches!(&interrupted, Some(Work::Scheduled(job)) if job.key == pending.job.key);
             saved.restore_deadlines(pending, &state.clock, now, wall, pending_native)?;
@@ -55,7 +56,7 @@ impl Scheduler {
             pending.turn = saved.turn;
             resource_limits
                 .get_mut(&pending.job.resource)
-                .ok_or_else(state_failed)?
+                .ok_or_else(|| locate_error!(state_failed()))?
                 .include(saved.attempts, native_reservation(&pending.job.schedule.budget))?;
             family_limits
                 .entry(pending.job.family.clone())
@@ -68,7 +69,7 @@ impl Scheduler {
         let resources = restore_resources(&state, &resource_limits, interrupted.as_ref(), now, wall)?;
         let mut families = BTreeMap::new();
         for (key, saved) in &state.families {
-            let maximum = family_limits.get(key).copied().ok_or_else(state_failed)?;
+            let maximum = family_limits.get(key).copied().ok_or_else(|| locate_error!(state_failed()))?;
             let pending = matches!(&interrupted, Some(Work::Scheduled(job)) if job.family == *key);
             families.insert(key.clone(), saved.restore(&state.clock, now, wall, maximum, pending)?);
         }
@@ -87,20 +88,20 @@ impl Scheduler {
         match &state.clock.pending_job {
             Some(WorkKey::Scheduled { key }) => {
                 let index = self.static_index(key)?;
-                let saved = state.jobs.get(key).ok_or_else(state_failed)?;
+                let saved = state.jobs.get(key).ok_or_else(|| locate_error!(state_failed()))?;
                 if saved.attempts == 0 || saved.failures == 0 || saved.turn.checked_add(1) != Some(state.clock.sequence)
                 {
-                    return Err(state_failed());
+                    return Err(locate_error!(state_failed()));
                 }
                 Ok(Some(Work::Scheduled(self.jobs[index].job.clone())))
             }
             Some(WorkKey::Focused { key }) => {
-                let saved = state.focused.get(key).ok_or_else(state_failed)?;
+                let saved = state.focused.get(key).ok_or_else(|| locate_error!(state_failed()))?;
                 if !saved.is_valid()
                     || saved.status != FocusStatus::Admitted
                     || saved.turn.checked_add(1) != Some(state.clock.sequence)
                 {
-                    return Err(state_failed());
+                    return Err(locate_error!(state_failed()));
                 }
                 Ok(Some(Work::Focused(saved.job.clone())))
             }
@@ -120,7 +121,7 @@ impl Scheduler {
             .iter()
             .map(|(key, saved)| {
                 if !saved.is_valid() || saved.key()? != *key || !self.routes.contains_key(&saved.target) {
-                    return Err(state_failed());
+                    return Err(locate_error!(state_failed()));
                 }
                 let pending = matches!(interrupted, Some(Work::Focused(job)) if job.family == *key);
                 let due = saved.delay.restore(
@@ -162,25 +163,25 @@ impl Scheduler {
                 || !episodes.insert(saved.job.episode_id.clone())
                 || !stages.insert(saved.job.episode_stage_key.clone())
             {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
             validate_turn(saved.turn, &state.clock, turns)?;
             let pending = matches!(&state.clock.pending_job, Some(WorkKey::Focused { key: pending }) if pending == key);
             if (saved.status == FocusStatus::Admitted) != pending {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
-            let family = families.get(&saved.job.family).ok_or_else(state_failed)?;
+            let family = families.get(&saved.job.family).ok_or_else(|| locate_error!(state_failed()))?;
             if family.target != saved.job.target
                 || family.recipe_id != saved.job.recipe_id
                 || family.cooldown_seconds < saved.job.cooldown_seconds
             {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
             let due =
                 saved.delay.restore(&state.clock, now, wall, maximum_focus_delay(family.cooldown_seconds), pending)?;
             resources
                 .get_mut(&saved.job.resource)
-                .ok_or_else(state_failed)?
+                .ok_or_else(|| locate_error!(state_failed()))?
                 .include(saved.attempts, native_reservation(&saved.job.budget))?;
             result.insert(
                 key.clone(),
@@ -211,7 +212,7 @@ fn restore_resources(
         .resources
         .iter()
         .map(|(key, saved)| {
-            let limit = limits.get(key).ok_or_else(state_failed)?;
+            let limit = limits.get(key).ok_or_else(|| locate_error!(state_failed()))?;
             let reservation = Duration::from_millis(saved.max_reservation_ms);
             let max_reservation = if saved.attempts > 0 { reservation.max(limit.reservation) } else { reservation };
             if saved.attempts < limit.attempts
@@ -219,7 +220,7 @@ fn restore_resources(
                 || max_reservation > native_reservation(&CollectionBudget::upper_limits())
                 || (saved.attempts == 0) != reservation.is_zero()
             {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
             let pending = interrupted.is_some_and(|work| work.resource() == key);
             let due = saved.delay.restore(&state.clock, now, wall, max_reservation + MAX_FAILURE_DELAY, pending)?;
@@ -238,7 +239,7 @@ fn restore_resources(
 
 fn validate_turn(turn: u64, clock: &ScheduleClock, seen: &mut BTreeSet<u64>) -> Result<()> {
     if turn >= clock.sequence || !seen.insert(turn) {
-        return Err(state_failed());
+        return Err(locate_error!(state_failed()));
     }
     Ok(())
 }

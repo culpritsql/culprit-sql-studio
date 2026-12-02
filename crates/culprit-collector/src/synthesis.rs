@@ -2,6 +2,7 @@
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
 use crate::outbox::CompletedCaptureBudget;
 pub use crate::outbox::SynthesisCapture;
+use culprit_core::locate_error;
 use culprit_core::{ComponentVersion, Result, telemetry::*};
 mod automatic;
 mod context;
@@ -36,7 +37,7 @@ impl SynthesisInput {
         context_issues: Vec<SynthesisContextIssue>,
     ) -> Result<Self> {
         if context_issues.len() > MAX_SYNTHESIS_CONTEXT_ISSUES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let display = DerivedDisplayContext {
             connection_alias: primary.connection().into(),
@@ -92,19 +93,21 @@ impl SynthesisRequest {
 
 fn validate_capture_references(captures: &[&DiagnosticCaptureRef]) -> Result<()> {
     if captures.is_empty() || captures.len() > MAX_DERIVED_CAPTURES {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for (position, capture) in captures.iter().enumerate() {
         if !capture.is_valid() {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         if captures[..position].iter().any(|before| before.capture == capture.capture) {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
     }
     Ok(())
 }
 
 pub(crate) fn synthesis_metadata_key(value: &impl serde::Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| DeliveryProblem::InvalidContract.error())
+    serde_json::to_vec(value)
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| locate_error!(DeliveryProblem::InvalidContract.error()))
 }

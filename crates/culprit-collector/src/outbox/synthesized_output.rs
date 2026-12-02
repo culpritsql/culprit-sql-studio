@@ -1,6 +1,8 @@
 //! A diagnosis uses the same local capture, canonical files and Ready transaction as every other delivered range.
 use super::{Files, problem, storage};
+use crate::failure::sqlite_failure;
 use crate::{collection_files::ObservationFiles, synthesis::SynthesisInput};
+use culprit_core::locate_error;
 use culprit_core::serialization::{JsonSizeError, json_size};
 use culprit_core::{ComponentVersion, Result, telemetry::*};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -27,7 +29,7 @@ impl Files {
         input.validate_diagnosis(&diagnosis, analyzer)?;
         check()?;
         if !self.local_output_mutation_ready()? {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         let analysis_id = diagnosis.description.analysis_id.clone();
         let output_digest = content_digest(&diagnosis)?;
@@ -42,31 +44,33 @@ impl Files {
                 },
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(stored) = stored {
             if stored.output_digest != output_digest {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             if let Some(encoded) = stored.receipt {
                 let receipt: DiagnosticCaptureRef = super::journal::decode(&encoded)?;
                 if !receipt.is_valid() || receipt.capture.observation_id != stored.observation_id {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 return Ok(receipt);
             }
             let capture = self.journal.capture(&stored.observation_id)?;
             if matches!(capture.state, OutboxCaptureState::Ready | OutboxCaptureState::Capturing) {
-                return Err(problem(OutboxProblem::RecoveryRequired));
+                return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
             self.journal
                 .conn
                 .execute("DELETE FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id])
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         let request = CollectionRequest {
             subject: match &input.primary().source().target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
-                CollectionTarget::ConfiguredConnection(_) => return Err(DeliveryProblem::UnsupportedSchema.error()),
+                CollectionTarget::ConfiguredConnection(_) => {
+                    return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
+                }
                 CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
             },
             selection: CollectionSelection::DerivedDiagnosis { analysis_id: analysis_id.clone() },
@@ -85,7 +89,7 @@ impl Files {
         self.journal.conn.execute(
             "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
             params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
-        ).map_err(storage)?;
+        ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut files = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
         let DerivedDiagnosis { description, incidents, findings, changes } = diagnosis;
         files.describe(CollectionDescription {
@@ -109,7 +113,7 @@ impl Files {
         check()?;
         files.confirm_source(SourceCompletion::Verified)?;
         if files.finish(0)?.status != CollectionStatus::Complete {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         self.finish(reservation)?;
         let encoded: String = self
@@ -118,7 +122,7 @@ impl Files {
             .query_row("SELECT result_json FROM synthesized_outputs WHERE analysis_id=?1", [&analysis_id], |row| {
                 row.get(0)
             })
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         super::journal::decode(&encoded)
     }
 }
@@ -176,19 +180,19 @@ fn content_digest(diagnosis: &DerivedDiagnosis) -> Result<String> {
             &diagnosis.changes,
         ),
     )
-    .map_err(|_| if buffer.exceeded() { DeliveryProblem::Capacity.error() } else { integrity() })?;
+    .map_err(|_| locate_error!(if buffer.exceeded() { DeliveryProblem::Capacity.error() } else { integrity() }))?;
     Ok(digest(&buffer.into_bytes()))
 }
 
 fn output_size_error(error: JsonSizeError) -> culprit_core::Error {
     match error {
-        JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
-        JsonSizeError::Serialization => integrity(),
+        JsonSizeError::LimitExceeded => locate_error!(DeliveryProblem::Capacity.error()),
+        JsonSizeError::Serialization => locate_error!(integrity()),
     }
 }
 
 pub(super) fn complete_output(tx: &Transaction<'_>, validated: &super::artifacts::ValidatedCapture) -> Result<()> {
-    let source = validated.manifest.description.as_ref().ok_or_else(integrity)?;
+    let source = validated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     let SourceObservation::DerivedDiagnosis(description) = &source.observation else { return Ok(()) };
     let receipt = DiagnosticCaptureRef {
         capture: validated.manifest.capture.clone(),
@@ -198,9 +202,9 @@ pub(super) fn complete_output(tx: &Transaction<'_>, validated: &super::artifacts
     let updated = tx.execute(
         "UPDATE synthesized_outputs SET result_json=?1 WHERE analysis_id=?2 AND observation_id=?3 AND result_json IS NULL",
         params![super::journal::encode(&receipt)?, description.analysis_id, receipt.capture.observation_id],
-    ).map_err(storage)?;
+    ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     if updated != 1 {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     // Existing archive-owned derived pins keep referenced originals until this diagnosis is archived.
     for input in &description.inputs {
@@ -208,7 +212,7 @@ pub(super) fn complete_output(tx: &Transaction<'_>, validated: &super::artifacts
             "INSERT OR IGNORE INTO diagnostic_pins(owner,observation_id) VALUES(?1,?2)",
             params![format!("derived:{}", receipt.capture.observation_id), input.capture.capture.observation_id],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     }
     Ok(())
 }
@@ -221,6 +225,6 @@ pub(super) fn charged_bytes(conn: &rusqlite::Connection) -> Result<u64> {
     let bytes: i64 = conn.query_row(
         "SELECT coalesce(sum(length(CAST(analysis_id AS BLOB))+length(CAST(primary_observation_id AS BLOB))+length(CAST(observation_id AS BLOB))+length(CAST(output_digest AS BLOB))+length(CAST(coalesce(result_json,'') AS BLOB))+128),0) FROM synthesized_outputs",
         [], |row| row.get(0),
-    ).map_err(storage)?;
+    ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     super::journal::bytes_from_sql(bytes)
 }

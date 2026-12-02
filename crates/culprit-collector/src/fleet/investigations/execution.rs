@@ -10,6 +10,7 @@ use crate::fleet::scheduler::FocusedJob;
 use crate::fleet::scheduler::Outcome;
 use crate::fleet::storage::CaptureStorage;
 use crate::fleet::work;
+use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 struct ReadyInvestigation {
@@ -33,9 +34,10 @@ impl Investigations {
         job: &FocusedJob,
         cancellation: &CollectionCancellation,
     ) -> Result<WorkResult> {
-        let intent = journal.focused_intent(&job.key).await?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let intent =
+            journal.focused_intent(&job.key).await?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if !job.matches_intent(&intent) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let ready = match self.revalidate(backend, storage, job, &intent, cancellation).await? {
             Revalidation::Ready(ready) => ready,
@@ -60,7 +62,12 @@ impl Investigations {
                         .await?
                     }
                     Ok(None) if cancellation.is_cancelled() => {
-                        return failed(job, CollectionStop::Cancelled.error(), None, SourceWorkState::NotStarted);
+                        return failed(
+                            job,
+                            locate_error!(CollectionStop::Cancelled.error()),
+                            None,
+                            SourceWorkState::NotStarted,
+                        );
                     }
                     Ok(None) => {}
                     Err(error) => return Err(error),
@@ -68,7 +75,12 @@ impl Investigations {
                 return withheld(job, &issue);
             }
             Revalidation::Cancelled => {
-                return failed(job, CollectionStop::Cancelled.error(), None, SourceWorkState::NotStarted);
+                return failed(
+                    job,
+                    locate_error!(CollectionStop::Cancelled.error()),
+                    None,
+                    SourceWorkState::NotStarted,
+                );
             }
         };
         record_attempt(
@@ -119,21 +131,25 @@ impl Investigations {
         if manifest.request != request
             || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&request))
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let attempt = admitted.attempt()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let attempt = admitted.attempt()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let result = if manifest.status == CollectionStatus::Complete
             && matches!(
                 ready.intent.focus,
                 DiagnosticFocus::SourceRead { .. } | DiagnosticFocus::RecordedExecution { .. }
             ) {
-            let source = manifest.description.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            let source =
+                manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             if !super::queue::result_matches_intent(source, manifest.investigation.as_ref(), &ready.intent)? {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             Some(DiagnosticCaptureRef {
                 capture: manifest.capture.clone(),
-                manifest_sha256: attempt.manifest_sha256.clone().ok_or_else(|| DeliveryProblem::Integrity.error())?,
+                manifest_sha256: attempt
+                    .manifest_sha256
+                    .clone()
+                    .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
                 source_scope_id: source.captured_range()?.scope_id,
             })
         } else if manifest.status == CollectionStatus::Complete {
@@ -145,7 +161,7 @@ impl Investigations {
                 || manifest.description.as_ref() != Some(&input.source)
                 || !super::queue::result_matches_intent(&input.source, manifest.investigation.as_ref(), &ready.intent)?
             {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             Some(input.parent)
         } else {
@@ -168,7 +184,7 @@ impl Investigations {
             }
             None => {
                 let CollectionStatus::Incomplete(stopped) = completed.event.status else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 let issue = stopped_issue(stopped, completed.event.error_code, completed.pause_all);
                 record_attempt(
@@ -218,7 +234,7 @@ impl Investigations {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
         };
         if !recipe_catalog_is_valid(&catalog) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let Some(recipe) =
             catalog.iter().find(|recipe| recipe.id == intent.recipe_id && recipe.version == intent.recipe_version)
@@ -246,7 +262,7 @@ impl Investigations {
             return Ok(missing_evidence(cancellation));
         };
         if !intent.matches_parent_record(&source, &original) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
             let Some((owner_source, owner_row)) =
@@ -256,7 +272,7 @@ impl Investigations {
                 return Ok(missing_evidence(cancellation));
             };
             if !intent.matches_shared_owner(&owner_source, &owner_row) {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
         }
         storage.outbox.pin_investigation_parent(intent).await?;
@@ -389,7 +405,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::More => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::Failed => FocusRetry::Failed,
-        _ => return Err(CollectionStop::InvalidPage.error()),
+        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
     Ok(Outcome::FocusedRetry { reason, attempt, source_work })
 }

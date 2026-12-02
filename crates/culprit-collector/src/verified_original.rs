@@ -1,5 +1,6 @@
 //! Pure borrowed analysis adapter over the existing canonical Outbox proof carrier.
 use crate::outbox::SynthesisCapture;
+use culprit_core::locate_error;
 use culprit_core::{Result, collected_analysis::EvidenceGap, telemetry::*};
 use culprit_evidence::original_projection::{OriginalProjection, OriginalProjectionRecord};
 pub struct LocalOriginalProjection<'a> {
@@ -9,7 +10,7 @@ pub struct LocalOriginalProjection<'a> {
 impl SynthesisCapture {
     pub fn verified_original(&self) -> Result<LocalOriginalProjection<'_>> {
         if self.records().len() != self.row_ordinals().len() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let rows = self
             .records()

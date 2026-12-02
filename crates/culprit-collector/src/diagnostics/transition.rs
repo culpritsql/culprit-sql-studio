@@ -1,5 +1,6 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 use super::*;
+use culprit_core::locate_error;
 
 #[cfg(test)]
 pub(crate) async fn set_analysis(
@@ -75,10 +76,13 @@ async fn update_analysis(
     let AnalysisChange { status, issue, event, question } = change;
     let input = outbox.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     if input.parent != parent.capture_ref() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let row =
-        input.rows.iter().find(|row| row.reference == *parent).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let row = input
+        .rows
+        .iter()
+        .find(|row| row.reference == *parent)
+        .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
     let original = match &row.row.record {
         TelemetryRecord::Activity(original) => Some(original),
         _ => None,
@@ -94,16 +98,16 @@ async fn update_analysis(
     }
     let task_question = if let DiagnosticSignal::PageTaskWait { parent: expected, page, .. } = &episode.signal {
         if expected.as_ref() != parent {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let (source, native) = outbox.diagnostic_evidence(page).await?;
         let Some(point) = native.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let plan = plan_page_task_holder_focus(&source, point, page, &input.activity_frame()?)?;
         match plan {
             DiagnosticFocusPlan::Ready(focus) => Some(focus),
-            _ => return Err(DeliveryProblem::Integrity.error()),
+            _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),
         }
     } else {
         None
@@ -127,7 +131,7 @@ async fn update_analysis(
             None => matches!(
                 episode.plan_focus(
                     &input.source,
-                    original.ok_or_else(|| DeliveryProblem::Integrity.error())?,
+                    original.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
                     parent
                 )?,
                 DiagnosticFocusPlan::Ready(_)
@@ -135,16 +139,17 @@ async fn update_analysis(
         },
     };
     if !matches_parent {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let previous = episode.clone();
     if source_read {
         let Some(DiagnosticFocus::SourceRead { focus }) = question else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
-        let stage = episode.source_reads.get_focus(focus).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let stage =
+            episode.source_reads.get_focus(focus).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if stage.focus != **focus {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         if event.is_none() && matches!(stage.state, SourceReadStageState::Collecting) {
             // A metadata decision cannot rewind an admitted owner. Its attempt/result history settles this state.
@@ -160,7 +165,9 @@ async fn update_analysis(
                     SourceReadStageState::Stopped { issue: issue.clone() }
                 }
             },
-            None => SourceReadStageState::Deferred { issue: issue.ok_or_else(|| DeliveryProblem::Integrity.error())? },
+            None => SourceReadStageState::Deferred {
+                issue: issue.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
+            },
         };
         *episode = episode.transition_source_read(focus, state)?;
     } else if episode.source_reads.is_empty() && episode.analysis.needs_work() {
@@ -180,7 +187,7 @@ async fn update_analysis(
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
     let step_id = digest(
         &serde_json::to_vec(&("diagnostic-admission-analysis-v1", &revision.id, &input.parent))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     let update =
         DiagnosticUpdate { historical_episodes: vec![], step_id, analyzed_at, revisions: vec![revision], checkpoint };

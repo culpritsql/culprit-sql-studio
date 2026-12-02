@@ -1,6 +1,7 @@
 //! The selected original body comes from the same canonical verification pass, before any receipt is returned.
 use super::*;
 use crate::outbox::artifacts::{CanonicalRows, MAX_CANONICAL_ROWS, VerificationObserver};
+use culprit_core::locate_error;
 
 pub(in crate::outbox::investigations) enum RowSelection {
     All,
@@ -42,12 +43,18 @@ impl DiagnosticRows {
 
 impl VerificationObserver for DiagnosticRows {
     fn manifest(&mut self, manifest: &CollectionManifest) -> Result<()> {
-        self.select(manifest.description.as_ref().ok_or_else(integrity)?, manifest.investigation.as_ref())
+        self.select(
+            manifest
+                .description
+                .as_ref()
+                .ok_or_else(|| locate_error!(integrity(), "outbox.diagnostic_rows.source_present"))?,
+            manifest.investigation.as_ref(),
+        )
     }
 
     fn row(&mut self, row: &ExportedRecord, ordinal: u32) -> Result<()> {
         if self.retains(row) && !self.rows.retain(row, ordinal) {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "outbox.diagnostic_rows.retained_rows_bounded"));
         }
         Ok(())
     }
@@ -145,5 +152,35 @@ mod tests {
         assert_eq!(retained.len(), 1);
         assert_eq!(ordinals, [0]);
         assert_eq!(retained[0].payload_sha256().unwrap(), rows[0].payload_sha256().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_missing_source_in_diagnostic_rows_quarantines_and_reports_the_rule() {
+        let temporary = tempfile::tempdir().unwrap();
+        let (root, mut outbox) = crate::outbox::tests::box_at(&temporary);
+        let mut manifest = crate::outbox::tests::complete(&mut outbox).await;
+        let id = manifest.capture.observation_id.clone();
+        manifest.description = None;
+        let path = root.join("captures").join(&id).join("manifest.json");
+        std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        let observation_id = id.clone();
+        let error = outbox
+            .files
+            .run(|| move |files| files.validated_rows(&observation_id, RowSelection::Diagnostic).map(|_| ()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::Integrity)));
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.diagnostic_rows.source_present"));
+        let status = outbox.status(1, None).await.unwrap();
+        assert_eq!(status.entries[0].capture.observation_id, id);
+        assert_eq!(status.entries[0].state, OutboxCaptureState::Quarantined);
+
+        let health = crate::health::tests::health();
+        health.delivery(&Err(error)).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.lines().any(|line| line ==
+            r#"culprit_collector_failure_diagnostics_total{operation="delivery",locator="outbox.diagnostic_rows.source_present",class=""} 1"#));
     }
 }

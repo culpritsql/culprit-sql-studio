@@ -18,6 +18,7 @@ pub use scheduler::{MIN_RESOURCE_GAP_SECONDS, minimum_collection_slot};
 use crate::capture::CollectionAdmissionWindow;
 use crate::outbox::Outbox;
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use scheduler::Scheduler;
@@ -154,10 +155,10 @@ impl<'a> FleetRunner<'a> {
     ) -> Result<FleetSummary> {
         self.storage.validate()?;
         if max_work == Some(0) {
-            return Err(scheduler::state_failed());
+            return Err(locate_error!(scheduler::state_failed()));
         }
         if self.stopped {
-            return Err(scheduler::state_failed());
+            return Err(locate_error!(scheduler::state_failed()));
         }
         let result = self.run_ready(cancellation, max_work, report).await;
         if result.is_err() {
@@ -254,7 +255,8 @@ impl<'a> FleetRunner<'a> {
                     )
                     .await?;
             }
-            summary.attempts = summary.attempts.checked_add(1).ok_or_else(scheduler::state_failed)?;
+            summary.attempts =
+                summary.attempts.checked_add(1).ok_or_else(|| locate_error!(scheduler::state_failed()))?;
             if result.event.status == CollectionStatus::Complete {
                 summary.complete += 1;
             } else {

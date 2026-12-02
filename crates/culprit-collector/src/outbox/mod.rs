@@ -46,6 +46,8 @@ pub use runtime::{CaptureLease, Outbox, OutboxDelivery};
 mod tests;
 
 use crate::durable_fs;
+use crate::failure::{io_failure, sqlite_failure};
+use culprit_core::locate_error;
 use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use std::{
     fs,
@@ -114,7 +116,7 @@ impl Files {
     }
     fn create_remote(path: &Path, limits: OutboxLimits, store_id: &str) -> Result<Self> {
         if !culprit_evidence::delivery::contract::valid_digest(store_id) {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         Self::create_with_identity(
             path,
@@ -128,17 +130,26 @@ impl Files {
     }
     fn create_with_identity(path: &Path, limits: OutboxLimits, identity: Identity) -> Result<Self> {
         validate_limits(&limits)?;
-        durable_fs::create_directory(path).map_err(storage)?;
+        durable_fs::create_directory(path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner_path = path.join("owner.lock");
-        durable_fs::create_file(&owner_path).map_err(storage)?.sync_all().map_err(storage)?;
+        durable_fs::create_file(&owner_path)
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .sync_all()
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = lock(&owner_path)?;
-        durable_fs::create_directory(&path.join("captures")).map_err(storage)?;
+        durable_fs::create_directory(&path.join("captures")).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let journal = journal::Journal::create(&path.join("journal.sqlite3"), &identity.id, limits)?;
         if matches!(&identity.authority, RevisionAuthority::Local) {
-            journal.conn.execute("UPDATE metadata SET original_history_complete=1", []).map_err(storage)?;
+            journal
+                .conn
+                .execute("UPDATE metadata SET original_history_complete=1", [])
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
-        durable_fs::publish(&path.join("identity.json"), &durable_fs::json_bytes(&identity, 4096).map_err(storage)?)
-            .map_err(storage)?;
+        durable_fs::publish(
+            &path.join("identity.json"),
+            &durable_fs::json_bytes(&identity, 4096).map_err(|_| locate_error!(storage()))?,
+        )
+        .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         Ok(Self {
             root: path.into(),
             journal,
@@ -187,7 +198,10 @@ impl Files {
             if capture.source_work == SourceWorkState::Quiescent && directory.join("manifest.json").is_file() {
                 match artifacts::validate(&directory, &capture, None) {
                     Ok(validated) => {
-                        self.journal.prepare_commit(&capture, &validated)?.commit().map_err(storage)?;
+                        self.journal
+                            .prepare_commit(&capture, &validated)?
+                            .commit()
+                            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                         report.committed += 1;
                         continue;
                     }
@@ -248,7 +262,7 @@ impl Files {
     ) -> Result<artifacts::ValidatedCapture> {
         let capture = self.journal.capture(observation_id)?;
         if capture.state != OutboxCaptureState::Ready {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let verified = artifacts::validate_observed(&self.directory(observation_id), &capture, None, observer)
             .and_then(|validated| {
@@ -284,7 +298,7 @@ impl Files {
             advances,
         )?;
         if prepared.manifest().capture_manifest_sha256 != validated.manifest_sha {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         Ok(prepared)
     }
@@ -297,17 +311,19 @@ impl Files {
         let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false)?;
         let capture = journal.capture(observation_id)?;
         if capture.state != OutboxCaptureState::Ready {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        durable_fs::create_directory(destination).map_err(storage)?;
+        durable_fs::create_directory(destination).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let validated = artifacts::validate(&path.join("captures").join(observation_id), &capture, Some(destination))?;
         journal.check_receipt(&capture, &validated)?;
-        durable_fs::publish(&destination.join("manifest.json"), &validated.manifest_bytes).map_err(storage)?;
+        durable_fs::publish(&destination.join("manifest.json"), &validated.manifest_bytes)
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         Ok(OutboxReplay {
             capture: capture.identity,
             batches: validated.manifest.files.len() as u32,
             bytes: validated.bytes,
-            directory_synced: durable_fs::sync_directory(destination).map_err(storage)?,
+            directory_synced: durable_fs::sync_directory(destination)
+                .map_err(|io| io_failure(locate_error!(storage()), &io))?,
         })
     }
 
@@ -323,12 +339,12 @@ impl Files {
         if matches!(self.authority, RevisionAuthority::Recovery { .. })
             && (self.epoch.is_none() || !request.collection().is_local_output() && !self.native_epoch_enabled)
         {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         request.validate()?;
         self.synthesis_host_ready(request)?;
         if connection.is_empty() || connection.len() > 256 || connection.chars().any(char::is_control) {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         if !self.recovered || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
@@ -356,23 +372,23 @@ impl Files {
         high_sequence: u64,
     ) -> Result<()> {
         let RevisionAuthority::Recovery { store_id } = &self.authority else {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         };
         if store_id != fence.store_id() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        let epoch = i64::try_from(fence.epoch()).map_err(|_| problem(OutboxProblem::Integrity))?;
+        let epoch = i64::try_from(fence.epoch()).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
         if self.native_epoch_enabled || self.epoch.is_some_and(|current| current != epoch) {
-            return Err(DeliveryProblem::Fenced.error());
+            return Err(locate_error!(DeliveryProblem::Fenced.error()));
         }
         if !self.recovered {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         if self.journal.debts()? > 0 {
-            return Err(problem(OutboxProblem::SourceUnconfirmed));
+            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         if !self.journal.unfinished()?.is_empty() {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         if self.epoch.is_none() {
             self.journal.begin_remote_epoch(fence.epoch(), high_sequence)?;
@@ -387,14 +403,14 @@ impl Files {
         high_sequence: u64,
     ) -> Result<()> {
         if !matches!(&self.authority,RevisionAuthority::Recovery {store_id} if *store_id==fence.store_id()) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         if !self.recovered || !self.journal.unfinished()?.is_empty() {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
-        let epoch = i64::try_from(fence.epoch()).map_err(|_| problem(OutboxProblem::Integrity))?;
+        let epoch = i64::try_from(fence.epoch()).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
         if let Some(current) = self.epoch {
-            return if current == epoch { Ok(()) } else { Err(DeliveryProblem::Fenced.error()) };
+            return if current == epoch { Ok(()) } else { Err(locate_error!(DeliveryProblem::Fenced.error())) };
         }
         self.journal.begin_remote_epoch(fence.epoch(), high_sequence)?;
         self.epoch = Some(epoch);
@@ -403,16 +419,16 @@ impl Files {
     fn check_inventory(&self) -> Result<()> {
         let known = self.journal.ids()?;
         let mut seen = 0;
-        for entry in fs::read_dir(self.root.join("captures")).map_err(storage)? {
+        for entry in fs::read_dir(self.root.join("captures")).map_err(|io| io_failure(locate_error!(storage()), &io))? {
             seen += 1;
             if seen > self.journal.limits.max_captures {
-                return Err(problem(OutboxProblem::Integrity));
+                return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }
-            let entry = entry.map_err(storage)?;
-            if !entry.file_type().map_err(storage)?.is_dir()
+            let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
+            if !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_dir()
                 || !entry.file_name().to_str().is_some_and(|id| known.contains(id))
             {
-                return Err(problem(OutboxProblem::Integrity));
+                return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }
         }
         Ok(())
@@ -434,7 +450,7 @@ impl Files {
         let Reservation { entry, directory, .. } = reservation;
         let capture = self.journal.capture(&entry.identity.observation_id)?;
         if capture.identity != entry.identity || capture.state != OutboxCaptureState::Capturing {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let recorded = attempts::read_manifest(&self.root, &self.journal, &capture);
         if !directory.exists()
@@ -471,7 +487,10 @@ impl Files {
                     // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
                     self.verify_investigation_intent(&intent)?;
                 }
-                self.journal.prepare_commit(&capture, &validated)?.commit().map_err(storage)
+                self.journal
+                    .prepare_commit(&capture, &validated)?
+                    .commit()
+                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
             }
             Err(error) => {
                 self.journal.fail(
@@ -497,54 +516,59 @@ fn measure(directory: &Path) -> Result<u64> {
         .flat_map(|stream| [stream.file_name().to_owned(), format!("{}.part", stream.file_name())])
         .chain(["manifest.json".into(), ".manifest.json.new".into()])
         .collect();
-    for entry in fs::read_dir(directory).map_err(storage)? {
+    for entry in fs::read_dir(directory).map_err(|io| io_failure(locate_error!(storage()), &io))? {
         count += 1;
         if count > TelemetryStream::ALL.len() * 2 + 2 {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let entry = entry.map_err(storage)?;
-        if !entry.file_type().map_err(storage)?.is_file()
+        let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        if !entry.file_type().map_err(|io| io_failure(locate_error!(storage()), &io))?.is_file()
             || !entry.file_name().to_str().is_some_and(|name| names.contains(name))
         {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         bytes = bytes
-            .checked_add(entry.metadata().map_err(storage)?.len())
-            .ok_or_else(|| problem(OutboxProblem::Integrity))?;
+            .checked_add(entry.metadata().map_err(|io| io_failure(locate_error!(storage()), &io))?.len())
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
     }
     Ok(bytes)
 }
 fn read_identity(root: &Path) -> Result<Identity> {
     use std::io::Read;
-    if !fs::symlink_metadata(root.join("captures")).map_err(storage)?.file_type().is_dir() {
-        return Err(problem(OutboxProblem::Integrity));
+    if !fs::symlink_metadata(root.join("captures"))
+        .map_err(|io| io_failure(locate_error!(storage()), &io))?
+        .file_type()
+        .is_dir()
+    {
+        return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     let mut bytes = Vec::new();
     durable_fs::regular_file(&root.join("identity.json"))
-        .map_err(storage)?
+        .map_err(|io| io_failure(locate_error!(storage()), &io))?
         .take(4097)
         .read_to_end(&mut bytes)
-        .map_err(storage)?;
-    let identity: Identity = serde_json::from_slice(&bytes).map_err(|_| problem(OutboxProblem::Integrity))?;
+        .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+    let identity: Identity =
+        serde_json::from_slice(&bytes).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
     if bytes.len() > 4096 || !valid_id(&identity.id) {
-        return Err(problem(OutboxProblem::Integrity));
+        return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     if identity.version != IDENTITY_VERSION {
-        return Err(problem(OutboxProblem::UnsupportedFormat));
+        return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat)));
     }
     if let RevisionAuthority::Recovery { store_id } = &identity.authority
         && (!culprit_evidence::delivery::contract::valid_digest(store_id)
             || identity.id != digest(store_id.as_bytes())[..32])
     {
-        return Err(problem(OutboxProblem::Integrity));
+        return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     Ok(identity)
 }
 fn lock(path: &Path) -> Result<durable_fs::ExclusiveFile> {
     durable_fs::own_file(path).map_err(|error| match error {
-        durable_fs::OwnershipError::InvalidFile => problem(OutboxProblem::Integrity),
-        durable_fs::OwnershipError::Contended => problem(OutboxProblem::Locked),
-        durable_fs::OwnershipError::Io(error) => storage(error),
+        durable_fs::OwnershipError::InvalidFile => locate_error!(problem(OutboxProblem::Integrity)),
+        durable_fs::OwnershipError::Contended => locate_error!(problem(OutboxProblem::Locked)),
+        durable_fs::OwnershipError::Io(error) => io_failure(locate_error!(storage()), &error),
     })
 }
 fn valid_id(id: &str) -> bool {
@@ -552,7 +576,7 @@ fn valid_id(id: &str) -> bool {
 }
 fn validate_limits(limits: &OutboxLimits) -> Result<()> {
     if !limits.is_valid() {
-        return Err(problem(OutboxProblem::InvalidLimits));
+        return Err(locate_error!(problem(OutboxProblem::InvalidLimits)));
     }
     Ok(())
 }
@@ -568,10 +592,10 @@ fn problem(kind: OutboxProblem) -> Error {
         OutboxProblem::Storage => culprit_core::t!("outbox.storage"),
         OutboxProblem::InvalidLimits => culprit_core::t!("outbox.invalid_limits"),
     };
-    Error::new(ErrorCode::QueryFailed, message).with_detail(culprit_core::ErrorDetail::Outbox(kind))
+    locate_error!(Error::new(ErrorCode::QueryFailed, message)).with_detail(culprit_core::ErrorDetail::Outbox(kind))
 }
-fn storage(error: impl std::fmt::Display) -> Error {
-    problem(OutboxProblem::Storage).with_hint(culprit_core::t!("outbox.storage_detail", error = error.to_string()))
+fn storage() -> Error {
+    problem(OutboxProblem::Storage)
 }
 
 mod completed_managed_instance_resources;

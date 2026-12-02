@@ -1,5 +1,6 @@
 use super::*;
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 
 #[async_trait]
@@ -48,7 +49,7 @@ impl RecoveryStore for ObjectRecoveryStore {
                     .transport
                     .get(&format!("diagnostic-originals/{hash}.json"))
                     .await?
-                    .ok_or_else(|| DeliveryProblem::NotReady.error())?;
+                    .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
                 let bytes = read_bytes(object, MAX_POINTER_BYTES).await?;
                 Some(OriginalHistoryPointer::from_bytes(&bytes, &hash)?)
             } else {
@@ -60,14 +61,14 @@ impl RecoveryStore for ObjectRecoveryStore {
     }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<RecoveryPage> {
         if !(1..=128).contains(&limit) {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let (root, _) = self.root().await?;
         let (ids, next_cursor) =
             root.pending.page(cursor, 1, self.reader.id(), root.head.as_ref().map_or(0, |head| head.order), order)?;
         let mut ranges = Vec::new();
         for id in ids {
-            let index = self.committed_index(&id, &root).await?.ok_or_else(integrity)?;
+            let index = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()))?;
             ranges.push(self.manifest(&index).await?);
         }
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
@@ -82,7 +83,7 @@ impl RecoveryStore for ObjectRecoveryStore {
         )?;
         let mut ranges = Vec::new();
         for id in ids {
-            let index = self.committed_index(&id, &root).await?.ok_or_else(integrity)?;
+            let index = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()))?;
             ranges.push(self.manifest(&index).await?);
         }
         Ok(RecoveryPage { ranges, next_cursor, high_sequence: root.high_sequence })
@@ -96,7 +97,7 @@ impl RecoveryStore for ObjectRecoveryStore {
         let index = self
             .committed_index(&range_id_for(self.reader.contract(), &input.capture)?, &root)
             .await?
-            .ok_or_else(|| DeliveryProblem::NotReady.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let manifest = self.manifest(&index).await?;
         super::super::diagnostic_recovery::validate_pending_input(&manifest, input, controller_version)?;
         root.pending.diagnostic_input_pending(input)
@@ -104,33 +105,39 @@ impl RecoveryStore for ObjectRecoveryStore {
     async fn retire(&self, fence: &Fence, publication: &super::super::sink::PublishedRange) -> Result<()> {
         let range = publication.committed();
         if range.store_id() != self.reader.id() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.object_store.retire.store_matches"
+            ));
         }
         let (mut root, etag) = self.root().await?;
         root.require_owner(fence)?;
-        let index = self.committed_index(&range.manifest().range_id, &root).await?.ok_or_else(integrity)?;
+        let index = self
+            .committed_index(&range.manifest().range_id, &root)
+            .await?
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.retire.index_exists"))?;
         if index.manifest_digest != range.manifest_digest() {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
         }
         root.pending.retire(&range.manifest().range_id);
         self.replace_root(&root, &etag).await
     }
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
         if limit == 0 || limit > MAX_RECOVERY_PAGE {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let (root, _) = self.root().await?;
         let Some(head) = &root.head else {
             if cursor.is_some() {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             return Ok(RecoveryPage { ranges: vec![], next_cursor: None, high_sequence: 0 });
         };
         let mut cursor = match cursor {
             Some(value) if value.len() <= MAX_INDEX_BYTES => {
-                serde_json::from_str::<RecoveryCursor>(value).map_err(|_| integrity())?
+                serde_json::from_str::<RecoveryCursor>(value).map_err(|_| locate_error!(integrity()))?
             }
-            Some(_) => return Err(DeliveryProblem::Capacity.error()),
+            Some(_) => return Err(locate_error!(DeliveryProblem::Capacity.error())),
             None => RecoveryCursor {
                 store_id: self.reader.id().to_owned(),
                 after: 0,
@@ -143,9 +150,9 @@ impl RecoveryStore for ObjectRecoveryStore {
             .index(&cursor.head.order_key(), &root)
             .await?
             .or_else(|| root.head.as_ref().filter(|head| head.order == cursor.head.order).cloned())
-            .ok_or_else(integrity)?;
+            .ok_or_else(|| locate_error!(integrity()))?;
         if boundary != cursor.head {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let mut ranges = Vec::new();
         let mut bytes = 0usize;
@@ -155,9 +162,9 @@ impl RecoveryStore for ObjectRecoveryStore {
                 .index(&format!("commits/{order:020}.json"), &root)
                 .await?
                 .or_else(|| (order == cursor.head.order).then(|| cursor.head.clone()))
-                .ok_or_else(integrity)?;
+                .ok_or_else(|| locate_error!(integrity()))?;
             if index.order != order || (order == cursor.head.order && index != cursor.head) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let manifest = self.manifest(&index).await?;
             let length = encode(&manifest, MAX_MANIFEST_BYTES)?.len();
@@ -169,7 +176,7 @@ impl RecoveryStore for ObjectRecoveryStore {
             cursor.after = order;
         }
         let next_cursor = if cursor.after < cursor.head.order {
-            Some(String::from_utf8(encode(&cursor, MAX_INDEX_BYTES)?).map_err(|_| integrity())?)
+            Some(String::from_utf8(encode(&cursor, MAX_INDEX_BYTES)?).map_err(|_| locate_error!(integrity()))?)
         } else {
             None
         };
@@ -214,21 +221,24 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStor
     ) -> Result<CommitReceipt> {
         manifest.validate()?;
         if manifest.contract != *self.reader.contract() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.object_store.commit.contract_matches"
+            ));
         }
         let (mut root, etag) = self.root().await?;
         root.require_owner(fence)?;
         let manifest_digest = manifest.digest()?;
         if let Some(existing) = self.committed_index(&manifest.range_id, &root).await? {
             if existing.manifest_digest != manifest_digest {
-                return Err(integrity());
+                return Err(locate_error!(integrity(), "delivery.object_store.commit.existing_manifest_matches"));
             }
             self.manifest(&existing).await?;
             // A root CAS may have succeeded although its HTTP acknowledgement was lost.
             return Ok(self.receipt(&existing));
         }
         if root.head_id() != expected_head {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         self.verify_staged(manifest, staged).await?;
         let original_heads = super::super::diagnostic_recovery::validate_staged(self, manifest).await?;
@@ -240,7 +250,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStor
         self.repair_indexes(&root).await?;
         for advance in &manifest.advances {
             if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             root.checkpoints.insert(advance.stream_key.clone(), advance.next.clone());
         }
@@ -248,11 +258,15 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite for ObjectRecoveryStor
             .capture
             .revision
             .as_ref()
-            .ok_or_else(integrity)?
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.revision_exists"))?
             .sequence
             .parse::<u64>()
-            .map_err(|_| integrity())?;
-        let order = root.head.as_ref().map_or(Ok(1), |head| head.order.checked_add(1).ok_or_else(integrity))?;
+            .map_err(|_| locate_error!(integrity(), "delivery.object_store.commit.revision_sequence_unsigned"))?;
+        let order = root.head.as_ref().map_or(Ok(1), |head| {
+            head.order
+                .checked_add(1)
+                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.order_fits"))
+        })?;
         root.pending.observe(
             order,
             manifest,
@@ -292,7 +306,7 @@ impl ObjectRecoveryStore {
     }
     async fn verify_staged(&self, manifest: &RangeManifest, staged: &[StagedBatch]) -> Result<()> {
         if staged.len() != manifest.batches.len() {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.object_store.staged.batch_count"));
         }
         for (batch, receipt) in manifest.batches.iter().zip(staged) {
             if receipt.store_id != self.reader.id()
@@ -300,7 +314,7 @@ impl ObjectRecoveryStore {
                 || receipt.sha256 != batch.sha256
                 || receipt.bytes != batch.bytes
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity(), "delivery.object_store.staged.receipt_matches"));
             }
             self.verify_payload(&PayloadObject::from(batch)).await?;
         }

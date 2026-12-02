@@ -3,6 +3,7 @@ use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 
 /// Only the canonical Outbox worker constructs these original Activity bytes and positions.
@@ -15,7 +16,7 @@ impl CompletedActivity {
     fn from_completed(completed: CompletedCapture) -> Result<Self> {
         if completed.records.len() != completed.row_ordinals.len() || completed.source.observation.activity().is_none()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let references = completed
             .records
@@ -23,7 +24,7 @@ impl CompletedActivity {
             .zip(&completed.row_ordinals)
             .map(|(row, ordinal)| {
                 if !matches!(row.record, TelemetryRecord::Activity(_)) {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 DiagnosticEvidenceRef::from_export(&completed.source, &completed.capture.manifest_sha256, row, *ordinal)
             })
@@ -75,7 +76,7 @@ impl CompletedActivity {
             .zip(&self.references)
             .map(|(row, reference)| {
                 let TelemetryRecord::Activity(observation) = &row.record else {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 };
                 Ok(ActivityFrameRow { observation, reference: Some(reference) })
             })
@@ -94,16 +95,16 @@ pub struct CompletedBlocking {
 impl CompletedBlocking {
     fn new(original: CompletedActivity, followup: CompletedActivity, bytes_read: u64) -> Result<Self> {
         let Some(result) = followup.source().observation.activity_blocking_result() else {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         };
         if original.capture() == followup.capture()
             || original.capture() != &result.focus.parent.capture_ref()
             || original.connection() != followup.connection()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if !original.frame()?.has_session_generation_authority(&result.focus.original.key.session) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(locate_error!(CollectionStop::SourceChanged.error()));
         }
         let row = original
             .records()
@@ -111,9 +112,9 @@ impl CompletedBlocking {
             .zip(original.references())
             .find(|(_, reference)| **reference == result.focus.parent)
             .map(|(row, _)| row)
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
         let TelemetryRecord::Activity(observation) = &row.record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !result.focus.matches_parent(original.source(), observation, &result.focus.parent)
             || !if let Some((_, result)) = followup.source().observation.focused_blocking_result() {
@@ -124,7 +125,7 @@ impl CompletedBlocking {
                 false
             }
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(Self { original, followup, bytes_read })
     }
@@ -173,7 +174,7 @@ impl OutboxDelivery {
         self.with_capture_worker(read, worker_guard, move |files, read| {
             let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
             let Some(result) = followup.source().observation.activity_blocking_result() else {
-                return Err(DeliveryProblem::UnsupportedSchema.error());
+                return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
             };
             let parent = result.focus.parent.capture_ref();
             read.select_activity_reference(&connection, parent)?;

@@ -1,5 +1,7 @@
 //! One bounded collector observation per real baseline attempt; no driver, retry loop or native availability claim.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +30,7 @@ pub(super) struct Completion {
 impl Completion {
     pub(super) fn new(outcome: CollectorCaptureOutcome, elapsed_ms: f64) -> Result<Self> {
         if outcome == CollectorCaptureOutcome::Unknown || !elapsed_ms.is_finite() || elapsed_ms < 0.0 {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(Self { outcome, elapsed_ms })
     }
@@ -72,17 +74,17 @@ pub(super) fn enrolled(registration: &Registration) -> Result<String> {
 fn encode(value: &impl Serialize) -> Result<String> {
     let mut buffer = durable_fs::LimitedBuffer::new(METADATA_BYTES);
     serde_json::to_writer(&mut buffer, value)
-        .map_err(|_| if buffer.exceeded() { problem(OutboxProblem::Capacity) } else { integrity() })?;
-    String::from_utf8(buffer.into_bytes()).map_err(|_| integrity())
+        .map_err(|_| locate_error!(if buffer.exceeded() { problem(OutboxProblem::Capacity) } else { integrity() }))?;
+    String::from_utf8(buffer.into_bytes()).map_err(|_| locate_error!(integrity()))
 }
 fn read_pending(conn: &Connection, id: &str) -> Result<Option<Pending>> {
     let encoded: Option<String> = conn
         .query_row("SELECT connection_pending_json FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     encoded
         .map(|value| {
             if value.len() > METADATA_BYTES {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let pending: Pending = journal::decode(&value)?;
             if !pending.registration.target.is_valid()
@@ -98,22 +100,22 @@ fn read_pending(conn: &Connection, id: &str) -> Result<Option<Pending>> {
                     .is_some_and(|snapshot| !snapshot.is_valid() || snapshot.original.capture.observation_id != id)
                 || pending.output.as_ref().is_some_and(|output| !output.is_valid() || pending.snapshot.is_none())
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             Ok(pending)
         })
         .transpose()
 }
 fn save_pending(conn: &Connection, id: &str, pending: &Pending) -> Result<()> {
-    if conn.execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_result_json IS NULL AND connection_pending_json IS NOT NULL", params![encode(pending)?, id]).map_err(storage)? != 1 {
-        return Err(DeliveryProblem::Conflict.error());
+    if conn.execute("UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2 AND connection_result_json IS NULL AND connection_pending_json IS NOT NULL", params![encode(pending)?, id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? != 1 {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     Ok(())
 }
 pub(super) fn complete_attempt(conn: &Connection, capture: &journal::Capture, completion: &Completion) -> Result<()> {
     let Some(mut pending) = read_pending(conn, &capture.identity.observation_id)? else { return Ok(()) };
     if capture.state != OutboxCaptureState::Capturing || pending.snapshot.is_some() || pending.completion.is_some() {
-        return Err(DeliveryProblem::Conflict.error());
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
     }
     pending.completion = Some(completion.clone());
     save_pending(conn, &capture.identity.observation_id, &pending)
@@ -127,7 +129,7 @@ pub(super) fn seal(
 ) -> Result<()> {
     let Some(mut pending) = read_pending(tx, &capture.identity.observation_id)? else { return Ok(()) };
     if let Some(snapshot) = &pending.snapshot {
-        return if snapshot.original.capture == capture.identity { Ok(()) } else { Err(integrity()) };
+        return if snapshot.original.capture == capture.identity { Ok(()) } else { Err(locate_error!(integrity())) };
     }
     let original = original.filter(|(manifest, _, _)| manifest.finished_at.is_some());
     let (outcome, elapsed) = pending
@@ -169,7 +171,7 @@ pub(super) fn seal(
         native,
     };
     if !snapshot.is_valid() {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     if snapshot.original_evidence == CollectorConnectionOriginalEvidence::NoNativeEvidence
         && matches!(snapshot.source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
@@ -178,7 +180,7 @@ pub(super) fn seal(
             "UPDATE captures SET connection_empty_original=1 WHERE observation_id=?1",
             [&capture.identity.observation_id],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     }
     pending.snapshot = Some(snapshot);
     save_pending(tx, &capture.identity.observation_id, &pending)
@@ -195,39 +197,39 @@ pub(super) fn reserve_allowance(
 ) -> Result<()> {
     let mut pending: u32 = conn
         .query_row("SELECT count(*) FROM captures WHERE connection_pending_json IS NOT NULL", [], |row| row.get(0))
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     if let CollectionSelection::CollectorConnection { attempt } = &request.selection {
-        let control = read_pending(conn, &attempt.observation_id)?.ok_or_else(integrity)?;
+        let control = read_pending(conn, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
         if control.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
             || *request != writer::request(&control)?
             || registration.is_some()
             || journal::encode(request)?.len() > REQUEST_BYTES
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
-        pending = pending.checked_sub(1).ok_or_else(integrity)?;
+        pending = pending.checked_sub(1).ok_or_else(|| locate_error!(integrity()))?;
     }
     if registration.is_some() {
-        pending = pending.checked_add(1).ok_or_else(integrity)?;
+        pending = pending.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
     }
-    let headroom = u64::from(pending).checked_mul(PENDING_ALLOWANCE).ok_or_else(integrity)?;
+    let headroom = u64::from(pending).checked_mul(PENDING_ALLOWANCE).ok_or_else(|| locate_error!(integrity()))?;
     if count.checked_add(1).and_then(|value| value.checked_add(pending)).is_none_or(|value| value > limits.max_captures)
         || used
             .checked_add(charge)
             .and_then(|bytes| bytes.checked_add(headroom))
             .is_none_or(|bytes| bytes > limits.max_bytes)
     {
-        return Err(problem(OutboxProblem::Capacity));
+        return Err(locate_error!(problem(OutboxProblem::Capacity)));
     }
     Ok(())
 }
 pub(super) fn pin(tx: &Transaction<'_>, id: &str) -> Result<()> {
     tx.execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![format!("connection-control:{id}"), id])
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     Ok(())
 }
 pub(super) fn charged_bytes(conn: &Connection) -> Result<u64> {
-    let bytes: i64 = conn.query_row("SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures", [], |row| row.get(0)).map_err(storage)?;
+    let bytes: i64 = conn.query_row("SELECT coalesce(sum(length(CAST(coalesce(connection_pending_json,'') AS BLOB))+length(CAST(coalesce(connection_result_json,'') AS BLOB))),0) FROM captures", [], |row| row.get(0)).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     journal::bytes_from_sql(bytes)
 }
 fn integrity() -> culprit_core::Error {
@@ -293,11 +295,11 @@ pub(super) fn allocated_output(
     output: &CaptureIdentity,
 ) -> Result<()> {
     let CollectionSelection::CollectorConnection { attempt } = &request.selection else { return Ok(()) };
-    let mut pending = read_pending(tx, &attempt.observation_id)?.ok_or_else(integrity)?;
+    let mut pending = read_pending(tx, &attempt.observation_id)?.ok_or_else(|| locate_error!(integrity()))?;
     if pending.output.is_some()
         || pending.snapshot.as_ref().is_none_or(|snapshot| snapshot.original.capture != *attempt)
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     pending.output = Some(output.clone());
     save_pending(tx, &attempt.observation_id, &pending)

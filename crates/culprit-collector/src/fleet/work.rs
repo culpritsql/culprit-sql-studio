@@ -7,6 +7,7 @@ use super::{
     windows,
 };
 use chrono::{DateTime, Utc};
+use culprit_core::locate_error;
 use culprit_core::{Error, ErrorCode, ErrorDetail, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
@@ -54,7 +55,7 @@ pub(super) async fn execute(
         || (!matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. })
             && checkpoint.history.is_some())
     {
-        return Err(state_failed());
+        return Err(locate_error!(state_failed()));
     }
     if let ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds } = job.schedule.collection {
         return history::step(
@@ -105,7 +106,7 @@ pub(super) async fn execute(
                 .is_none_or(|history| history.coverage_stop() != Some(CollectionStop::RetentionGap))
         })
     {
-        return failure(job, FleetWork::Capture, CollectionStop::InvalidPage.error(), gap);
+        return failure(job, FleetWork::Capture, locate_error!(CollectionStop::InvalidPage.error()), gap);
     }
     let completed_window = manifest.status == CollectionStatus::Complete
         && match &request.selection {
@@ -131,7 +132,8 @@ pub(super) async fn execute(
         .map(|range| {
             let reason = if retention_gap { FleetGapReason::NativeRetention } else { FleetGapReason::BackfillLimit };
             let range = range.canonical()?;
-            let id = digest(&serde_json::to_vec(&(&job.key, &range, reason)).map_err(|_| state_failed())?);
+            let id =
+                digest(&serde_json::to_vec(&(&job.key, &range, reason)).map_err(|_| locate_error!(state_failed()))?);
             Ok::<_, Error>(FleetGap {
                 id,
                 target: job.target.clone(),
@@ -158,7 +160,7 @@ impl Checkpoint {
         let current = target.telemetry_id()?;
         let previous = self.target.as_ref().map(CollectionTarget::telemetry_id).transpose()?;
         if previous.is_some_and(|before| before != current) {
-            return Err(Error::invalid(culprit_core::t!("fleet.assignment_changed")));
+            return Err(locate_error!(Error::invalid(culprit_core::t!("fleet.assignment_changed"))));
         }
         self.target = Some(target.clone());
         Ok(())
@@ -180,7 +182,7 @@ pub(super) fn completed_for(
     more: bool,
 ) -> Result<WorkResult> {
     if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
+        return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
     let outcome = match manifest.status {
         CollectionStatus::Complete => {
@@ -250,7 +252,7 @@ pub(super) fn failure_for(
             && error.detail != Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
             && !matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
     {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
+        return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
     if let Some(ErrorDetail::Outbox(problem)) = error.detail
         && problem != OutboxProblem::Capacity
@@ -285,7 +287,7 @@ fn retry_outcome(stopped: CollectionStop) -> Outcome {
     }
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value).map(|at| at.with_timezone(&Utc)).map_err(|_| state_failed())
+    DateTime::parse_from_rfc3339(value).map(|at| at.with_timezone(&Utc)).map_err(|_| locate_error!(state_failed()))
 }
 
 #[cfg(test)]

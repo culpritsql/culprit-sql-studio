@@ -4,6 +4,7 @@ use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
 use super::worker::fatal;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
@@ -99,7 +100,7 @@ impl Lane {
         }
         let page = store.pending_ranges(self.cursor.as_deref(), 1, self.order).await?;
         if page.ranges.len() > 1 {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         for manifest in &page.ranges {
             match journal.status(&manifest.range_id).await {
@@ -109,7 +110,7 @@ impl Lane {
             }
             let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
             if committed.manifest() != manifest {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             // Each lane retains at most one verified manifest while its metadata budget drains.
             self.candidate = Some(Candidate { committed, next_cursor: page.next_cursor });
@@ -119,7 +120,7 @@ impl Lane {
         Ok(())
     }
     async fn admit(&mut self, journal: &DeliveryJournal, policy: DeliveryPolicy, now: i64) -> Result<()> {
-        let candidate = self.candidate.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let candidate = self.candidate.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         match journal.restore(&candidate.committed, self.priority).await {
             Ok(()) => (),
             Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
@@ -128,7 +129,7 @@ impl Lane {
             }
             Err(error) => return Err(error),
         }
-        let candidate = self.candidate.take().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let candidate = self.candidate.take().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         self.next_attempt = 0;
         self.advance(candidate.next_cursor, now);
         Ok(())

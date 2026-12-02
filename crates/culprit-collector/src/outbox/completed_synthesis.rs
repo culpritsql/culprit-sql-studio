@@ -7,6 +7,7 @@ use crate::{
     outbox::artifacts::VerificationObserver,
     synthesis::{SynthesisInput, SynthesisRequest, Synthesizer},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 use std::sync::Arc;
 
@@ -53,8 +54,8 @@ impl SynthesisCapture {
             .map(|(position, _)| self.reference(position))
     }
     pub fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
-        let row = self.completed.records.get(position).ok_or_else(integrity)?;
-        let ordinal = self.completed.row_ordinals.get(position).ok_or_else(integrity)?;
+        let row = self.completed.records.get(position).ok_or_else(|| locate_error!(integrity()))?;
+        let ordinal = self.completed.row_ordinals.get(position).ok_or_else(|| locate_error!(integrity()))?;
         DiagnosticEvidenceRef::from_export(
             &self.completed.source,
             &self.completed.capture.manifest_sha256,
@@ -131,7 +132,7 @@ impl Files {
         registration: Option<&crate::synthesis::SynthesisRegistration>,
     ) -> Result<DiagnosticCaptureRef> {
         if registration.is_some_and(|identity| !identity.matches(synthesizer)) {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let analyzer = synthesizer.analyzer();
         let rules_version = synthesizer.rules_version().to_owned();
@@ -141,7 +142,7 @@ impl Files {
             || synthesizer.rules_version() != rules_version
             || registration.is_some_and(|identity| !identity.matches(synthesizer))
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
         self.commit_synthesized_output(&input, diagnosis, &analyzer, &|| read.check())

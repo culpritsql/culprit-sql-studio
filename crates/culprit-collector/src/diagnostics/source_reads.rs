@@ -1,5 +1,6 @@
 //! A captured history read answers its finite question through the same offline queue and CAS owner.
 use super::*;
+use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 
 pub(super) struct OriginalBasis {
@@ -13,8 +14,10 @@ pub(super) async fn parents(
     recovery: Option<&dyn RecoveryStore>,
     cancellation: &CollectionCancellation,
 ) -> Result<Option<Box<OriginalBasis>>> {
-    let intent = input.investigation_intent()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(DeliveryProblem::Integrity.error()) };
+    let intent = input.investigation_intent()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    };
     for reference in intent.focus.references() {
         if resolve_evidence(outbox, &input.connection, reference, recovery, cancellation).await?.is_none() {
             return Ok(None);
@@ -23,14 +26,16 @@ pub(super) async fn parents(
     let (source, row) = outbox.diagnostic_evidence(&focus.basis).await?;
     let original = Box::new(OriginalBasis { source, row });
     if !intent.matches_parent_record(&original.source, &original.row) {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let Some(prerequisite) = focus.prerequisite.observation() else {
         return Ok(Some(original));
     };
     let context = outbox.diagnostic_input(&prerequisite.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
-    if let Some(participant) =
-        focus.prerequisite.activity_participant(&context.source).map_err(|_| DeliveryProblem::Integrity.error())?
+    if let Some(participant) = focus
+        .prerequisite
+        .activity_participant(&context.source)
+        .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
         && !verify_focus_parent(outbox, &input.connection, participant, recovery, cancellation).await?
     {
         return Ok(None);
@@ -40,13 +45,13 @@ pub(super) async fn parents(
         .iter()
         .map(|row| match &row.row.record {
             TelemetryRecord::Operational(native) => Ok((&row.reference, native)),
-            _ => Err(DeliveryProblem::Integrity.error()),
+            _ => Err(locate_error!(DeliveryProblem::Integrity.error())),
         })
         .collect::<Result<Vec<_>>>()?;
     if context.parent != prerequisite.capture_ref()
         || !focus.matches_prerequisite_input(&original.source, &original.row, &context.source, rows)
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     Ok(Some(original))
 }
@@ -56,11 +61,11 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
         || !crate::outbox::source_read_retains_rows(&input.source, input.investigation.as_ref())?
             && !input.rows.is_empty()
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let intent = input.investigation_intent()?.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let intent = input.investigation_intent()?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
     if !intent.matches_result_source(&input.source) {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(None) };
     let Some(index) = checkpoint.episodes.iter().position(|episode| episode.id == intent.episode_id) else {
@@ -68,11 +73,12 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
     };
     let before = checkpoint.episodes[index].clone();
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     };
-    let stage = before.source_reads.get_focus(focus).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+    let stage =
+        before.source_reads.get_focus(focus).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
     if stage.focus != **focus {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let mut revisions = Vec::new();
     match &stage.state {
@@ -100,7 +106,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
                 outcome: DiagnosticInvestigationOutcome::Captured { capture: input.parent.clone() },
             };
             let revision = DiagnosticRevision::with_investigation(&before, next, event, at)?
-                .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+                .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             checkpoint.episodes[index] = revision.episode.clone();
             revisions.push(revision);
         }
@@ -108,7 +114,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
         // reconstructed from a current same-ID actor or promoted from the captured data rows.
         SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => return Ok(None),
         SourceReadStageState::Captured { .. } | SourceReadStageState::Answered { .. } => {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }
     checkpoint.input = input.parent.clone();
@@ -117,7 +123,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
         historical_episodes: vec![],
         step_id: digest(
             &serde_json::to_vec(&("diagnostic-source-read-control-v1", &input.parent, &revisions))
-                .map_err(|_| DeliveryProblem::Integrity.error())?,
+                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?,
         ),
         analyzed_at: at.into(),
         revisions,

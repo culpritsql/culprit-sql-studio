@@ -170,13 +170,13 @@ async fn sealed(lease: &mut CaptureLease<'_>) -> CollectionManifest {
     lease.source_closed(SourceShutdown::Quiescent).await.unwrap();
     files.finish(0).unwrap()
 }
-async fn complete(outbox: &mut Outbox) -> CollectionManifest {
+pub(super) async fn complete(outbox: &mut Outbox) -> CollectionManifest {
     let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
     let manifest = sealed(&mut lease).await;
     lease.finish().await.unwrap();
     manifest
 }
-fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
+pub(super) fn box_at(temp: &tempfile::TempDir) -> (PathBuf, Outbox) {
     let path = temp.path().join("outbox");
     let outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
     (path, outbox)
@@ -192,6 +192,41 @@ async fn journal_fault(outbox: &Outbox, sql: &'static str) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn outbox_reservation_reports_sqlite_permission_without_native_text_or_path() {
+    use culprit_core::error::{FailureClass, IoFailure};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("private-path-canary");
+    let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
+    let native_text = outbox
+        .files
+        .run(|| {
+            |files| {
+                files.journal.conn.execute_batch("PRAGMA query_only=ON").unwrap();
+                let cause = files.journal.conn.execute("UPDATE metadata SET sequence=sequence", []).unwrap_err();
+                let rusqlite::Error::SqliteFailure(code, Some(message)) = cause else { panic!("{cause:?}") };
+                assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_READONLY);
+                Ok(message)
+            }
+        })
+        .await
+        .unwrap();
+
+    let error = outbox.reserve("fixture", &request()).await.err().unwrap();
+
+    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(kind(&error), OutboxProblem::Storage);
+    assert_eq!(error.message, problem(OutboxProblem::Storage).message);
+    assert_eq!(error.hint, None);
+    let diagnostic = error.diagnostic().unwrap();
+    assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::Permission)));
+    assert!(diagnostic.locator().unwrap().starts_with("culprit_collector::outbox::journal:"));
+    let rendered = format!("{error:?}");
+    assert!(!rendered.contains(&native_text));
+    assert!(!rendered.contains("private-path-canary"));
 }
 
 #[tokio::test]

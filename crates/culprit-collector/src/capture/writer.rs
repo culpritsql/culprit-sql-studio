@@ -1,5 +1,6 @@
 //! Blocking artifact I/O has one owner and cannot occupy the runtime that cancels native source work.
 use crate::collection_files::ObservationFiles;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{
@@ -24,7 +25,7 @@ impl ObservationWriter {
         let files =
             tokio::task::spawn_blocking(move || ObservationFiles::create(&directory, request, capture, investigation))
                 .await
-                .map_err(|_| CollectionStop::StorageFailed.error())??;
+                .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
         Ok(Self { files: Arc::new(Mutex::new(Some(files))) })
     }
     pub async fn apply<T: Send + 'static>(
@@ -34,10 +35,10 @@ impl ObservationWriter {
         // Take ownership before dispatch. Cancelling the caller cannot reorder a pending write after finalization.
         let mut files = self.files.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
-            operation(files.as_mut().ok_or_else(|| CollectionStop::StorageFailed.error())?)
+            operation(files.as_mut().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?)
         })
         .await
-        .map_err(|_| CollectionStop::StorageFailed.error())?
+        .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))?
     }
     pub async fn finish(
         &self,
@@ -47,7 +48,7 @@ impl ObservationWriter {
     ) -> Result<CollectionManifest> {
         let mut files = self.files.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
-            let mut files = files.take().ok_or_else(|| CollectionStop::StorageFailed.error())?;
+            let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
             files.manifest.read_metrics = metrics;
             if let Some(reason) = stop {
                 files.invalidate(reason);
@@ -55,7 +56,7 @@ impl ObservationWriter {
             files.finish(queries)
         })
         .await
-        .map_err(|_| CollectionStop::StorageFailed.error())?
+        .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))?
     }
 }
 

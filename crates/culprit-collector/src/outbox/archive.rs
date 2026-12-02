@@ -1,12 +1,14 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use rusqlite::{OptionalExtension, params};
 impl Files {
     pub(super) fn next_archive(&mut self) -> Result<Option<String>> {
         self.materialize_connection_control()?;
         self.journal.conn.query_row("SELECT observation_id FROM captures WHERE state=?1 AND archive_range IS NULL ORDER BY epoch,sequence LIMIT 1",
-            [journal::encode(&OutboxCaptureState::Ready)?],|row|row.get(0)).optional().map_err(storage)
+            [journal::encode(&OutboxCaptureState::Ready)?],|row|row.get(0)).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
     pub(super) fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.journal
@@ -16,11 +18,11 @@ impl Files {
             })
             .optional()
             .map(|row| row.flatten())
-            .map_err(storage)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
     pub(super) fn mark_archived(&mut self, committed: &CommittedRange) -> Result<()> {
         if !matches!(&self.authority,RevisionAuthority::Recovery{store_id} if store_id==committed.store_id()) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let manifest = committed.manifest();
         let capture = match self.journal.capture(&manifest.capture.observation_id) {
@@ -31,7 +33,7 @@ impl Files {
             Err(error) => return Err(error),
         };
         if capture.source_work != SourceWorkState::Quiescent {
-            return Err(problem(OutboxProblem::SourceUnconfirmed));
+            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         let expected = self.prepare_delivery(
             &capture.identity.observation_id,
@@ -39,10 +41,10 @@ impl Files {
             manifest.advances.clone(),
         )?;
         if expected.manifest() != manifest || manifest.digest()? != committed.manifest_digest() {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
-        let tx = self.journal.conn.transaction().map_err(storage)?;
+        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute(
             "UPDATE captures SET archive_range=?1,archive_digest=?2 WHERE observation_id=?3 AND state=?4",
             params![
@@ -52,20 +54,20 @@ impl Files {
                 journal::encode(&OutboxCaptureState::Ready)?
             ],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if capture.request.collection() == TelemetryCollection::Diagnostics {
-            tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(storage)?;
+            tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         tx.execute(
             "DELETE FROM diagnostic_pins WHERE owner=?1",
             [format!("derived:{}", capture.identity.observation_id)],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
         super::automatic_synthesis::archived(&tx, &capture.identity.observation_id)?;
         let empty_original =
             connection_control::archived(&tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())?;
-        tx.commit().map_err(storage)?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(original) = empty_original {
             self.remove_capture(&original)?;
         }
@@ -77,7 +79,7 @@ impl Files {
     pub(super) fn quarantine_archive(&mut self, id: &str) -> Result<()> {
         let capture = self.journal.capture(id)?;
         if capture.source_work != SourceWorkState::Quiescent {
-            return Err(problem(OutboxProblem::SourceUnconfirmed));
+            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         self.journal.fail(
             &capture,

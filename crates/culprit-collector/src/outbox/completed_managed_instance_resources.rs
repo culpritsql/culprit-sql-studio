@@ -3,6 +3,7 @@ use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 #[derive(Debug)]
@@ -28,7 +29,7 @@ impl CompletedResourceSamples {
     ) -> Result<(CollectionDescription, DiagnosticCaptureRef, Vec<CapturedSnapshotPosition>, Vec<ResourceMeasurement>)>
     {
         if self.completed.records.len() != self.completed.row_ordinals.len() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let positions = self
             .completed
@@ -43,7 +44,7 @@ impl CompletedResourceSamples {
             .into_iter()
             .map(|row| match row.record {
                 TelemetryRecord::ResourceSample(value) => Ok(value),
-                _ => Err(DeliveryProblem::UnsupportedSchema.error()),
+                _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;
         Ok((self.completed.source, self.completed.capture, positions, observations))

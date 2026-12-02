@@ -4,6 +4,7 @@ use crate::{
     blocking_state::{BlockingAccess, BlockingState},
     delivery,
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::path::Path;
 
@@ -65,7 +66,7 @@ impl Outbox {
     ) -> Result<()> {
         let (range, rows) = recovered.into_parts();
         if self.recovery_store_id() != Some(recovery.id()) || range.store_id() != recovery.id() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
         let generation =
@@ -115,7 +116,10 @@ impl Outbox {
     #[cfg(test)]
     pub(crate) async fn local_original_group(&self, key: &str) -> Result<Option<DiagnosticEvidenceRef>> {
         let keys = [key.to_owned()];
-        self.local_original_groups(&keys).await?.remove(key).ok_or_else(|| DeliveryProblem::Integrity.error())
+        self.local_original_groups(&keys)
+            .await?
+            .remove(key)
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
     #[cfg(test)]
     pub(crate) async fn local_original_groups_with_read_count(
@@ -267,7 +271,7 @@ impl Outbox {
             super::RevisionAuthority::Local => None,
             super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
         };
-        Self { files: BlockingState::new(files, || problem(OutboxProblem::Storage)), recovery_store_id }
+        Self { files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))), recovery_store_id }
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -295,7 +299,7 @@ impl Outbox {
         let cursor = cursor.map(str::to_owned);
         tokio::task::spawn_blocking(move || Files::inspect(&path, limit, cursor.as_deref()))
             .await
-            .map_err(|_| problem(OutboxProblem::Storage))?
+            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     /// Inspect one locally recorded manifest without acquiring the active owner or reading native payloads.
     /// None means this allocated capture has not published its initial file; it is never a completed empty read.
@@ -304,7 +308,7 @@ impl Outbox {
         let observation_id = observation_id.to_owned();
         tokio::task::spawn_blocking(move || super::attempts::inspect_manifest(&path, &observation_id))
             .await
-            .map_err(|_| problem(OutboxProblem::Storage))?
+            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     pub async fn replay(path: &Path, observation_id: &str, destination: &Path) -> Result<OutboxReplay> {
         let path = path.to_owned();
@@ -312,7 +316,7 @@ impl Outbox {
         let destination = destination.to_owned();
         tokio::task::spawn_blocking(move || Files::replay(&path, &observation_id, &destination))
             .await
-            .map_err(|_| problem(OutboxProblem::Storage))?
+            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.delivery().status(limit, cursor).await
@@ -360,7 +364,7 @@ impl Outbox {
                 let revision = route_revision.to_owned();
                 move |files| {
                     if request.collection().is_local_output() || request.selection.requires_authenticated_parent() {
-                        return Err(super::problem(OutboxProblem::Integrity));
+                        return Err(locate_error!(super::problem(OutboxProblem::Integrity)));
                     }
                     let control =
                         super::connection_control::registration(&files.journal.id, &revision, &connection, engine)?;

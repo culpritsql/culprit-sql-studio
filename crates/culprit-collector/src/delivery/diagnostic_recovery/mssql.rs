@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 use culprit_core::telemetry::MssqlDiagnosticFocus;
 pub(super) enum RecoveryFocus<'a> {
@@ -48,7 +49,10 @@ impl<'a> RecoveryFocus<'a> {
                             .is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
                     })
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(
+                        invalid(),
+                        "delivery.diagnostic_mssql.population.original_frame_matches"
+                    ));
                 }
             }
         }

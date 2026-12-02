@@ -1,6 +1,8 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
+use crate::failure::sqlite_failure;
 use culprit_core::DiagnosticAncestryTarget;
+use culprit_core::locate_error;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,19 +37,19 @@ impl ContextPlan {
                 _ => false,
             })
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(())
     }
 }
 pub(super) fn encode_plan(plan: &ContextPlan) -> Result<String> {
     plan.validate()?;
-    let bytes = crate::durable_fs::json_bytes(plan, MAX_SYNTHESIS_PLAN_BYTES).map_err(storage)?;
-    String::from_utf8(bytes).map_err(|_| integrity())
+    let bytes = crate::durable_fs::json_bytes(plan, MAX_SYNTHESIS_PLAN_BYTES).map_err(|_| locate_error!(storage()))?;
+    String::from_utf8(bytes).map_err(|_| locate_error!(integrity()))
 }
 pub(super) fn decode_plan(value: &str) -> Result<ContextPlan> {
     if value.len() > MAX_SYNTHESIS_PLAN_BYTES {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     let plan: ContextPlan = capture_journal::decode(value)?;
     plan.validate()?;
@@ -67,16 +69,16 @@ fn availability(conn: &Connection, original: &DiagnosticCaptureRef) -> Result<Av
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     let Some((state, work, manifest, range)) = current else { return Ok(Availability::Missing) };
     if capture_journal::decode::<OutboxCaptureState>(&state)? != OutboxCaptureState::Ready
         || capture_journal::decode::<SourceWorkState>(&work)? != SourceWorkState::Quiescent
     {
         return Ok(Availability::Unavailable);
     }
-    let range: CapturedRange = capture_journal::decode(&range.ok_or_else(integrity)?)?;
+    let range: CapturedRange = capture_journal::decode(&range.ok_or_else(|| locate_error!(integrity()))?)?;
     if manifest.as_deref() != Some(&original.manifest_sha256) || range.scope_id != original.source_scope_id {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(Availability::Ready)
 }
@@ -129,7 +131,7 @@ impl Selection {
         let id = &reference.capture.observation_id;
         if let Some(previous) = self.known.get(id) {
             if previous != reference {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             return Ok(false);
         }
@@ -184,7 +186,7 @@ impl Files {
             read.select_synthesis_reference(reference)?;
             let capture = self.synthesis_capture(read)?;
             if capture.source().observation.collection() == TelemetryCollection::DerivedDiagnosis {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let found = references(&capture)?;
             if found.limited {
@@ -264,7 +266,7 @@ impl Files {
             read.select_synthesis_reference(hint.capture.clone())?;
             let capture = self.synthesis_capture(read)?;
             if !hint.matches(&capture) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             match kind {
                 RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
@@ -317,14 +319,14 @@ impl Files {
             let key = capture.original().key()?;
             let linked = references.iter().any(|reference| reference.capture() == *capture.original());
             if !linked && !plan.catalogs.contains(&key) && !plan.points.contains(&key) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if plan.points.contains(&key)
                 && !std::iter::once(&primary)
                     .chain(&context)
                     .any(|anchor| anchor.original() != capture.original() && points::matches_anchor(capture, anchor))
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if plan.catalogs.contains(&key)
                 && !std::iter::once(&primary).chain(&context).any(|anchor| {
@@ -333,7 +335,7 @@ impl Files {
                         && catalog::matches_anchor(capture, anchor)
                 })
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
         }
         SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())
@@ -374,7 +376,7 @@ fn validate_row_links(
         if std::iter::once(primary).chain(context).any(|capture| capture.original() == &row.capture_ref())
             && !authenticated.contains(&row.key()?)
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
     }
     Ok(())

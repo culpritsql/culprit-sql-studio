@@ -2,6 +2,7 @@
 use super::{FleetBackend, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW};
 use crate::capture::CollectionAdmissionWindow;
 use crate::outbox::Outbox;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::{
@@ -35,10 +36,10 @@ impl<'a> AdmittedBackend<'a> {
     }
     fn check(&self) -> Result<()> {
         if Instant::now() >= self.start_before {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         if self.dispatched.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
-            return Err(CollectionStop::QueryLimit.error());
+            return Err(locate_error!(CollectionStop::QueryLimit.error()));
         }
         Ok(())
     }
@@ -52,10 +53,10 @@ impl<'a> AdmittedBackend<'a> {
         let window = CollectionAdmissionWindow::new(self.admitted_at, budget)?;
         let route_revision = self.backend.route_revision(connection)?;
         if expected.is_some_and(|expected| route_revision.as_deref() != Some(expected)) {
-            return Err(CollectionStop::SourceChanged.error());
+            return Err(locate_error!(CollectionStop::SourceChanged.error()));
         }
         window.check_start()?;
-        self.used_route.set(route_revision.clone()).map_err(|_| CollectionStop::QueryLimit.error())?;
+        self.used_route.set(route_revision.clone()).map_err(|_| locate_error!(CollectionStop::QueryLimit.error()))?;
         Ok(FleetSourceAdmission { window, route_revision, investigation: None, profile: None })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
@@ -68,10 +69,10 @@ impl<'a> AdmittedBackend<'a> {
         self.capture
             .lock()
             .map(|state| state.attempt.clone())
-            .map_err(|_| CollectionStop::CancellationUnconfirmed.error())
+            .map_err(|_| locate_error!(CollectionStop::CancellationUnconfirmed.error()))
     }
     fn record_capture(&self, source_work: SourceWorkState, attempt: Option<DiagnosticAttemptReceipt>) -> Result<()> {
-        *self.capture.lock().map_err(|_| CollectionStop::CancellationUnconfirmed.error())? =
+        *self.capture.lock().map_err(|_| locate_error!(CollectionStop::CancellationUnconfirmed.error()))? =
             AdmittedCapture { source_work, attempt };
         Ok(())
     }
@@ -108,7 +109,7 @@ impl<'a> AdmittedBackend<'a> {
             || request.selection != intent.selection()?
             || request.subject != intent.subject()
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         admission.investigation = Some(intent.clone());
         self.capture_admitted(connection, request, outbox, cancellation, admission).await
@@ -138,25 +139,25 @@ impl<'a> AdmittedBackend<'a> {
             outcome.attempt.clone(),
         )?;
         if unconfirmed {
-            return Err(CollectionStop::CancellationUnconfirmed.error());
+            return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
         }
         if outcome.attempt.as_ref().is_some_and(|attempt| !attempt.is_valid()) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         if let Ok(manifest) = &outcome.result {
             if manifest.status == CollectionStatus::Complete
                 && (!manifest.references.is_valid() || !manifest.references.integrity_complete)
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             let actual = manifest.investigation_intent()?.map(|intent| intent.key()).transpose()?;
             if actual != expected || outcome.attempt.as_ref().is_some_and(|attempt| attempt.capture != manifest.capture)
             {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
         }
         if expected.is_some() && outcome.source_work == SourceWorkState::Quiescent && outcome.attempt.is_none() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         outcome.result
     }

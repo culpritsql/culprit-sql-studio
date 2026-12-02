@@ -1,5 +1,6 @@
 //! Minimal bounded probe server. No database, destination, credential or filesystem calls on request paths.
 use super::CollectorHealth;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{net::SocketAddr, time::Duration};
@@ -18,7 +19,7 @@ pub struct HealthServer {
 }
 impl HealthServer {
     pub async fn bind(address: SocketAddr, health: CollectorHealth) -> Result<Self> {
-        Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| failed())?, health })
+        Ok(Self { listener: TcpListener::bind(address).await.map_err(|_| locate_error!(failed()))?, health })
     }
     pub async fn run(self, cancellation: &CollectionCancellation) -> Result<()> {
         let Self { listener, health } = self;
@@ -28,10 +29,10 @@ impl HealthServer {
                 biased;
                 _=cancellation.cancelled()=>break Ok(()),
                 result=tasks.join_next(),if !tasks.is_empty()=>{
-                    if result.is_some_and(|r|r.is_err()){break Err(failed());}
+                    if result.is_some_and(|r|r.is_err()){break Err(locate_error!(failed()));}
                 },
                 accepted=listener.accept(),if tasks.len()<MAX_CONNECTIONS=>{
-                    let (socket,_)=match accepted {Ok(pair)=>pair,Err(_)=>break Err(failed())};
+                    let (socket,_)=match accepted {Ok(pair)=>pair,Err(_)=>break Err(locate_error!(failed()))};
                     let health=health.clone();
                     tasks.spawn(async move{let _=reply(socket,health).await;});
                 },
@@ -44,8 +45,9 @@ impl HealthServer {
     }
 }
 async fn reply(mut socket: TcpStream, health: CollectorHealth) -> Result<()> {
-    let Some(request) =
-        tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut socket)).await.map_err(|_| failed())??
+    let Some(request) = tokio::time::timeout(REQUEST_TIMEOUT, read_request(&mut socket))
+        .await
+        .map_err(|_| locate_error!(failed()))??
     else {
         return Ok(());
     };
@@ -55,18 +57,18 @@ async fn reply(mut socket: TcpStream, health: CollectorHealth) -> Result<()> {
         body.len()
     );
     tokio::time::timeout(REQUEST_TIMEOUT, async {
-        socket.write_all(headers.as_bytes()).await.map_err(|_| failed())?;
-        socket.write_all(&body).await.map_err(|_| failed())?;
-        socket.shutdown().await.map_err(|_| failed())
+        socket.write_all(headers.as_bytes()).await.map_err(|_| locate_error!(failed()))?;
+        socket.write_all(&body).await.map_err(|_| locate_error!(failed()))?;
+        socket.shutdown().await.map_err(|_| locate_error!(failed()))
     })
     .await
-    .map_err(|_| failed())?
+    .map_err(|_| locate_error!(failed()))?
 }
 async fn read_request(socket: &mut TcpStream) -> Result<Option<String>> {
     let mut bytes = [0u8; MAX_REQUEST_BYTES];
     let mut used = 0;
     while used < bytes.len() && !bytes[..used].windows(4).any(|w| w == b"\r\n\r\n") {
-        let count = socket.read(&mut bytes[used..]).await.map_err(|_| failed())?;
+        let count = socket.read(&mut bytes[used..]).await.map_err(|_| locate_error!(failed()))?;
         if count == 0 {
             return Ok(None);
         }
@@ -92,7 +94,8 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {
             // Keep the request task and its capacity slot until formatting finishes. A network deadline
             // cannot retire an owned CPU worker or put metrics work on the native cancellation executor.
-            let reply = tokio::task::spawn_blocking(move || health.reply()).await.map_err(|_| failed())??;
+            let reply =
+                tokio::task::spawn_blocking(move || health.reply()).await.map_err(|_| locate_error!(failed()))??;
             ("200 OK", "text/plain; version=0.0.4", reply.metrics)
         }
         _ => ("404 Not Found", "text/plain", b"not found\n".to_vec()),

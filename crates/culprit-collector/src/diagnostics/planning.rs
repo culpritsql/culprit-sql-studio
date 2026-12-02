@@ -1,5 +1,6 @@
 //! Recipe declarations explain withheld native questions; they never open a source or grant admission.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeMap;
 pub(super) mod source_read;
 pub(crate) use source_read::continuation_due;
@@ -11,7 +12,8 @@ pub(super) fn canonical_catalog(mut recipes: Vec<RecipeDescriptor>) -> Result<Ve
         let mut subjects = std::mem::take(&mut recipe.subjects)
             .into_iter()
             .map(|subject| {
-                let key = serde_json::to_vec(&subject).map_err(|_| CollectionStop::InvalidPage.error())?;
+                let key =
+                    serde_json::to_vec(&subject).map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
                 Ok((key, subject))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -81,10 +83,10 @@ pub(super) fn qualify_questions(
     let mut rows = BTreeMap::new();
     for row in &input.rows {
         let TelemetryRecord::Activity(original) = &row.row.record else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
         if rows.insert(&original.key, row).is_some() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
     }
     for episode in &mut update.checkpoint.episodes {
@@ -118,13 +120,13 @@ pub(super) fn qualify_questions(
             }
             continue;
         }
-        let key = episode.signal.activity_key().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-        let row = rows.get(key).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let key = episode.signal.activity_key().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let row = rows.get(key).ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         if row.reference != episode.latest {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let TelemetryRecord::Activity(original) = &row.row.record else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
         let plan = if population {
             episode.plan_page_wait_tasks_focus(&input.activity_frame()?)?
@@ -146,7 +148,7 @@ pub(super) fn qualify_questions(
     }
     update.step_id = digest(
         &serde_json::to_vec(&("diagnostic-recipe-policy-v1", &update.step_id, recipes))
-            .map_err(|_| CollectionStop::InvalidPage.error())?,
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
     );
     source_read::qualify(input, assignment, update)
 }
@@ -216,7 +218,7 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
             }
             revision.id = revision.expected_id()?;
             if !revision.is_valid() {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             *episode = revision.episode.clone();
             revisions.insert(episode.id.clone(), revision);
@@ -226,7 +228,7 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
     // Revisions for terminal episodes already omitted by the observer remain in this immutable history.
     update.revisions = revisions.into_values().collect();
     if !update.checkpoint.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(())
 }

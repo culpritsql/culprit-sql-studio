@@ -1,6 +1,7 @@
 //! Reconcile historical native groups before a new original observation can enroll a follow-up.
 use super::*;
 use crate::delivery::diagnostic_recovery::authenticate_original_capture;
+use culprit_core::locate_error;
 use culprit_evidence::delivery::originals::MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS;
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -29,16 +30,16 @@ async fn reconcile_originals(
         .collect::<Vec<_>>();
     let keys = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?.group_keys()?;
     if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     let witness = outbox.original_history_witness().await?;
     let mut reconciled = outbox.local_original_groups(&keys).await?;
     let missing =
         keys.iter().filter(|key| reconciled.get(*key).is_some_and(Option::is_none)).cloned().collect::<Vec<_>>();
     if !witness.is_complete() && !missing.is_empty() {
-        let store = recovery.ok_or_else(|| DeliveryProblem::NotReady.error())?;
+        let store = recovery.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         if outbox.recovery_store_id() != Some(store.id()) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let lookup = store.diagnostic_original_groups(&missing).await?;
         lookup.validate_for(&missing)?;
@@ -60,7 +61,7 @@ fn deferred(error: Error) -> Error {
     if matches!(stop, CollectionStop::Cancelled | CollectionStop::TimedOut) {
         return error;
     }
-    Error::new(error.code, culprit_core::t!("diagnostic.history.reconciliation_deferred"))
+    locate_error!(Error::new(error.code, culprit_core::t!("diagnostic.history.reconciliation_deferred")))
         .with_detail(error.detail.unwrap_or(ErrorDetail::CollectionStopped(CollectionStop::SourceUnavailable)))
 }
 

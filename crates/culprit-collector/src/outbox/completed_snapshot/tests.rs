@@ -272,7 +272,7 @@ async fn an_unconfirmed_native_owner_cannot_gain_authority_from_a_ready_state_la
                         "UPDATE captures SET source_work=?1",
                         [super::super::journal::encode(&SourceWorkState::Unconfirmed)?],
                     )
-                    .map_err(super::super::storage)?;
+                    .map_err(|_| super::super::storage())?;
                 Ok(())
             }
         })

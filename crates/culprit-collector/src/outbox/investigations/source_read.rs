@@ -1,5 +1,7 @@
 //! One authenticated result retains bounded original rows only for closed answer families.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 
 impl Files {
     /// Exact saved-lineage lookup only. The caller still authenticates canonical result bytes and consumption
@@ -9,10 +11,10 @@ impl Files {
         intent: &DiagnosticInvestigationIntent,
     ) -> Result<Option<DiagnosticCaptureRef>> {
         if !intent.is_valid() || !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let lineage = DiagnosticInvestigationLineage::from_intent(intent)?;
-        let encoded = encode_investigation(Some(&lineage))?.ok_or_else(integrity)?;
+        let encoded = encode_investigation(Some(&lineage))?.ok_or_else(|| locate_error!(integrity()))?;
         let mut query = self
             .journal
             .conn
@@ -20,22 +22,22 @@ impl Files {
                 "SELECT parent_json FROM diagnostic_inputs WHERE controller_version=?1 AND acknowledged=1
              AND evidence_only=0 AND lineage_json=?2 LIMIT 2",
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let rows = query
             .query_map(params![DIAGNOSTIC_CONTROLLER_VERSION, encoded], |row| row.get::<_, String>(0))
-            .map_err(storage)?
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         match rows.as_slice() {
             [] => Ok(None),
             [parent] => {
                 let parent: DiagnosticCaptureRef = decode(parent)?;
                 if !parent.is_valid() {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 Ok(Some(parent))
             }
-            _ => Err(integrity()),
+            _ => Err(locate_error!(integrity())),
         }
     }
 
@@ -44,7 +46,9 @@ impl Files {
         event: &DiagnosticInvestigationEvent,
         input: &DiagnosticInput,
     ) -> Result<CollectionDescription> {
-        let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome else { return Err(integrity()) };
+        let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome else {
+            return Err(locate_error!(integrity()));
+        };
         // The private input was constructed by the same canonical local verifier, or by authenticated
         // committed-range recovery. It attests a capture, not that history rows have been materialized here.
         if !event.is_valid()
@@ -57,7 +61,7 @@ impl Files {
                 .as_ref()
                 .is_none_or(|lineage| !lineage.matches_intent(&event.intent.focus, &event.intent))
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(input.source.clone())
     }
@@ -89,54 +93,54 @@ impl Files {
         match &stage.state {
             SourceReadStageState::Pending | SourceReadStageState::Deferred { .. } => {
                 if !crate::diagnostics::continuation_due(&revision.episode, &stage.focus) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 if revision
                     .investigation
                     .as_ref()
                     .is_some_and(|event| matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. }))
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             SourceReadStageState::Recovered => {
                 if revision.episode.lifecycle != DiagnosticLifecycle::Resolved
                     || !stage.focus.question.requires_live_episode()
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             SourceReadStageState::Collecting => {
                 let event = stage_event(revision, stage)?;
                 if !matches!(event.outcome, DiagnosticInvestigationOutcome::Admitted) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 let expected = before
-                    .ok_or_else(integrity)?
+                    .ok_or_else(|| locate_error!(integrity()))?
                     .transition_source_read(&stage.focus, SourceReadStageState::Collecting)?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             SourceReadStageState::Stopped { issue } => {
                 let event = stage_event(revision, stage)?;
                 if !matches!(&event.outcome, DiagnosticInvestigationOutcome::Stopped { issue: actual } if actual == issue)
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 let expected = before
-                    .ok_or_else(integrity)?
+                    .ok_or_else(|| locate_error!(integrity()))?
                     .transition_source_read(&stage.focus, SourceReadStageState::Stopped { issue: issue.clone() })?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             SourceReadStageState::Answered { answer } => {
                 let event = stage_event(revision, stage)?;
-                let source = result_source.ok_or_else(integrity)?;
+                let source = result_source.ok_or_else(|| locate_error!(integrity()))?;
                 let (basis_source, basis) = self.diagnostic_reference(&stage.focus.basis)?;
                 let rows = input.rows.iter().map(|row| (&row.reference, &row.row)).collect::<Vec<_>>();
-                let expected = before.ok_or_else(integrity)?.complete_source_read_from_originals(
+                let expected = before.ok_or_else(|| locate_error!(integrity()))?.complete_source_read_from_originals(
                     &event.intent,
                     &basis_source,
                     &basis,
@@ -145,15 +149,19 @@ impl Files {
                     &rows,
                 )?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             SourceReadStageState::Captured { capture } => {
                 let event = stage_event(revision, stage)?;
-                let source = result_source.ok_or_else(integrity)?;
-                let expected = before.ok_or_else(integrity)?.complete_source_read(&event.intent, source, capture)?;
+                let source = result_source.ok_or_else(|| locate_error!(integrity()))?;
+                let expected = before.ok_or_else(|| locate_error!(integrity()))?.complete_source_read(
+                    &event.intent,
+                    source,
+                    capture,
+                )?;
                 if expected.source_reads != revision.episode.source_reads {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
         }
@@ -165,9 +173,9 @@ fn stage_event<'a>(
     revision: &'a DiagnosticRevision,
     stage: &SourceReadStage,
 ) -> Result<&'a DiagnosticInvestigationEvent> {
-    let event = revision.investigation.as_ref().ok_or_else(integrity)?;
+    let event = revision.investigation.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     match &event.intent.focus {
         DiagnosticFocus::SourceRead { focus } if **focus == stage.focus => Ok(event),
-        _ => Err(integrity()),
+        _ => Err(locate_error!(integrity())),
     }
 }

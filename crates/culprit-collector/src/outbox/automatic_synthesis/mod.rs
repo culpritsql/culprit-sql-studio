@@ -4,7 +4,9 @@ use super::completed_capture::{CaptureWork, CompletedCaptureRead, ReadControl};
 use super::completed_synthesis::SynthesisCapture;
 use super::journal as capture_journal;
 use super::{Files, Outbox, OutboxDelivery, problem, storage};
+use crate::failure::sqlite_failure;
 use crate::synthesis::*;
+use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
 use tokio::time::Instant;
 mod catalog;
@@ -105,7 +107,7 @@ impl OutboxDelivery {
                 }
                 Err(error) => {
                     if control.is_cancelled() {
-                        return Err(CollectionStop::Cancelled.error());
+                        return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
                     let stopped = control.check().err();
                     if stopped.is_none()
@@ -130,7 +132,7 @@ impl OutboxDelivery {
                     // No output owner exists and canonical/native work has already returned. Only the
                     // bounded terminal transaction remains; it cannot restart a read or renew its allowance.
                     if control.is_cancelled() {
-                        return Err(CollectionStop::Cancelled.error());
+                        return Err(locate_error!(CollectionStop::Cancelled.error()));
                     }
                     let failure = stopped.unwrap_or(error);
                     journal::failed(&mut files.journal.conn, &job, failure.code)?;
@@ -148,7 +150,7 @@ fn control(operation: OperationHandle, budget: super::CompletedCaptureBudget) ->
     budget.validate()?;
     let deadline = Instant::now()
         .checked_add(budget.timeout.min(operation.remaining()))
-        .ok_or_else(|| CollectionStop::TimedOut.error())?;
+        .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
     let control = ReadControl::Operation { operation, deadline };
     control.check()?;
     Ok(control)
@@ -157,12 +159,12 @@ fn control(operation: OperationHandle, budget: super::CompletedCaptureBudget) ->
 impl Files {
     fn register_synthesis(&mut self, registration: &SynthesisRegistration) -> Result<()> {
         if self.native_reservation_started || !self.local_output_mutation_ready()? {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         let headroom = MAX_DERIVED_OUTPUT_BYTES as u64 + super::CAPTURE_ALLOWANCE + super::MAX_REQUEST_BYTES as u64;
         if self.journal.limits.max_captures < 2 || self.journal.limits.max_bytes <= headroom + super::CAPTURE_ALLOWANCE
         {
-            return Err(problem(OutboxProblem::Capacity));
+            return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         journal::install(&mut self.journal.conn, registration)?;
         self.synthesis_registered = true;
@@ -171,10 +173,10 @@ impl Files {
     pub(super) fn synthesis_host_ready(&self, request: &CollectionRequest) -> Result<()> {
         let configured = journal::registration(&self.journal.conn)?.is_some();
         if self.synthesis_registered && !configured {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if !request.collection().is_local_output() && configured && !self.synthesis_registered {
-            return Err(problem(OutboxProblem::RecoveryRequired));
+            return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
         }
         Ok(())
     }
@@ -186,7 +188,7 @@ impl Files {
                 [primary],
                 |row| row.get(0),
             )
-            .map_err(storage)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
 }
 

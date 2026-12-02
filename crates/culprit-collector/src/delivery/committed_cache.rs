@@ -1,5 +1,6 @@
 //! Bounded process-local capabilities. Every cache miss reopens the authoritative recovery store.
 use super::recovery::RecoveryStore;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use std::collections::BTreeMap;
@@ -30,22 +31,32 @@ impl CommittedRangeCache {
         self.clock = self.clock.saturating_add(1);
         if let Some(entry) = self.entries.get_mut(&key) {
             if entry.range.manifest_digest() != expected_digest || entry.encoded_bytes != encoded_bytes {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "delivery.committed_cache.hit.matches_manifest"
+                ));
             }
             entry.used = self.clock;
             return Ok(entry.range.clone());
         }
         let range = culprit_evidence::delivery::recovery::reopen(store, id).await?;
         if range.manifest_digest() != expected_digest {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.committed_cache.fetched.matches_manifest"
+            ));
         }
         if encoded_bytes > MAX_ENCODED_BYTES {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         while self.entries.len() >= MAX_ENTRIES || self.encoded_bytes + encoded_bytes > MAX_ENCODED_BYTES {
             let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.used).map(|(key, _)| key.clone());
-            let key = oldest.ok_or_else(|| DeliveryProblem::Integrity.error())?;
-            let removed = self.entries.remove(&key).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            let key = oldest.ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "delivery.committed_cache.eviction.oldest_exists")
+            })?;
+            let removed = self.entries.remove(&key).ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "delivery.committed_cache.eviction.entry_exists")
+            })?;
             self.encoded_bytes -= removed.encoded_bytes;
         }
         self.encoded_bytes += encoded_bytes;

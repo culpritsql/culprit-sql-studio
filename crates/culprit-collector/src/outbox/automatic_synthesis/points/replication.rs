@@ -1,5 +1,6 @@
 //! The collector pins the same consecutive predecessors that archive replay will accept.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn select(
     conn: &Connection,
@@ -7,7 +8,7 @@ pub(super) fn select(
     capture: &DiagnosticCaptureRef,
     context: &NativeReadContext,
 ) -> Result<PointSelection> {
-    let scope = scope(context)?.ok_or_else(integrity)?;
+    let scope = scope(context)?.ok_or_else(|| locate_error!(integrity()))?;
     let candidates = heads::select(conn, &scope)?;
     selection::validate_scope(&candidates, &scope)?;
     let history = ReplicationHistory::select(

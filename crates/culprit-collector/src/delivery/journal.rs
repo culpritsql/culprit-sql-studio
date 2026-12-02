@@ -1,7 +1,9 @@
 //! Side effects have a durable intent. Notification cursors and the resulting work hints commit together.
 use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
+use crate::failure::{io_failure, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, DeliveryProblem, digest},
@@ -45,17 +47,17 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
-fn storage(_: impl std::fmt::Display) -> culprit_core::Error {
+fn storage() -> culprit_core::Error {
     DeliveryProblem::Storage.error()
 }
 fn integrity() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
 }
 fn encode(value: &impl Serialize) -> Result<String> {
-    serde_json::to_string(value).map_err(|_| integrity())
+    serde_json::to_string(value).map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
 }
 fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
-    serde_json::from_str(value).map_err(|_| integrity())
+    serde_json::from_str(value).map_err(|_| locate_error!(integrity()))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -123,32 +125,44 @@ struct Journal {
 impl Journal {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        durable_fs::create_directory(root).map_err(storage)?;
-        durable_fs::create_file(&root.join("owner.lock")).map_err(storage)?.sync_all().map_err(storage)?;
-        durable_fs::create_file(&root.join("delivery.sqlite3")).map_err(storage)?.sync_all().map_err(storage)?;
+        durable_fs::create_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::create_file(&root.join("owner.lock"))
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .sync_all()
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::create_file(&root.join("delivery.sqlite3"))
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .sync_all()
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let connection = Connection::open(root.join("delivery.sqlite3")).map_err(storage)?;
+        let connection = Connection::open(root.join("delivery.sqlite3"))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&connection)?;
         connection.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);
           CREATE TABLE delivery_manifests(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
           CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')));
           CREATE INDEX retired_delivery ON deliveries(phase,ordinal);
-          CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);").map_err(storage)?;
-        connection.execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract)?]).map_err(storage)?;
-        durable_fs::sync_directory(root).map_err(storage)?;
+          CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        connection
+            .execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract)?])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         Ok(Self { contract, connection, _owner: owner })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
         let owner = own(root)?;
-        durable_fs::regular_file(&root.join("delivery.sqlite3")).map_err(storage)?;
-        let connection = Connection::open(root.join("delivery.sqlite3")).map_err(storage)?;
+        durable_fs::regular_file(&root.join("delivery.sqlite3"))
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let connection = Connection::open(root.join("delivery.sqlite3"))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&connection)?;
-        let stored: String =
-            connection.query_row("SELECT contract FROM identity", [], |row| row.get(0)).map_err(storage)?;
+        let stored: String = connection
+            .query_row("SELECT contract FROM identity", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if decode::<Contract>(&stored)? != contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         Ok(Self { contract, connection, _owner: owner })
     }
@@ -157,24 +171,26 @@ impl Journal {
     }
     fn bind_store(&self, store_id: &str) -> Result<()> {
         if !valid_digest(store_id) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
-        let existing: Option<String> =
-            self.connection.query_row("SELECT store_id FROM identity", [], |row| row.get(0)).map_err(storage)?;
+        let existing: Option<String> = self
+            .connection
+            .query_row("SELECT store_id FROM identity", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if existing.as_deref().is_some_and(|existing| existing != store_id) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         self.connection
             .execute("UPDATE identity SET store_id=?1 WHERE store_id IS NULL", [store_id])
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(())
     }
     fn restore(&mut self, range: &CommittedRange, priority: HydrationPriority) -> Result<()> {
         if range.manifest().digest()? != range.manifest_digest() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if range.manifest().contract != self.contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         self.bind_store(range.store_id())?;
         let state = State { phase: DeliveryPhase::Committed, ..State::default() };
@@ -194,44 +210,46 @@ impl Journal {
     ) -> Result<()> {
         manifest.validate()?;
         if manifest.contract != self.contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let json = encode(manifest)?;
         let sha = digest(json.as_bytes());
-        let directory = directory.to_str().ok_or_else(integrity)?;
+        let directory = directory.to_str().ok_or_else(|| locate_error!(integrity()))?;
         if directory.len() > 4096 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let tx = self.connection.transaction().map_err(storage)?;
+        let tx = self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let existing: Option<String> = tx
             .query_row("SELECT sha FROM delivery_manifests WHERE id=?1", [&manifest.range_id], |row| row.get(0))
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(existing) = existing {
             if existing != sha {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             return Ok(());
         }
-        let count: i64 = tx.query_row("SELECT count(*) FROM deliveries", [], |row| row.get(0)).map_err(storage)?;
+        let count: i64 = tx
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if count >= i64::from(priority.range_limit()) {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let used: i64 = tx
             .query_row("SELECT coalesce(sum(bytes),0) FROM delivery_manifests", [], |row| row.get(0))
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if u64::try_from(used)
-            .map_err(|_| integrity())?
+            .map_err(|_| locate_error!(integrity()))?
             .checked_add(json.len() as u64)
             .is_none_or(|total| total > priority.metadata_limit())
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         tx.execute(
             "INSERT INTO delivery_manifests VALUES(?1,?2,?3,?4)",
             params![manifest.range_id, json, sha, json.len() as i64],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute(
             "INSERT INTO deliveries(id,directory,state,version,captured_at,phase) VALUES(?1,?2,?3,0,?4,json_extract(?3,'$.phase'))",
             params![
@@ -239,17 +257,17 @@ impl Journal {
                 directory,
                 encode(initial)?,
                 chrono::DateTime::parse_from_rfc3339(&manifest.collected_until)
-                    .map_err(|_| integrity())?
+                    .map_err(|_| locate_error!(integrity()))?
                     .timestamp_millis()
             ],
         )
-        .map_err(storage)?;
-        tx.commit().map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(())
     }
     pub(crate) fn load(&self, id: &str) -> Result<PendingRange> {
         if !valid_digest(id) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let (json, sha, directory, state, version): (String, String, String, String, i64) = self
             .connection
@@ -257,15 +275,15 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
             })
             .optional()
-            .map_err(storage)?
-            .ok_or_else(|| DeliveryProblem::NotReady.error())?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         if json.len() > MAX_MANIFEST_BYTES || digest(json.as_bytes()) != sha {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let manifest: RangeManifest = decode(&json)?;
         manifest.validate()?;
         if manifest.contract != self.contract || manifest.range_id != id {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok(PendingRange {
             manifest: Arc::new(manifest),
@@ -277,35 +295,42 @@ impl Journal {
         })
     }
     fn save(&mut self, id: &str, state: &State, version: i64) -> Result<i64> {
-        let next_version = version.checked_add(1).ok_or_else(integrity)?;
+        let next_version =
+            version.checked_add(1).ok_or_else(|| locate_error!(integrity(), "delivery.journal.version_advances"))?;
         let changed = self
             .connection
             .execute(
                 "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2 AND version=?3",
                 params![encode(state)?, id, version],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if changed != 1 {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         Ok(next_version)
     }
     fn backlog(&self) -> Result<DeliveryBacklog> {
         // The covering index keeps this independent of native payload/manifest size.
-        let mut statement = self.connection.prepare(BACKLOG_QUERY).map_err(storage)?;
-        let mut rows = statement.query([]).map_err(storage)?;
+        let mut statement = self
+            .connection
+            .prepare(BACKLOG_QUERY)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut rows = statement.query([]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut result = DeliveryBacklog::default();
-        while let Some(row) = rows.next().map_err(storage)? {
-            let phase: String = row.get(0).map_err(storage)?;
+        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            let phase: String = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             let phase: DeliveryPhase =
-                serde_json::from_value(serde_json::Value::String(phase)).map_err(|_| integrity())?;
-            let count: u32 = row.get(1).map_err(storage)?;
+                serde_json::from_value(serde_json::Value::String(phase)).map_err(|_| locate_error!(integrity()))?;
+            let count: u32 = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             match phase {
                 DeliveryPhase::Retired => (),
                 DeliveryPhase::Quarantined => result.quarantined = count,
                 _ => {
-                    result.pending = result.pending.checked_add(count).ok_or_else(integrity)?;
-                    if let Some(at) = row.get::<_, Option<i64>>(2).map_err(storage)? {
+                    result.pending = result.pending.checked_add(count).ok_or_else(|| locate_error!(integrity()))?;
+                    if let Some(at) = row
+                        .get::<_, Option<i64>>(2)
+                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+                    {
                         result.oldest_pending_collection_ms =
                             Some(result.oldest_pending_collection_ms.map_or(at, |old| old.min(at)));
                     }
@@ -316,43 +341,43 @@ impl Journal {
     }
     fn status(&self, id: &str) -> Result<DeliveryEntry> {
         if !valid_digest(id) {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         let row:Option<(String,Option<u32>,i64,Option<String>)>=self.connection.query_row(
             "SELECT phase,json_extract(state,'$.attempt.ordinal'),json_extract(state,'$.retry_at_ms'),json_extract(state,'$.problem') FROM deliveries WHERE id=?1",
             [id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
-        ).optional().map_err(storage)?;
-        let (phase, attempt, retry, problem) = row.ok_or_else(|| DeliveryProblem::NotReady.error())?;
+        ).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let (phase, attempt, retry, problem) = row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
         Ok(DeliveryEntry {
             range_id: id.into(),
-            phase: serde_json::from_value(decode_enum(phase)).map_err(|_| integrity())?,
+            phase: serde_json::from_value(decode_enum(phase)).map_err(|_| locate_error!(integrity()))?,
             attempt: attempt.unwrap_or(0),
             retry_at_ms: retry.to_string(),
             problem: problem
-                .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| integrity()))
+                .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| locate_error!(integrity())))
                 .transpose()?,
         })
     }
     pub fn pending(&self, after: u64, limit: u32) -> Result<(Vec<String>, Option<u64>)> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let after = i64::try_from(after).map_err(|_| integrity())?;
+        let after = i64::try_from(after).map_err(|_| locate_error!(integrity()))?;
         let mut statement = self
             .connection
             .prepare("SELECT ordinal,id FROM deliveries WHERE ordinal>?1 AND phase NOT IN ('retired','quarantined') ORDER BY ordinal LIMIT ?2")
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let rows = statement
             .query_map(params![after, limit + 1], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut ids = Vec::new();
         let mut last = after;
         let mut next = None;
         for (visited, row) in rows.enumerate() {
-            let (ordinal, id) = row.map_err(storage)?;
+            let (ordinal, id) = row.map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             if visited == limit as usize {
-                next = Some(u64::try_from(last).map_err(|_| integrity())?);
+                next = Some(u64::try_from(last).map_err(|_| locate_error!(integrity()))?);
                 break;
             }
             last = ordinal;
@@ -362,42 +387,44 @@ impl Journal {
     }
     fn recent_pending(&self, limit: u32) -> Result<Vec<String>> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let mut statement = self
             .connection
             .prepare(
                 "SELECT id FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT ?1",
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         statement
             .query_map([limit], |row| row.get(0))
-            .map_err(storage)?
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
             .collect::<std::result::Result<_, _>>()
-            .map_err(storage)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
     pub fn poll_cursor(&self) -> Result<Option<String>> {
-        self.connection.query_row("SELECT poll_cursor FROM identity", [], |row| row.get(0)).map_err(storage)
+        self.connection
+            .query_row("SELECT poll_cursor FROM identity", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
     }
     pub fn apply_updates(&mut self, updates: &DeliveryUpdates) -> Result<()> {
         if updates.updates.len() > MAX_UPDATE_PAGE
             || updates.next_cursor.len() > culprit_core::telemetry::MAX_CURSOR_BYTES
         {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let tx = self.connection.transaction().map_err(storage)?;
+        let tx = self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         for update in &updates.updates {
             let (id, quarantine) = match update {
                 DeliveryUpdate::Retry { range_id } | DeliveryUpdate::Reconcile { range_id } => (range_id, false),
                 DeliveryUpdate::Quarantine { range_id } => (range_id, true),
             };
             if !valid_digest(id) {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let state: Option<String> = tx
                 .query_row("SELECT state FROM deliveries WHERE id=?1", [id], |row| row.get(0))
                 .optional()
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             if let Some(state) = state {
                 let mut state: State = decode(&state)?;
                 state.reconcile = true;
@@ -410,38 +437,39 @@ impl Journal {
                     "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
                     params![encode(&state)?, id],
                 )
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             }
         }
         tx.execute(
             "UPDATE identity SET poll_cursor=?1,reconcile_after=CASE WHEN ?2 THEN '0' ELSE reconcile_after END",
             params![updates.next_cursor, updates.expired],
         )
-        .map_err(storage)?;
-        tx.commit().map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(())
     }
     /// Expired notification status starts a persisted, bounded scan of pending ranges.
     pub fn reconcile_expired(&mut self, limit: u32) -> Result<u32> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let tx = self.connection.transaction().map_err(storage)?;
-        let after: Option<String> =
-            tx.query_row("SELECT reconcile_after FROM identity", [], |row| row.get(0)).map_err(storage)?;
+        let tx = self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let after: Option<String> = tx
+            .query_row("SELECT reconcile_after FROM identity", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let Some(after) = after else { return Ok(0) };
-        let after = after.parse::<i64>().map_err(|_| integrity())?;
+        let after = after.parse::<i64>().map_err(|_| locate_error!(integrity()))?;
         let selected = {
             let mut query = tx
                 .prepare("SELECT ordinal,id,state FROM deliveries WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             query
                 .query_map(params![after, limit], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
                 })
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
                 .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(storage)?
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
         };
         for (_, id, state) in &selected {
             let mut state: State = decode(state)?;
@@ -452,12 +480,13 @@ impl Journal {
                     "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
                     params![encode(&state)?, id],
                 )
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             }
         }
         let next = if selected.len() == limit as usize { selected.last().map(|row| row.0.to_string()) } else { None };
-        tx.execute("UPDATE identity SET reconcile_after=?1", [next]).map_err(storage)?;
-        tx.commit().map_err(storage)?;
+        tx.execute("UPDATE identity SET reconcile_after=?1", [next])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(selected.len() as u32)
     }
 }
@@ -480,10 +509,18 @@ impl DeliveryJournal {
         DeliveryHealthReader { state: self.state.clone() }
     }
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
-        Ok(Self { state: BlockingState::new(Journal::create(root, contract)?, || DeliveryProblem::Storage.error()) })
+        Ok(Self {
+            state: BlockingState::new(Journal::create(root, contract)?, || {
+                locate_error!(DeliveryProblem::Storage.error())
+            }),
+        })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
-        Ok(Self { state: BlockingState::new(Journal::open(root, contract)?, || DeliveryProblem::Storage.error()) })
+        Ok(Self {
+            state: BlockingState::new(Journal::open(root, contract)?, || {
+                locate_error!(DeliveryProblem::Storage.error())
+            }),
+        })
     }
     pub async fn register(&self, range: &PreparedRange) -> Result<()> {
         self.state
@@ -518,12 +555,12 @@ impl DeliveryJournal {
                     journal.bind_store(range.store_id())?;
                     let entry = journal.load(&range.manifest().range_id)?;
                     if entry.state.phase != DeliveryPhase::Committed || entry.manifest.as_ref() != range.manifest() {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     journal
                         .connection
                         .execute("DELETE FROM delivery_manifests WHERE id=?1", [entry.id()])
-                        .map_err(storage)?;
+                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                     Ok(())
                 }
             })
@@ -547,7 +584,7 @@ impl DeliveryJournal {
     }
     pub(crate) async fn compact_retired(&self, limit: u32) -> Result<()> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         self.state
             .run(|| {
@@ -560,7 +597,7 @@ impl DeliveryJournal {
                 ORDER BY ordinal LIMIT ?2)",
                             params![encode(&DeliveryPhase::Retired)?, limit],
                         )
-                        .map_err(storage)?;
+                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
                     Ok(())
                 }
             })
@@ -596,9 +633,9 @@ impl DeliveryJournal {
 }
 fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
     durable_fs::own_file(&root.join("owner.lock")).map_err(|error| match error {
-        durable_fs::OwnershipError::InvalidFile => integrity(),
-        durable_fs::OwnershipError::Contended => DeliveryProblem::Fenced.error(),
-        durable_fs::OwnershipError::Io(error) => storage(error),
+        durable_fs::OwnershipError::InvalidFile => locate_error!(integrity()),
+        durable_fs::OwnershipError::Contended => locate_error!(DeliveryProblem::Fenced.error()),
+        durable_fs::OwnershipError::Io(error) => io_failure(locate_error!(storage()), &error),
     })
 }
 
@@ -607,8 +644,10 @@ fn configure(connection: &Connection) -> Result<()> {
         .execute_batch(
             "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;",
         )
-        .map_err(storage)?;
-    connection.pragma_update(None, "max_page_count", JOURNAL_PAGES).map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    connection
+        .pragma_update(None, "max_page_count", JOURNAL_PAGES)
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     Ok(())
 }
 

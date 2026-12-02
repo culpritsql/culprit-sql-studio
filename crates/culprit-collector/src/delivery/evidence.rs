@@ -1,4 +1,6 @@
 //! Local sealed-file preparation; the shared crate owns immutable manifest and receipt semantics.
+use crate::failure::io_failure;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::{contract::*, evidence::*};
 use std::{
@@ -25,29 +27,29 @@ impl PreparedRange {
             || !manifest.references.is_valid()
             || !manifest.references.integrity_complete
         {
-            return Err(DeliveryProblem::NotReady.error());
+            return Err(locate_error!(DeliveryProblem::NotReady.error()));
         }
-        manifest.request.validate().map_err(|_| DeliveryProblem::Integrity.error())?;
-        manifest.investigation_intent().map_err(|_| DeliveryProblem::Integrity.error())?;
+        manifest.request.validate().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+        manifest.investigation_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         let mut native_manifest_bytes = Vec::new();
         crate::durable_fs::regular_file(&directory.join("manifest.json"))
-            .map_err(|_| DeliveryProblem::Storage.error())?
+            .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
-            .map_err(|_| DeliveryProblem::Storage.error())?;
+            .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
         if native_manifest_bytes.len() > 128 * 1024
             || serde_json::from_slice::<serde_json::Value>(&native_manifest_bytes)
-                .map_err(|_| DeliveryProblem::Integrity.error())?
-                != serde_json::to_value(manifest).map_err(|_| DeliveryProblem::Integrity.error())?
+                .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
+                != serde_json::to_value(manifest).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
         {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let mut batches = Vec::new();
         let mut total_rows = 0usize;
         for file in &manifest.files {
             let mut input = BufReader::new(
                 crate::durable_fs::regular_file(&directory.join(&file.file))
-                    .map_err(|_| DeliveryProblem::Storage.error())?
+                    .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?
                     .take(u64::from(file.bytes) + 1),
             );
             let mut rows = Vec::new();
@@ -57,29 +59,30 @@ impl PreparedRange {
                 let read = (&mut input)
                     .take(MAX_RECORD_BYTES as u64 + 1)
                     .read_until(b'\n', &mut line)
-                    .map_err(|_| DeliveryProblem::Storage.error())?;
+                    .map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
                 if read == 0 {
                     break;
                 }
                 if line.len() > MAX_RECORD_BYTES || line.last() != Some(&b'\n') {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
                 let row: ExportedRecord =
-                    serde_json::from_slice(&line).map_err(|_| DeliveryProblem::Integrity.error())?;
+                    serde_json::from_slice(&line).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
                 if row.batch_id != file.batch_id || row.capture != manifest.capture || !row.record.is_valid() {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
-                let ordinal = u32::try_from(rows.len() + 1).map_err(|_| DeliveryProblem::Capacity.error())?;
+                let ordinal =
+                    u32::try_from(rows.len() + 1).map_err(|_| locate_error!(DeliveryProblem::Capacity.error()))?;
                 rows.push(RowReceipt::from_export(&row, ordinal)?);
                 total_rows += 1;
                 if total_rows > MAX_RANGE_RECORDS {
-                    return Err(DeliveryProblem::Capacity.error());
+                    return Err(locate_error!(DeliveryProblem::Capacity.error()));
                 }
             }
             if rows.len() != file.rows as usize {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
-            let sha = file.sha256.clone().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            let sha = file.sha256.clone().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
             batches.push(BatchManifest {
                 batch_id: file.batch_id.clone(),
                 stream: file.stream,
@@ -91,7 +94,7 @@ impl PreparedRange {
             });
         }
         let range_id = range_id_for(&contract, &manifest.capture)?;
-        let source = manifest.description.as_ref().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let source = manifest.description.as_ref().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if let Some(range) = source.observation.file_feed_range() {
             let advance = StreamAdvance::from_file_range(range)?;
             if !advances.contains(&advance) {
@@ -107,7 +110,10 @@ impl PreparedRange {
             source: source.clone(),
             reference_coverage: manifest.references.clone(),
             collected_from: manifest.started_at.clone(),
-            collected_until: manifest.finished_at.clone().ok_or_else(|| DeliveryProblem::NotReady.error())?,
+            collected_until: manifest
+                .finished_at
+                .clone()
+                .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?,
             source_queries: manifest.source_queries,
             read_metrics: manifest.read_metrics.clone(),
             batches,

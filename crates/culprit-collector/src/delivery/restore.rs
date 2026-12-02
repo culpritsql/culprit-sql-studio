@@ -4,6 +4,7 @@ use super::diagnostic_recovery::load_diagnostic_input;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
 use super::recovery::RecoveryStore;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_evidence::delivery::recovery::RecoveryPage;
@@ -42,12 +43,12 @@ async fn restore_ranges(
     limit: u32,
 ) -> Result<()> {
     if page.ranges.len() > limit as usize {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for manifest in &page.ranges {
         let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
         if committed.manifest() != manifest {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         journal.restore(&committed, HydrationPriority::Historical).await?;
     }
@@ -62,11 +63,11 @@ pub async fn restore_diagnostics_page(
     limit: u32,
 ) -> Result<culprit_evidence::delivery::heads::DiagnosticHeadPage> {
     if outbox.recovery_store_id() != Some(store.id()) {
-        return Err(DeliveryProblem::DestinationChanged.error());
+        return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
     let page = store.diagnostic_heads(cursor, limit).await?;
     if page.heads.len() > limit as usize {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for head in &page.heads {
         outbox.restore_diagnostics(load_diagnostic_checkpoint(store, head).await?).await?;
@@ -83,11 +84,11 @@ pub async fn restore_diagnostic_inputs_page(
     connection_for: impl Fn(&culprit_core::telemetry::CollectionDescription) -> Result<String>,
 ) -> Result<RecoveryPage> {
     if outbox.recovery_store_id() != Some(store.id()) {
-        return Err(DeliveryProblem::DestinationChanged.error());
+        return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
     }
     let page = store.pending_diagnostic_inputs(cursor, limit).await?;
     if page.ranges.len() > limit as usize {
-        return Err(DeliveryProblem::Capacity.error());
+        return Err(locate_error!(DeliveryProblem::Capacity.error()));
     }
     for manifest in &page.ranges {
         if crate::outbox::diagnostic_manifest_eligible(

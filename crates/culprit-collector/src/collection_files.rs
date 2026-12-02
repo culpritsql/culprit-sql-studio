@@ -1,9 +1,11 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
 use crate::durable_fs;
+use crate::failure::io_failure;
 use crate::record_verification::NoObservation;
 use crate::record_verification::RecordFileErrors;
 use crate::record_verification::RecordVerification;
 use chrono::Utc;
+use culprit_core::locate_error;
 use culprit_core::{
     Error, Result, t,
     telemetry::{
@@ -17,7 +19,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::fs::File;
-use std::io;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -51,7 +52,7 @@ impl ObservationFiles {
         investigation: Option<DiagnosticInvestigationLineage>,
     ) -> Result<Self> {
         if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let streams = request.collection().streams();
         let mut writer = Self {
@@ -92,25 +93,28 @@ impl ObservationFiles {
             references: ObservationReferences::default(),
         };
         let initial_manifest = writer.manifest_bytes()?;
-        durable_fs::create_directory(directory).map_err(file_error)?;
+        durable_fs::create_directory(directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         writer.publish_manifest(&initial_manifest)?;
         for &stream in streams {
             writer.outputs.push(OutputFile {
                 handle: Some(
                     durable_fs::create_file(&directory.join(format!("{}.part", stream.file_name())))
-                        .map_err(file_error)?,
+                        .map_err(|io| io_failure(locate_error!(file_error()), &io))?,
                 ),
                 digest: Sha256::new(),
                 seen_rows: HashSet::new(),
             });
         }
-        durable_fs::sync_directory(directory).map_err(file_error)?;
+        durable_fs::sync_directory(directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         Ok(writer)
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
         if !description.matches_request(&self.manifest.request) {
-            return Err(Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
-                .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+            return Err(locate_error!(Error::new(
+                culprit_core::ErrorCode::QueryFailed,
+                t!("collection.invalid_source")
+            ))
+            .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
         }
         self.manifest.description = Some(description);
         self.persist()
@@ -119,7 +123,7 @@ impl ObservationFiles {
     pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
         let mut offset = 0;
         while offset < records.len() {
-            self.begin_page(index).map_err(CollectionStop::error)?;
+            self.begin_page(index).map_err(|stop| locate_error!(stop.error()))?;
             let mut end = (offset + self.manifest.request.budget.page_rows as usize).min(records.len());
             loop {
                 match self.write_page(index, &records[offset..end])? {
@@ -127,7 +131,7 @@ impl ObservationFiles {
                     Some(CollectionStop::ByteLimit | CollectionStop::RowLimit) if end - offset > 1 => {
                         end = offset + (end - offset) / 2;
                     }
-                    Some(reason) => return Err(reason.error()),
+                    Some(reason) => return Err(locate_error!(reason.error())),
                 }
             }
             offset = end;
@@ -205,9 +209,9 @@ impl ObservationFiles {
         output
             .handle
             .as_mut()
-            .ok_or_else(|| Error::internal(t!("collection.file_closed")))?
+            .ok_or_else(|| locate_error!(Error::internal(t!("collection.file_closed"))))?
             .write_all(bytes)
-            .map_err(file_error)?;
+            .map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         output.digest.update(bytes);
         output.seen_rows.extend(records.iter().map(TelemetryRecord::native_identity));
         for record in records {
@@ -221,13 +225,14 @@ impl ObservationFiles {
     pub(crate) fn seal(&mut self, index: usize) -> Result<()> {
         let output = &mut self.outputs[index];
         if let Some(mut handle) = output.handle.take() {
-            handle.flush().map_err(file_error)?;
-            handle.sync_all().map_err(file_error)?;
+            handle.flush().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+            handle.sync_all().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         }
         let file = &mut self.manifest.files[index];
         let name = file.stream.file_name();
-        fs::rename(self.directory.join(&file.file), self.directory.join(name)).map_err(file_error)?;
-        durable_fs::sync_directory(&self.directory).map_err(file_error)?;
+        fs::rename(self.directory.join(&file.file), self.directory.join(name))
+            .map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+        durable_fs::sync_directory(&self.directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         file.file = name.into();
         file.sha256 = Some(output.digest.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect());
         file.status = CollectionStatus::Complete;
@@ -243,14 +248,17 @@ impl ObservationFiles {
     }
 
     pub(crate) fn confirm_source(&mut self, completion: culprit_core::telemetry::SourceCompletion) -> Result<()> {
-        let initial =
-            self.manifest.description.as_ref().ok_or_else(|| Error::internal(t!("collection.invalid_source")))?;
+        let initial = self
+            .manifest
+            .description
+            .as_ref()
+            .ok_or_else(|| locate_error!(Error::internal(t!("collection.invalid_source"))))?;
         let Some(description) = initial.completed(completion)? else {
             self.invalidate(CollectionStop::SourceChanged);
             return Ok(());
         };
         if !description.matches_request(&self.manifest.request) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.manifest.description = Some(description);
         self.source_rechecked = true;
@@ -294,8 +302,8 @@ impl ObservationFiles {
         }
         for output in &mut self.outputs {
             if let Some(mut handle) = output.handle.take() {
-                handle.flush().map_err(file_error)?;
-                handle.sync_all().map_err(file_error)?;
+                handle.flush().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+                handle.sync_all().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
             }
         }
         // This blocking finalizer runs only after the original native owner has closed. Provisional pages
@@ -342,7 +350,7 @@ impl ObservationFiles {
     fn verify_source_records(&self) -> Result<()> {
         let bytes = self.manifest.files.iter().map(|file| u64::from(file.bytes)).sum::<u64>();
         if bytes > u64::from(self.manifest.request.budget.total_bytes) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let errors = RecordFileErrors { integrity: || CollectionStop::InvalidPage.error(), storage: file_error };
         let mut verification = RecordVerification::default();
@@ -359,7 +367,7 @@ impl ObservationFiles {
         }
         let source = self.manifest.description.as_ref();
         if verification.references().coverage(true, source) != self.references.coverage(true, source) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }
@@ -367,15 +375,16 @@ impl ObservationFiles {
         self.publish_manifest(&self.manifest_bytes()?)
     }
     fn manifest_bytes(&self) -> Result<Vec<u8>> {
-        durable_fs::json_bytes(&self.manifest, MAX_MANIFEST_BYTES).map_err(file_error)
+        durable_fs::json_bytes(&self.manifest, MAX_MANIFEST_BYTES).map_err(|_| locate_error!(file_error()))
     }
     fn publish_manifest(&self, bytes: &[u8]) -> Result<()> {
-        durable_fs::publish(&self.directory.join("manifest.json"), bytes).map_err(file_error)
+        durable_fs::publish(&self.directory.join("manifest.json"), bytes)
+            .map_err(|io| io_failure(locate_error!(file_error()), &io))
     }
 }
 
-fn file_error(error: io::Error) -> Error {
-    Error::internal(t!("collection.file_error", error = error.to_string()))
+fn file_error() -> Error {
+    Error::internal(t!("collection.file_error"))
         .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
 }
 
@@ -393,6 +402,27 @@ mod tests {
             },
             budget: CollectionBudget::default(),
         }
+    }
+
+    #[test]
+    fn export_creation_keeps_the_io_class_without_exposing_the_path() {
+        use culprit_core::error::{FailureClass, IoFailure};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = temporary.path().join("private-path-canary").join("observation");
+        let capture = CaptureIdentity { observation_id: "missing-parent".into(), revision: None };
+
+        let error = ObservationFiles::create(&directory, request(), capture, None).err().unwrap();
+
+        assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
+        assert_eq!(error.message, t!("collection.file_error"));
+        assert_eq!(error.hint, None);
+        let diagnostic = error.diagnostic().unwrap();
+        assert_eq!(diagnostic.class, Some(FailureClass::Io(IoFailure::NotFound)));
+        let owner = module_path!().strip_suffix("::tests").unwrap();
+        let line = diagnostic.locator().unwrap().strip_prefix(owner).unwrap().strip_prefix(':').unwrap();
+        assert!(line.parse::<u32>().unwrap() > 0);
     }
 
     #[test]

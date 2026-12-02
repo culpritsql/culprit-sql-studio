@@ -3,6 +3,7 @@ mod http;
 mod synthesis;
 #[cfg(test)]
 pub(crate) mod tests;
+use culprit_core::locate_error;
 use culprit_core::{Result, SourceState, error::ErrorDiagnostic, telemetry::*};
 pub use http::HealthServer;
 use std::{
@@ -117,7 +118,8 @@ impl CollectorHealth {
         for target in inventory.targets.iter().filter(|t| t.shard == shard) {
             for schedule in &target.schedules {
                 let key = (target.id.clone(), schedule.id.clone());
-                let id = digest(&serde_json::to_vec(&key).map_err(|_| DeliveryProblem::Integrity.error())?);
+                let id =
+                    digest(&serde_json::to_vec(&key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?);
                 let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
                     + u64::from(schedule.jitter_seconds) * 1000
                     + u64::from(schedule.budget.total_timeout_ms);
@@ -167,14 +169,14 @@ impl CollectorHealth {
         let selected = inventory.map(|inventory| Self::new(inventory, shard)).transpose()?;
         let schedules = match selected {
             Some(selected) => {
-                let state = selected.state.lock().map_err(|_| DeliveryProblem::Storage.error())?;
+                let state = selected.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
                 state.schedules.clone()
             }
             None => BTreeMap::new(),
         };
-        let mut state = self.state.lock().map_err(|_| DeliveryProblem::Storage.error())?;
+        let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         if state.initialized {
-            return Err(DeliveryProblem::InvalidContract.error());
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         state.schedules = schedules;
         state.monitoring_gaps = summary.gaps.len() as u32 + summary.omitted_gaps;
@@ -241,13 +243,14 @@ impl CollectorHealth {
     }
     pub fn reply(&self) -> Result<HealthReply> {
         use std::io::Write;
-        let state = self.state.lock().map_err(|_| DeliveryProblem::Storage.error())?.clone();
+        let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.clone();
         let now = Instant::now();
         let mut body = crate::durable_fs::LimitedBuffer::new(MAX_METRICS_BYTES);
         let ready = state.ready(now);
         writeln!(body, "culprit_collector_uptime_seconds {}", now.duration_since(state.started).as_secs())
-            .map_err(metric_error)?;
-        writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps).map_err(metric_error)?;
+            .map_err(|_| locate_error!(metric_error()))?;
+        writeln!(body, "culprit_collector_monitoring_gaps {}", state.monitoring_gaps)
+            .map_err(|_| locate_error!(metric_error()))?;
         if let Some(synthesis) = &state.synthesis {
             synthesis.write_metrics(&mut body)?;
         }
@@ -262,7 +265,7 @@ impl CollectorHealth {
                 ("overdue", u64::from(overdue)),
             ] {
                 writeln!(body, "culprit_collector_schedule_{name}{{schedule=\"{}\"}} {count}", schedule.id)
-                    .map_err(metric_error)?;
+                    .map_err(|_| locate_error!(metric_error()))?;
             }
             // An absent timestamp remains unknown, rather than an invented successful age of zero.
             for (name, at) in [
@@ -277,7 +280,7 @@ impl CollectorHealth {
                         schedule.id,
                         now.duration_since(at).as_secs()
                     )
-                    .map_err(metric_error)?;
+                    .map_err(|_| locate_error!(metric_error()))?;
                 }
             }
             if let Some(coverage) = schedule.native_coverage {
@@ -293,12 +296,12 @@ impl CollectorHealth {
                     "culprit_collector_schedule_native_coverage{{schedule=\"{}\",state=\"{state}\"}} 1",
                     schedule.id
                 )
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
             }
         }
         for (problem, count) in &state.delivery_errors {
             writeln!(body, "culprit_collector_delivery_errors_total{{problem=\"{problem}\"}} {count}")
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
         }
         for (labels, count) in &state.failure_diagnostics {
             let FailureLabels { operation, locator, class } = labels;
@@ -306,7 +309,7 @@ impl CollectorHealth {
                 body,
                 "culprit_collector_failure_diagnostics_total{{operation=\"{operation}\",locator=\"{locator}\",class=\"{class}\"}} {count}"
             )
-            .map_err(metric_error)?;
+            .map_err(|_| locate_error!(metric_error()))?;
         }
         if state.failure_diagnostics_overflow > 0 {
             writeln!(
@@ -314,22 +317,27 @@ impl CollectorHealth {
                 "culprit_collector_failure_diagnostics_overflow_total {}",
                 state.failure_diagnostics_overflow
             )
-            .map_err(metric_error)?;
+            .map_err(|_| locate_error!(metric_error()))?;
         }
-        writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries).map_err(metric_error)?;
-        writeln!(body, "culprit_collector_source_fenced {}", u8::from(state.source_fenced)).map_err(metric_error)?;
-        writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled)).map_err(metric_error)?;
+        writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries)
+            .map_err(|_| locate_error!(metric_error()))?;
+        writeln!(body, "culprit_collector_source_fenced {}", u8::from(state.source_fenced))
+            .map_err(|_| locate_error!(metric_error()))?;
+        writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled))
+            .map_err(|_| locate_error!(metric_error()))?;
         for (owner, backlog) in [("archive", &state.archive_backlog), ("delivery", &state.backlog)] {
             let Some(backlog) = backlog else { continue };
-            writeln!(body, "culprit_collector_{owner}_pending_ranges {}", backlog.pending).map_err(metric_error)?;
+            writeln!(body, "culprit_collector_{owner}_pending_ranges {}", backlog.pending)
+                .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_{owner}_quarantined_ranges {}", backlog.quarantined)
-                .map_err(metric_error)?;
+                .map_err(|_| locate_error!(metric_error()))?;
             if let Some(oldest) = backlog.oldest_pending_collection_ms {
                 let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
                 let age = elapsed.max(0) / 1000;
                 writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
-                    .map_err(metric_error)?;
-                writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}").map_err(metric_error)?;
+                    .map_err(|_| locate_error!(metric_error()))?;
+                writeln!(body, "culprit_collector_{owner}_oldest_pending_age_seconds {age}")
+                    .map_err(|_| locate_error!(metric_error()))?;
             }
         }
         if let Some(outbox) = &state.outbox {
@@ -341,19 +349,19 @@ impl CollectorHealth {
                 ("unconfirmed_sources", u64::from(outbox.unconfirmed_sources)),
                 ("unfinished", u64::from(outbox.unfinished)),
             ] {
-                writeln!(body, "culprit_collector_outbox_{name} {count}").map_err(metric_error)?;
+                writeln!(body, "culprit_collector_outbox_{name} {count}").map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        writeln!(body, "culprit_collector_ready {}", u8::from(ready)).map_err(metric_error)?;
+        writeln!(body, "culprit_collector_ready {}", u8::from(ready)).map_err(|_| locate_error!(metric_error()))?;
         Ok(HealthReply { ready, metrics: body.into_bytes() })
     }
     fn with(&self, update: impl FnOnce(&mut State)) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| DeliveryProblem::Storage.error())?;
+        let mut state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
         update(&mut state);
         Ok(())
     }
     pub fn ready(&self) -> Result<bool> {
-        Ok(self.state.lock().map_err(|_| DeliveryProblem::Storage.error())?.ready(Instant::now()))
+        Ok(self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.ready(Instant::now()))
     }
 }
 impl State {
@@ -385,6 +393,6 @@ impl State {
                 || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))
     }
 }
-fn metric_error(_: std::io::Error) -> culprit_core::Error {
+fn metric_error() -> culprit_core::Error {
     DeliveryProblem::Capacity.error()
 }

@@ -9,6 +9,7 @@ use crate::fleet::scheduler::Scheduler;
 use crate::fleet::scheduler::state_failed;
 use crate::fleet::storage::CaptureStorage;
 use crate::outbox::DiagnosticInputState;
+use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -101,7 +102,7 @@ impl Investigations {
         let intents = journal.focused_intents().await?;
         let keys = intents.iter().map(DiagnosticInvestigationIntent::key).collect::<Result<BTreeSet<_>>>()?;
         if scheduler.focused_keys().into_iter().collect::<BTreeSet<_>>() != keys {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         for key in storage.outbox.investigation_parent_keys().await? {
             if !keys.contains(&key) {
@@ -153,9 +154,9 @@ impl Investigations {
             let key = intent.key()?;
             // A slow/missing artifact cannot monopolize every later metadata pass.
             self.maintenance.after = Some(key.clone());
-            let state = owners.scheduler.focused_state(&key).ok_or_else(state_failed)?;
+            let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
             if !state.job.matches_intent(&intent) {
-                return Err(state_failed());
+                return Err(locate_error!(state_failed()));
             }
             if let FocusStatus::Completed { result } = &state.status {
                 if self.result_consumed(owners.storage, &intent, result, cancellation).await? {
@@ -238,7 +239,7 @@ impl Investigations {
             return Ok(());
         };
         if !intent.matches_parent_record(&source, &row) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let current = owners
             .storage
@@ -252,7 +253,7 @@ impl Investigations {
         let decision = match episode {
             None => Some((DiagnosticAnalysisIssue::PolicyChanged, None)),
             Some(episode) if !episode.matches_focus(&intent.focus) => {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             Some(episode) if !episode.needs_question(&intent.focus) => {
                 Some((DiagnosticAnalysisIssue::PolicyChanged, None))
@@ -286,7 +287,7 @@ impl Investigations {
         let Some(target) = self.targets.iter().find(|target| target.id == job.target) else {
             return Ok(Some(DiagnosticAnalysisIssue::PolicyChanged));
         };
-        let binding = self.bindings.get(&job.target).ok_or_else(state_failed)?;
+        let binding = self.bindings.get(&job.target).ok_or_else(|| locate_error!(state_failed()))?;
         if !binding.matches_scope(intent.qualification.scope()) {
             return Ok(Some(DiagnosticAnalysisIssue::SourceChanged));
         }
@@ -300,7 +301,7 @@ impl Investigations {
             return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
         };
         if !recipe_catalog_is_valid(&catalog) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let Some(recipe) =
             catalog.iter().find(|recipe| recipe.id == intent.recipe_id && recipe.version == intent.recipe_version)
@@ -383,7 +384,7 @@ impl Investigations {
                         if input.parent != *result
                             || !result_matches_intent(&input.source, manifest.investigation.as_ref(), intent)?
                         {
-                            return Err(DeliveryProblem::Integrity.error());
+                            return Err(locate_error!(DeliveryProblem::Integrity.error()));
                         }
                         Ok(())
                     }
@@ -408,7 +409,7 @@ impl Investigations {
             return Ok(locally_consumed);
         };
         if storage.outbox.recovery_store_id() != Some(recovery.id()) {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         let recovered = tokio::select! { biased;
             _ = cancellation.cancelled() => return Ok(false),
@@ -417,17 +418,17 @@ impl Investigations {
                 if culprit_evidence::delivery::heads::capture_reference(&manifest)? != *result
                     || !result_matches_intent(&manifest.source, manifest.investigation.as_ref(), intent)?
                 {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
                 let recovered = crate::delivery::diagnostic_recovery::load_diagnostic_input(recovery, &manifest.range_id).await?;
                 if recovered.range().manifest_digest() != manifest.digest()?
                     || culprit_evidence::delivery::heads::capture_reference(recovered.range().manifest())? != *result
                     || !result_matches_intent(&recovered.range().manifest().source, recovered.range().manifest().investigation.as_ref(), intent)?
                 {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 }
                 recovery.diagnostic_input_pending(result, DIAGNOSTIC_CONTROLLER_VERSION).await.map(|pending| !pending)
-            }) => result.map_err(|_| DeliveryProblem::Storage.error())?,
+            }) => result.map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?,
         };
         match recovered {
             Err(error) if super::evidence::evidence_unavailable(&error) => Ok(false),
@@ -447,7 +448,7 @@ pub(super) fn result_matches_intent(
     let Some(lineage) = lineage else {
         return Ok(false);
     };
-    let actual = lineage.reconstruct(&lineage.focus).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let actual = lineage.reconstruct(&lineage.focus).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
     Ok(actual.key()? == intent.key()?
         && actual.matches_result_source(source)
         && lineage.matches_intent(&intent.focus, intent))

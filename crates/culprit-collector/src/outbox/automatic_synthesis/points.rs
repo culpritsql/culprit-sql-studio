@@ -1,5 +1,7 @@
 //! Nearby native point context is selected by original identity and UTC, never by display name or current lookup.
 use super::*;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
 mod counter_history;
@@ -53,11 +55,11 @@ fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
     (family != PointFamily::TransactionMetadata).then_some(dataset)
 }
 fn family(source: &CollectionDescription) -> Result<String> {
-    let dataset = dataset(source).ok_or_else(integrity)?;
+    let dataset = dataset(source).ok_or_else(|| locate_error!(integrity()))?;
     let mut sources = source
         .observation
         .snapshot()
-        .ok_or_else(integrity)?
+        .ok_or_else(|| locate_error!(integrity()))?
         .sources
         .iter()
         .map(|coverage| coverage.source.as_str())
@@ -174,7 +176,7 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
         };
-        let at = instant(&context.observed_from).ok_or_else(integrity)?;
+        let at = instant(&context.observed_from).ok_or_else(|| locate_error!(integrity()))?;
         return Ok(AnchorSelection::Ready(Box::new(Anchor {
             context,
             at,
@@ -186,7 +188,7 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
         };
-        let at = instant(&context.observed_until).ok_or_else(integrity)?;
+        let at = instant(&context.observed_until).ok_or_else(|| locate_error!(integrity()))?;
         return Ok(AnchorSelection::Ready(Box::new(Anchor {
             context,
             at,
@@ -207,7 +209,7 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
     let context = NativeReadContext::from_activity(capture.source())?;
     Ok(AnchorSelection::Ready(Box::new(Anchor {
         context,
-        at: instant(&header.at).ok_or_else(integrity)?,
+        at: instant(&header.at).ok_or_else(|| locate_error!(integrity()))?,
         purpose,
         capture: capture.original().clone(),
     })))
@@ -231,7 +233,7 @@ pub(in crate::outbox) fn pin_diagnostic_history(
             "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
             rusqlite::params![format!("input:{}", capture.capture.observation_id), hint.capture.capture.observation_id],
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     }
     retain(tx, capture, source, from, until)?;
     journal::enforce_metadata_bound(tx)

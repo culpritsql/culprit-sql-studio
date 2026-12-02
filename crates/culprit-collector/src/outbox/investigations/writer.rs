@@ -1,5 +1,7 @@
 use super::*;
 use crate::collection_files::ObservationFiles;
+use crate::failure::sqlite_failure;
+use culprit_core::locate_error;
 mod originals;
 use originals::CommitOriginals;
 
@@ -45,16 +47,16 @@ impl Files {
                 |row| Ok(StoredDiagnosticStep { id: row.get(0)?, update_digest: row.get(1)?, result: row.get(2)? }),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != update.replay_digest()? {
-                return Err(DeliveryProblem::Conflict.error());
+                return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             let id = stored.id;
             if let Some(result) = stored.result {
                 let receipt: DiagnosticCaptureRef = decode(&result)?;
                 if !receipt.is_valid() || receipt.capture.observation_id != id {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 return Ok(receipt.capture);
             }
@@ -64,12 +66,12 @@ impl Files {
                 return Ok(capture.identity);
             }
             if capture.state == OutboxCaptureState::Capturing {
-                return Err(problem(OutboxProblem::RecoveryRequired));
+                return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
             }
             self.journal
                 .conn
                 .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(storage)?;
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         self.validate_diagnostic_update(&input, &update)?;
         let controller_target = input.controller_target()?.clone();
@@ -79,7 +81,7 @@ impl Files {
             subject: match &controller_target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
                 CollectionTarget::ConfiguredConnection(_) => {
-                    return Err(DeliveryProblem::UnsupportedSchema.error());
+                    return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
                 }
                 CollectionTarget::Shared(resource) => CollectionSubject::Shared { resource: resource.clone() },
             },
@@ -129,7 +131,7 @@ impl Files {
                     update.replay_digest()?
                 ],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut files = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
         files.describe(source)?;
         let records = update
@@ -148,7 +150,7 @@ impl Files {
         files.confirm_source(SourceCompletion::Verified)?;
         let manifest = files.finish(0)?;
         if manifest.status != CollectionStatus::Complete {
-            return Err(problem(OutboxProblem::Integrity));
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         self.finish(reservation)?;
         Ok(identity)
@@ -168,7 +170,7 @@ impl Files {
             || encode_investigation(current.investigation.as_ref())?
                 != encode_investigation(input.investigation.as_ref())?
         {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let acknowledged: bool = self
             .journal
@@ -178,7 +180,7 @@ impl Files {
                 params![input.parent.capture.observation_id, input.controller_version],
                 |row| row.get(0),
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
         // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
         let expected_history = input
@@ -186,14 +188,14 @@ impl Files {
             .iter()
             .filter(|prior| !acknowledged || update.revisions.iter().any(|revision| revision.episode.id == prior.id));
         if !update.historical_episodes.iter().eq(expected_history) {
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if acknowledged
             && (update.revisions.is_empty()
                 || update.revisions.iter().any(|revision| revision.previous_revision.is_none()))
         {
             // Retained evidence can support a later CAS transition, but cannot replay baseline admission.
-            return Err(DeliveryProblem::Conflict.error());
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         if !valid_digest(&update.step_id)
             || canonical_time(&update.analyzed_at).is_err()
@@ -204,7 +206,7 @@ impl Files {
             || update.revisions.len() > MAX_DIAGNOSTIC_EPISODES
             || encode(update)?.len() > 2 * MAX_CHECKPOINT_BYTES
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         super::journal::validate_transition(&self.journal.conn, &update.checkpoint.key()?, update)?;
         let intent = current.investigation_intent()?;
@@ -259,13 +261,13 @@ impl Files {
                 || revision.episode.scope.target.telemetry_id()? != current.controller_target()?.telemetry_id()?
                 || intent.as_ref().is_some_and(|intent| !intent.permits_result_episode(&revision.episode))
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if let Some(intent) = &intent
                 && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
                 && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             for reference in &revision.inputs {
                 if !known.contains(&reference.key()?) {
@@ -278,7 +280,7 @@ impl Files {
                             && intent.matches_shared_owner(&source, &row)
                     });
                     if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     known.insert(reference.key()?);
                 }
@@ -287,7 +289,7 @@ impl Files {
                 [&revision.episode.first, &revision.episode.latest].into_iter().chain(revision.episode.peak.iter())
             {
                 if !known.contains(&reference.key()?) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
             if let Some(report) = &revision.episode.report {
@@ -299,11 +301,11 @@ impl Files {
                 if previous_report != Some(report) {
                     let (source, row) = originals.reference(self, report.evidence())?;
                     if !report.matches_observation(&revision.episode, &source, &row) {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     let focus = source.observation.focus();
                     if !matches!(report, DiagnosticReport::OriginalObservation { .. }) && focus.is_none() {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     match &source.observation {
                         obs if obs.page_wait_writer_focus().is_some() => (),
@@ -326,7 +328,7 @@ impl Files {
                         || report_intent.as_ref().is_some_and(|intent| !intent.matches_episode(&revision.episode))
                         || focus.is_some_and(|focus| !revision.inputs.contains(&focus.parent))
                     {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                     self.validate_report_participants(
                         report,
@@ -341,7 +343,7 @@ impl Files {
                         if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
                             && !revision.inputs.contains(owner)
                         {
-                            return Err(integrity());
+                            return Err(locate_error!(integrity()));
                         }
                     }
                 }
@@ -351,7 +353,7 @@ impl Files {
             if revision.episode.lifecycle == DiagnosticLifecycle::Resolved
                 && prior.is_none_or(|episode| episode.lifecycle != DiagnosticLifecycle::Resolved)
             {
-                let proof = revision.episode.recovery.as_ref().ok_or_else(integrity)?;
+                let proof = revision.episode.recovery.as_ref().ok_or_else(|| locate_error!(integrity()))?;
                 let matches_source = match &intent {
                     Some(intent) => {
                         proof.matches_source_with_intent(&revision.episode, &current.source, &current.parent, intent)
@@ -359,7 +361,7 @@ impl Files {
                     None => proof.matches_source(&revision.episode, &current.source, &current.parent),
                 };
                 if !matches_source {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 if matches!(proof, DiagnosticRecoveryProof::CompleteScope { .. })
                     && current.rows.iter().any(|row| {
@@ -367,21 +369,21 @@ impl Files {
                             if Some(&observation.key) == revision.episode.signal.activity_key())
                     })
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 if matches!(revision.episode.signal, DiagnosticSignal::OriginalObservation { .. })
                     && original_source.as_ref().and_then(|original| original.recovery_proof(&revision.episode)).as_ref()
                         != Some(proof)
                 {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
                     let Some(result) = current.source.observation.focused_page_wait() else {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     };
                     self.verify_focus_parent(&result.focus.participant)?;
                     if !revision.inputs.contains(parent) {
-                        return Err(integrity());
+                        return Err(locate_error!(integrity()));
                     }
                 }
             }
@@ -399,26 +401,28 @@ impl Files {
         original: Option<&DiagnosticOriginalEvidence>,
     ) -> Result<()> {
         if let DiagnosticReport::OriginalObservation { observation, .. } = report {
-            if !original.ok_or_else(integrity)?.matches_episode(episode)
+            if !original.ok_or_else(|| locate_error!(integrity()))?.matches_episode(episode)
                 || observation.capture_ref() != input.parent
                 || !input.rows.iter().any(|entry| entry.reference == *observation && entry.row == *row)
                 || !report.matches_observation(episode, source, row)
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             return Ok(());
         }
-        report.verify_focused_rows(episode, source, &input.original_rows()).map_err(|_| integrity())?;
-        if let Some(required) = report.required_activity_evidence(source, &row.record).map_err(|_| integrity())? {
+        report.verify_focused_rows(episode, source, &input.original_rows()).map_err(|_| locate_error!(integrity()))?;
+        if let Some(required) =
+            report.required_activity_evidence(source, &row.record).map_err(|_| locate_error!(integrity()))?
+        {
             let parent = self.diagnostic_input(&required.activity.capture.observation_id, input.controller_version)?;
             if parent.parent != required.activity.capture_ref() {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let frame = parent.activity_frame()?;
             let related = required.related.map(|reference| self.diagnostic_reference(reference)).transpose()?;
             required
                 .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
-                .map_err(|_| integrity())?;
+                .map_err(|_| locate_error!(integrity()))?;
         }
         Ok(())
     }
@@ -429,7 +433,7 @@ impl Files {
         input: &DiagnosticInput,
     ) -> Result<Option<CollectionDescription>> {
         if !event.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         self.verify_investigation_intent(&event.intent)?;
         if matches!(event.intent.focus, DiagnosticFocus::SourceRead { .. })
@@ -441,13 +445,13 @@ impl Files {
             let owner = DiagnosticInvestigationLineage::from_intent(&event.intent)?;
             if attempt.manifest_sha256.is_some() {
                 if self.attempt_receipt(&attempt.capture, Some(&owner))? != *attempt {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             } else {
                 // An allocation-only receipt preserves storage failure history without attesting damaged bytes.
                 let capture = self.journal.capture(&attempt.capture.observation_id)?;
                 if capture.identity != attempt.capture || !owner.matches_request(&capture.request) {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
             }
         }
@@ -460,7 +464,7 @@ impl Files {
                     .as_ref()
                     .is_none_or(|owner| !owner.matches_intent(&event.intent.focus, &event.intent))
             {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
         }
         Ok(None)
@@ -483,13 +487,14 @@ pub(in crate::outbox) fn checkpoint_parts(
     };
     // Reserve bounded envelope space; the actual ObservationFiles encoder still admits every final row.
     const ENVELOPE_ALLOWANCE_BYTES: usize = 2048;
-    let limit = (budget.page_bytes as usize).checked_sub(ENVELOPE_ALLOWANCE_BYTES).ok_or_else(integrity)?;
+    let limit =
+        (budget.page_bytes as usize).checked_sub(ENVELOPE_ALLOWANCE_BYTES).ok_or_else(|| locate_error!(integrity()))?;
     for episode in &checkpoint.episodes {
         part.episodes.push(episode.clone());
-        if serde_json::to_vec(&part).map_err(|_| integrity())?.len() > limit {
-            let last = part.episodes.pop().ok_or_else(integrity)?;
+        if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {
+            let last = part.episodes.pop().ok_or_else(|| locate_error!(integrity()))?;
             if part.episodes.is_empty() {
-                return Err(problem(OutboxProblem::Capacity));
+                return Err(locate_error!(problem(OutboxProblem::Capacity)));
             }
             output.push(part);
             part = DiagnosticCheckpointPart {
@@ -501,8 +506,8 @@ pub(in crate::outbox) fn checkpoint_parts(
                 parts: MAX_DIAGNOSTIC_EPISODES as u32,
                 episodes: vec![last],
             };
-            if serde_json::to_vec(&part).map_err(|_| integrity())?.len() > limit {
-                return Err(problem(OutboxProblem::Capacity));
+            if serde_json::to_vec(&part).map_err(|_| locate_error!(integrity()))?.len() > limit {
+                return Err(locate_error!(problem(OutboxProblem::Capacity)));
             }
         }
     }
@@ -521,28 +526,28 @@ fn validate_new_episode(
     original: Option<&ActivityFrameEvidence<'_>>,
     source_original: Option<&DiagnosticOriginalEvidence>,
 ) -> Result<()> {
-    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(integrity)?;
+    let row = input.rows.iter().find(|row| row.reference == episode.first).ok_or_else(|| locate_error!(integrity()))?;
     if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-        && (!source_original.ok_or_else(integrity)?.starts_episode(episode)?
+        && (!source_original.ok_or_else(|| locate_error!(integrity()))?.starts_episode(episode)?
             || !episode.original_observation_matches(&input.source, &row.row.record))
     {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     if matches!(episode.signal, DiagnosticSignal::PageTaskWait { .. }) {
-        let frame = original.ok_or_else(integrity)?;
+        let frame = original.ok_or_else(|| locate_error!(integrity()))?;
         let Some(page) = row.row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         };
         let DiagnosticFocusPlan::Ready(focus) =
             plan_page_task_holder_focus(&input.source, page, &row.reference, frame)?
         else {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         };
         if !episode.matches_focus(&focus) || episode.scope != DiagnosticScope::from_source(frame.source())? {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
     } else if episode.scope != DiagnosticScope::from_source(&input.source)? {
-        return Err(integrity());
+        return Err(locate_error!(integrity()));
     }
     Ok(())
 }

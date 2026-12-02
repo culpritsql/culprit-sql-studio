@@ -1,4 +1,5 @@
 //! One bounded observation. Source ownership, cancellation and file completion have one controller.
+use culprit_core::locate_error;
 use culprit_read::cancellation::CollectionCancellation;
 mod writer;
 use crate::outbox::CaptureLease;
@@ -28,18 +29,20 @@ pub struct CollectionAdmissionWindow {
 impl CollectionAdmissionWindow {
     pub fn new(admitted_at: Instant, budget: &CollectionBudget) -> Result<Self> {
         budget.validate()?;
-        let start_before =
-            admitted_at.checked_add(SOURCE_ADMISSION_START_WINDOW).ok_or_else(|| CollectionStop::TimedOut.error())?;
+        let start_before = admitted_at
+            .checked_add(SOURCE_ADMISSION_START_WINDOW)
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let finish_before = start_before
             .checked_add(Duration::from_millis(budget.total_timeout_ms.into()))
-            .ok_or_else(|| CollectionStop::TimedOut.error())?;
-        let settle_before =
-            finish_before.checked_add(SOURCE_SHUTDOWN_TIMEOUT).ok_or_else(|| CollectionStop::TimedOut.error())?;
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
+        let settle_before = finish_before
+            .checked_add(SOURCE_SHUTDOWN_TIMEOUT)
+            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         Ok(Self { start_before, finish_before, settle_before })
     }
     pub fn check_start(&self) -> Result<()> {
         if Instant::now() >= self.start_before {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
         Ok(())
     }
@@ -92,7 +95,7 @@ pub async fn collect(
     request.validate()?;
     let investigation = factory.investigation_intent().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
     if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let window = factory.admission_window();
     let files = ObservationWriter::create(output.to_owned(), request.clone(), capture, investigation).await?;
@@ -117,7 +120,7 @@ async fn collect_prepared(
         _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0,None,Some(CollectionStop::TimedOut)).await,
         permit=admission.acquire()=>match permit {
             Ok(permit)=>permit,
-            Err(_)=>{ files.finish(0,None,Some(CollectionStop::CancellationUnconfirmed)).await?; return Err(CollectionStop::CancellationUnconfirmed.error()); }
+            Err(_)=>{ files.finish(0,None,Some(CollectionStop::CancellationUnconfirmed)).await?; return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error())); }
         },
     };
     let mut admission = permit;
@@ -142,8 +145,8 @@ async fn collect_prepared(
         Err(error) => Err(error),
         Ok(_) => tokio::select! {
             biased;
-            _=cancellation.cancelled()=>Err(CollectionStop::Cancelled.error()),
-            _=tokio::time::sleep_until(deadline)=>Err(CollectionStop::TimedOut.error()),
+            _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error())),
+            _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error())),
             result=observe(source.as_mut(),&files,&request)=>result,
         },
     };

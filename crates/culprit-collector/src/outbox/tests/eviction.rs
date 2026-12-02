@@ -258,6 +258,7 @@ async fn archive_acknowledgement_and_independent_eviction_both_refuse_changed_ca
             delivery.evict(&committed).await.unwrap_err()
         };
         assert_eq!(kind(&error), OutboxProblem::Integrity, "archive acknowledgement={acknowledgement}");
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.record_file.file.matches_descriptor"));
         assert!(directory.exists());
         assert!(delivery.archive_range(&manifest.capture.observation_id).await.unwrap().is_none());
         let status = outbox.status(50, None).await.unwrap();

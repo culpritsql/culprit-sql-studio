@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 impl Files {
     pub(super) fn authenticate_page_selection(&mut self, selection: &CollectionSelection) -> Result<bool> {
         if let CollectionSelection::Snapshot { target: Some(target), .. } = selection
@@ -10,7 +11,7 @@ impl Files {
         {
             let (_, verified_context, verified_requests) = self.verified_page_task_activity(activity)?;
             if verified_context != **original_context || verified_requests != *original_requests {
-                return Err(problem(OutboxProblem::Integrity));
+                return Err(locate_error!(problem(OutboxProblem::Integrity)));
             }
         } else if let CollectionSelection::Snapshot { target: Some(target), .. } = selection
             && let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::PageWaitWritersSelection(

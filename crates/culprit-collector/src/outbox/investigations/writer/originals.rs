@@ -1,6 +1,7 @@
 //! Exact originals live only through one serialized writer validation; no trust survives the call.
 use super::super::input::DiagnosticReferenceRows;
 use super::*;
+use culprit_core::locate_error;
 use std::rc::Rc;
 
 pub(super) struct CommitOriginals {
@@ -19,7 +20,7 @@ fn row_positions(rows: &[DiagnosticInputRow]) -> Result<BTreeMap<String, usize>>
     let mut positions = BTreeMap::new();
     for (position, row) in rows.iter().enumerate() {
         if positions.insert(row.reference.key()?, position).is_some() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
     }
     Ok(positions)
@@ -44,12 +45,12 @@ impl CommitOriginals {
         let parent = reference.capture_ref();
         if parent.capture.observation_id == self.current.parent.capture.observation_id {
             if parent != self.current.parent {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             if let Some(position) = self.current_rows.get(&key) {
                 let row = &self.current.rows[*position];
                 if row.reference != *reference {
-                    return Err(integrity());
+                    return Err(locate_error!(integrity()));
                 }
                 return Ok((self.current.source.clone(), row.row.clone()));
             }
@@ -57,10 +58,10 @@ impl CommitOriginals {
         // A SourceRead input may intentionally retain only its closed answer roster. Resolve a reference
         // outside that roster through the ordinary complete-body owner, never through an invented ordinal.
         let original = self.capture(files, &parent)?;
-        let position = original.positions.get(&key).ok_or_else(integrity)?;
+        let position = original.positions.get(&key).ok_or_else(|| locate_error!(integrity()))?;
         let row = &original.original.rows[*position];
         if row.reference != *reference {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         Ok((original.original.source.clone(), row.row.clone()))
     }
@@ -73,7 +74,7 @@ impl CommitOriginals {
     ) -> Result<Rc<DiagnosticInput>> {
         if parent.capture.observation_id == self.current.parent.capture.observation_id {
             if *parent != self.current.parent || controller_version != self.current.controller_version {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             return Ok(Rc::clone(&self.current));
         }
@@ -90,13 +91,13 @@ impl CommitOriginals {
 
     fn capture(&mut self, files: &mut Files, parent: &DiagnosticCaptureRef) -> Result<&mut CaptureOriginals> {
         if !parent.is_valid() {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if let Some(original) = &self.foreign
             && original.original.parent.capture.observation_id == parent.capture.observation_id
             && original.original.parent != *parent
         {
-            return Err(integrity());
+            return Err(locate_error!(integrity()));
         }
         if self.foreign.as_ref().is_none_or(|original| original.original.parent != *parent) {
             // Retain at most one complete foreign body plus its selected input. Release it BEFORE
@@ -104,12 +105,12 @@ impl CommitOriginals {
             self.foreign = None;
             let original = files.diagnostic_reference_rows(&parent.capture.observation_id)?;
             if original.parent != *parent {
-                return Err(integrity());
+                return Err(locate_error!(integrity()));
             }
             let positions = row_positions(&original.rows)?;
             self.foreign = Some(CaptureOriginals { original, positions, input: None });
         }
-        self.foreign.as_mut().ok_or_else(integrity)
+        self.foreign.as_mut().ok_or_else(|| locate_error!(integrity()))
     }
 }
 

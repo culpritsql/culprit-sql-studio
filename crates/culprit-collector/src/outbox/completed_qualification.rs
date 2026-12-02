@@ -3,6 +3,7 @@ use super::{
     OutboxDelivery,
     completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 
@@ -32,8 +33,9 @@ impl CompletedQualificationOriginal {
         self.original.bytes_read
     }
     pub fn reference(&self, index: usize) -> Result<DiagnosticEvidenceRef> {
-        let row = self.original.records.get(index).ok_or_else(|| DeliveryProblem::Integrity.error())?;
-        let ordinal = *self.original.row_ordinals.get(index).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let row = self.original.records.get(index).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
+        let ordinal =
+            *self.original.row_ordinals.get(index).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         DiagnosticEvidenceRef::from_export(&self.original.source, &self.original.capture.manifest_sha256, row, ordinal)
     }
 }

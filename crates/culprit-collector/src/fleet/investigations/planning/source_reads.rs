@@ -1,5 +1,6 @@
 //! Exact original capture authority is recovered once, separately from the current execution route and cost proof.
 use super::*;
+use culprit_core::locate_error;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn source_read(
@@ -11,7 +12,7 @@ impl EvidencePlanner<'_> {
         stage: &SourceReadStage,
     ) -> Result<Option<Box<DiagnosticFocus>>> {
         if episode.source_reads.get_focus(&stage.focus) != Some(stage) {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         if !stage.needs_admission() || episode.source_read_context_reuse(&stage.focus).is_some() {
             return Ok(None);
@@ -36,10 +37,10 @@ impl EvidencePlanner<'_> {
         match episode.plan_source_read_for_execution(&stage.focus, &source, &row, &execution)? {
             DiagnosticFocusPlan::Ready(focus) => {
                 let DiagnosticFocus::SourceRead { focus: source_focus } = focus.as_ref() else {
-                    return Err(DeliveryProblem::Integrity.error());
+                    return Err(locate_error!(DeliveryProblem::Integrity.error()));
                 };
                 if self.execution_owners.len() >= MAX_QUESTIONS_PER_PASS {
-                    return Err(DeliveryProblem::Capacity.error());
+                    return Err(locate_error!(DeliveryProblem::Capacity.error()));
                 }
                 self.execution_owners.insert(source_focus.key()?, execution);
                 Ok(Some(focus))

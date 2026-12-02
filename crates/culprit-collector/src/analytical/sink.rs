@@ -5,6 +5,7 @@ use super::{
 };
 use crate::delivery::sink::*;
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     indexes::ProjectionIndexWriter, read_store::AnalyticalReadStore, receipts::ReceiptReader,
@@ -48,10 +49,10 @@ impl AnalyticalSink {
         contract.validate()?;
         let catalog = store.catalog();
         if contract.destination() != store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         if contract.schema_digest() != catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let recovery_id = recovery.id().to_owned();
         Ok(Self {
@@ -66,7 +67,10 @@ impl AnalyticalSink {
     }
     fn validate_range(&self, range: &CommittedRange) -> Result<()> {
         if range.manifest().contract != self.contract || range.store_id() != self.recovery_id {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.analytical_sink.range.contract_and_store_match"
+            ));
         }
         Ok(())
     }
@@ -75,7 +79,10 @@ impl AnalyticalSink {
 impl TelemetrySink for AnalyticalSink {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         if contract != &self.contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.analytical_sink.contract.matches"
+            ));
         }
         Ok(())
     }
@@ -101,7 +108,7 @@ impl TelemetrySink for AnalyticalSink {
     }
     async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         let mode = self.store.polling_mode();
         Ok(DeliveryUpdates {

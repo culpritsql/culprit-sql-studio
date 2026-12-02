@@ -4,6 +4,7 @@ use super::journal::DeliveryJournal;
 use super::journal::PendingRange;
 use super::operation;
 use super::recovery::RecoveryStore;
+use culprit_core::locate_error;
 use culprit_core::{
     Result,
     telemetry::{DeliveryEntry, DeliveryPhase, DeliveryProblem},
@@ -53,7 +54,7 @@ pub(super) async fn advance(
                 return Ok(());
             }
             if entry.state.staged.len() > entry.manifest.batches.len() {
-                return Err(DeliveryProblem::Integrity.error());
+                return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.staged.batch_count"));
             }
             if let Some(batch) = entry.manifest.batches.get(entry.state.staged.len()) {
                 let receipt = culprit_evidence::delivery::mutations::stage_batch(
@@ -88,7 +89,7 @@ pub(super) async fn advance(
 }
 pub(super) fn check(entry: &PendingRange, range: &culprit_evidence::delivery::recovery::CommittedRange) -> Result<()> {
     if range.manifest() != entry.manifest.as_ref() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.committed.manifest_matches"));
     }
     Ok(())
 }

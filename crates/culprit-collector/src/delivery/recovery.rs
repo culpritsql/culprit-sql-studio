@@ -1,6 +1,7 @@
 //! Recovery scheduling and publication obligations, separate from shared read and mutation capabilities.
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
@@ -55,7 +56,7 @@ pub async fn stage_and_commit(
     let manifest = prepared.manifest();
     manifest.validate()?;
     if store.id() != fence.store_id() {
-        return Err(DeliveryProblem::Fenced.error());
+        return Err(locate_error!(DeliveryProblem::Fenced.error()));
     }
     let mut staged = Vec::with_capacity(manifest.batches.len());
     for batch in &manifest.batches {

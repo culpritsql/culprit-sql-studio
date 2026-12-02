@@ -1,4 +1,5 @@
 //! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use std::{collections::BTreeMap, time::Duration};
 mod catalog;
@@ -146,7 +147,7 @@ impl Scheduler {
                     for lane in lanes {
                         let key = digest(
                             &serde_json::to_vec(&(&target.id, &schedule.id, *lane == HistoryLane::Backfill))
-                                .map_err(|_| state_failed())?,
+                                .map_err(|_| locate_error!(state_failed()))?,
                         );
                         let job = Job {
                             target: target.id.clone(),
@@ -157,7 +158,8 @@ impl Scheduler {
                             key,
                             lane: *lane,
                             family: digest(
-                                &serde_json::to_vec(&(&target.id, &schedule.id)).map_err(|_| state_failed())?,
+                                &serde_json::to_vec(&(&target.id, &schedule.id))
+                                    .map_err(|_| locate_error!(state_failed()))?,
                             ),
                         };
                         let due = jitter(&job, 0);
@@ -193,7 +195,7 @@ impl Scheduler {
         if self.active.is_some()
             || self.clock.as_ref().is_some_and(|clock| clock.pending_job.is_some() || clock.sequence != self.sequence)
         {
-            return Err(state_failed());
+            return Err(locate_error!(state_failed()));
         }
         let deadlines = self.periodic_deadlines();
         let selected_focus = self
@@ -204,9 +206,9 @@ impl Scheduler {
                 left.turn.cmp(&right.turn).then_with(|| left_key.cmp(right_key))
             })
             .map(|(key, _)| key.clone());
-        let next_sequence = self.sequence.checked_add(1).ok_or_else(state_failed)?;
+        let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let work = if let Some(key) = selected_focus {
-            let pending = self.focused.get_mut(&key).ok_or_else(state_failed)?;
+            let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
             Work::Focused(pending.job.clone())
@@ -229,11 +231,11 @@ impl Scheduler {
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
-        let active = self.active.clone().ok_or_else(state_failed)?;
+        let active = self.active.clone().ok_or_else(|| locate_error!(state_failed()))?;
         match &active {
             WorkKey::Scheduled { key } => {
                 if matches!(outcome, Outcome::FocusedComplete { .. } | Outcome::FocusedRetry { .. }) {
-                    return Err(state_failed());
+                    return Err(locate_error!(state_failed()));
                 }
                 let index = self.static_index(key)?;
                 let completion = self.completion(index, now, &outcome)?;
@@ -251,7 +253,7 @@ impl Scheduler {
     }
     fn completion(&self, index: usize, now: Duration, outcome: &Outcome) -> Result<Completion> {
         let mut pending = self.jobs[index].clone();
-        pending.attempts = pending.attempts.checked_add(1).ok_or_else(state_failed)?;
+        pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         pending.failures = if matches!(outcome.kind(), OutcomeKind::Failed | OutcomeKind::Pressure) {
             pending.failures.saturating_add(1)
         } else {
@@ -305,14 +307,16 @@ impl Scheduler {
         deadlines.permits(&pending.job, at).then_some(at)
     }
     fn static_index(&self, key: &str) -> Result<usize> {
-        self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(state_failed)
+        self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
     }
     fn work(&self, key: &WorkKey) -> Result<Work> {
         match key {
             WorkKey::Scheduled { key } => Ok(Work::Scheduled(self.jobs[self.static_index(key)?].job.clone())),
-            WorkKey::Focused { key } => {
-                self.focused.get(key).map(|pending| Work::Focused(pending.job.clone())).ok_or_else(state_failed)
-            }
+            WorkKey::Focused { key } => self
+                .focused
+                .get(key)
+                .map(|pending| Work::Focused(pending.job.clone()))
+                .ok_or_else(|| locate_error!(state_failed())),
         }
     }
     fn resource_completion(
@@ -322,8 +326,8 @@ impl Scheduler {
         outcome: OutcomeKind,
         reservation: Duration,
     ) -> Result<ResourceAdmission> {
-        let mut resource = self.resources.get(key).cloned().ok_or_else(state_failed)?;
-        resource.attempts = resource.attempts.checked_add(1).ok_or_else(state_failed)?;
+        let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
+        resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
         if !matches!(outcome, OutcomeKind::Skipped { .. }) {
             let delay = match outcome {
@@ -337,7 +341,7 @@ impl Scheduler {
                 }
                 _ => RESOURCE_GAP,
             };
-            resource.due = now.checked_add(delay).ok_or_else(state_failed)?;
+            resource.due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
         }
         Ok(resource)
     }

@@ -1,5 +1,6 @@
 mod planning;
 use super::*;
+use culprit_core::locate_error;
 pub(super) use planning::qualify;
 mod tasks;
 mod writers;
@@ -63,9 +64,9 @@ async fn attach_page_contexts(
             .rows
             .iter()
             .find(|row| row.reference == *observation)
-            .ok_or_else(|| DeliveryProblem::Integrity.error())?;
+            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let Some(page) = native.row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
         let participation =
             culprit_core::page_wait_blocking_participation(&input.source, page, &result.focus.participant, &frame)?;
@@ -77,7 +78,7 @@ async fn attach_page_contexts(
         }
         revision.id = revision.expected_id()?;
         if !revision.is_valid() {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         if let Some(episode) = update.checkpoint.episodes.iter_mut().find(|episode| episode.id == revision.episode.id) {
             *episode = revision.episode.clone();

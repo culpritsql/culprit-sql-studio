@@ -1,8 +1,10 @@
 //! Persistent local analytical test destination. Network, cloud ingestion and cloud capacity need separate validation.
 use super::recovery::RecoveryStore;
 use super::sink::*;
+use crate::failure::{io_failure, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use async_trait::async_trait;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
@@ -10,7 +12,7 @@ use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
-fn storage(_: impl std::fmt::Display) -> culprit_core::Error {
+fn storage() -> culprit_core::Error {
     DeliveryProblem::Storage.error()
 }
 fn integrity() -> culprit_core::Error {
@@ -25,9 +27,13 @@ pub struct FileTelemetrySink {
 impl FileTelemetrySink {
     pub fn create(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
         contract.validate()?;
-        durable_fs::create_directory(root).map_err(storage)?;
-        durable_fs::create_file(&root.join("warehouse.sqlite3")).map_err(storage)?.sync_all().map_err(storage)?;
-        let journal = Connection::open(root.join("warehouse.sqlite3")).map_err(storage)?;
+        durable_fs::create_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        durable_fs::create_file(&root.join("warehouse.sqlite3"))
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?
+            .sync_all()
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let journal = Connection::open(root.join("warehouse.sqlite3"))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
         journal
             .execute_batch(
@@ -37,31 +43,37 @@ impl FileTelemetrySink {
           CREATE TABLE publications(range_id TEXT PRIMARY KEY,manifest_sha TEXT NOT NULL,receipts_sha TEXT NOT NULL);
           CREATE INDEX landing_range ON landing(range_id,ordinal);",
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         journal
-            .execute("INSERT INTO identity VALUES(?1)", [serde_json::to_string(&contract).map_err(storage)?])
-            .map_err(storage)?;
-        durable_fs::sync_directory(root).map_err(storage)?;
+            .execute(
+                "INSERT INTO identity VALUES(?1)",
+                [serde_json::to_string(&contract).map_err(|_| locate_error!(storage()))?],
+            )
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         Ok(Self {
             contract,
             recovery,
-            warehouse: BlockingState::new(Warehouse { journal }, || DeliveryProblem::Storage.error()),
+            warehouse: BlockingState::new(Warehouse { journal }, || locate_error!(DeliveryProblem::Storage.error())),
         })
     }
     pub fn open(root: &Path, contract: Contract, recovery: Arc<dyn RecoveryStore>) -> Result<Self> {
         contract.validate()?;
-        durable_fs::regular_file(&root.join("warehouse.sqlite3")).map_err(storage)?;
-        let journal = Connection::open(root.join("warehouse.sqlite3")).map_err(storage)?;
+        durable_fs::regular_file(&root.join("warehouse.sqlite3"))
+            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
+        let journal = Connection::open(root.join("warehouse.sqlite3"))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&journal)?;
-        let value: String =
-            journal.query_row("SELECT contract FROM identity", [], |row| row.get(0)).map_err(storage)?;
-        if serde_json::from_str::<Contract>(&value).map_err(|_| integrity())? != contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+        let value: String = journal
+            .query_row("SELECT contract FROM identity", [], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        if serde_json::from_str::<Contract>(&value).map_err(|_| locate_error!(integrity()))? != contract {
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
         Ok(Self {
             contract,
             recovery,
-            warehouse: BlockingState::new(Warehouse { journal }, || DeliveryProblem::Storage.error()),
+            warehouse: BlockingState::new(Warehouse { journal }, || locate_error!(DeliveryProblem::Storage.error())),
         })
     }
     pub async fn physical_rows(&self, range_id: &str) -> Result<u64> {
@@ -78,21 +90,27 @@ fn configure(journal: &Connection) -> Result<()> {
         .execute_batch(
             "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;PRAGMA trusted_schema=OFF;PRAGMA max_page_count=524288;",
         )
-        .map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     Ok(())
 }
 #[async_trait]
 impl TelemetrySink for FileTelemetrySink {
     async fn validate_contract(&self, contract: &Contract) -> Result<()> {
         if contract != &self.contract {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.file_sink.contract.matches"
+            ));
         }
         Ok(())
     }
     async fn dispatch(&self, range: &CommittedRange, attempt: &DeliveryAttempt, batch_id: &str) -> Result<Submission> {
         self.validate_contract(&range.manifest().contract).await?;
-        if range.store_id() != self.recovery.id() || !bounded_id(&attempt.id) || attempt.ordinal == 0 {
-            return Err(integrity());
+        if range.store_id() != self.recovery.id() {
+            return Err(locate_error!(integrity(), "delivery.file_sink.dispatch.recovery_store_matches"));
+        }
+        if !bounded_id(&attempt.id) || attempt.ordinal == 0 {
+            return Err(locate_error!(integrity(), "delivery.file_sink.dispatch.attempt_shape"));
         }
         let access = self.warehouse.acquire().await;
         let mut receipts = Vec::new();
@@ -101,7 +119,7 @@ impl TelemetrySink for FileTelemetrySink {
             .batches
             .iter()
             .find(|batch| batch.batch_id == batch_id && batch.delivery_required)
-            .ok_or_else(integrity)?;
+            .ok_or_else(|| locate_error!(integrity(), "delivery.file_sink.dispatch.batch_exists"))?;
         let mut records =
             culprit_evidence::delivery::object::RecoveryRecords::open(self.recovery.as_ref(), batch).await?;
         while let Some(row) = records.next().await? {
@@ -109,11 +127,11 @@ impl TelemetrySink for FileTelemetrySink {
                 batch.validate_row(&range.manifest().source, &range.manifest().capture, receipts.len() + 1, &row)?;
             receipts.push(receipt);
             if receipts.len() > MAX_RANGE_RECORDS {
-                return Err(DeliveryProblem::Capacity.error());
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
         }
         if receipts != batch.rows {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.file_sink.dispatch.receipts_match"));
         }
         let range = range.clone();
         let attempt = attempt.clone();
@@ -150,7 +168,7 @@ impl TelemetrySink for FileTelemetrySink {
     }
     async fn poll_updates(&self, cursor: Option<&str>, limit: u32) -> Result<DeliveryUpdates> {
         if limit == 0 || limit > 128 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
         Ok(DeliveryUpdates { updates: vec![], next_cursor: cursor.unwrap_or("0").into(), expired: false })
     }
@@ -164,8 +182,8 @@ impl Warehouse {
         let count: i64 = self
             .journal
             .query_row("SELECT count(*) FROM landing WHERE range_id=?1", [range_id], |row| row.get(0))
-            .map_err(storage)?;
-        count.try_into().map_err(|_| integrity())
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        count.try_into().map_err(|_| locate_error!(integrity()))
     }
     fn dispatch(
         &mut self,
@@ -175,7 +193,7 @@ impl Warehouse {
         receipts: Vec<RowReceipt>,
     ) -> Result<Submission> {
         let journal = &mut self.journal;
-        let tx = journal.transaction().map_err(storage)?;
+        let tx = journal.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let existing: Option<String> = tx
             .query_row(
                 "SELECT range_id FROM submissions WHERE attempt=?1 AND batch=?2",
@@ -183,60 +201,74 @@ impl Warehouse {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(existing) = existing {
             if existing != range.manifest().range_id {
-                return Err(integrity());
+                return Err(locate_error!(integrity(), "delivery.file_sink.dispatch.attempt_range_matches"));
             }
             return Ok(Submission::Accepted);
         }
         for receipt in receipts {
             tx.execute(
                 "INSERT INTO landing(range_id,receipt) VALUES(?1,?2)",
-                params![range.manifest().range_id, serde_json::to_string(&receipt).map_err(storage)?],
+                params![
+                    range.manifest().range_id,
+                    serde_json::to_string(&receipt).map_err(|_| locate_error!(storage()))?
+                ],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         }
         tx.execute(
             "INSERT INTO submissions VALUES(?1,?2,?3)",
             params![attempt.id, batch_id, range.manifest().range_id],
         )
-        .map_err(storage)?;
-        tx.commit().map_err(storage)?;
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(Submission::Accepted)
     }
     fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         if page_rows == 0 || page_rows > 10_000 {
-            return Err(DeliveryProblem::Capacity.error());
+            return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let after = cursor.map(|value| value.parse::<i64>().map_err(|_| integrity())).transpose()?.unwrap_or(0);
+        let after = cursor
+            .map(|value| {
+                value
+                    .parse::<i64>()
+                    .map_err(|_| locate_error!(integrity(), "delivery.file_sink.receipts.cursor_integer"))
+            })
+            .transpose()?
+            .unwrap_or(0);
         if after < 0 {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.file_sink.receipts.cursor_nonnegative"));
         }
         let journal = &self.journal;
         let mut statement = journal
             .prepare("SELECT ordinal,receipt FROM landing WHERE range_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT ?3")
-            .map_err(storage)?;
-        let mut selected =
-            statement.query(params![range.manifest().range_id, after, page_rows + 1]).map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut selected = statement
+            .query(params![range.manifest().range_id, after, page_rows + 1])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut rows = Vec::new();
         let mut last = after;
         let mut next = None;
-        while let Some(row) = selected.next().map_err(storage)? {
+        while let Some(row) = selected.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
             if rows.len() == page_rows as usize {
                 next = Some(last.to_string());
                 break;
             }
-            last = row.get(0).map_err(storage)?;
-            let json: String = row.get(1).map_err(storage)?;
-            rows.push(serde_json::from_str(&json).map_err(|_| integrity())?);
+            last = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            rows.push(
+                serde_json::from_str(&json)
+                    .map_err(|_| locate_error!(integrity(), "delivery.file_sink.receipts.row_decodes"))?,
+            );
         }
         Ok(ReceiptPage { rows, next_cursor: next, complete: true })
     }
     fn publish(&self, range: &VerifiedRange, attempt: &DeliveryAttempt) -> Result<Publication> {
         let committed = range.committed();
         if !bounded_id(&attempt.id) || attempt.ordinal == 0 {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.file_sink.publish.attempt_shape"));
         }
         let journal = &self.journal;
         journal
@@ -244,22 +276,22 @@ impl Warehouse {
                 "INSERT OR IGNORE INTO publications VALUES(?1,?2,?3)",
                 params![committed.manifest().range_id, committed.manifest_digest(), range.receipts_digest()],
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let (sha, receipts): (String, String) = journal
             .query_row(
                 "SELECT manifest_sha,receipts_sha FROM publications WHERE range_id=?1",
                 [&committed.manifest().range_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if sha != committed.manifest_digest() || receipts != range.receipts_digest() {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.file_sink.publish.committed_digests_match"));
         }
         Ok(Publication { range_id: committed.manifest().range_id.clone(), manifest_digest: sha })
     }
     fn publication_visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         if publication.range_id != range.manifest().range_id || publication.manifest_digest != range.manifest_digest() {
-            return Err(integrity());
+            return Err(locate_error!(integrity(), "delivery.file_sink.visibility.publication_matches_range"));
         }
         let sha: Option<String> = self
             .journal
@@ -267,9 +299,11 @@ impl Warehouse {
                 row.get(0)
             })
             .optional()
-            .map_err(storage)?;
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         match sha {
-            Some(sha) if sha != publication.manifest_digest => Err(integrity()),
+            Some(sha) if sha != publication.manifest_digest => {
+                Err(locate_error!(integrity(), "delivery.file_sink.visibility.stored_digest_matches"))
+            }
             Some(_) => Ok(true),
             None => Ok(false),
         }

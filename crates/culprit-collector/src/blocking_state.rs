@@ -1,4 +1,5 @@
 //! A stateful blocking operation keeps its ownership until its worker ends, even when its caller is retired.
+use culprit_core::locate_error;
 use culprit_core::{Error, Result};
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -55,7 +56,7 @@ impl<S: Send + 'static> BlockingAccess<S> {
         // Consume the whole ownership value; disjoint closure capture must not strand the guard outside the worker.
         tokio::task::spawn_blocking(move || ownership.execute(&language.code, operation))
             .await
-            .map_err(|_| worker_failure())?
+            .map_err(|_| locate_error!(worker_failure()))?
     }
 }
 

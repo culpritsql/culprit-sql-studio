@@ -3,6 +3,7 @@ use super::sink::AnalyticalStore;
 use crate::delivery::sink::DeliveryAttempt;
 use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
+use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     ProjectionCatalog, projection, publication::input, read_store::MAX_READ_RESPONSE_BYTES,
@@ -22,42 +23,50 @@ impl ControlPublisher {
         let range = verified.committed();
         self.validate(range)?;
         if verified.receipts_digest() != range.manifest().receipts_digest()? {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.control.publish.receipts_digest_matches"));
         }
         let input = self.input(range)?;
         let schema = self.catalog.publication();
         let values = schema.project(&input)?;
         let bytes = schema.encode(&values)?;
-        let id = input["publication_id"].as_str().ok_or_else(invalid)?;
+        let id = input["publication_id"]
+            .as_str()
+            .ok_or_else(|| locate_error!(invalid(), "delivery.control.publish.id_exists"))?;
         self.store.publish(range, attempt, id, bytes).await?;
         Ok(Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() })
     }
     pub async fn visible(&self, publication: &Publication, range: &CommittedRange) -> Result<bool> {
         self.validate(range)?;
         if publication.range_id != range.manifest().range_id || publication.manifest_digest != range.manifest_digest() {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.control.visibility.publication_matches_range"));
         }
         let schema = self.catalog.publication();
         let wanted = projection::digest(&schema.project(&self.input(range)?)?)?;
         let rows = self.store.publication_rows(range, MAX_READ_RESPONSE_BYTES).await?.rows;
         if rows.len() > 1 {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.control.visibility.unique_row"));
         }
         let Some(row) = rows.first() else {
             return Ok(false);
         };
         if schema.returned_digest(row)? != wanted {
-            return Err(invalid());
+            return Err(locate_error!(invalid(), "delivery.control.visibility.digest_matches"));
         }
         Ok(true)
     }
     fn validate(&self, range: &CommittedRange) -> Result<()> {
         let contract = &range.manifest().contract;
         if contract.destination() != self.store.destination() {
-            return Err(DeliveryProblem::DestinationChanged.error());
+            return Err(locate_error!(
+                DeliveryProblem::DestinationChanged.error(),
+                "delivery.control.publication.destination_matches"
+            ));
         }
         if contract.schema_digest() != self.catalog.digest() {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+            return Err(locate_error!(
+                DeliveryProblem::UnsupportedSchema.error(),
+                "delivery.control.publication.schema_matches"
+            ));
         }
         Ok(())
     }
