@@ -12,7 +12,7 @@ use crate::format::{self, digits};
 #[cfg(feature = "telemetry")]
 use crate::model::{Engine, TimelineSource};
 #[cfg(feature = "telemetry")]
-use crate::{key, t};
+use crate::{catalog_key, t};
 
 /// A span of time, UTC ISO 8601, as the source could actually measure it (snapped to Query Store intervals or scans).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
@@ -697,9 +697,9 @@ mod telemetry_changes {
             t!("core.changes.workload.none")
         };
         let parts: Vec<String> = [
-            (slower, key!("core.changes.counts.slower")),
-            (new, key!("core.changes.counts.new")),
-            (faster, key!("core.changes.counts.faster")),
+            (slower, catalog_key!("core.changes.counts.slower")),
+            (new, catalog_key!("core.changes.counts.new")),
+            (faster, catalog_key!("core.changes.counts.faster")),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -746,19 +746,19 @@ mod telemetry_changes {
     pub fn dated_time(iso: &str) -> String {
         use chrono::Datelike;
         // Each month's short name.
-        const MONTHS: [&str; 12] = [
-            key!("common.month.jan"),
-            key!("common.month.feb"),
-            key!("common.month.mar"),
-            key!("common.month.apr"),
-            key!("common.month.may"),
-            key!("common.month.jun"),
-            key!("common.month.jul"),
-            key!("common.month.aug"),
-            key!("common.month.sep"),
-            key!("common.month.oct"),
-            key!("common.month.nov"),
-            key!("common.month.dec"),
+        const MONTHS: [crate::i18n::CatalogKey<'static>; 12] = [
+            catalog_key!("common.month.jan"),
+            catalog_key!("common.month.feb"),
+            catalog_key!("common.month.mar"),
+            catalog_key!("common.month.apr"),
+            catalog_key!("common.month.may"),
+            catalog_key!("common.month.jun"),
+            catalog_key!("common.month.jul"),
+            catalog_key!("common.month.aug"),
+            catalog_key!("common.month.sep"),
+            catalog_key!("common.month.oct"),
+            catalog_key!("common.month.nov"),
+            catalog_key!("common.month.dec"),
         ];
         chrono::DateTime::parse_from_rfc3339(iso)
             .map(|t| {

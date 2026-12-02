@@ -4,6 +4,7 @@ use crate::i18n::{MessageValue, scope};
 fn catalog() -> Message {
     crate::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0))
 }
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn one_saved_observation_renders_for_another_reader_without_changing_its_message() {
     let mut stored = scope("en", || LocalizedText::new(catalog()));
@@ -16,6 +17,7 @@ fn one_saved_observation_renders_for_another_reader_without_changing_its_message
     assert!(stored.text().contains(if cfg!(feature = "locales") { "1,2K" } else { "1.2K" }));
     assert_eq!(stored.source(), Some(&catalog()));
 }
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn mixed_raw_and_catalog_notes_survive_storage_clearing_and_another_locale_in_order() {
     let mut notes = scope("en", || {
@@ -54,6 +56,7 @@ fn replacing_or_clearing_text_cannot_leave_a_stale_authoritative_message() {
     scope("fr", || text.render());
     assert!(text.text().is_empty());
 }
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn redaction_refreshes_catalog_arguments_and_keeps_raw_input_raw() {
     let mut catalog = LocalizedText::new(crate::message!(
@@ -81,6 +84,7 @@ fn redaction_refreshes_catalog_arguments_and_keeps_raw_input_raw() {
     scope("fr", || raw.render());
     assert_eq!(raw.text(), "[raw]");
 }
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn existing_message_arguments_retain_nested_authority_without_interpreting_raw_keys() {
     let text = scope("en", || LocalizedText::new(catalog()));

@@ -1529,6 +1529,7 @@ name = "culprit-wasm"
 version = "0.6.5"
 dependencies = [
  "culprit-core",
+ "culprit-model",
  "culprit-plans",
  "serde",
  "serde_json",

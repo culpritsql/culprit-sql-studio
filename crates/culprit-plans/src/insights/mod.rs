@@ -15,7 +15,7 @@ use culprit_core::model::Engine;
 use culprit_core::model::{ColumnInfo, IndexStat, Snapshot};
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_core::{key, t};
+use culprit_core::{catalog_key, t};
 
 mod catalog;
 mod conversions;
@@ -80,54 +80,58 @@ pub const MEMORY_GRANT_FEEDBACK_RULE: &str = "memory-grant-feedback";
 
 /// Every rule, for docs and `culprit checks`-style listings: (id, engines, one line).
 pub const RULES: &[(&str, &[Engine], RuleLine)] = &[
-    ("deep-pagination", ALL, RuleLine(key!("insight.deep_pagination.rule"))),
-    ("partition-filtering", &[Engine::Postgres], RuleLine(key!("insight.partition_filtering.rule"))),
-    ("cross-table-or", ALL, RuleLine(key!("insight.cross_table_or.rule"))),
-    ("key-lookups", &[Engine::Mssql], RuleLine(key!("insight.key_lookups.rule"))),
-    ("scan-filter", ALL, RuleLine(key!("insight.scan_filter.rule"))),
-    ("missing-index-hint", &[Engine::Mssql], RuleLine(key!("insight.missing_index_hint.rule"))),
-    ("implicit-conversion", &[Engine::Mssql], RuleLine(key!("insight.implicit_conversion.rule"))),
-    ("non-sargable", ALL, RuleLine(key!("insight.non_sargable.rule"))),
-    ("leading-wildcard", ALL, RuleLine(key!("insight.leading_wildcard.rule"))),
-    ("not-in", ALL, RuleLine(key!("insight.not_in.rule"))),
-    ("scalar-udf", &[Engine::Mssql], RuleLine(key!("insight.scalar_udf.rule"))),
-    ("parallelism-blocked", &[Engine::Mssql], RuleLine(key!("insight.parallelism_blocked.rule"))),
-    ("parallel-skew", &[Engine::Mssql, Engine::Postgres], RuleLine(key!("insight.parallel_skew.rule"))),
-    ("eager-spool", &[Engine::Mssql], RuleLine(key!("insight.eager_spool.rule"))),
-    ("automatic-index", &[Engine::Sqlite], RuleLine(key!("insight.automatic_index.rule"))),
-    ("spill", ALL, RuleLine(key!("insight.spill.rule"))),
-    ("memory-grant", &[Engine::Mssql], RuleLine(key!("insight.memory_grant.rule"))),
-    (MEMORY_GRANT_FEEDBACK_RULE, &[Engine::Mssql], RuleLine(key!("insight.memory_grant_feedback.rule"))),
-    ("misestimate", ALL, RuleLine(key!("insight.misestimate.rule"))),
-    ("relational-input-access", ALL, RuleLine(key!("insight.relational_input_access.rule"))),
-    ("parameter-context", ALL, RuleLine(key!("insight.parameter_context.rule"))),
-    ("nested-loops", ALL, RuleLine(key!("insight.nested_loops.rule"))),
-    ("big-sort", ALL, RuleLine(key!("insight.big_sort.rule"))),
-    ("no-join-predicate", ALL, RuleLine(key!("insight.no_join_predicate.rule"))),
-    ("missing-statistics", &[Engine::Mssql], RuleLine(key!("insight.missing_statistics.rule"))),
-    ("optimizer-timeout", &[Engine::Mssql], RuleLine(key!("insight.optimizer_timeout.rule"))),
-    ("legacy-ce", &[Engine::Mssql], RuleLine(key!("insight.legacy_ce.rule"))),
-    ("slow-compile", &[Engine::Mssql, Engine::Postgres, Engine::Yugabyte], RuleLine(key!("insight.slow_compile.rule"))),
-    ("many-to-many", &[Engine::Mssql], RuleLine(key!("insight.many_to_many.rule"))),
-    ("remote-query", &[Engine::Mssql], RuleLine(key!("insight.remote_query.rule"))),
-    ("heap-fetches", &[Engine::Postgres], RuleLine(key!("insight.heap_fetches.rule"))),
-    ("lossy-bitmap", &[Engine::Postgres], RuleLine(key!("insight.lossy_bitmap.rule"))),
-    ("workers-short", &[Engine::Postgres], RuleLine(key!("insight.workers_short.rule"))),
-    ("jit", &[Engine::Postgres], RuleLine(key!("insight.jit.rule"))),
+    ("deep-pagination", ALL, RuleLine(catalog_key!("insight.deep_pagination.rule"))),
+    ("partition-filtering", &[Engine::Postgres], RuleLine(catalog_key!("insight.partition_filtering.rule"))),
+    ("cross-table-or", ALL, RuleLine(catalog_key!("insight.cross_table_or.rule"))),
+    ("key-lookups", &[Engine::Mssql], RuleLine(catalog_key!("insight.key_lookups.rule"))),
+    ("scan-filter", ALL, RuleLine(catalog_key!("insight.scan_filter.rule"))),
+    ("missing-index-hint", &[Engine::Mssql], RuleLine(catalog_key!("insight.missing_index_hint.rule"))),
+    ("implicit-conversion", &[Engine::Mssql], RuleLine(catalog_key!("insight.implicit_conversion.rule"))),
+    ("non-sargable", ALL, RuleLine(catalog_key!("insight.non_sargable.rule"))),
+    ("leading-wildcard", ALL, RuleLine(catalog_key!("insight.leading_wildcard.rule"))),
+    ("not-in", ALL, RuleLine(catalog_key!("insight.not_in.rule"))),
+    ("scalar-udf", &[Engine::Mssql], RuleLine(catalog_key!("insight.scalar_udf.rule"))),
+    ("parallelism-blocked", &[Engine::Mssql], RuleLine(catalog_key!("insight.parallelism_blocked.rule"))),
+    ("parallel-skew", &[Engine::Mssql, Engine::Postgres], RuleLine(catalog_key!("insight.parallel_skew.rule"))),
+    ("eager-spool", &[Engine::Mssql], RuleLine(catalog_key!("insight.eager_spool.rule"))),
+    ("automatic-index", &[Engine::Sqlite], RuleLine(catalog_key!("insight.automatic_index.rule"))),
+    ("spill", ALL, RuleLine(catalog_key!("insight.spill.rule"))),
+    ("memory-grant", &[Engine::Mssql], RuleLine(catalog_key!("insight.memory_grant.rule"))),
+    (MEMORY_GRANT_FEEDBACK_RULE, &[Engine::Mssql], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
+    ("misestimate", ALL, RuleLine(catalog_key!("insight.misestimate.rule"))),
+    ("relational-input-access", ALL, RuleLine(catalog_key!("insight.relational_input_access.rule"))),
+    ("parameter-context", ALL, RuleLine(catalog_key!("insight.parameter_context.rule"))),
+    ("nested-loops", ALL, RuleLine(catalog_key!("insight.nested_loops.rule"))),
+    ("big-sort", ALL, RuleLine(catalog_key!("insight.big_sort.rule"))),
+    ("no-join-predicate", ALL, RuleLine(catalog_key!("insight.no_join_predicate.rule"))),
+    ("missing-statistics", &[Engine::Mssql], RuleLine(catalog_key!("insight.missing_statistics.rule"))),
+    ("optimizer-timeout", &[Engine::Mssql], RuleLine(catalog_key!("insight.optimizer_timeout.rule"))),
+    ("legacy-ce", &[Engine::Mssql], RuleLine(catalog_key!("insight.legacy_ce.rule"))),
+    (
+        "slow-compile",
+        &[Engine::Mssql, Engine::Postgres, Engine::Yugabyte],
+        RuleLine(catalog_key!("insight.slow_compile.rule")),
+    ),
+    ("many-to-many", &[Engine::Mssql], RuleLine(catalog_key!("insight.many_to_many.rule"))),
+    ("remote-query", &[Engine::Mssql], RuleLine(catalog_key!("insight.remote_query.rule"))),
+    ("heap-fetches", &[Engine::Postgres], RuleLine(catalog_key!("insight.heap_fetches.rule"))),
+    ("lossy-bitmap", &[Engine::Postgres], RuleLine(catalog_key!("insight.lossy_bitmap.rule"))),
+    ("workers-short", &[Engine::Postgres], RuleLine(catalog_key!("insight.workers_short.rule"))),
+    ("jit", &[Engine::Postgres], RuleLine(catalog_key!("insight.jit.rule"))),
     (
         "correlated-subquery",
         &[Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
-        RuleLine(key!("insight.correlated_subquery.rule")),
+        RuleLine(catalog_key!("insight.correlated_subquery.rule")),
     ),
-    ("join-buffer", &[Engine::Mysql], RuleLine(key!("insight.join_buffer.rule"))),
-    ("temp-table-sort", &[Engine::Mysql], RuleLine(key!("insight.temp_table_sort.rule"))),
-    ("index-ignored", &[Engine::Mysql], RuleLine(key!("insight.index_ignored.rule"))),
+    ("join-buffer", &[Engine::Mysql], RuleLine(catalog_key!("insight.join_buffer.rule"))),
+    ("temp-table-sort", &[Engine::Mysql], RuleLine(catalog_key!("insight.temp_table_sort.rule"))),
+    ("index-ignored", &[Engine::Mysql], RuleLine(catalog_key!("insight.index_ignored.rule"))),
 ];
 
 /// A rule's one line in [`RULES`]: the key of its message, said in the reader's language wherever it is shown
 /// (`to_string`, `{}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RuleLine(&'static str);
+pub struct RuleLine(culprit_core::i18n::CatalogKey<'static>);
 
 impl std::fmt::Display for RuleLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -3,6 +3,7 @@
 [wasm]
 package = "packages/culprit-wasm/"
 stack_policy = "crates/culprit-core/src/plan/decode_stack_mib.txt"
+catalog_keys = "crates/culprit-model/browser-catalog.keys"
 template = ".github/wasm-repo/"
 
 [viewer]

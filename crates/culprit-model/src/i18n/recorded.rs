@@ -5,25 +5,21 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::Arg;
+use super::{Arg, CatalogKey, StoredCatalogKey, borrow_catalog_key, store_catalog_key};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
 pub enum Message {
     /// Database text, identifiers, SQL, or user-authored text.
-    Text {
-        text: String,
-    },
+    Text { text: String },
     Catalog {
-        key: String,
+        #[ts(as = "String")]
+        key: StoredCatalogKey,
         arguments: BTreeMap<String, MessageValue>,
     },
     /// Whole messages forming a paragraph, or a list of definitions separated by punctuation.
-    Sequence {
-        messages: Vec<Message>,
-        separator: String,
-    },
+    Sequence { messages: Vec<Message>, separator: String },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -54,9 +50,19 @@ impl Message {
         }
     }
 
-    pub fn catalog(key: &str, arguments: &[(&str, MessageValue)]) -> Self {
+    #[cfg(not(culprit_browser_catalog))]
+    pub fn catalog(key: CatalogKey<'_>, arguments: &[(&str, MessageValue)]) -> Self {
+        Self::with_catalog_key(store_catalog_key(key), arguments)
+    }
+
+    #[cfg(culprit_browser_catalog)]
+    pub fn catalog(key: CatalogKey<'static>, arguments: &[(&str, MessageValue)]) -> Self {
+        Self::with_catalog_key(store_catalog_key(key), arguments)
+    }
+
+    fn with_catalog_key(key: StoredCatalogKey, arguments: &[(&str, MessageValue)]) -> Self {
         Self::Catalog {
-            key: key.into(),
+            key,
             arguments: arguments.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
         }
     }
@@ -70,10 +76,10 @@ impl Message {
     }
 
     pub fn list(messages: Vec<Message>) -> Self {
-        Self::joined_list(&messages, crate::key!("common.list.pair"))
+        Self::joined_list(&messages, crate::catalog_key!("common.list.pair"))
     }
 
-    pub(crate) fn joined_list(messages: &[Message], pair: &str) -> Self {
+    pub(crate) fn joined_list(messages: &[Message], pair: CatalogKey<'static>) -> Self {
         let Some((last, rest)) = messages.split_last() else { return Self::from("") };
         let Some((before, rest)) = rest.split_last() else { return last.clone() };
         let tail = Self::catalog(pair, &[("first", before.into()), ("last", last.into())]);
@@ -85,7 +91,7 @@ impl Message {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {
                 let arguments: Vec<_> = arguments.iter().map(|(key, value)| (key.as_str(), value.render())).collect();
-                super::t(key, &arguments)
+                super::t(borrow_catalog_key(key), &arguments)
             }
             Self::Sequence { messages, separator } => {
                 messages.iter().map(Self::render).collect::<Vec<_>>().join(separator)
@@ -165,8 +171,8 @@ number_value!(f64, f32, u8, u16, u32, u64, usize, i32, i64);
 /// Record a catalog key and its unformatted arguments instead of recording the current language's words.
 #[macro_export]
 macro_rules! message {
-    ($key:literal $(, $name:ident = $value:expr)* $(,)?) => {
-        $crate::i18n::Message::catalog($key, &[$((stringify!($name), ($value).into())),*])
+    ($key:tt $(, $name:ident = $value:expr)* $(,)?) => {
+        $crate::i18n::Message::catalog($crate::catalog_key!($key), &[$((stringify!($name), ($value).into())),*])
     };
 }
 
@@ -174,6 +180,18 @@ macro_rules! message {
 mod tests {
     use super::*;
 
+    #[cfg(not(culprit_browser_catalog))]
+    #[test]
+    fn a_dynamic_native_key_survives_storage_and_keeps_its_fallback() {
+        let key = ["no", "such", "native", "catalog", "key"].join(".");
+        let message = Message::catalog(&key, &[]);
+        let saved = serde_json::to_string(&message).unwrap();
+        let restored: Message = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored, message);
+        assert_eq!(restored.render(), key);
+    }
+
+    #[cfg(not(culprit_browser_catalog))]
     #[test]
     fn recorded_messages_format_nested_arguments_for_each_reader() {
         let message = crate::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0));
@@ -185,5 +203,14 @@ mod tests {
         assert!(en.contains("1.2K"), "{en}");
         assert!(fr.contains(if cfg!(feature = "locales") { "1,2K" } else { "1.2K" }), "{fr}");
         assert_eq!(en != fr, cfg!(feature = "locales"));
+    }
+
+    #[cfg(culprit_browser_catalog)]
+    #[test]
+    fn a_serialized_catalog_message_cannot_supply_a_browser_key() {
+        let message = crate::message!("engine.plans.empty");
+        let stored = serde_json::to_string(&message).unwrap();
+        let error = serde_json::from_str::<Message>(&stored).unwrap_err();
+        assert!(error.to_string().contains("browser catalog keys require a checked literal"), "{error}");
     }
 }

@@ -241,8 +241,8 @@ impl EngineSpec for Yugabyte {
         EngineAbilities { deadlocks: false, ..SERVER }
     }
     // YSQL asks for one with EXPLAIN, as PostgreSQL does.
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.engines.estimated_plans.explain")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.engines.estimated_plans.explain")
     }
     fn session_actions(&self) -> Vec<SessionAction> {
         vec![SessionAction::Cancel, SessionAction::Terminate]
@@ -264,12 +264,12 @@ impl EngineSpec for Yugabyte {
     fn dialect(&self) -> &'static dyn Dialect {
         &Yugabyte
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
-            key!("core.engines.yugabyte.limitation.storage"),
-            key!("core.engines.yugabyte.limitation.nodes"),
-            key!("core.engines.yugabyte.limitation.generic_plans"),
-            key!("core.engines.yugabyte.limitation.sharding"),
+            catalog_key!("core.engines.yugabyte.limitation.storage"),
+            catalog_key!("core.engines.yugabyte.limitation.nodes"),
+            catalog_key!("core.engines.yugabyte.limitation.generic_plans"),
+            catalog_key!("core.engines.yugabyte.limitation.sharding"),
         ]
     }
     fn deadlock_limitation(&self) -> Option<String> {
@@ -278,18 +278,18 @@ impl EngineSpec for Yugabyte {
     fn refusal(&self, ability: Ability) -> Refusal {
         match ability {
             Ability::Deadlocks => Refusal::new(
-                key!("core.engines.yugabyte.deadlocks"),
-                Some(key!("core.engines.yugabyte.refusal.deadlocks_hint")),
+                catalog_key!("core.engines.yugabyte.deadlocks"),
+                Some(catalog_key!("core.engines.yugabyte.refusal.deadlocks_hint")),
             ),
             Ability::LastActualPlan => Refusal::new(
-                key!("core.engines.yugabyte.refusal.last_actual_plan"),
-                Some(key!("core.engines.yugabyte.refusal.last_actual_plan_hint")),
+                catalog_key!("core.engines.yugabyte.refusal.last_actual_plan"),
+                Some(catalog_key!("core.engines.yugabyte.refusal.last_actual_plan_hint")),
             ),
             Ability::OperatorProgress => Refusal::new(
-                key!("core.engines.yugabyte.refusal.operator_progress"),
-                Some(key!("core.engines.yugabyte.refusal.operator_progress_hint")),
+                catalog_key!("core.engines.yugabyte.refusal.operator_progress"),
+                Some(catalog_key!("core.engines.yugabyte.refusal.operator_progress_hint")),
             ),
-            _ => Refusal::new(key!("core.engines.yugabyte.refusal.other"), None),
+            _ => Refusal::new(catalog_key!("core.engines.yugabyte.refusal.other"), None),
         }
     }
     fn mutating_function(&self, name: &str) -> bool {

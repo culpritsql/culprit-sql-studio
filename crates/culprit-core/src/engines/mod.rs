@@ -48,9 +48,9 @@ use ts_rs::TS;
 use crate::dialect::Dialect;
 use crate::error::{Error, ErrorCode};
 use crate::finding::Fix;
-use crate::i18n::{self, Arg};
+use crate::i18n::{self, Arg, CatalogKey, StoredCatalogKey};
 use crate::model::{Ability, Engine, EngineAbilities, ServerInfo, SessionAction, wire_name};
-use crate::{key, t};
+use crate::{catalog_key, key, t};
 
 /// How to apply a server setting: the SQL that does it (`sp_configure`, `ALTER SYSTEM` and a reload, `SET PERSIST`,
 /// `PRAGMA`) and a sentence on where and how. A managed service changes settings in its own control instead; the checks'
@@ -190,7 +190,7 @@ pub trait EngineSpec: Send + Sync {
     }
 
     /// A native source without wait categories can explain which request measurements it does retain.
-    fn unavailable_wait_categories(&self) -> Option<&'static str> {
+    fn unavailable_wait_categories(&self) -> Option<CatalogKey<'static>> {
         None
     }
     fn index_write_accounting(&self) -> IndexWriteAccounting;
@@ -396,10 +396,10 @@ pub trait EngineSpec: Send + Sync {
     }
     fn unused_index_advice(&self, server: &ServerInfo, table_kind: Option<&str>) -> String;
     /// What a scan of it can't establish, as message keys: the app says them from its facts.
-    fn limitation_keys(&self) -> &'static [&'static str];
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>];
     /// What a scan of it can't establish, in the current language.
     fn limitations(&self) -> Vec<String> {
-        self.limitation_keys().iter().map(|key| i18n::t(key, &[])).collect()
+        self.limitation_keys().iter().copied().map(|key| i18n::t(key, &[])).collect()
     }
     /// Public collection limits, safe to show after private collector details have been removed for sharing.
     fn deadlock_retry_detail(&self) -> Option<String> {
@@ -418,7 +418,7 @@ pub trait EngineSpec: Send + Sync {
 
     /// Message key: what estimated plans are called here, by the command that asks for one ("Estimated plans
     /// (EXPLAIN)"): the label of [`crate::model::Capability::Showplan`] on this engine.
-    fn estimated_plans_label(&self) -> &'static str;
+    fn estimated_plans_label(&self) -> CatalogKey<'static>;
 
     /// How it spells the SQL Culprit suggests.
     fn dialect(&self) -> &'static dyn Dialect;
@@ -1072,11 +1072,11 @@ pub enum WriteRows {
 
 impl WriteRows {
     /// The message key of a run's rows as a metric's label: "Rows changed per run".
-    pub fn per_run_key(self) -> &'static str {
+    pub fn per_run_key(self) -> CatalogKey<'static> {
         match self {
-            WriteRows::Rows => key!("core.engines.write_rows.rows"),
-            WriteRows::Changed => key!("core.engines.write_rows.changed"),
-            WriteRows::Returned => key!("common.metric.rows_returned_per_run"),
+            WriteRows::Rows => catalog_key!("core.engines.write_rows.rows"),
+            WriteRows::Changed => catalog_key!("core.engines.write_rows.changed"),
+            WriteRows::Returned => catalog_key!("common.metric.rows_returned_per_run"),
         }
     }
 
@@ -1165,18 +1165,20 @@ impl StatementMetrics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 pub struct Refusal {
-    pub message: String,
-    pub hint: Option<String>,
+    #[ts(as = "String")]
+    pub message: StoredCatalogKey,
+    #[ts(as = "Option<String>")]
+    pub hint: Option<StoredCatalogKey>,
 }
 
 impl Refusal {
-    fn new(message: &'static str, hint: Option<&'static str>) -> Refusal {
-        Refusal { message: message.into(), hint: hint.map(str::to_string) }
+    fn new(message: CatalogKey<'static>, hint: Option<CatalogKey<'static>>) -> Refusal {
+        Refusal { message: i18n::store_catalog_key(message), hint: hint.map(i18n::store_catalog_key) }
     }
 
     /// "PostgreSQL can't do this (last actual plan)": for an ability an engine has nothing better to say about.
     fn cant() -> Refusal {
-        Refusal::new(key!("core.engines.refusal.cant"), None)
+        Refusal::new(catalog_key!("core.engines.refusal.cant"), None)
     }
 }
 
@@ -1290,9 +1292,9 @@ impl Engine {
         let r = self.spec().refusal(ability);
         let id = wire_name(&ability);
         let args = [("engine", Arg::from(self.label())), ("ability", Arg::from(id.as_str()))];
-        let error = Error::new(ErrorCode::Unsupported, i18n::t(&r.message, &args));
+        let error = Error::new(ErrorCode::Unsupported, i18n::t(i18n::borrow_catalog_key(&r.message), &args));
         match r.hint {
-            Some(hint) => error.with_hint(i18n::t(&hint, &args)),
+            Some(hint) => error.with_hint(i18n::t(i18n::borrow_catalog_key(&hint), &args)),
             None => error,
         }
     }
@@ -1443,7 +1445,7 @@ pub enum OnlineIndexDdlKind {
 
 /// A sentence about a period of `hours`, worded whole per unit as [`crate::span_words`] rounds it.
 #[cfg(feature = "telemetry")]
-pub(crate) fn wait_per_unit(hours: f64, keys: [&str; 3], args: &[(&str, Arg)]) -> String {
+pub(crate) fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[(&str, Arg)]) -> String {
     let (key, n) = match crate::span_length(hours) {
         crate::SpanLength::Days(n) => (keys[0], n),
         crate::SpanLength::Hours(n) => (keys[1], n),

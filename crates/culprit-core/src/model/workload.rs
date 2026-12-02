@@ -104,7 +104,11 @@ pub fn span_words(hours: f64) -> String {
 pub fn span_words_message(hours: f64) -> Message {
     span_message(
         hours,
-        [crate::key!("model.span.days"), crate::key!("model.span.hours"), crate::key!("model.span.minutes")],
+        [
+            crate::catalog_key!("model.span.days"),
+            crate::catalog_key!("model.span.hours"),
+            crate::catalog_key!("model.span.minutes"),
+        ],
         &[],
     )
 }
@@ -140,9 +144,9 @@ pub fn last_span_message(hours: f64) -> Message {
     span_message(
         hours,
         [
-            crate::key!("model.window.last_days"),
-            crate::key!("model.window.last_hours"),
-            crate::key!("model.window.last_minutes"),
+            crate::catalog_key!("model.window.last_days"),
+            crate::catalog_key!("model.window.last_hours"),
+            crate::catalog_key!("model.window.last_minutes"),
         ],
         &[],
     )
@@ -157,9 +161,9 @@ pub fn log_span_message(hours: f64, log: &str) -> Message {
     span_message(
         hours,
         [
-            crate::key!("model.window.log_days"),
-            crate::key!("model.window.log_hours"),
-            crate::key!("model.window.log_minutes"),
+            crate::catalog_key!("model.window.log_days"),
+            crate::catalog_key!("model.window.log_hours"),
+            crate::catalog_key!("model.window.log_minutes"),
         ],
         &[("log", log.into())],
     )
@@ -174,15 +178,15 @@ pub fn since_reset_span_message(hours: f64) -> Message {
     span_message(
         hours,
         [
-            crate::key!("model.window.since_reset_days"),
-            crate::key!("model.window.since_reset_hours"),
-            crate::key!("model.window.since_reset_minutes"),
+            crate::catalog_key!("model.window.since_reset_days"),
+            crate::catalog_key!("model.window.since_reset_hours"),
+            crate::catalog_key!("model.window.since_reset_minutes"),
         ],
         &[],
     )
 }
 
-fn span_message(hours: f64, keys: [&str; 3], extra: &[(&str, MessageValue)]) -> Message {
+fn span_message(hours: f64, keys: [crate::i18n::CatalogKey<'static>; 3], extra: &[(&str, MessageValue)]) -> Message {
     let (key, n) = match span_length(hours) {
         SpanLength::Days(n) => (keys[0], n),
         SpanLength::Hours(n) => (keys[1], n),
@@ -872,9 +876,9 @@ impl ScanSpan {
 
     fn length_message(&self) -> Message {
         let (key, n) = if self.hours < 96.0 {
-            (crate::key!("model.span.hours"), self.hours.round())
+            (crate::catalog_key!("model.span.hours"), self.hours.round())
         } else {
-            (crate::key!("model.span.days"), (self.hours / 2.4).floor() / 10.0)
+            (crate::catalog_key!("model.span.days"), (self.hours / 2.4).floor() / 10.0)
         };
         Message::catalog(key, &[("n", n.into()), ("count", MessageValue::Digits(n.to_string()))])
     }

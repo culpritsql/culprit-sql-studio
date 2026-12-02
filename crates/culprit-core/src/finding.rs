@@ -141,14 +141,14 @@ impl Metric {
         Metric { label: label.into(), value: 0.0, unit: Unit::Text, text: Some(text.into()), key: String::new() }
     }
 
-    /// The metric `key` names (`key!("common.metric.runs")`), labelled with that message.
-    pub fn said(key: &str, value: f64, unit: Unit) -> Self {
-        Metric::new(crate::i18n::t(key, &[]), value, unit).keyed(key)
+    /// The metric `key` names (`catalog_key!("common.metric.runs")`), labelled with that message.
+    pub fn said(key: crate::i18n::CatalogKey<'_>, value: f64, unit: Unit) -> Self {
+        Metric::new(crate::i18n::t(key, &[]), value, unit).keyed(crate::i18n::catalog_key_text(key))
     }
 
     /// The text metric `key` names, labelled with that message.
-    pub fn said_text(key: &str, text: impl Into<String>) -> Self {
-        Metric::text(crate::i18n::t(key, &[]), text).keyed(key)
+    pub fn said_text(key: crate::i18n::CatalogKey<'_>, text: impl Into<String>) -> Self {
+        Metric::text(crate::i18n::t(key, &[]), text).keyed(crate::i18n::catalog_key_text(key))
     }
 
     /// This metric as the one `key` names: for a label said with arguments (`t!(key, n = ..)`).

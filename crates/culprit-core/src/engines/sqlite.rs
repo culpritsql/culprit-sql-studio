@@ -138,12 +138,12 @@ impl EngineSpec for Sqlite {
     fn inactive_index_state(&self, _server: &ServerInfo) -> crate::IndexState {
         crate::IndexState::Active
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
-            key!("core.engines.sqlite.limitation.connections"),
-            key!("core.engines.sqlite.limitation.library"),
-            key!("core.engines.sqlite.limitation.access_paths"),
-            key!("core.engines.sqlite.limitation.wal"),
+            catalog_key!("core.engines.sqlite.limitation.connections"),
+            catalog_key!("core.engines.sqlite.limitation.library"),
+            catalog_key!("core.engines.sqlite.limitation.access_paths"),
+            catalog_key!("core.engines.sqlite.limitation.wal"),
         ]
     }
 
@@ -172,37 +172,37 @@ impl EngineSpec for Sqlite {
         }
     }
 
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.engines.estimated_plans.explain_query_plan")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.engines.estimated_plans.explain_query_plan")
     }
 
     fn refusal(&self, ability: Ability) -> Refusal {
         match ability {
             Ability::Sessions | Ability::OperatorProgress => Refusal::new(
-                key!("core.engines.sqlite.refusal.sessions"),
-                Some(key!("core.engines.sqlite.refusal.sessions_hint")),
+                catalog_key!("core.engines.sqlite.refusal.sessions"),
+                Some(catalog_key!("core.engines.sqlite.refusal.sessions_hint")),
             ),
             Ability::Deadlocks => Refusal::new(
-                key!("core.engines.sqlite.refusal.deadlocks"),
-                Some(key!("core.engines.sqlite.refusal.deadlocks_hint")),
+                catalog_key!("core.engines.sqlite.refusal.deadlocks"),
+                Some(catalog_key!("core.engines.sqlite.refusal.deadlocks_hint")),
             ),
             Ability::WaitSample => Refusal::new(
-                key!("core.engines.sqlite.refusal.wait_sample"),
-                Some(key!("core.engines.sqlite.refusal.wait_sample_hint")),
+                catalog_key!("core.engines.sqlite.refusal.wait_sample"),
+                Some(catalog_key!("core.engines.sqlite.refusal.wait_sample_hint")),
             ),
             Ability::MeasuresRuns | Ability::LastActualPlan | Ability::PlanEstimates => Refusal::new(
-                key!("core.engines.sqlite.refusal.plans"),
-                Some(key!("core.engines.sqlite.refusal.plans_hint")),
+                catalog_key!("core.engines.sqlite.refusal.plans"),
+                Some(catalog_key!("core.engines.sqlite.refusal.plans_hint")),
             ),
             Ability::Writes => Refusal::new(
-                key!("core.engines.sqlite.refusal.writes"),
-                Some(key!("core.engines.sqlite.refusal.writes_hint")),
+                catalog_key!("core.engines.sqlite.refusal.writes"),
+                Some(catalog_key!("core.engines.sqlite.refusal.writes_hint")),
             ),
             Ability::Periods => Refusal::new(
-                key!("core.engines.sqlite.refusal.periods"),
-                Some(key!("core.engines.sqlite.refusal.periods_hint")),
+                catalog_key!("core.engines.sqlite.refusal.periods"),
+                Some(catalog_key!("core.engines.sqlite.refusal.periods_hint")),
             ),
-            Ability::SignIn => Refusal::new(key!("core.engines.sqlite.refusal.sign_in"), None),
+            Ability::SignIn => Refusal::new(catalog_key!("core.engines.sqlite.refusal.sign_in"), None),
         }
     }
 

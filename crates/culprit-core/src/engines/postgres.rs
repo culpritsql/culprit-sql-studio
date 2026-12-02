@@ -344,11 +344,11 @@ impl EngineSpec for Postgres {
     fn page_size_kb(&self) -> Option<u32> {
         Some(8)
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
-            key!("core.engines.postgres.limitation.pg_stat_statements"),
-            key!("core.engines.postgres.limitation.generic_plan"),
-            key!("core.engines.postgres.limitation.logs"),
+            catalog_key!("core.engines.postgres.limitation.pg_stat_statements"),
+            catalog_key!("core.engines.postgres.limitation.generic_plan"),
+            catalog_key!("core.engines.postgres.limitation.logs"),
         ]
     }
 
@@ -360,8 +360,8 @@ impl EngineSpec for Postgres {
         SERVER
     }
 
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.engines.estimated_plans.explain")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.engines.estimated_plans.explain")
     }
 
     fn session_actions(&self) -> Vec<SessionAction> {
@@ -371,12 +371,12 @@ impl EngineSpec for Postgres {
     fn refusal(&self, ability: Ability) -> Refusal {
         match ability {
             Ability::LastActualPlan => Refusal::new(
-                key!("core.engines.postgres.refusal.last_actual_plan"),
-                Some(key!("core.engines.postgres.refusal.last_actual_plan_hint")),
+                catalog_key!("core.engines.postgres.refusal.last_actual_plan"),
+                Some(catalog_key!("core.engines.postgres.refusal.last_actual_plan_hint")),
             ),
             Ability::OperatorProgress => Refusal::new(
-                key!("core.engines.postgres.refusal.operator_progress"),
-                Some(key!("core.engines.refusal.operator_progress_hint")),
+                catalog_key!("core.engines.postgres.refusal.operator_progress"),
+                Some(catalog_key!("core.engines.refusal.operator_progress_hint")),
             ),
             _ => Refusal::cant(),
         }

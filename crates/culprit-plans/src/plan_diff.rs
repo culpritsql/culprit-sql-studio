@@ -739,10 +739,10 @@ fn headlines(
                 t!("core.plan_diff.because.operator", op = &y.op, other = name_a, other_op = &x.op)
             };
             let key = match (m.by_time, m.b_worse) {
-                (true, true) => culprit_core::key!("core.plan_diff.headline.took_longer_because"),
-                (true, false) => culprit_core::key!("core.plan_diff.headline.took_less_time_because"),
-                (false, true) => culprit_core::key!("core.plan_diff.headline.more_expensive_because"),
-                (false, false) => culprit_core::key!("core.plan_diff.headline.cheaper_because"),
+                (true, true) => culprit_core::catalog_key!("core.plan_diff.headline.took_longer_because"),
+                (true, false) => culprit_core::catalog_key!("core.plan_diff.headline.took_less_time_because"),
+                (false, true) => culprit_core::catalog_key!("core.plan_diff.headline.more_expensive_because"),
+                (false, false) => culprit_core::catalog_key!("core.plan_diff.headline.cheaper_because"),
             };
             out.push(culprit_core::i18n::t(
                 key,
@@ -752,10 +752,10 @@ fn headlines(
         }
         (Some(m), None) => {
             let key = match (m.by_time, m.b_worse) {
-                (true, true) => culprit_core::key!("core.plan_diff.headline.took_longer_than"),
-                (true, false) => culprit_core::key!("core.plan_diff.headline.took_less_time_than"),
-                (false, true) => culprit_core::key!("core.plan_diff.headline.more_expensive_than"),
-                (false, false) => culprit_core::key!("core.plan_diff.headline.cheaper_than"),
+                (true, true) => culprit_core::catalog_key!("core.plan_diff.headline.took_longer_than"),
+                (true, false) => culprit_core::catalog_key!("core.plan_diff.headline.took_less_time_than"),
+                (false, true) => culprit_core::catalog_key!("core.plan_diff.headline.more_expensive_than"),
+                (false, false) => culprit_core::catalog_key!("core.plan_diff.headline.cheaper_than"),
             };
             out.push(culprit_core::i18n::t(
                 key,

@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
+#[cfg(not(culprit_browser_catalog))]
 use std::path::{Path, PathBuf};
 
 use super::*;
 
+#[cfg(not(culprit_browser_catalog))]
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -75,6 +77,16 @@ fn catalog_tags_allow_scripts_regions_and_variants_with_canonical_spelling() {
 }
 
 #[test]
+fn browser_catalog_payload_requires_ascii_digit_lengths() {
+    assert_eq!(browser_catalog_payload("2:{}"), Some("{}"));
+    assert_eq!(browser_catalog_payload("2:é"), Some("é"));
+    for frame in ["+2:{}", "-2:{}", "２:{}", ":{}", "1:é"] {
+        assert_eq!(browser_catalog_payload(frame), None, "{frame:?}");
+    }
+}
+
+#[cfg(not(culprit_browser_catalog))]
+#[test]
 fn english_fallback_keeps_its_reading_direction_inside_an_rtl_language() {
     let mut lang = test_lang(&serde_json::json!({ "plural": "ar", "decimal": ".", "group": ",", "direction": "rtl" }));
     lang.messages.insert("ui.common.copy".into(), "نسخ".into());
@@ -87,6 +99,7 @@ fn english_fallback_keeps_its_reading_direction_inside_an_rtl_language() {
 
 // Every file in locales/ the build compiled in: each one reads, describes itself, and says what English says with the
 // same arguments used the same way; none has a key English lacks.
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn every_catalog_is_compiled_in_and_agrees_with_english() {
     let on_disk: BTreeSet<String> = std::fs::read_dir(root().join("locales"))
@@ -125,11 +138,13 @@ fn a_scope_speaks_its_language_and_restores_the_one_before() {
     assert!(!set_language("xx"));
     assert_eq!(current().code, "en");
     // A key no catalog has reads as itself rather than vanishing.
+    #[cfg(not(culprit_browser_catalog))]
     assert_eq!(t("no.such.key", &[]), "no.such.key");
 }
 
 /// Every message key the code uses: `t!("..")` and `key!("..")` in Rust, and `t("..")`, `tx("..")` and `key("..")` in
 /// the app's TypeScript.
+#[cfg(not(culprit_browser_catalog))]
 fn keys_used() -> BTreeSet<String> {
     fn scan(dir: &Path, out: &mut BTreeSet<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -155,7 +170,7 @@ fn keys_used() -> BTreeSet<String> {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            for marker in ["t!(", "message!(", "t(", "tx(", "key!(", "key("] {
+            for marker in ["t!(", "message!(", "t(", "tx(", "key!(", "catalog_key!(", "key("] {
                 let mut from = 0;
                 while let Some(at) = code[from..].find(marker).map(|at| at + from) {
                     from = at + marker.len();
@@ -183,6 +198,7 @@ fn keys_used() -> BTreeSet<String> {
 
 // A key the code uses that English doesn't have would show as the key itself; one English has that nothing uses is a
 // translation no one reads.
+#[cfg(not(culprit_browser_catalog))]
 #[test]
 fn every_key_the_code_uses_is_in_english_and_every_english_message_is_used() {
     let english = english();
@@ -192,4 +208,11 @@ fn every_key_the_code_uses_is_in_english_and_every_english_message_is_used() {
     assert!(missing.is_empty(), "keys used but not in locales/en.json: {missing:?}");
     let unused: Vec<&str> = english.keys().filter(|k| !used.contains(*k)).collect();
     assert!(unused.is_empty(), "locales/en.json keys nothing uses: {unused:?}");
+}
+
+#[cfg(not(culprit_browser_catalog))]
+#[test]
+fn an_unlisted_native_literal_keeps_the_missing_key_fallback() {
+    let key = crate::key!("no.such.browser.key");
+    assert_eq!(t(key, &[]), key);
 }

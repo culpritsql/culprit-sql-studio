@@ -336,11 +336,11 @@ impl EngineSpec for Mysql {
     fn inactive_index_state(&self, server: &ServerInfo) -> crate::IndexState {
         if server.is_mariadb() { crate::IndexState::Ignored } else { crate::IndexState::Invisible }
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
-            key!("core.engines.mysql.limitation.digests"),
-            key!("core.engines.mysql.limitation.innodb_status"),
-            key!("core.engines.mysql.limitation.products"),
+            catalog_key!("core.engines.mysql.limitation.digests"),
+            catalog_key!("core.engines.mysql.limitation.innodb_status"),
+            catalog_key!("core.engines.mysql.limitation.products"),
         ]
     }
 
@@ -352,8 +352,8 @@ impl EngineSpec for Mysql {
         SERVER
     }
 
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.engines.estimated_plans.explain")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.engines.estimated_plans.explain")
     }
 
     fn session_actions(&self) -> Vec<SessionAction> {
@@ -363,12 +363,12 @@ impl EngineSpec for Mysql {
     fn refusal(&self, ability: Ability) -> Refusal {
         match ability {
             Ability::LastActualPlan => Refusal::new(
-                key!("core.engines.mysql.refusal.last_actual_plan"),
-                Some(key!("core.engines.mysql.refusal.last_actual_plan_hint")),
+                catalog_key!("core.engines.mysql.refusal.last_actual_plan"),
+                Some(catalog_key!("core.engines.mysql.refusal.last_actual_plan_hint")),
             ),
             Ability::OperatorProgress => Refusal::new(
-                key!("core.engines.mysql.refusal.operator_progress"),
-                Some(key!("core.engines.refusal.operator_progress_hint")),
+                catalog_key!("core.engines.mysql.refusal.operator_progress"),
+                Some(catalog_key!("core.engines.refusal.operator_progress_hint")),
             ),
             _ => Refusal::cant(),
         }
@@ -605,9 +605,9 @@ impl EngineSpec for Mysql {
             match uptime {
                 Some(uptime) => {
                     let keys = [
-                        key!("view.waits.source.performance_schema_days_ago"),
-                        key!("view.waits.source.performance_schema_hours_ago"),
-                        key!("view.waits.source.performance_schema_minutes_ago"),
+                        catalog_key!("view.waits.source.performance_schema_days_ago"),
+                        catalog_key!("view.waits.source.performance_schema_hours_ago"),
+                        catalog_key!("view.waits.source.performance_schema_minutes_ago"),
                     ];
                     super::wait_per_unit(uptime, keys, &[("server", crate::i18n::Arg::from(name))])
                 }

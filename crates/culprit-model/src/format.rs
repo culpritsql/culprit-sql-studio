@@ -3,8 +3,8 @@
 //! Numbers keep the digits they have always had otherwise (no thousands separator: "1277 days", "1023 KB"), so English
 //! reads as it always has. The UI formats from raw values.
 
-use crate::i18n::{self, Arg};
-use crate::{key, t};
+use crate::i18n::{self, Arg, CatalogKey};
+use crate::{catalog_key, t};
 
 mod preview;
 pub use preview::{TextPreview, escaped_preview};
@@ -168,12 +168,12 @@ pub fn age_between(from: &str, to: &str) -> Option<String> {
 
 pub fn bytes(value: f64) -> String {
     // Each unit's message: "{n} KB".
-    const UNITS: [&str; 5] = [
-        key!("common.bytes.b"),
-        key!("common.bytes.kb"),
-        key!("common.bytes.mb"),
-        key!("common.bytes.gb"),
-        key!("common.bytes.tb"),
+    const UNITS: [CatalogKey<'static>; 5] = [
+        catalog_key!("common.bytes.b"),
+        catalog_key!("common.bytes.kb"),
+        catalog_key!("common.bytes.mb"),
+        catalog_key!("common.bytes.gb"),
+        catalog_key!("common.bytes.tb"),
     ];
     if !value.is_finite() {
         return t!("common.bytes.b", n = "0");
@@ -258,17 +258,17 @@ pub fn factor(value: f64) -> String {
 
 /// "a, b and c": the items as a sentence lists them.
 pub fn list(items: &[String]) -> String {
-    joined(items, key!("common.list.pair"))
+    joined(items, catalog_key!("common.list.pair"))
 }
 
 /// "a, b or c": the items as alternatives.
 pub fn list_or(items: &[String]) -> String {
-    joined(items, key!("common.list.pair_or"))
+    joined(items, catalog_key!("common.list.pair_or"))
 }
 
 /// `items` listed with `pair` (the message joining two: "{first} and {last}") for the last two, and
 /// `common.list.more` ("{first}, {rest}") for each before them.
-fn joined(items: &[String], pair: &str) -> String {
+fn joined(items: &[String], pair: CatalogKey<'static>) -> String {
     let messages: Vec<_> = items.iter().map(i18n::Message::from).collect();
     i18n::Message::joined_list(&messages, pair).render()
 }
@@ -331,26 +331,26 @@ fn last_names(text: &str, open: char, close: char) -> String {
 /// "Oct 1" (with the year when it isn't `now`'s): a date as people write it, from an ISO date or timestamp.
 pub fn friendly_date(iso: &str, now: &str) -> String {
     // Each month's short name.
-    const MONTHS: [&str; 12] = [
-        key!("common.month.jan"),
-        key!("common.month.feb"),
-        key!("common.month.mar"),
-        key!("common.month.apr"),
-        key!("common.month.may"),
-        key!("common.month.jun"),
-        key!("common.month.jul"),
-        key!("common.month.aug"),
-        key!("common.month.sep"),
-        key!("common.month.oct"),
-        key!("common.month.nov"),
-        key!("common.month.dec"),
+    const MONTHS: [CatalogKey<'static>; 12] = [
+        catalog_key!("common.month.jan"),
+        catalog_key!("common.month.feb"),
+        catalog_key!("common.month.mar"),
+        catalog_key!("common.month.apr"),
+        catalog_key!("common.month.may"),
+        catalog_key!("common.month.jun"),
+        catalog_key!("common.month.jul"),
+        catalog_key!("common.month.aug"),
+        catalog_key!("common.month.sep"),
+        catalog_key!("common.month.oct"),
+        catalog_key!("common.month.nov"),
+        catalog_key!("common.month.dec"),
     ];
     let mut parts = iso.get(..10).unwrap_or(iso).split('-');
     let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
         return iso.to_string();
     };
     let (Ok(m), Ok(d)) = (month.parse::<usize>(), day.parse::<u32>()) else { return iso.to_string() };
-    let Some(name) = m.checked_sub(1).and_then(|i| MONTHS.get(i)) else { return iso.to_string() };
+    let Some(&name) = m.checked_sub(1).and_then(|i| MONTHS.get(i)) else { return iso.to_string() };
     let (month, day) = (i18n::t(name, &[]), d.to_string());
     if now.get(..4) == Some(year) {
         t!("common.date.month_day", month = month, day = day)

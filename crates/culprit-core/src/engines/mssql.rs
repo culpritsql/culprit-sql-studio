@@ -352,11 +352,11 @@ impl EngineSpec for Mssql {
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         true
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
-            key!("core.engines.mssql.limitation.query_store"),
-            key!("core.engines.mssql.limitation.estimated_plan"),
-            key!("core.engines.mssql.limitation.host"),
+            catalog_key!("core.engines.mssql.limitation.query_store"),
+            catalog_key!("core.engines.mssql.limitation.estimated_plan"),
+            catalog_key!("core.engines.mssql.limitation.host"),
         ]
     }
 
@@ -372,8 +372,8 @@ impl EngineSpec for Mssql {
         EngineAbilities { last_actual_plan: true, operator_progress: true, ..SERVER }
     }
 
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.model.capability.showplan")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.model.capability.showplan")
     }
 
     fn session_actions(&self) -> Vec<SessionAction> {
@@ -732,9 +732,9 @@ impl EngineSpec for Mssql {
                 match uptime {
                     Some(uptime) => {
                         let keys = [
-                            key!("view.waits.source.database_totals_days_ago"),
-                            key!("view.waits.source.database_totals_hours_ago"),
-                            key!("view.waits.source.database_totals_minutes_ago"),
+                            catalog_key!("view.waits.source.database_totals_days_ago"),
+                            catalog_key!("view.waits.source.database_totals_hours_ago"),
+                            catalog_key!("view.waits.source.database_totals_minutes_ago"),
                         ];
                         super::wait_per_unit(uptime, keys, &[])
                     }
@@ -747,9 +747,9 @@ impl EngineSpec for Mssql {
             match uptime {
                 Some(uptime) => {
                     let keys = [
-                        key!("view.waits.source.server_totals_days_ago"),
-                        key!("view.waits.source.server_totals_hours_ago"),
-                        key!("view.waits.source.server_totals_minutes_ago"),
+                        catalog_key!("view.waits.source.server_totals_days_ago"),
+                        catalog_key!("view.waits.source.server_totals_hours_ago"),
+                        catalog_key!("view.waits.source.server_totals_minutes_ago"),
                     ];
                     super::wait_per_unit(uptime, keys, &[])
                 }

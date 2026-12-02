@@ -122,6 +122,8 @@ jobs:
       - uses: ./.github/actions/install-wasm-bindgen
       - name: Pure normal/build graphs and selected English-only wrapper
         run: python3 -B dev/check-boundaries.py --portable
+      - name: Browser catalog key compiler regressions
+        run: python3 -B dev/test_check_boundaries.py --wasm-catalog-types
       - name: Configure the Ubuntu package mirror
         run: sudo python3 .github/scripts/configure_ubuntu_mirror.py
       - name: Existing frozen UI tools and Chromium

@@ -10,6 +10,7 @@
 //! `{v, select, .. other {..}}`.
 
 mod async_scope;
+mod key;
 mod language_code;
 mod localized_text;
 mod message;
@@ -21,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub use async_scope::scope_async;
+pub use key::{CatalogKey, StoredCatalogKey, borrow_catalog_key, catalog_key_text, store_catalog_key};
 pub use language_code::is_language_code;
 pub use localized_text::LocalizedText;
 #[cfg(test)]
@@ -29,10 +31,30 @@ pub use message::{Arg, LabelPosition, argument_kinds, format_message, format_num
 pub use plural::PluralRule;
 pub use recorded::{Message, MessageValue};
 
-include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+mod embedded_catalog {
+    include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+}
+#[cfg(culprit_browser_catalog)]
+use embedded_catalog::CATALOGS;
+#[cfg(not(culprit_browser_catalog))]
+pub(crate) use embedded_catalog::CATALOGS;
+
+#[cfg(culprit_browser_catalog)]
+include!(concat!(env!("OUT_DIR"), "/catalog_policy.rs"));
+// Re-export the included macro by name so Model can also use it through a path.
+#[cfg(culprit_browser_catalog)]
+#[doc(hidden)]
+pub use __browser_catalog_key as checked_browser_key;
+
+// Bind these in Model so downstream macro expansions use the real core macros.
+#[cfg(culprit_browser_catalog)]
+#[doc(hidden)]
+pub mod catalog_diagnostics {
+    pub use ::core::{compile_error, concat, stringify};
+}
 
 /// A language Culprit can speak: its catalog's messages and how it writes numbers.
-#[derive(Debug)]
+#[cfg_attr(not(culprit_browser_catalog), derive(Debug))]
 pub struct Lang {
     pub code: String,
     /// Its own name for itself ("Español").
@@ -48,7 +70,12 @@ pub struct Lang {
 
 impl Lang {
     /// The message for `key` in this language, if it has one.
+    #[cfg(not(culprit_browser_catalog))]
     pub fn message(&self, key: &str) -> Option<&str> {
+        self.message_by_text(key)
+    }
+
+    fn message_by_text(&self, key: &str) -> Option<&str> {
         self.messages.get(key).map(String::as_str)
     }
 
@@ -91,13 +118,26 @@ impl Lang {
     }
 }
 
+#[cfg(any(culprit_browser_catalog, test))]
+fn browser_catalog_payload(text: &str) -> Option<&str> {
+    let (length, rest) = text.split_once(':')?;
+    if length.is_empty() || !length.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    rest.get(..length.parse::<usize>().ok()?)
+}
+
 /// Every language the build compiled in, by code. A catalog that doesn't read is left out (its test fails).
 fn all() -> &'static HashMap<String, Arc<Lang>> {
     static ALL: OnceLock<HashMap<String, Arc<Lang>>> = OnceLock::new();
     ALL.get_or_init(|| {
         CATALOGS
             .iter()
-            .filter_map(|(code, text)| Lang::parse(code, text).ok().map(|lang| (code.to_string(), Arc::new(lang))))
+            .filter_map(|(code, text)| {
+                #[cfg(culprit_browser_catalog)]
+                let text = browser_catalog_payload(text.strip_prefix(BROWSER_CATALOG_MARKER)?)?;
+                Lang::parse(code, text).ok().map(|lang| (code.to_string(), Arc::new(lang)))
+            })
             .collect()
     })
 }
@@ -158,15 +198,16 @@ pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The message `key` in the current language, with `args` in it. A key it hasn't translated reads in English; one
-/// English doesn't have reads as the key itself (the catalogs' tests make sure that never ships).
-pub fn t(key: &str, args: &[(&str, Arg)]) -> String {
+/// The message `key` in the current language, with `args` in it. A key it hasn't translated reads in English;
+/// a key absent from English reads as the key itself.
+pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+    let key = catalog_key_text(key);
     let lang = current();
-    match lang.message(key) {
+    match lang.message_by_text(key) {
         Some(message) => format_message(message, args, &lang),
         None => {
             let english = english();
-            match english.message(key) {
+            match english.message_by_text(key) {
                 Some(message) => {
                     let rendered = format_message(message, args, &english);
                     if lang.direction == "rtl" { format!("\u{2066}{rendered}\u{2069}") } else { rendered }
@@ -179,6 +220,7 @@ pub fn t(key: &str, args: &[(&str, Arg)]) -> String {
 
 /// `key!("common.noun.time")`: a message key handed on rather than said here (to [`t`] later, by the code it is given
 /// to). It is the key itself; the macro marks it as one, so the catalogs' tests know it is used.
+#[cfg(not(culprit_browser_catalog))]
 #[macro_export]
 macro_rules! key {
     ($key:literal) => {
@@ -186,12 +228,21 @@ macro_rules! key {
     };
 }
 
+/// Mark a literal message key and verify its presence in the browser catalog.
+#[cfg(culprit_browser_catalog)]
+#[macro_export]
+macro_rules! key {
+    ($key:tt) => {
+        $crate::catalog_key!($key).as_str()
+    };
+}
+
 /// `t!("key", name = value, ...)`: the message `key` in the current language, with each value as its named argument
 /// (text as it is; a number for `plural` or in the language's digits).
 #[macro_export]
 macro_rules! t {
-    ($key:literal $(, $name:ident = $value:expr)* $(,)?) => {
-        $crate::i18n::t($key, &[$((stringify!($name), $crate::i18n::Arg::from($value))),*])
+    ($key:tt $(, $name:ident = $value:expr)* $(,)?) => {
+        $crate::i18n::t($crate::catalog_key!($key), &[$((stringify!($name), $crate::i18n::Arg::from($value))),*])
     };
 }
 

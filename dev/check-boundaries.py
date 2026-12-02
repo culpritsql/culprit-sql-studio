@@ -8,11 +8,13 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 from boundary_rust import (
-    ATTR, BRACES, BRACKETS, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources, after_balanced, comma_separated,
-    containing_block, import_paths, manifest_site, mask_tokens, module_surface, path_parts, production_source, without_doc_attributes,
+    ATTR, BRACES, BRACKETS, FOLLOWING_ATTRIBUTE, PARENTHESES, PATH, RUST_TOKENS, USE, RustNames, RustSources,
+    after_balanced, blank_ranges, comma_separated, containing_block, import_paths, item_end, manifest_site, mask_tokens,
+    module_surface, path_parts, production_source, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
 from boundary_typescript import TypeScriptSource
@@ -47,8 +49,8 @@ FLEET = STORES | RECOVERY | {"culprit-collector"}
 LOCAL_DATABASE_FILES = {"tempfile", "rusqlite"}
 WASM_TARGET = "wasm32-unknown-unknown"
 WASM_STACK_BYTES = 32 * 1024 * 1024
-# 5,051,905 packaged bytes with the pinned compiler, plus 10% rounded up.
-WASM_MAX_BYTES = 5_560_000
+# The browser catalog package has about 25,000 bytes of headroom.
+WASM_MAX_BYTES = 3_718_000
 PORTABLE_OWNERS = {
     "culprit-plans": {"culprit-core", "culprit-model"},
     "culprit-wasm": {"culprit-core", "culprit-model", "culprit-plans"},
@@ -101,7 +103,9 @@ def dependencies(package, features=None, target=None):
 
 
 def feature_names(enabled):
-    return {feature.strip() for feature in enabled.split(",") if feature.strip()}
+    # Cargo marks repeated nodes after the format string, including after {f}.
+    features = enabled.strip().removesuffix("(*)")
+    return {feature.strip() for feature in features.split(",") if feature.strip()}
 
 
 def verify_read_features(package, features=None):
@@ -205,6 +209,7 @@ def verify_no_telemetry_feature(package, features=None, target=None):
 
 
 def verify_english_wasm(features, target=None):
+    browser_model = False
     for line in tree_output("culprit-wasm", features, "{p}|{f}", target):
         identity, _, enabled = line.partition("|")
         if identity.split() and identity.split()[0] in PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
@@ -212,6 +217,10 @@ def verify_english_wasm(features, target=None):
                 raise RuntimeError("standalone culprit-wasm enables non-English catalogs")
             if "telemetry" in feature_names(enabled):
                 raise RuntimeError(f"standalone culprit-wasm enables telemetry feature on {identity.split()[0]}")
+            if identity.split()[0] == "culprit-model":
+                browser_model = "browser-catalog" in feature_names(enabled)
+    if browser_model != (target == WASM_TARGET):
+        raise RuntimeError("standalone Wasm must select its subset only on the browser target")
 
 
 def verify_wasm_build_selection(root=ROOT):
@@ -298,6 +307,7 @@ def verify_browser_filters(root=ROOT, *, compiled=False):
 
 def verify_portable_graphs():
     verify_browser_filters()
+    verify_browser_catalog_sources()
     for package, allowed in PORTABLE_OWNERS.items():
         verify(package, None, PORTABLE_FORBIDDEN, allowed_workspace=allowed)
         verify(package, "", PORTABLE_FORBIDDEN, target=WASM_TARGET, allowed_workspace=allowed)
@@ -365,6 +375,59 @@ def verify_wasm_report(root, files):
             raise RuntimeError("Wasm declaration/source digest mismatch")
 
 
+WASM_CATALOG_MARKER = b"\x1eculprit-browser-catalog.v2\0"
+
+
+def reject_non_json_constant(spelling):
+    raise ValueError(f"{spelling} is not a JSON value")
+
+
+def unique_json_properties(pairs):
+    properties = dict(pairs)
+    if len(properties) != len(pairs):
+        raise ValueError("duplicate JSON property in browser catalog")
+    return properties
+
+
+def packaged_browser_catalog(wasm):
+    frames = list(re.finditer(re.escape(WASM_CATALOG_MARKER) + rb"([0-9]+):", wasm))
+    if len(frames) != 1:
+        return None
+    frame, = frames
+    try:
+        length = int(frame[1])
+        payload = wasm[frame.end():frame.end() + length]
+        if len(payload) == length:
+            return json.loads(payload.decode("utf-8"), parse_constant=reject_non_json_constant,
+                              object_pairs_hook=unique_json_properties)
+    except ValueError:
+        return None
+    return None
+
+
+def verify_wasm_catalog(root, wasm):
+    inputs = BrowserInputs(root)
+    keys = inputs.path("wasm", "catalog_keys").read_text().splitlines()
+    english = json.loads(inputs.path("viewer", "english").read_text())
+    english["_meta"].pop("source_hashes", None)
+    expected = {"_meta": english["_meta"], **{key: english[key] for key in keys}}
+    # Check the whole byte span the loader parses. Separately count any
+    # catalog-shaped objects, including those with different metadata.
+    contents = wasm.decode("utf-8", errors="replace")
+    decoder = json.JSONDecoder()
+    catalogs = []
+    for candidate in re.finditer(r'\{\s*"', contents):
+        start = candidate.start()
+        try:
+            catalog, _ = decoder.raw_decode(contents, start)
+        except ValueError:
+            continue
+        if "_meta" in catalog:
+            catalogs.append(catalog)
+    if packaged_browser_catalog(wasm) != expected or catalogs != [expected]:
+        raise RuntimeError("packaged Wasm English messages must match the browser catalog manifest and source wording")
+
+
 def verify_wasm_artifacts(root=ROOT):
     package = root / "packages/culprit-wasm"
     manifest = json.loads((package / "package.json").read_text())
@@ -379,6 +442,8 @@ def verify_wasm_artifacts(root=ROOT):
             or notices.read_bytes() != files["THIRD-PARTY-LICENSES.txt"].read_bytes()):
         raise RuntimeError("Wasm distribution must retain the exact shared third-party notices")
     verify_wasm_report(root, files)
+    verify_browser_catalog_sources(root)
+    verify_wasm_catalog(root, files["native/culprit_wasm_bg.wasm"].read_bytes())
     print("culprit-wasm: closed standalone package, generated models and executable digests verified")
 
 
@@ -1387,6 +1452,7 @@ INCLUDE_ALIAS = re.compile(r"\binclude\s+as\b")
 RUST_SOURCE_INCLUDES = {
     # Model's build script generates the embedded language catalogs.
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
+    ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalog_policy.rs")'),
     # The plan decoder shares a hand-maintained integer expression with the WASM builder.
     ("crates/culprit-core/src/plan.rs", '"plan/decode_stack_mib.txt"'),
 }
@@ -1430,6 +1496,136 @@ def locator_arguments(syntax, start, end):
             yield argument, at
             argument = token.end()
     yield argument, end
+
+
+# Dynamic readers are shared with native code. These reviewed sinks select
+# already-marked keys or render a Message built from them. New dynamic readers
+# need a key-origin review. Rust, rather than this scan, checks literal keys.
+BROWSER_CATALOG_RAW = {
+    # Native analysis, engine descriptors, and shared presentation tables.
+    "crates/culprit-core/src/changes.rs": ("i18n::t(key)", "i18n::t(MONTHS[t.month0()asusize])"),
+    "crates/culprit-core/src/coverage.rs": ("i18n::t(self.reads)", "Message::catalog(source.reads)", "Message::catalog(source.reads)"),
+    "crates/culprit-core/src/derived_diagnosis/redaction.rs": ("Message::Catalog",),
+    "crates/culprit-core/src/engines/mod.rs": (
+        "i18n::t(key)", "i18n::t(rows.per_run_key())", "i18n::t(i18n::borrow_catalog_key(&r.message))",
+        "i18n::t(i18n::borrow_catalog_key(&hint))", "i18n::t(key)",
+    ),
+    "crates/culprit-core/src/events.rs": ("i18n::t(key)",),
+    "crates/culprit-core/src/finding.rs": ("i18n::t(key)", "i18n::t(key)"),
+    "crates/culprit-core/src/model/mod.rs": ("i18n::t(engine.spec().estimated_plans_label())",),
+    "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)", "Message::catalog(key)"),
+    "crates/culprit-core/src/redact/mod.rs": ("Message::Catalog", "Message::Catalog"),
+    "crates/culprit-core/src/waits.rs": ("i18n::t(reason)", "i18n::t(reason)"),
+    # Unit/month dispatch and previously recorded, locally built messages.
+    "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
+    "crates/culprit-model/src/i18n/recorded.rs": (
+        "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
+    ),
+    # Rules and variants selected from checked catalog_key! literals.
+    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(self.0)",),
+    "crates/culprit-plans/src/insights/parallelism.rs": ("i18n::t(message)",),
+    "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
+}
+BROWSER_CATALOG_PATH = re.compile(
+    r"\b(?:r#)?(i18n|Message)\s*::\s*(?:r#)?(t|catalog|Catalog)\b(?!\s*!)"
+)
+BROWSER_CATALOG_INTERNAL = re.compile(r"\b(super|Self)\s*::\s*(t|catalog|Catalog)\b(?!\s*!)")
+CHECKED_KEY = re.compile(r'(?:(?:\$crate|crate|culprit_model|culprit_core)\s*::\s*)?(?:catalog_)?key!\(\s*(?:"[^"\\]*"|\$key)\s*\)')
+
+
+def browser_catalog_accesses(code, *, recorded=False):
+    syntax = mask_tokens(code, literals=True)
+    for use in USE.finditer(syntax):
+        end = syntax.index(";", use.end())
+        for path, binding in import_paths(syntax[use.end():end]):
+            path = tuple(part.removeprefix("r#") for part in path)
+            binding = binding.removeprefix("r#")
+            if (("i18n" in path and path[-1] in {"t", "*"})
+                    or ("Message" in path and path[-1] in {"catalog", "Catalog", "*"})
+                    or (path[-1] in {"i18n", "Message"} and path[-1] != binding)):
+                yield "import " + "::".join(path)
+    readers = list(BROWSER_CATALOG_PATH.finditer(syntax))
+    if recorded:
+        readers.extend(BROWSER_CATALOG_INTERNAL.finditer(syntax))
+    for match in readers:
+        path, method = match.groups()
+        if method not in {"i18n": ("t",), "super": ("t",), "Message": ("catalog", "Catalog"),
+                          "Self": ("catalog", "Catalog")}[path]:
+            continue
+        tail = re.match(r"\s*\(", syntax[match.end():])
+        argument = ""
+        if tail:
+            start = match.end() + tail.end()
+            end = after_balanced(syntax, start, PARENTHESES, "(") - 1
+            left, right = next(locator_arguments(syntax, start, end))
+            argument = code[left:right].strip()
+            if CHECKED_KEY.fullmatch(argument):
+                continue
+        yield f"{path}::{method}" + (f"({''.join(argument.split())})" if tail else "")
+
+
+def verify_browser_catalog_sources(root=ROOT):
+    crates = PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}
+    for crate in sorted(crates):
+        for path in legacy_rust_files(root / "crates" / crate / "src"):
+            relative = path.relative_to(root).as_posix()
+            accesses = Counter(browser_catalog_accesses(
+                production_source(path.read_text()), recorded=relative == "crates/culprit-model/src/i18n/recorded.rs"
+            ))
+            if extra := accesses - Counter(BROWSER_CATALOG_RAW.get(relative, ())):
+                raise RuntimeError(f"{relative}: unchecked browser catalog access {sorted(extra.elements())}; use a literal key")
+
+
+def without_telemetry_items(code):
+    syntax = mask_tokens(code, literals=True)
+    ranges = []
+    for attr in ATTR.finditer(syntax):
+        if ranges and attr.start() < ranges[-1][1]:
+            continue
+        end = after_balanced(syntax, attr.end(), BRACKETS, "[")
+        if not re.fullmatch(r'\s*cfg\(\s*feature\s*=\s*"telemetry"\s*\)\s*', code[attr.end():end - 1]):
+            continue
+        while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
+            end = after_balanced(syntax, other.end(), BRACKETS, "[")
+        ranges.append((attr.start(), item_end(syntax, end)))
+    return blank_ranges(code, ranges)
+
+
+BROWSER_KEY_CALL = re.compile(r"\b(?:t\s*!?|(?:catalog_)?key\s*!|message\s*!)\s*[({\[]")
+
+
+def named_browser_catalog_keys(root, paths=None):
+    inputs = BrowserInputs(root)
+    english = set(json.loads(inputs.path("viewer", "english").read_text())) - {"_meta"}
+    for relative in sorted(compiled_browser_inputs(root) if paths is None else paths):
+        if not relative.endswith(".rs"):
+            continue
+        code = mask_tokens((root / relative).read_text())
+        active = without_telemetry_items(production_source(code))
+        literals = {rust_ascii_string(match[0]) for match in RUST_TOKENS.finditer(active)
+                    if match[0].startswith(('"', "r"))}
+        # Preserve marked literals across compiler-read files, including
+        # feature-gated and inline test code. Bare keys are checked in the
+        # production code, even when passed through a table or helper.
+        marked = set()
+        for call in BROWSER_KEY_CALL.finditer(mask_tokens(code, literals=True)):
+            start = call.end()
+            start += len(code[start:]) - len(code[start:].lstrip())
+            literal = RUST_TOKENS.match(code, start)
+            if literal and literal[0].startswith(('"', "r")):
+                marked.add(rust_ascii_string(literal[0]))
+        yield relative, literals & english, (literals | marked) & english
+
+
+def verify_named_browser_catalog_keys(root=ROOT, paths=None):
+    manifest = set(BrowserInputs(root).path("wasm", "catalog_keys").read_text().splitlines())
+    referenced = set()
+    for relative, literals, candidates in named_browser_catalog_keys(root, paths):
+        if missing := literals - manifest:
+            raise RuntimeError(f"{relative}: named English keys missing from browser catalog: {', '.join(sorted(missing))}")
+        referenced.update(candidates)
+    if stale := manifest - referenced:
+        raise RuntimeError(f"browser catalog keys with no reference in compiler inputs: {', '.join(sorted(stale))}")
 
 
 def boundary_source_files(root):
@@ -1476,12 +1672,11 @@ def explicit_error_locators(rel, body, syntax):
             yield literal, left
 
 
-def error_locator_spelling(literal):
+def rust_ascii_string(literal):
     if literal.startswith("r"):
         return literal.split('"', 1)[1].rsplit('"', 1)[0]
 
-    # The Rust macro limits named locators to ASCII identifiers and dots.
-    # Decode the Rust escapes that can spell those characters and skip escaped line endings.
+    # Decode Rust escapes that can spell ASCII key names and skip escaped line endings.
     def decode(match):
         if digits := match[1] or match[2]:
             return chr(int(digits.replace("_", ""), 16))
@@ -1507,7 +1702,7 @@ def verify_unique_production_error_locators(root, rust):
             continue
         rel = path.relative_to(root)
         for literal, offset in explicit_error_locators(rel, body, mask_tokens(body, literals=True)):
-            name = error_locator_spelling(literal)
+            name = rust_ascii_string(literal)
             site = location(rel, body, offset, "locate_error!")
             if name in seen:
                 raise RuntimeError(f"duplicate production error locator {name!r} at {site}; first used at {seen[name]}")
@@ -2028,13 +2223,18 @@ if __name__ == "__main__":
     mode.add_argument("--report", action="store_true", help="List measured architecture ceilings and all counted sites without resolving dependencies")
     mode.add_argument("--portable", action="store_true", help="Check only pure Plans/Wasm normal/build graphs and standalone selection")
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
+    mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     options = parser.parse_args()
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
     elif options.wasm_artifacts:
         verify_wasm_artifacts()
+        verify_named_browser_catalog_keys()
         verify_browser_filters(compiled=True)
+    elif options.browser_catalog_keys:
+        keys = set().union(*(candidates for _, _, candidates in named_browser_catalog_keys(ROOT)))
+        print("\n".join(sorted(keys)))
     elif options.plan_viewer_artifacts:
         verify_plan_viewer_artifacts()
     elif options.portable:

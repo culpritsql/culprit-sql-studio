@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::changes::{ChangeStatus, Changes, QueryChange, epoch, short_time};
-use crate::{LocalizedText, format, key, t};
+use crate::{LocalizedText, catalog_key, format, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -477,10 +477,11 @@ fn link(
 /// "1 mark (\"deploy v1.4.2\"), 2 index changes and a restart".
 fn around_then(events: &[ChangeEvent]) -> Option<String> {
     // How many of a kind, as its message says them: "an index change", "2 index changes".
-    let counted = |kind: EventKind, key: &str| match events.iter().filter(|e| e.kind == kind).count() {
-        0 => None,
-        n => Some(crate::i18n::t(key, &[("n", n.into()), ("count", n.to_string().into())])),
-    };
+    let counted =
+        |kind: EventKind, key: crate::i18n::CatalogKey<'_>| match events.iter().filter(|e| e.kind == kind).count() {
+            0 => None,
+            n => Some(crate::i18n::t(key, &[("n", n.into()), ("count", n.to_string().into())])),
+        };
     let marks: Vec<&ChangeEvent> = events.iter().filter(|e| e.kind == EventKind::Mark).collect();
     let mark_words = match marks.as_slice() {
         [] => None,
@@ -489,18 +490,18 @@ fn around_then(events: &[ChangeEvent]) -> Option<String> {
     };
     let parts: Vec<String> = [
         mark_words,
-        counted(EventKind::Index, key!("core.events.around.index")),
-        counted(EventKind::Table, key!("core.events.around.table")),
-        counted(EventKind::Code, key!("core.events.around.code")),
-        counted(EventKind::Setting, key!("core.events.around.setting")),
-        counted(EventKind::Version, key!("core.events.around.version")),
-        counted(EventKind::Restart, key!("core.events.around.restart")),
-        counted(EventKind::StatsReset, key!("core.events.around.stats_reset")),
-        counted(EventKind::Statistics, key!("core.events.around.statistics")),
-        counted(EventKind::Throttle, key!("core.events.around.throttle")),
-        counted(EventKind::Replication, key!("core.events.around.replication")),
-        counted(EventKind::JobExecution, key!("core.events.around.job_execution")),
-        counted(EventKind::NativeEvent, key!("core.events.around.native_event")),
+        counted(EventKind::Index, catalog_key!("core.events.around.index")),
+        counted(EventKind::Table, catalog_key!("core.events.around.table")),
+        counted(EventKind::Code, catalog_key!("core.events.around.code")),
+        counted(EventKind::Setting, catalog_key!("core.events.around.setting")),
+        counted(EventKind::Version, catalog_key!("core.events.around.version")),
+        counted(EventKind::Restart, catalog_key!("core.events.around.restart")),
+        counted(EventKind::StatsReset, catalog_key!("core.events.around.stats_reset")),
+        counted(EventKind::Statistics, catalog_key!("core.events.around.statistics")),
+        counted(EventKind::Throttle, catalog_key!("core.events.around.throttle")),
+        counted(EventKind::Replication, catalog_key!("core.events.around.replication")),
+        counted(EventKind::JobExecution, catalog_key!("core.events.around.job_execution")),
+        counted(EventKind::NativeEvent, catalog_key!("core.events.around.native_event")),
     ]
     .into_iter()
     .flatten()

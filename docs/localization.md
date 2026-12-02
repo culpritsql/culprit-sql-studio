@@ -144,4 +144,10 @@ git config merge.catalog.driver "python3 dev/merge-catalog.py %O %A %B"
 
 ## Portable Rust builds
 
-Core enables its `locales` feature by default, so native applications continue to embed every catalog in `locales/`. A standalone consumer can disable default features to embed English only; requesting an unavailable language uses the existing English fallback. `culprit-plans` forwards the same feature. The browser WASM package disables those defaults and offers `locales` as an explicit opt-in. Message rules, keys and generated TypeScript definitions stay shared.
+Core enables its `locales` feature by default, so native applications embed every catalog in `locales/`. A standalone consumer can disable default features to embed English only. Requesting an unavailable language uses the English fallback. `culprit-plans` forwards the same feature.
+
+The browser package selects Model's `browser-catalog` feature only for its WASM target. Without the explicit `locales` opt-in, Model embeds the English keys in `crates/culprit-model/browser-catalog.keys`. The build generates a named constant and a macro arm for each listed key. Use ordinary `"key"` string literals in `t!`, `key!`, `catalog_key!`, and `message!`. Use `catalog_key!` for tables and selectors that feed a lookup or a recorded message. Use `key!` for string metadata, such as a key sent to the desktop UI. A subset lookup or recorded catalog message requires an opaque key. Deserializing text cannot create one. Native callers can continue to use arbitrary strings for lookups and to load saved messages.
+
+A wrapper macro must capture and forward the key as tokens (`$key:tt`) so the generated matcher can see the spelling written at the call. If the diagnostic shows a correctly spelled key that is missing, add it to English and place it in the sorted manifest. After a successful WASM build, run `python3 -B dev/check-boundaries.py --browser-catalog-keys` to print the sorted manifest candidates from the compiler's input files. The artifact check parses the same length-delimited JSON payload as the runtime and checks its complete contents against the manifest and English. It also reports manifest keys with no remaining source reference.
+
+A key absent from English renders as the raw key in every build.

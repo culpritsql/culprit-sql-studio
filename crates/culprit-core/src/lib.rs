@@ -11,7 +11,7 @@ pub mod engines;
 pub mod export;
 pub mod finding;
 pub mod fingerprint;
-pub use culprit_model::{LocalizedText, error, format, i18n, key, locate_error, message, t};
+pub use culprit_model::{LocalizedText, catalog_key, error, format, i18n, key, locate_error, message, t};
 pub mod index_filter;
 pub mod io_accounting;
 #[cfg(all(test, feature = "telemetry"))]

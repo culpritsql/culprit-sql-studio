@@ -232,6 +232,23 @@ try {
   }, { fixtures, deadlock, sampleXelBytes, stackBytes: report.stack_policy.linear_stack_bytes });
   assert.equal(actual.parsedFormats, cases.length);
   assert.equal(actual.refused, 18);
+
+  // Use a fresh instance, before any lookup initializes its catalog. Rename
+  // one JSON property in memory while leaving the compiled key intact.
+  await page.evaluate(async (stackBytes) => {
+    const binding = await import("/pkg/native/culprit_wasm.js?missing-message");
+    const { memory } = await binding.default();
+    const data = new Uint8Array(memory.buffer, stackBytes);
+    const key = new TextEncoder().encode('"engine.plans.empty":');
+    const at = data.findIndex((byte, index) => byte === key[0] && key.every((part, offset) => data[index + offset] === part));
+    if (at < 0) throw new Error("Missing-message smoke probe could not find the embedded key");
+    data[at + 1] = "x".charCodeAt(0);
+    const result = JSON.parse(binding.parsePlanJson("", "null"));
+    if (result.Err?.code !== "invalid_input" || result.Err.message !== "engine.plans.empty") {
+      throw new Error("Missing English message must fall back to the raw key");
+    }
+  }, report.stack_policy.linear_stack_bytes);
+
   assert.deepEqual(unexpected, []);
   assert(assets.some((asset) => asset.url.endsWith(".wasm") && asset.status === 200 && asset.contentType === "application/wasm"));
   assert(assets.filter((asset) => asset.url.startsWith(`${origin}/pkg/`)).every((asset) => asset.status === 200));

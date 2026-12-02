@@ -130,9 +130,9 @@ fn statement_grant_detail(plan: &Plan) -> Option<String> {
         facts.memory_requested_kb.and_then(culprit_core::plan_facts::nonnegative).filter(|value| *value > 0.0)?;
     let granted = facts.memory_granted_kb.and_then(culprit_core::plan_facts::nonnegative)?;
     let message = match granted.total_cmp(&requested) {
-        std::cmp::Ordering::Less => key!("insight.spill.tempdb.grant.below"),
-        std::cmp::Ordering::Equal => key!("insight.spill.tempdb.grant.equal"),
-        std::cmp::Ordering::Greater => key!("insight.spill.tempdb.grant.above"),
+        std::cmp::Ordering::Less => catalog_key!("insight.spill.tempdb.grant.below"),
+        std::cmp::Ordering::Equal => catalog_key!("insight.spill.tempdb.grant.equal"),
+        std::cmp::Ordering::Greater => catalog_key!("insight.spill.tempdb.grant.above"),
     };
     let requested = format::bytes(culprit_core::plan_facts::nonnegative(requested * 1024.0)?);
     let granted = format::bytes(culprit_core::plan_facts::nonnegative(granted * 1024.0)?);

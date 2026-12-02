@@ -493,7 +493,7 @@ pub struct Source {
     /// Its name in the scan's notes: "tables", "query_store".
     pub name: &'static str,
     /// Catalog key describing what it reads, used in "Reading {reads} failed".
-    pub reads: &'static str,
+    pub reads: crate::i18n::CatalogKey<'static>,
     /// What the checks get from it: the capabilities a failure locks. Empty for a source that only adds detail.
     pub delivers: &'static [Capability],
 }
@@ -502,17 +502,17 @@ impl Source {
     /// An application's statement log can supply a workload independently of the database driver.
     pub const QUERY_LOG: Self = Self {
         name: source_id::QUERY_LOG,
-        reads: crate::key!("engine.query_log.source.reads"),
+        reads: crate::catalog_key!("engine.query_log.source.reads"),
         delivers: &[Capability::QueryLog],
     };
     pub const SHARED_RESOURCE_DETAILS: Self = Self {
         name: source_id::SHARED_RESOURCE_DETAILS,
-        reads: crate::key!("provider.shared_resources.details"),
+        reads: crate::catalog_key!("provider.shared_resources.details"),
         delivers: &[],
     };
     pub const CURRENT_REQUEST_MEMORY: Self = Self {
         name: source_id::CURRENT_REQUEST_MEMORY,
-        reads: crate::key!("provider.request_memory.details"),
+        reads: crate::catalog_key!("provider.request_memory.details"),
         delivers: &[],
     };
     pub fn description(&self) -> String {

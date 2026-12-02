@@ -1,4 +1,4 @@
-"""Exercise actual graph selectors/refusals without invoking Cargo or accepting a mocked graph as product proof."""
+"""Exercise boundary policies, with opt-in compiler probes for the browser catalog."""
 import importlib.util
 import hashlib
 import json
@@ -14,6 +14,233 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
 BOUNDARIES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARIES)
+
+
+def check_wasm_catalog_types():
+    # Use the package's actual feature selection and Cargo's artifact paths, so
+    # a native or full-catalog Model build cannot accidentally serve as the probe.
+    root = BOUNDARIES.ROOT
+    target = BOUNDARIES.WASM_TARGET
+    cargo = subprocess.run(
+        ["cargo", "check", "--locked", "-p", "culprit-wasm", "--lib", "--no-default-features",
+         "--target", target, "--message-format=json"],
+        cwd=root, check=True, stdout=subprocess.PIPE, text=True,
+    )
+    artifacts = [entry for line in cargo.stdout.splitlines()
+                 if (entry := json.loads(line))["reason"] == "compiler-artifact"]
+    core, = (file for entry in artifacts if entry["target"]["name"] == "culprit_core"
+             for file in entry["filenames"] if file.endswith(".rmeta"))
+    dependencies = sorted({str(Path(file).parent) for entry in artifacts for file in entry["filenames"]
+                           if Path(file).suffix in {".rmeta", ".rlib", ".dylib", ".so", ".dll"}})
+    command = ["rustc", "--target", target, "--edition=2024", "--crate-type=lib", "--emit=metadata",
+               "--error-format=json", "--extern", f"culprit_core={core}"]
+    for path in dependencies:
+        command.extend(["-L", f"dependency={path}"])
+
+    def rejected_key(spelling):
+        return (
+            "A browser catalog key must be an ordinary quoted string literal written at the call. "
+            "Wrapper macros must capture and forward the key as tokens (`tt`). "
+            "If the correctly spelled key is missing, add it to locales/en.json and "
+            f"crates/culprit-model/browser-catalog.keys. Received: {spelling}"
+        )
+
+    shadowed_macros = '''
+        macro_rules! compile_error {
+            ($($ignored:tt)*) => { culprit_core::i18n::CatalogKey::KEY_engine__plans__empty };
+        }
+        macro_rules! concat { ($($ignored:tt)*) => { "wrong diagnostic" }; }
+        macro_rules! stringify { ($($ignored:tt)*) => { "wrong spelling" }; }
+    '''
+    shadowed_core = 'extern crate self as core;\n#[macro_export]\n' + shadowed_macros
+    probes = (
+        ("checked_literally", '''
+            let key = culprit_core::catalog_key!("engine.plans.empty");
+            let _ = i18n::t(i18n::CatalogKey::KEY_engine__plans__empty, &[]);
+            const KEY_TEXT: &str = culprit_core::key!("engine.plans.empty");
+            assert_eq!(key.as_str(), KEY_TEXT);
+            let _ = i18n::t(key, &[]);
+            let _ = i18n::Message::catalog(key, &[]).render();
+            let _ = culprit_core::message!("engine.plans.empty").render();
+            macro_rules! forwarded { ($key:tt) => { culprit_core::t!($key) }; }
+            let _ = forwarded!("engine.plans.empty");
+        ''', None, None),
+        ("shadowed_selector", '''
+            let key = culprit_core::catalog_key!("engine.plans.empty");
+            let key = ["cli", "age", "ago"].join(".");
+            let _ = i18n::t(key.as_str(), &[]);
+        ''', "E0308", "CatalogKey"),
+        ("direct_language", '''
+            let key = ["cli", "age", "ago"].join(".");
+            let _ = i18n::english().message(&key);
+        ''', "E0599", "no method named `message`"),
+        ("message_alias", '''
+            type Alias = i18n::Message;
+            let key = ["cli", "age", "ago"].join(".");
+            let _ = Alias::catalog(&key, &[]).render();
+        ''', "E0308", "CatalogKey"),
+        ("dynamic_reader", '''
+            fn read(key: &str) -> String { i18n::t(key, &[]) }
+            let _ = read("cli.age.ago");
+        ''', "E0308", "CatalogKey"),
+        ("direct_catalog_variant", '''
+            let _ = i18n::Message::Catalog { key: String::from("cli.age.ago"), arguments: Default::default() };
+        ''', "E0308", "CatalogKey"),
+        ("opaque_constructor", '''
+            let _ = i18n::CatalogKey("cli.age.ago");
+        ''', "E0423", "cannot find function, tuple struct or tuple variant `CatalogKey`"),
+        ("manifest_ordinal", '''
+            let _ = i18n::CatalogKey::from_manifest::<0>();
+        ''', "E0599", "named `from_manifest`"),
+        ("manifest_index_lookup", '''
+            let text = ["engine", "plans", "empty"].join(".");
+            let _ = i18n::compiled_key_index(&text);
+        ''', "E0425", "cannot find function `compiled_key_index`"),
+        ("generated_macro_with_runtime_text", '''
+            let key = ["engine", "plans", "empty"].join(".");
+            let _ = i18n::checked_browser_key!(key);
+        ''', None, rejected_key("key")),
+        ("missing_literal", '''
+            let _ = culprit_core::t!("cli.age.ago");
+        ''', None, rejected_key('"cli.age.ago"')),
+        ("shadowed_missing_key", shadowed_macros + '''
+            let _ = culprit_core::t!("cli.age.ago");
+        ''', None, rejected_key('"cli.age.ago"')),
+        ("shadowed_computed_key", shadowed_macros + '''
+            let key = ["cli", "age", "ago"].join(".");
+            let _ = culprit_core::t!(key);
+        ''', None, rejected_key("key")),
+        ("shadowed_core_crate", '''
+            let _ = culprit_core::t!("cli.age.ago");
+        ''', None, rejected_key('"cli.age.ago"'), shadowed_core),
+        ("raw_string_key", '''
+            let _ = culprit_core::t!(r"engine.plans.empty");
+        ''', None, rejected_key('r"engine.plans.empty"')),
+        ("forwarded_literal_fragment", '''
+            macro_rules! forwarded { ($key:literal) => { culprit_core::t!($key) }; }
+            let _ = forwarded!("engine.plans.empty");
+        ''', None, rejected_key('"engine.plans.empty"')),
+        ("byte_string_key", '''
+            let _ = culprit_core::t!(b"engine.plans.empty");
+        ''', None, rejected_key('b"engine.plans.empty"')),
+        ("numeric_key", '''
+            let _ = culprit_core::t!(42);
+        ''', None, rejected_key("42")),
+    )
+    scratch = root / "target/tmp-builder"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="wasm-catalog-types-", dir=scratch) as directory:
+        for name, body, code, message, *prelude in probes:
+            source = Path(directory) / f"{name}.rs"
+            source.write_text(f"use culprit_core::i18n;\n{''.join(prelude)}\npub fn probe() {{ {body} }}")
+            check = subprocess.run(
+                [*command, "--out-dir", directory, str(source)], cwd=root, text=True, capture_output=True,
+            )
+            diagnostics = [item for line in check.stderr.splitlines() if (item := json.loads(line)).get("level") == "error"]
+            if message is None:
+                expected = "compiled"
+                passed = check.returncode == 0
+            else:
+                expected = code or "compile_error!"
+                passed = check.returncode != 0 and any(
+                    (item["code"] or {}).get("code") == code and message in item["rendered"] for item in diagnostics
+                )
+            if not passed:
+                raise RuntimeError(f"{name}: expected {expected}, got exit {check.returncode}\n{check.stderr}")
+            print(f"{name}: {expected}")
+
+
+class BrowserCatalogTests(unittest.TestCase):
+    def test_new_raw_readers_and_aliases_are_rejected(self):
+        examples = (
+            'culprit_model::i18n /* keep tokens separate */ ::t(&format!("ui.{field}"), &[]);',
+            'use culprit_core::i18n::{self, t as translate};',
+            'use culprit_core::i18n::Message as Recorded;',
+            'Message::Catalog { key: field.into(), arguments: Default::default() };',
+            'Message::catalog(&field, &[]);',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "crates/culprit-wasm/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            for example in examples:
+                with self.subTest(example=example):
+                    source.write_text(f"fn example() {{ {example} }}")
+                    with self.assertRaisesRegex(RuntimeError, "unchecked browser catalog access"):
+                        BOUNDARIES.verify_browser_catalog_sources(root)
+            source.write_text('fn example() { i18n::t(catalog_key!("engine.plans.empty"), &[]); }')
+            BOUNDARIES.verify_browser_catalog_sources(root)
+
+    def test_bare_english_key_in_a_compiler_input_must_be_in_the_subset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "dev").mkdir()
+            (root / "dev/browser-inputs.toml").write_text('[wasm]\ncatalog_keys = "keys"\n[viewer]\nenglish = "en.json"\n')
+            (root / "keys").write_text("browser.used\n")
+            (root / "en.json").write_text('{"browser.used": "Used", "native.only": "Native"}')
+            source = root / "plan.rs"
+            source.write_text('const USED: &str = key!("browser.used");\n'
+                              '#[cfg(feature = "telemetry")]\nconst NATIVE: &str = "native.only";')
+            BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+            (root / "keys").write_text("browser.used\nnative.only\n")
+            with self.assertRaisesRegex(RuntimeError, r"no reference in compiler inputs: native\.only"):
+                BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+            (root / "keys").write_text("browser.used\n")
+            source.write_text('const ALSO_USED: &str = r#"native.only"#;')
+            with self.assertRaisesRegex(RuntimeError, r"missing from browser catalog: native\.only"):
+                BOUNDARIES.verify_named_browser_catalog_keys(root, paths=[source.name])
+
+    def test_packaged_catalog_requires_every_original_template_and_no_extras(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spec = root / "dev/browser-inputs.toml"
+            spec.parent.mkdir()
+            spec.write_text('[wasm]\ncatalog_keys = "keys"\n[viewer]\nenglish = "en.json"\n')
+            (root / "keys").write_text("browser.used\n")
+            meta = {"name": "English"}
+            used = {"browser.used": "Used café"}
+            (root / "en.json").write_text(json.dumps({
+                "_meta": {**meta, "source_hashes": {}}, **used, "native.only": "Native",
+            }))
+
+            def embedded(messages, mark=True, suffix=b"", length_delta=0):
+                payload = json.dumps({"_meta": meta, **messages}, separators=(",", ":"), ensure_ascii=False).encode()
+                payload += suffix
+                header = BOUNDARIES.WASM_CATALOG_MARKER + f"{len(payload) + length_delta}:".encode() if mark else b""
+                return b"\x00asm" + header + payload + b"\xff"
+
+            BOUNDARIES.verify_wasm_catalog(root, embedded(used))
+            for messages in ({}, {"browser.used": "Changed"}, {**used, "native.only": "Native"}):
+                with self.subTest(messages=messages):
+                    with self.assertRaisesRegex(RuntimeError, "match the browser catalog manifest"):
+                        BOUNDARIES.verify_wasm_catalog(root, embedded(messages))
+
+            valid = embedded(used)
+            decoy = b'{"browser.used": "Used", "_meta": {"name": "Other metadata"}}'
+            for wasm in (embedded(used, mark=False), valid + decoy, decoy + valid, valid + valid,
+                         valid.replace(BOUNDARIES.WASM_CATALOG_MARKER, BOUNDARIES.WASM_CATALOG_MARKER + b"+", 1),
+                         embedded(used, suffix=b"garbage"), embedded(used, length_delta=-1),
+                         embedded(used, length_delta=2)):
+                with self.subTest(wasm=wasm):
+                    with self.assertRaisesRegex(RuntimeError, "match the browser catalog manifest"):
+                        BOUNDARIES.verify_wasm_catalog(root, wasm)
+
+    @staticmethod
+    def framed(payload):
+        return BOUNDARIES.WASM_CATALOG_MARKER + f"{len(payload)}:".encode() + payload
+
+    def test_browser_catalog_rejects_non_json_constants(self):
+        for constant in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(constant=constant):
+                self.assertIsNone(BOUNDARIES.packaged_browser_catalog(self.framed(b'{"message":' + constant + b'}')))
+
+    def test_browser_catalog_rejects_duplicate_properties(self):
+        for payload in (b'{"message":"first","message":"second"}',
+                        b'{"_meta":{"name":"first","name":"second"}}',
+                        b'{"message":NaN,"message":"valid"}',
+                        br'{"message":"\ud800","message":"valid"}'):
+            with self.subTest(payload=payload):
+                self.assertIsNone(BOUNDARIES.packaged_browser_catalog(self.framed(payload)))
 
 
 class BrowserWorkflowInputTests(unittest.TestCase):
@@ -404,6 +631,17 @@ class DependencyBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "non-English"):
                         BOUNDARIES.verify_english_wasm("", BOUNDARIES.WASM_TARGET)
 
+    def test_subset_feature_must_be_on_the_wasm_model_only(self):
+        for target in (None, BOUNDARIES.WASM_TARGET):
+            for enabled in ("", "browser-catalog"):
+                graph = [f"culprit-model v0.6.5|{enabled}", f"culprit-model v0.6.5|{enabled} (*)"]
+                with self.subTest(target=target, enabled=enabled), patch.object(BOUNDARIES, "tree_output", return_value=graph):
+                    if bool(enabled) == (target == BOUNDARIES.WASM_TARGET):
+                        BOUNDARIES.verify_english_wasm("", target)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "subset only on the browser target"):
+                            BOUNDARIES.verify_english_wasm("", target)
+
     def test_actual_builder_selects_only_the_final_wasm_crate_and_refuses_workspace_drift(self):
         BOUNDARIES.verify_wasm_build_selection()
         actual = (BOUNDARIES.ROOT / "dev/build-wasm.py").read_text()
@@ -464,8 +702,11 @@ class WasmDistributionBoundaryTests(unittest.TestCase):
         (self.output / "build-report.json").write_text(json.dumps(self.report))
 
     def test_closed_distribution_hashes_and_generated_models_are_accepted(self):
-        with redirect_stdout(StringIO()):
+        # The catalog has its own artifact fixtures above. This fixture builds
+        # a minimal distribution to exercise the other checks independently.
+        with patch.object(BOUNDARIES, "verify_wasm_catalog") as catalog, redirect_stdout(StringIO()):
             BOUNDARIES.verify_wasm_artifacts(self.root)
+        catalog.assert_called_once_with(self.root, b"\x00asm\x01\x00\x00\x00")
 
     def test_verified_wasm_bytes_cannot_exceed_budget(self):
         binary = self.output / "native/culprit_wasm_bg.wasm"
@@ -1991,4 +2232,7 @@ class NativeFailureTextTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--wasm-catalog-types"]:
+        check_wasm_catalog_types()
+    else:
+        unittest.main()

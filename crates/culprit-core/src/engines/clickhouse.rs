@@ -156,8 +156,8 @@ impl EngineSpec for ClickHouse {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::Unsupported
     }
-    fn unavailable_wait_categories(&self) -> Option<&'static str> {
-        Some(key!("core.engines.clickhouse.waits"))
+    fn unavailable_wait_categories(&self) -> Option<CatalogKey<'static>> {
+        Some(catalog_key!("core.engines.clickhouse.waits"))
     }
     fn wait_sampling(&self) -> Option<WaitSampling> {
         None
@@ -172,8 +172,8 @@ impl EngineSpec for ClickHouse {
             Err(Error::invalid(t!("core.engines.clickhouse.query_id")))
         }
     }
-    fn estimated_plans_label(&self) -> &'static str {
-        key!("core.engines.estimated_plans.explain")
+    fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        catalog_key!("core.engines.estimated_plans.explain")
     }
     fn signal_scope(&self, _: &ServerInfo, _: &str) -> crate::MeasurementScope {
         crate::MeasurementScope::Node
@@ -187,8 +187,8 @@ impl EngineSpec for ClickHouse {
     fn index_advice_sources(&self, _: &ServerInfo, _: bool) -> Option<String> {
         Some(t!("core.engines.clickhouse.sort_key"))
     }
-    fn limitation_keys(&self) -> &'static [&'static str] {
-        &[key!("core.engines.clickhouse.history")]
+    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
+        &[catalog_key!("core.engines.clickhouse.history")]
     }
     fn change_setting(&self, _: &ServerInfo, name: &str, value: &str) -> SettingChange {
         SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }

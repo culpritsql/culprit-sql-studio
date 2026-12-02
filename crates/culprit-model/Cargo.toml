@@ -12,6 +12,7 @@ doctest = false
 [features]
 default = ["locales"]
 locales = []
+browser-catalog = []
 
 [dependencies]
 chrono.workspace = true
