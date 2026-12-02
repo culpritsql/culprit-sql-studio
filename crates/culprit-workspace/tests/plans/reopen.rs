@@ -38,8 +38,14 @@ fn deepest_accepted_plan_can_be_reopened_on_its_own_and_in_a_report() {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
-            let rows: Vec<_> = (1..=32).map(|id| (id, id - 1, "SCAN items".into())).collect();
-            let plan = culprit_plans::sqlite::plan_from_rows("SELECT * FROM items", &rows).unwrap();
+            // SQLite adds a statement root above the scan chain. One more row than fits in a saved plan must fail.
+            let rows: Vec<_> = (1..=MAX_PLAN_DEPTH as i64).map(|id| (id, id - 1, "SCAN items".into())).collect();
+            let parse = |length| culprit_plans::sqlite::plan_from_rows("SELECT * FROM items", &rows[..length]);
+            assert!(parse(rows.len()).is_err(), "SQLite accepts a chain beyond the saved plan depth limit");
+            let plan = (1..rows.len())
+                .rev()
+                .find_map(|length| parse(length).ok())
+                .expect("SQLite should accept at least one scan");
             let json = serde_json::to_vec(&plan).unwrap();
             let reopened: Plan = serde_json::from_slice(&json).unwrap();
             assert_eq!(reopened.nodes().len(), plan.nodes().len());
