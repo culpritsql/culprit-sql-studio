@@ -1,5 +1,5 @@
 use crate::Engine;
-use crate::dialect::grammar_compat::MSSQL_STATEMENTS;
+use crate::dialect::grammar_compat::mssql_statement_keywords;
 use crate::sql::*;
 
 #[test]
@@ -346,7 +346,7 @@ fn a_cursor_fetch_is_a_statement_but_offset_fetch_is_part_of_the_query() {
 #[test]
 fn no_tsql_statement_keyword_hides_behind_any_separator() {
     let separators = [" ", "\n", "\t", "\r", "\r\n", "/**/", "/* note */", " -- note\n", " -- note\r", ".", ") "];
-    for keyword in MSSQL_STATEMENTS.iter().filter(|k| **k != "WITH") {
+    for keyword in mssql_statement_keywords().iter().filter(|k| **k != "WITH") {
         // The words that are statements only in context get it: END CONVERSATION, ADD SIGNATURE.
         let keyword = match *keyword {
             "END" => "END CONVERSATION",

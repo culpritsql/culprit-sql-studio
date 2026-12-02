@@ -144,7 +144,7 @@ pub struct CreateIndexGrammar {
     pub only_after_on: bool,
 }
 
-pub struct ReadSafetyProfile {
+pub(crate) struct ReadSafetyProfile {
     pub mutating_function: fn(&str) -> bool,
     pub read_starts: &'static [&'static str],
     pub side_effect_functions: &'static [&'static str],
@@ -179,7 +179,7 @@ impl GrammarProfile {
         }
     }
 
-    pub fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
+    pub(crate) fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
         match self.predicate_case {
             PredicateCase::Preserve => false,
             PredicateCase::FoldAll => true,
@@ -187,7 +187,7 @@ impl GrammarProfile {
         }
     }
 
-    pub fn is_reserved_identifier(&self, token: &str) -> bool {
+    pub(crate) fn is_reserved_identifier(&self, token: &str) -> bool {
         let reserved = self.reserved_identifiers;
         if reserved.is_empty() {
             return false;
@@ -201,7 +201,7 @@ impl GrammarProfile {
 }
 
 impl GrammarProfile {
-    pub fn setting_literal(&self, value: &str) -> Option<String> {
+    pub(crate) fn setting_literal(&self, value: &str) -> Option<String> {
         if matches!(self.setting_text_literal, SettingTextLiteral::EscapePrefixRejectNul) && value.contains('\0') {
             return None;
         }

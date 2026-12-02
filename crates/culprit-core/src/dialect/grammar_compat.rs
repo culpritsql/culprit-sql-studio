@@ -677,7 +677,7 @@ pub(crate) fn for_syntax(syntax: SqlSyntax) -> &'static GrammarProfile {
 }
 
 /// Keywords that can only start a T-SQL statement: at the top level after the first word they begin a second one.
-pub(crate) const MSSQL_STATEMENTS: &[&str] = &[
+const MSSQL_STATEMENTS: &[&str] = &[
     "EXEC",
     "EXECUTE",
     "COMMIT",
@@ -738,6 +738,11 @@ pub(crate) const MSSQL_STATEMENTS: &[&str] = &[
     "END",
     "ADD",
 ];
+
+#[cfg(test)]
+pub(crate) fn mssql_statement_keywords() -> &'static [&'static str] {
+    MSSQL_STATEMENTS
+}
 
 /// The keyword that starts a second statement in one T-SQL text, if any. Conservative: a word SQL Server might read
 /// as a new statement counts unless the first statement's grammar clearly allows it there (UNION SELECT, a CTE's main
