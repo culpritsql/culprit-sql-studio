@@ -1,0 +1,64 @@
+//! Immediate desktop replies keep server text separate from the public error and attempt data.
+use culprit_core::{Error, ObservedProbeAttempt, ObservedScanAttempt, ProbeOutcome};
+use serde::Serialize;
+
+pub(super) type DesktopResult<T> = Result<T, DesktopError>;
+
+#[derive(Serialize)]
+pub(crate) struct DesktopError {
+    #[serde(flatten)]
+    error: Error,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_detail: Option<String>,
+}
+
+impl DesktopError {
+    pub(super) fn for_call(asked_for: Option<bool>) -> impl FnOnce(Error) -> Self + Copy {
+        move |error| Self { native_detail: operation_detail(&error, asked_for), error }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct DesktopAttempt<T> {
+    #[serde(flatten)]
+    attempt: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_detail: Option<String>,
+}
+
+impl DesktopAttempt<ObservedScanAttempt> {
+    pub(super) fn scan(attempt: ObservedScanAttempt, asked_for: Option<bool>) -> Self {
+        let native_detail = match &attempt {
+            ObservedScanAttempt::Complete { .. } => None,
+            ObservedScanAttempt::Failed { error, .. }
+            | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. }
+            | ObservedScanAttempt::FinalizationFailed { error, .. } => operation_detail(error, asked_for),
+        };
+        Self { attempt, native_detail }
+    }
+}
+
+impl DesktopAttempt<ObservedProbeAttempt> {
+    pub(super) fn probe(attempt: ObservedProbeAttempt, asked_for: Option<bool>) -> Self {
+        let native_detail = match &attempt.outcome {
+            ProbeOutcome::Connected { .. } => None,
+            ProbeOutcome::Failed { error }
+            | ProbeOutcome::NativeWorkUnconfirmed { error, .. }
+            | ProbeOutcome::FinalizationFailed { error, .. } => operation_detail(error, asked_for),
+        };
+        Self { attempt, native_detail }
+    }
+}
+
+fn operation_detail(error: &Error, asked_for: Option<bool>) -> Option<String> {
+    if asked_for != Some(true) {
+        return None;
+    }
+    culprit_core::error::local_operation_error_detail(error).map(|mut detail| {
+        detail.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
+        detail
+    })
+}
+
+#[cfg(test)]
+mod tests;

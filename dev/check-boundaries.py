@@ -1476,7 +1476,7 @@ NATIVE_DETAIL_SITES = {
     },
     "native_detail_for_response": {},
     "with_native_detail": {},
-    "local_operation_error_detail": {NATIVE_ERROR_MODULE: 1, "crates/culprit-cli/src/output/mod.rs": 1},
+    "local_operation_error_detail": {NATIVE_ERROR_MODULE: 1, "crates/culprit-cli/src/output/mod.rs": 1, "app/src-tauri/src/commands/operation_error.rs": 1},
     "mcp_operation_error": {NATIVE_ERROR_MODULE: 1, "crates/culprit-mcp/src/lib.rs": 1},
     "bind_agent_error_route": {NATIVE_ERROR_MODULE: 1, NATIVE_AGENT_ADMISSION: 1},
     "run_agent_error_route": {NATIVE_ERROR_MODULE: 1, NATIVE_AGENT_ADMISSION: 3},

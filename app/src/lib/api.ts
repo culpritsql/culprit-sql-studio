@@ -16,18 +16,45 @@ export type { ScreenArea } from "./api/files";
 import { lazyResource } from "./requests";
 import type { ErrorDetail } from "../gen/ErrorDetail";
 
-export type ApiError = { code: string; message: string; hint: string | null; detail?: ErrorDetail | null };
+export type ApiError = { code: string; message: string; hint: string | null; detail?: ErrorDetail | null; native_detail?: never };
+
+export type DesktopWireError = Omit<ApiError, "native_detail"> & { native_detail?: string };
+
+/** An immediate desktop failure, separate from the error shape retained by the application. */
+export class DesktopError {
+  readonly #nativeDetail: string;
+
+  constructor(readonly error: ApiError, nativeDetail: string) {
+    this.#nativeDetail = nativeDetail;
+  }
+
+  get nativeDetail(): string {
+    return this.#nativeDetail;
+  }
+}
+
+export function desktopRejection(value: unknown, detail?: unknown): unknown {
+  return typeof detail === "string" && isErrorReply(value) ? new DesktopError(errorMessage(value), detail) : value;
+}
+
+export function operationError(value: unknown): { error: ApiError; nativeDetail?: string } {
+  return value instanceof DesktopError ? value : { error: errorMessage(value) };
+}
 
 export interface Api extends WarehousesApi, ConnectionsApi, DiscoveryApi, AuthenticationApi, ReportsApi, PlansApi, ActivityApi, TimelineApi, EditorApi, FilesApi, ApprovalsApi, UpdatesApi, LocalizationApi {
   readonly kind: "desktop" | "demo" | "archive-web";
 }
 
-export function isApiError(value: unknown): value is ApiError {
+function isErrorReply(value: unknown): value is DesktopWireError {
   return typeof value === "object" && value !== null && "message" in value && "code" in value;
 }
 
 export function errorMessage(value: unknown): ApiError {
-  if (isApiError(value)) return value;
+  if (value instanceof DesktopError) return value.error;
+  if (isErrorReply(value)) {
+    const { code, message, hint, detail } = value;
+    return detail === undefined ? { code, message, hint } : { code, message, hint, detail };
+  }
   if (value instanceof Error) return { code: "internal", message: value.message, hint: null };
   return { code: "internal", message: String(value), hint: null };
 }

@@ -4,7 +4,8 @@ import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
-import { errorMessage } from "../lib/api";
+import { NativeErrorDetail } from "./NativeErrorDetail";
+import { operationError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { sessionActionCandidate, sessionActionIsCurrent } from "../lib/session-actions";
 import { toast } from "../lib/store";
@@ -24,7 +25,7 @@ type ActionState =
   | { status: "confirm"; confirmation: Confirmation }
   | { status: "busy" }
   | { status: "retired" }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; nativeDetail?: string };
 
 /** Both Live surfaces own the exact request the user confirmed; neither can retarget it from later props. */
 export function SessionActionControls({ connection, route, session, actions, variant, execute }: Props) {
@@ -59,7 +60,10 @@ export function SessionActionControls({ connection, route, session, actions, var
       if (outcome === "signal-sent") toast(t("ui.session_actions.signal_sent", { session: confirmation.label, connection: confirmation.request.route.connection }));
       setState({ status: "idle" });
     } catch (error) {
-      if (mounted.current) setState({ status: "error", message: errorMessage(error).message });
+      if (mounted.current) {
+        const failure = operationError(error);
+        setState({ status: "error", message: failure.error.message, nativeDetail: failure.nativeDetail });
+      }
     } finally {
       inFlight.current = false;
     }
@@ -68,7 +72,7 @@ export function SessionActionControls({ connection, route, session, actions, var
   if (state.status === "busy") return <span className="spinner" role="status" aria-label={t("ui.common.working")} />;
   if (state.status === "error" || state.status === "retired" || retired) return (
     <span className="inline-confirm">
-      <span className={state.status === "error" ? "error-text" : "muted"}>{state.status === "error" ? state.message : t("ui.session_actions.changed")}</span>
+      <span className={state.status === "error" ? "error-text" : "muted"}>{state.status === "error" ? <>{state.message}<NativeErrorDetail text={state.nativeDetail} /></> : t("ui.session_actions.changed")}</span>
       <button type="button" className="btn ghost small" onClick={() => setState({ status: "idle" })}>{t("ui.common.ok")}</button>
     </span>
   );

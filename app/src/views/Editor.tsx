@@ -48,6 +48,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const [outputs, setOutputs] = useState<Record<string, Output>>({});
+  const [visibleErrorDetail, setVisibleErrorDetail] = useState<string>();
   // Questions before a production change, by the tab that asked.
   const [asks, setAsks] = useState<Record<string, PendingRun>>({});
   // One operation per tab: it alone shows that tab's output, and closing the tab ends it.
@@ -55,12 +56,17 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
     () =>
       new EditorExecution(
         api,
-        (tab, output) => setOutputs((o) => ({ ...o, [tab]: output })),
+        (tab, output, detail) => {
+          const retained: Output = output.kind === "error" ? { kind: "error", error: errorMessage(output.error) } : output;
+          setOutputs((o) => ({ ...o, [tab]: retained }));
+          if (tabsRef.current.active === tab) setVisibleErrorDetail(detail);
+        },
         (tab, pending) =>
           setAsks((a) => {
             const { [tab]: _, ...others } = a;
             return pending ? { ...others, [tab]: pending } : others;
           }),
+        (tab) => { if (tabsRef.current.active === tab) setVisibleErrorDetail(undefined); },
       ),
   );
   useEffect(() => () => { if (execution.retireAll() > 0) toast(t("ui.editor.still_running")); }, [execution]);
@@ -95,6 +101,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const updateTabs = useCallback((next: (t: Tabs) => Tabs) => {
     if (!mounted.current || getState().active !== connection.name) return;
     const value = next(tabsRef.current);
+    if (value.active !== tabsRef.current.active) setVisibleErrorDetail(undefined);
     tabsRef.current = value;
     setTabs(value);
     setPersistenceError(tabStorage.write(value));
@@ -377,6 +384,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
               <OutputPane
                 empty={<EmptyOutput saved={(saved ?? []).filter((q) => q.connection === connection.name).slice(0, 4)} onOpen={(q) => openQuery(q, false)} />}
                 output={output}
+                nativeDetail={visibleErrorDetail}
                 look={look}
                 onLook={(next) => {
                   setLook(next);

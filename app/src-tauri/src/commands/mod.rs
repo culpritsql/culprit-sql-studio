@@ -8,6 +8,7 @@ pub(crate) mod editor;
 pub(crate) mod files;
 pub(crate) mod localization;
 pub(crate) mod native_events;
+mod operation_error;
 pub(crate) mod plans;
 pub(crate) mod reports;
 pub(crate) mod timeline;

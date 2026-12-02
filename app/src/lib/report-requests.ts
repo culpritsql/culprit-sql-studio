@@ -1,22 +1,34 @@
 import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
 import type { Report } from "../gen/Report";
 import type { NativeIdentity } from "../gen/NativeIdentity";
-import { errorMessage, type Api, type ApiError } from "./api";
+import { errorMessage, operationError, type Api, type ApiError } from "./api";
 import { isActionable } from "./findings";
 import { LatestRequest } from "./requests";
 import { t } from "./i18n";
 import { reportMatchesSelection, samePopulation, type ReportSelection } from "./report-selection";
 
-export type ReportState =
+export type ReportState = { nativeDetail?: never } & (
   | { status: "none" }
   | { status: "loading" }
   | { status: "ready"; report: Report; scanning: boolean; scanError: ApiError | null; scanAcquisition?: ProviderAcquisitionReport | null }
-  | { status: "error"; error: ApiError; acquisition?: ProviderAcquisitionReport | null };
+  | { status: "error"; error: ApiError; acquisition?: ProviderAcquisitionReport | null });
+
+export function retainReportState(state: ReportState): ReportState {
+  switch (state.status) {
+    case "none": case "loading": return { status: state.status };
+    case "error": return { status: "error", error: errorMessage(state.error), acquisition: state.acquisition };
+    case "ready": return {
+      status: "ready", report: state.report, scanning: state.scanning,
+      scanError: state.scanError === null ? null : errorMessage(state.scanError), scanAcquisition: state.scanAcquisition,
+    };
+  }
+}
 
 type Context = { active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
 type Update = { report: ReportState; finding?: string | null; selection?: ReportSelection };
 type Client = Pick<Api, "latestReport" | "reportAt" | "scan">;
-type Request = ReportSelection & { current: () => boolean; acquisition?: ProviderAcquisitionReport };
+type Request = ReportSelection & { canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport };
+export type ScanErrorDisplay = { report: ReportState; nativeDetail: string };
 type ReadIntent = "open" | "refresh" | "reread";
 
 /** Saved observations keep their original alias on disk; UI actions address the connection's current name. */
@@ -27,20 +39,28 @@ export function withConnectionName(report: Report, name: string): Report {
 /** Own the complete cache → scan lifecycle. Target identity alone cannot distinguish A → B → A or two scans of A. */
 export class ReportRequests {
   private readonly owner = new LatestRequest();
+  private readonly display = new LatestRequest();
 
   constructor(private readonly options: {
     client: () => Promise<Client>;
     read: () => Context;
     publish: (update: Update) => void;
+    presentFailure?: (failure: ScanErrorDisplay | null) => void;
     collected: () => Promise<unknown>;
     language: () => string;
   }) {}
 
   invalidate(): void {
     this.owner.invalidate();
+    this.retireDisplay();
   }
 
-  private begin(selection: ReportSelection): Request | null {
+  retireDisplay(): void {
+    this.display.invalidate();
+    this.options.presentFailure?.(null);
+  }
+
+  private begin(selection: ReportSelection, foreground = false): Request | null {
     const target = { ...selection, population: selection.population === null ? null : structuredClone(selection.population) };
     const code = this.options.language();
     const matches = () => {
@@ -50,11 +70,14 @@ export class ReportRequests {
     };
     if (!matches()) return null;
     const owns = this.owner.start();
-    return { ...target, current: () => owns() && matches() };
+    const ownsDisplay = this.display.start();
+    this.options.presentFailure?.(null);
+    const current = () => owns() && matches();
+    return { ...target, current, canPresent: () => foreground && ownsDisplay() && current() };
   }
 
-  async open(selection: ReportSelection, intent: ReadIntent): Promise<void> {
-    const request = this.begin(selection);
+  async open(selection: ReportSelection, intent: ReadIntent, foreground = false): Promise<void> {
+    const request = this.begin(selection, foreground);
     if (!request) return;
     try {
       const client = await this.options.client();
@@ -70,8 +93,8 @@ export class ReportRequests {
     }
   }
 
-  async scan(selection: ReportSelection): Promise<void> {
-    const request = this.begin(selection);
+  async scan(selection: ReportSelection, foreground = false): Promise<void> {
+    const request = this.begin(selection, foreground);
     if (!request) return;
     this.scanning();
     try {
@@ -137,7 +160,7 @@ export class ReportRequests {
     if (!request.current()) return;
     const report = await client.scan(request.name, request.windowMinutes, request.population, (acquisition) => {
       if (request.current()) request.acquisition = acquisition;
-    });
+    }, request.canPresent());
     if (!request.current()) return;
     if (!reportMatchesSelection(report, request)) {
       this.failed(request, { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null });
@@ -150,10 +173,14 @@ export class ReportRequests {
 
   private failed(request: Request, error: unknown): void {
     if (!request.current()) return;
+    const { error: plain, nativeDetail } = operationError(error);
     const previous = this.options.read().report;
     const report: ReportState = previous.status === "ready"
-      ? { ...previous, scanning: false, scanError: errorMessage(error), scanAcquisition: request.acquisition ?? null }
-      : { status: "error", error: errorMessage(error), acquisition: request.acquisition ?? null };
+      ? { ...previous, scanning: false, scanError: plain, scanAcquisition: request.acquisition ?? null }
+      : { status: "error", error: plain, acquisition: request.acquisition ?? null };
     this.options.publish({ report });
+    if (request.canPresent() && nativeDetail !== undefined) {
+      this.options.presentFailure?.({ report: this.options.read().report, nativeDetail });
+    }
   }
 }

@@ -16,7 +16,7 @@ test("probe projection keeps original success separate from unconfirmed settleme
   const server = partial<ServerInfo>({ database: "original-database" });
   let observed: unknown;
   expect(
-    requireProbe({ outcome: { kind: "connected", server }, acquisition }, (value) => {
+    requireProbe({ attempt: { outcome: { kind: "connected", server }, acquisition } }, (value) => {
       observed = value;
     }),
   ).toBe(server);
@@ -30,17 +30,17 @@ test("probe projection keeps original success separate from unconfirmed settleme
   const before = JSON.stringify(error);
   expect(() =>
     requireProbe(
-      { outcome: { kind: "native-work-unconfirmed", original: { kind: "connected", server }, error }, acquisition },
+      { attempt: { outcome: { kind: "native-work-unconfirmed", original: { kind: "connected", server }, error }, acquisition } },
       (value) => {
         observed = value;
       },
     ),
   ).toThrow();
   try {
-    requireProbe({
+    requireProbe({ attempt: {
       outcome: { kind: "native-work-unconfirmed", original: { kind: "connected", server }, error },
       acquisition,
-    });
+    } });
   } catch (actual) {
     expect(actual).toBe(error);
   }
@@ -52,7 +52,7 @@ test("failed scan metadata belongs to its request and cannot become a successful
   const error: NativeError = { code: "permission_denied", message: "original", hint: null };
   let observed: unknown;
   try {
-    requireScan({ kind: "failed", error, acquisition }, (value) => {
+    requireScan({ attempt: { kind: "failed", error, acquisition } }, (value) => {
       observed = value;
     });
     throw new Error("expected failed scan");
@@ -62,7 +62,7 @@ test("failed scan metadata belongs to its request and cannot become a successful
   expect(observed).toBe(acquisition);
   const report = partial<Report>({ provider_acquisition: acquisition, source_acquisitions: [] });
   expect(
-    requireScan({ kind: "complete", report }, (value) => {
+    requireScan({ attempt: { kind: "complete", report } }, (value) => {
       observed = value;
     }),
   ).toBe(report);

@@ -1,14 +1,17 @@
 import { Activity, Check, Copy, History, Play, SquarePen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Engine } from "../gen/Engine";
 import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, operationError, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
 import { evidencePresentation, serverName } from "../lib/engines";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { currentReport, setState, useStore } from "../lib/store";
+import { NativeErrorDetail } from "./NativeErrorDetail";
+import { takePlanRead } from "../lib/query-plan-reads";
+import { LatestRequest } from "../lib/requests";
 import { PlanSurface, type PlanLook } from "./PlanSurface";
 import { copyAndTell } from "../lib/clipboard";
 import { measurementOrigin } from "../lib/measurement";
@@ -41,7 +44,7 @@ function runnable(text: string): boolean {
 type State =
   | { status: "loading" }
   | { status: "ready"; plan: Plan; measured: boolean }
-  | { status: "missing"; error: ApiError }
+  | { status: "missing"; error: ApiError; nativeDetail?: string }
   | { status: "measuring" };
 
 /**
@@ -53,26 +56,37 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
   const product = useStore((s) => currentReport(s)?.snapshot.server.product);
   const [state, setRun] = useState<State>({ status: "loading" });
   const [copied, setCopied] = useState(false);
+  const requests = useRef(new LatestRequest()).current;
 
   useEffect(() => {
-    let cancelled = false;
+    const current = requests.start();
     setRun({ status: "loading" });
+    let askedFor = false;
     api()
-      .then((client) => client.lastActualPlan(connection, query.id, planId, reportId))
-      .then((plan) => !cancelled && setRun({ status: "ready", plan, measured: false }))
-      .catch((e) => !cancelled && setRun({ status: "missing", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, query.id, planId, reportId]);
+      .then((client) => {
+        if (!current()) return;
+        askedFor = takePlanRead([connection, reportId, query.id, planId, "actual"]);
+        return client.lastActualPlan(connection, query.id, planId, reportId, askedFor);
+      })
+      .then((plan) => { if (current() && plan) setRun({ status: "ready", plan, measured: false }); })
+      .catch((e) => {
+        if (!current()) return;
+        const { error, nativeDetail } = operationError(e);
+        setRun({ status: "missing", error, nativeDetail: askedFor ? nativeDetail : undefined });
+      });
+    return () => requests.invalidate();
+  }, [connection, query.id, planId, reportId, requests]);
 
   const measure = async () => {
+    const current = requests.start();
     setRun({ status: "measuring" });
     try {
-      const plan = await (await api()).explain(connection, query.text, "analyze", true);
-      setRun({ status: "ready", plan, measured: true });
+      const plan = await (await api()).explain(connection, query.text, "analyze", true, true);
+      if (current()) setRun({ status: "ready", plan, measured: true });
     } catch (e) {
-      setRun({ status: "missing", error: errorMessage(e) });
+      if (!current()) return;
+      const { error, nativeDetail } = operationError(e);
+      setRun({ status: "missing", error, nativeDetail });
     }
   };
 
@@ -120,6 +134,7 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
           </>
         )}
       </p>
+      <NativeErrorDetail text={state.nativeDetail} />
       {settingOff && (
         <div className="am-code">
           <code>{TURN_ON}</code>

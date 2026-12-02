@@ -1,3 +1,4 @@
+import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, Database, FolderOpen } from "lucide-react";
@@ -6,7 +7,7 @@ import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { Engine } from "../../gen/Engine";
 import type { Environment } from "../../gen/Environment";
 import type { ParsedConnection } from "../../gen/ParsedConnection";
-import { api, errorMessage, type ApiError } from "../../lib/api";
+import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
 import { connectionSecurityFacts, connectFacts, ENGINES } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -20,7 +21,7 @@ import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import { securityDraft } from "../../lib/connection-security";
 
-type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string } | { status: "error"; error: ApiError };
+type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string } | { status: "error"; error: ApiError; nativeDetail?: string };
 
 /** The engine picked last time, picked again on the next new connection. */
 const ENGINE_KEY = "culprit.new.engine";
@@ -184,10 +185,13 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     try {
       const server = await (await api()).testConnection(request(), signal, (report) => {
         if (current()) setAcquisition(report);
-      });
+      }, true);
       if (current()) setTest({ status: "ok", label: `${server.product} · ${server.database}` });
     } catch (e) {
-      if (current()) setTest({ status: "error", error: errorMessage(e) });
+      if (current()) {
+        const { error, nativeDetail } = operationError(e);
+        setTest({ status: "error", error, nativeDetail });
+      }
     }
   };
 
@@ -202,7 +206,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       if (!current()) return;
       await client.testConnection(candidate, signal, (report) => {
         if (current()) setAcquisition(report);
-      });
+      }, true);
       if (!current()) return;
       setSaving(true);
       const saved = await client.addConnection(candidate);
@@ -212,7 +216,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       onDone();
       openConnection(saved.name);
     } catch (e) {
-      if (current()) setTest({ status: "error", error: errorMessage(e) });
+      if (current()) {
+        const { error, nativeDetail } = operationError(e);
+        setTest({ status: "error", error, nativeDetail });
+      }
     } finally { setSaving(false); }
   };
 
@@ -321,7 +328,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
                 <div className="notice error">
                   <div>
                     <b>{test.error.message}</b>
-                    {test.error.hint && <div>{test.error.hint}</div>}
+                    {test.error.hint && <div>{test.error.hint}</div>}<NativeErrorDetail text={test.nativeDetail} />
                     {test.error.detail === "connection-security" && <button type="button" className="btn small" onClick={() => securityMode.current?.focus()}>{t("ui.connection_security.configure")}</button>}
                   </div>
                 </div>

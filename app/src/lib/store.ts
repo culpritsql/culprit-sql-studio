@@ -5,10 +5,11 @@ import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Report } from "../gen/Report";
 import type { RuntimePopulationCatalog } from "../gen/RuntimePopulationCatalog";
 import type { SavedQuery } from "../gen/SavedQuery";
-import { api } from "./api";
+import { api, type ApiError } from "./api";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
-import { ReportRequests, type ReportState, withConnectionName } from "./report-requests";
+import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
+import { retirePlanRead } from "./query-plan-reads";
 import { language } from "./i18n";
 import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
 export type { ReportState } from "./report-requests";
@@ -147,15 +148,26 @@ export function getState(): State {
   return state;
 }
 
+let scanViewVersion = 0;
+
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   const next = typeof patch === "function" ? patch(state) : patch;
-  if ((next.active !== undefined && next.active !== state.active)
+  const scopeChanged = (next.active !== undefined && next.active !== state.active)
     || (next.windowMinutes !== undefined && next.windowMinutes !== state.windowMinutes)
-    || (next.workloadPopulation !== undefined && !samePopulation(next.workloadPopulation, state.workloadPopulation))) reports.invalidate();
+    || (next.workloadPopulation !== undefined && !samePopulation(next.workloadPopulation, state.workloadPopulation));
+  const viewChanged = next.view !== undefined && next.view !== state.view;
+  if (scopeChanged || viewChanged) scanViewVersion++;
+  if (scopeChanged) reports.invalidate();
+  else if (viewChanged) reports.retireDisplay();
+  if (viewChanged
+    || (next.active !== undefined && next.active !== state.active)
+    || (next.query !== undefined && next.query !== state.query)
+    || (next.report && (next.report.status !== "ready" || state.report.status !== "ready"
+      || next.report.report.snapshot.id !== state.report.report.snapshot.id))) retirePlanRead();
   const catalog = next.report?.status === "ready"
     ? next.report.report.snapshot.runtime_populations ?? next.report.report.snapshot.workload?.population_catalog ?? null
     : next.active !== undefined && next.active !== state.active ? null : state.populationCatalog;
-  state = { ...state, ...next, populationCatalog: catalog };
+  state = { ...state, ...next, report: next.report ? retainReportState(next.report) : state.report, populationCatalog: catalog };
   listeners.forEach((l) => l());
 }
 
@@ -169,7 +181,17 @@ export function useStore<T>(select: (s: State) => T): T {
   );
 }
 
-const reports = new ReportRequests({ client: api, read: getState, publish: (update) => {
+// Only the mounted app receives the presentation. The store holds just the plain report failure.
+const scanFailureDisplays = new Set<(failure: ScanErrorDisplay | null) => void>();
+
+export function onScanFailureDisplay(show: (failure: ScanErrorDisplay | null) => void): () => void {
+  scanFailureDisplays.add(show);
+  return () => { scanFailureDisplays.delete(show); };
+}
+
+const reports = new ReportRequests({ presentFailure: (failure) => {
+  scanFailureDisplays.forEach((show) => show(failure));
+}, client: api, read: getState, publish: (update) => {
   const { selection: adopted, ...next } = update;
   if (!adopted) { setState(next); return; }
   rememberReportView(adopted.name, adopted.population, adopted.windowMinutes);
@@ -228,6 +250,10 @@ export function toast(message: string): void {
   clearTimeout(toastTimer);
   setState({ toast: message });
   toastTimer = setTimeout(() => setState({ toast: null }), 1800);
+}
+
+export function notifyError(error: ApiError): void {
+  toast(error.message);
 }
 
 export async function loadConnections(): Promise<ConnectionInfo[]> {
@@ -310,7 +336,7 @@ export async function setWindow(minutes: WindowMinutes): Promise<void> {
   if (!name || minutes === getState().windowMinutes) return;
   rememberReportView(name, getState().workloadPopulation, minutes);
   setState({ windowMinutes: minutes, report: { status: "loading" }, finding: null, query: null, changes: null });
-  await reports.open(selection(name), "refresh");
+  await reports.open(selection(name), "refresh", showsScanFailure(getState().view));
 }
 
 /** Choose one exact source population; automatic acquisition has already filled its independent saved cache. */
@@ -321,7 +347,7 @@ export async function setPopulation(name: string, population: NativeIdentity | n
   const windowMinutes = rememberedWindow(name, population);
   rememberReportView(name, population, windowMinutes);
   setState({ workloadPopulation: population, windowMinutes, report: { status: "loading" }, finding: null, query: null, changes: null });
-  await reports.open(selection(name), "open");
+  await reports.open(selection(name), "open", showsScanFailure(getState().view));
 }
 
 /** Read the open connection's report again, without scanning: reports are worded as they are read. */
@@ -330,9 +356,20 @@ export async function reread(): Promise<void> {
   if (active) await reports.open(selection(active), "reread");
 }
 
+function showsScanFailure(view: View): boolean {
+  return view === "dashboard" || view === "overview" || view === "queries" || view === "schema";
+}
+
+/** Capture the scan's display owner when the user acts, including when a preflight must finish first. */
+export function prepareScan(name: string): () => Promise<void> {
+  const origin = scanViewVersion;
+  const visible = showsScanFailure(getState().view);
+  return () => reports.scan(selection(name), visible && origin === scanViewVersion);
+}
+
 /** Refresh only the current report session; a stale view cannot start work for a different connection. */
-export async function scan(name: string): Promise<void> {
-  await reports.scan(selection(name));
+export function scan(name: string): Promise<void> {
+  return prepareScan(name)();
 }
 
 export function toggleDismissed(id: string): void {

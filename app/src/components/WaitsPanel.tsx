@@ -7,6 +7,8 @@ import type { WaitsReport } from "../gen/WaitsReport";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, dateFormat, duration, percent } from "../lib/format";
 import { changeRequest, setState, useStore } from "../lib/store";
+import { NativeErrorDetail } from "./NativeErrorDetail";
+import { LatestRequest } from "../lib/requests";
 import { WAIT_LABEL, foldWaits, startSample, useSample, waitColor } from "../lib/waits";
 import { CloudLimits } from "./CloudLimits";
 import { ActivityHistoryView } from "./ActivityHistory";
@@ -50,6 +52,17 @@ export default function WaitsPanel({
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [selected, setSelected] = useState<string | undefined>(initialCategory);
   const sheet = useRef<HTMLDivElement>(null);
+  const sampleOwner = useRef(new LatestRequest()).current;
+  const [sampleFailure, setSampleFailure] = useState<{ error: ApiError; nativeDetail: string } | null>(null);
+  useEffect(() => {
+    setSampleFailure(null);
+    return () => sampleOwner.invalidate();
+  }, [connection, tab, sampleOwner]);
+  const readSample = (seconds: number) => {
+    const current = sampleOwner.start();
+    setSampleFailure(null);
+    void startSample(connection, seconds, (failure) => { if (current()) setSampleFailure(failure); });
+  };
   const engine = serverName(report.snapshot.server.engine, report.snapshot.server.product);
 
   useEffect(() => {
@@ -91,7 +104,7 @@ export default function WaitsPanel({
       const next = e.key === "ArrowDown" || e.key === "j" ? Math.min(navigation.length - 1, at + 1) : Math.max(0, at - 1);
       setSelected(navigation[next]!.key);
     }
-    if (e.key === "r" && tab === "now") void startSample(connection, 30);
+    if (e.key === "r" && tab === "now") readSample(30);
   };
 
   return (
@@ -133,7 +146,7 @@ export default function WaitsPanel({
             ) : (
               <WaitsView report={loaded.report} current={current} onSelect={setSelected} onClose={onClose} onSample={() => setTab("now")} />
             ))}
-          {tab === "now" && <RightNow connection={connection} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
+          {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
           {tab === "health" && (
             <>
               <HealthTab report={report} pressure={report.snapshot.pressure ?? null} resources={report.snapshot.resources} engineLabel={engine} engine={report.snapshot.server.engine} />
@@ -314,7 +327,10 @@ export function WaitsView({
 
 const LENGTHS = [10, 30, 60];
 
-function RightNow({ connection, history, engine }: { connection: string; history: WaitsReport | null; engine: Engine }) {
+function RightNow({ connection, history, engine, onSample, failure }: {
+  connection: string; history: WaitsReport | null; engine: Engine; onSample: (seconds: number) => void;
+  failure: { error: ApiError; nativeDetail: string } | null;
+}) {
   const state = useSample(connection);
   const [seconds, setSeconds] = useState(30);
   const [now, setNow] = useState(Date.now());
@@ -344,7 +360,7 @@ function RightNow({ connection, history, engine }: { connection: string; history
       </div>
     );
   }
-  const start = () => void startSample(connection, seconds);
+  const start = () => onSample(seconds);
   return (
     <div className="now-tab">
       <div className="now-controls">
@@ -373,6 +389,7 @@ function RightNow({ connection, history, engine }: { connection: string; history
           <span>
             {state.error.message}
             {state.error.hint ? ` ${state.error.hint}` : ""}
+            <NativeErrorDetail text={failure?.error === state.error ? failure.nativeDetail : undefined} />
           </span>
         </div>
       )}

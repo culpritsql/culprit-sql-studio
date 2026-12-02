@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import { api, errorMessage } from "../lib/api";
 import { t } from "../lib/i18n";
-import { loadConnections, scan } from "../lib/store";
+import { NativeErrorDetail } from "./NativeErrorDetail";
+import { loadConnections, prepareScan } from "../lib/store";
 
 /** The password inside a pasted connection URL (postgres://user:secret@host/db), or the text itself. */
 function passwordFrom(input: string): string {
@@ -22,7 +23,7 @@ function passwordFrom(input: string): string {
  * Shown when a scan was refused for want of a password: ask for it right here, keep it in the OS keychain, scan again.
  * A pasted connection string works too; only its password is taken.
  */
-export function PasswordNeeded({ connection, message }: { connection: ConnectionInfo; message: string }) {
+export function PasswordNeeded({ connection, message, nativeDetail }: { connection: ConnectionInfo; message: string; nativeDetail?: string }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,13 +31,14 @@ export function PasswordNeeded({ connection, message }: { connection: Connection
   const save = async () => {
     const password = passwordFrom(value);
     if (!password) return;
+    const scan = prepareScan(connection.name);
     setBusy(true);
     setError(null);
     try {
       await (await api()).setPassword(connection.name, password);
       setValue("");
       await loadConnections();
-      await scan(connection.name);
+      await scan();
     } catch (e) {
       setError(errorMessage(e).message);
     } finally {
@@ -66,6 +68,7 @@ export function PasswordNeeded({ connection, message }: { connection: Connection
           </button>
         </form>
         {(error ?? message) && <p className="muted small">{error ?? message}</p>}
+        {!error && <NativeErrorDetail text={nativeDetail} />}
       </div>
     </div>
   );

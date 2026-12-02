@@ -11,8 +11,8 @@ import type { StatementCheck } from "../../gen/StatementCheck";
 import { ownedRequests, type Invoke } from "../owned-requests";
 
 export interface EditorApi {
-  previewTable(name: string, options: TablePreviewOptions, signal?: AbortSignal): Promise<TablePreview>;
-  run(name: string, sql: string, limit: number, confirmed: boolean): Promise<ResultSet>;
+  previewTable(name: string, options: TablePreviewOptions, signal?: AbortSignal, askedFor?: boolean): Promise<TablePreview>;
+  run(name: string, sql: string, limit: number, confirmed: boolean, askedFor?: boolean): Promise<ResultSet>;
   checkStatement(engine: Engine, sql: string): Promise<StatementCheck>;
   lintSql(name: string, sql: string): Promise<Finding[]>;
   checks(): Promise<CheckInfo[]>;
@@ -26,8 +26,8 @@ export interface EditorApi {
 export function desktopEditor(invoke: Invoke): EditorApi {
   const preview = ownedRequests(invoke, "begin_preview", "cancel_preview");
   return {
-    previewTable: (name, options, signal) => preview("preview_table", { name, options }, signal),
-    run: (name, sql, limit, confirmed) => invoke("run_sql", { name, sql, limit, confirmed }),
+    previewTable: (name, options, signal, askedFor) => preview("preview_table", { name, options, askedFor }, signal),
+    run: (name, sql, limit, confirmed, askedFor) => invoke("run_sql", { name, sql, limit, confirmed, askedFor }),
     checkStatement: (engine, sql) => invoke("check_statement", { engine, sql }),
     lintSql: (name, sql) => invoke("lint_sql", { name, sql }),
     checks: () => invoke("checks"),

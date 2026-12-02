@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRi
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { planKindLabel } from "../components/PlanView";
 import { LookToggle, PlanSurface, rememberLook, rememberedLook, type PlanLook } from "../components/PlanSurface";
+import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
 import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/engines";
 import { QueryTrend, Sparkline } from "../components/Trends";
@@ -14,13 +15,14 @@ import { Sql } from "../components/Sql";
 import type { Plan } from "../gen/Plan";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Report } from "../gen/Report";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, operationError, type ApiError } from "../lib/api";
 import { canOpenQueryInEditor, prepareQueryForEditor } from "../lib/editor-sql";
 import { count, duration, oneLine, percent, when } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
 import { addPlan, compare } from "../lib/plans";
-import { queryPlanReads } from "../lib/query-plan-reads";
+import { askForPlanRead, queryPlanReads, retirePlanRead, takePlanRead } from "../lib/query-plan-reads";
+import { LatestRequest } from "../lib/requests";
 import { querySummary } from "../lib/query-summary";
 import { workloadSource, figures, honest, workloadKind, windowPhrase, type Figures } from "../lib/rates";
 import { setState, toast, useStore } from "../lib/store";
@@ -266,6 +268,10 @@ export function rememberQueryTab(tab: DetailTab): void {
   remember(TAB_KEY, tab);
 }
 
+export function initialQueryPlanId(query: QueryStat): string | null {
+  return query.plan_history?.kind === "cache" ? null : query.plan_id ?? query.plans[0]?.id ?? null;
+}
+
 function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
   const w = report.snapshot.workload!;
   // Share, runs and average as the report states them: over Culprit's scans where they measured it, with the totals
@@ -278,11 +284,13 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
   const related = report.findings.filter((f) => f.queries.some((r) => r.id === query.id));
   const focus = related.flatMap((f) => f.queries.filter((r) => r.id === query.id).map((r) => r.plan_node)).find((n) => n != null) ?? null;
   const [tab, setTab] = useState<DetailTab>(rememberedTab);
-  const [planId, setPlanId] = useState<string | null>(query.plan_history?.kind === "cache" ? null : query.plan_id ?? query.plans[0]?.id ?? null);
+  const [planId, setPlanId] = useState<string | null>(() => initialQueryPlanId(query));
   const insights = query.plan?.insights?.items ?? [];
   const worst = insights.find((i) => i.severity === "high") ? "high" : insights.find((i) => i.severity === "medium") ? "medium" : insights.length ? "low" : null;
 
-  const choose = (next: DetailTab) => {
+  const choose = (next: DetailTab, id = planId) => {
+    if (next === "plan" && next !== tab) askForPlanRead([report.snapshot.connection, report.snapshot.id, query.id, id, "plan"]);
+    if (next !== "plan") retirePlanRead();
     setTab(next);
     remember(TAB_KEY, next);
   };
@@ -406,7 +414,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
           </>
         )}
         {tab === "plan" && <QueryPlans key={query.id} report={report} query={query} focus={focus} planId={planId} setPlanId={setPlanId} />}
-        {tab === "history" && <PlanHistory query={query} planId={planId} onOpen={(id) => (setPlanId(id), choose("plan"))} />}
+        {tab === "history" && <PlanHistory query={query} planId={planId} onOpen={(id) => (setPlanId(id), choose("plan", id))} />}
       </div>
     </div>
   );
@@ -471,7 +479,7 @@ function PlanHistory({ query, planId, onOpen }: { query: QueryStat; planId: stri
   );
 }
 
-type PlanState = { status: "idle" } | { status: "loading" } | { status: "ready"; plan: Plan } | { status: "error"; error: ApiError };
+type PlanState = { status: "idle" } | { status: "loading" } | { status: "ready"; plan: Plan } | { status: "error"; error: ApiError; nativeDetail?: string };
 
 /** Every plan the engine kept for the query, its numbers, and the selected one drawn as a diagram or a tree. */
 function QueryPlans(props: { report: Report; query: QueryStat; focus: number | null; planId: string | null; setPlanId: (id: string | null) => void }) {
@@ -488,6 +496,14 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   const queryId = query.id;
   const reportId = report.snapshot.id;
   const selection = JSON.stringify([connection, reportId, queryId, planId, attempt]);
+  const visiblePlan = useRef(source === "plan");
+  visiblePlan.current = source === "plan";
+  const requestPlan = (id: string | null) => {
+    if (id === planId) return;
+    retireComparison();
+    askForPlanRead([connection, reportId, queryId, id, source]);
+    setPlanId(id);
+  };
   const capturedPlan = planId != null && query.plan_history?.captured_plan_id === planId && query.plan_history.captured_plan
     ? query.plan_history.captured_plan
     : query.plan && (planId === capturedId || (planId === null && (variants.length === 0 || cachedHistory))) ? query.plan : null;
@@ -498,14 +514,25 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   useEffect(() => {
     const setPlan = (state: PlanState) => setLoaded({ selection, state });
     if (capturedPlan) {
+      takePlanRead([connection, reportId, queryId, planId, "plan"]);
       setPlan({ status: "ready", plan: capturedPlan });
       return;
     }
     const owner = new AbortController();
     setPlan({ status: "loading" });
-    queryPlanReads.read(async () => (await api()).queryPlan(connection, queryId, planId, reportId), owner.signal)
+    let askedFor = false;
+    queryPlanReads.read(async () => {
+      const client = await api();
+      if (owner.signal.aborted) throw owner.signal.reason;
+      askedFor = visiblePlan.current && takePlanRead([connection, reportId, queryId, planId, "plan"]);
+      return client.queryPlan(connection, queryId, planId, reportId, askedFor);
+    }, owner.signal)
       .then((plan) => { if (!owner.signal.aborted) setPlan({ status: "ready", plan }); })
-      .catch((error) => { if (!owner.signal.aborted) setPlan({ status: "error", error: errorMessage(error) }); });
+      .catch((failure) => {
+        if (owner.signal.aborted) return;
+        const { error, nativeDetail } = operationError(failure);
+        setPlan({ status: "error", error, nativeDetail: askedFor && visiblePlan.current ? nativeDetail : undefined });
+      });
     return () => owner.abort();
   }, [connection, queryId, planId, reportId, selection, capturedPlan]);
 
@@ -515,6 +542,12 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   };
   const best = variants.length > 1 ? Math.min(...variants.map((v) => v.mean_time_ms)) : null;
   const [comparing, setComparing] = useState(false);
+  const [comparisonFailure, setComparisonFailure] = useState<{ selection: string; error: ApiError; nativeDetail: string } | null>(null);
+  const comparisonRequests = useRef(new LatestRequest()).current;
+  const retireComparison = () => {
+    comparisonRequests.invalidate();
+    setComparisonFailure(null);
+  };
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -527,11 +560,13 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   const compareVariants = async () => {
     const other = planId && planId !== dominant ? planId : variants[1]?.id;
     if (!dominant || !other) return;
+    const currentComparison = comparisonRequests.start();
+    setComparisonFailure(null);
     setComparing(true);
     try {
       const client = await api();
       const load = (id: string) =>
-        id === query.plan_history?.captured_plan_id && query.plan_history.captured_plan ? Promise.resolve(query.plan_history.captured_plan) : id === capturedId && query.plan ? Promise.resolve(query.plan) : state.status === "ready" && id === planId ? Promise.resolve(state.plan) : client.queryPlan(connection, query.id, id, report.snapshot.id);
+        id === query.plan_history?.captured_plan_id && query.plan_history.captured_plan ? Promise.resolve(query.plan_history.captured_plan) : id === capturedId && query.plan ? Promise.resolve(query.plan) : state.status === "ready" && id === planId ? Promise.resolve(state.plan) : client.queryPlan(connection, query.id, id, report.snapshot.id, true);
       const [first, second] = await Promise.all([load(dominant), load(other)]);
       if (!mounted.current) return;
       // The faster plan is the baseline, so the comparison reads "the slow plan does X where the fast one does Y".
@@ -541,12 +576,26 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
       if (speed(dominant) <= speed(other)) compare(a, b);
       else compare(b, a);
     } catch (e) {
-      toast(errorMessage(e).message);
+      const { error, nativeDetail } = operationError(e);
+      toast(error.message);
+      if (mounted.current && currentComparison() && nativeDetail !== undefined) {
+        setComparisonFailure({ selection, error, nativeDetail });
+      }
     } finally {
       setComparing(false);
     }
   };
 
+  const comparisonError = comparisonFailure?.selection === selection ? comparisonFailure : null;
+  const inlineError = comparisonError ?? (source === "plan" && state.status === "error" ? state : null);
+  const retryRead = () => {
+    if (comparisonError) {
+      void compareVariants();
+    } else {
+      askForPlanRead([connection, reportId, queryId, planId, "plan"]);
+      retry(n => n + 1);
+    }
+  };
   const selectedKind = state.status === "ready" ? state.plan.kind : capturedPlan?.kind;
   const sourceLabel = selectedKind === "compiled" || selectedKind === "generic"
     ? planKindLabel({ kind: selectedKind })
@@ -576,19 +625,27 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
               <SquareArrowOutUpRight size={13} /> {t("ui.queries.open_in_plans")}
             </button>
           )}
-          {measuresRuns(report.snapshot.server.engine) && <PlanSourceToggle value={source} onChange={setSource} />}
+          {measuresRuns(report.snapshot.server.engine) && <PlanSourceToggle value={source} onChange={(next) => {
+            if (next === source) return;
+            retirePlanRead();
+            if (next === "actual") askForPlanRead([connection, reportId, queryId, planId, "actual"]);
+            setSource(next);
+            retireComparison();
+            if (next === "actual") setLoaded((previous) => previous.state.status === "error"
+              ? { ...previous, state: { status: "error", error: previous.state.error } } : previous);
+          }} />}
           <LookToggle look={look} onChange={chooseLook} />
         </span>
       </h3>
       {cachedHistory && <p className="muted">{query.plan_history!.source.text}. {query.plan_history!.note.text}</p>}
       {(variants.length > 1 || (cachedHistory && variants.length > 0)) && (
         <div className="plan-variants">
-          {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} onClick={() => setPlanId(null)}>
+          {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} onClick={() => requestPlan(null)}>
             <span className="v-name">{t("ui.queries.current_estimate")}</span>
             <span className="v-stats">{t("ui.queries.current_estimate_detail")}</span>
           </button>}
           {variants.map((v, i) => (
-            <button type="button" key={v.id} className={`variant ${planId === v.id ? "on" : ""}`} onClick={() => setPlanId(v.id)}>
+            <button type="button" key={v.id} className={`variant ${planId === v.id ? "on" : ""}`} onClick={() => requestPlan(v.id)}>
               <span className="v-name">
                 {t("ui.queries.plan_name", { id: v.id })}
                 {i === 0 && <span className="tag" style={{ marginLeft: 6 }}>{cachedHistory ? t("ui.queries.most_retained_time") : t("ui.queries.most_time")}</span>}
@@ -616,12 +673,13 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
           {t("ui.queries.loading_plan")}
         </div>
       )}
-      {source === "plan" && state.status === "error" && (
+      {inlineError && (
         <div className="notice">
           <div>
-            <b>{state.error.code === "not_found" ? t("ui.queries.no_plan") : t("ui.queries.plan_read_failed")}</b> {state.error.message}
-            {state.error.hint && <div className="muted">{state.error.hint}</div>}
-            <button type="button" className="btn" onClick={() => retry(n => n + 1)}>{t("ui.common.try_again")}</button>
+            <b>{inlineError.error.code === "not_found" ? t("ui.queries.no_plan") : t("ui.queries.plan_read_failed")}</b> {inlineError.error.message}
+            {inlineError.error.hint && <div className="muted">{inlineError.error.hint}</div>}
+            <NativeErrorDetail text={inlineError.nativeDetail} />
+            <button type="button" className="btn" onClick={retryRead}>{t("ui.common.try_again")}</button>
           </div>
         </div>
       )}

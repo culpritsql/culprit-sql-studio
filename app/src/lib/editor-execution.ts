@@ -1,6 +1,6 @@
 import type { ExplainMode } from "../gen/ExplainMode";
 import type { Plan } from "../gen/Plan";
-import { type Api, type ApiError, errorMessage } from "./api";
+import { type Api, type ApiError, errorMessage, operationError } from "./api";
 import { t } from "./i18n";
 import { type Batch, type PendingRun, type RunApi, type StatementResult, runBatch } from "./run-batch";
 
@@ -10,7 +10,7 @@ export type Output =
   | { kind: "busy"; label: string }
   | { kind: "plan"; plan: Plan }
   | { kind: "rows"; results: StatementResult[] }
-  | { kind: "error"; error: ApiError };
+  | { kind: "error"; error: ApiError; nativeDetail?: never };
 
 /** What the editor's actions need from the API. */
 export type ExecutionApi = RunApi & Pick<Api, "explain">;
@@ -35,9 +35,10 @@ export class EditorExecution {
 
   constructor(
     private readonly client: () => Promise<ExecutionApi>,
-    private readonly show: (tab: string, output: Output) => void,
+    private readonly show: (tab: string, output: Output, nativeDetail?: string) => void,
     /** A tab's question before a production change, or `null` when it no longer stands. */
     private readonly ask: (tab: string, pending: PendingRun | null) => void,
+    private readonly started?: (tab: string) => void,
   ) {}
 
   /** Whether `tab` has an operation running or a question waiting. */
@@ -78,7 +79,7 @@ export class EditorExecution {
       const client = await this.client();
       // The tab may have closed while the client was coming: nothing is sent for it (Analyze runs the statement).
       if (!live()) return "stopped";
-      const plan = await client.explain(connection, sql, mode, false);
+      const plan = await client.explain(connection, sql, mode, false, true);
       if (!live()) return "stopped";
       this.owners.delete(tab);
       this.show(tab, { kind: "plan", plan });
@@ -86,7 +87,8 @@ export class EditorExecution {
     } catch (e) {
       if (!live()) return "stopped";
       this.owners.delete(tab);
-      this.show(tab, { kind: "error", error: errorMessage(e) });
+      const { error, nativeDetail } = operationError(e);
+      this.show(tab, { kind: "error", error }, nativeDetail);
       return "error";
     }
   }
@@ -115,6 +117,7 @@ export class EditorExecution {
     if (this.owners.has(tab)) return null;
     const owner: Owner = { asked: null };
     this.owners.set(tab, owner);
+    this.started?.(tab);
     return owner;
   }
 
@@ -126,7 +129,8 @@ export class EditorExecution {
     } catch (e) {
       if (!live()) return "stopped";
       this.owners.delete(tab);
-      this.show(tab, { kind: "error", error: errorMessage(e) });
+      const { error, nativeDetail } = operationError(e);
+      this.show(tab, { kind: "error", error }, nativeDetail);
       return "error";
     }
     // Retired while the client was coming: not even the production checks are sent.
@@ -147,7 +151,7 @@ export class EditorExecution {
     }
     this.owners.delete(tab);
     if (outcome.kind === "error") {
-      this.show(tab, { kind: "error", error: outcome.error });
+      this.show(tab, { kind: "error", error: errorMessage(outcome.error) }, outcome.nativeDetail);
       return "error";
     }
     this.show(tab, { kind: "rows", results: outcome.results });

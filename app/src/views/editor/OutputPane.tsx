@@ -1,6 +1,7 @@
 import { Bookmark } from "lucide-react";
 import type { ReactNode } from "react";
 import { LookToggle, PlanSurface, type PlanLook } from "../../components/PlanSurface";
+import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import { ResultGrid } from "../../components/ResultGrid";
 import type { ResultSet } from "../../gen/ResultSet";
 import type { SavedQuery } from "../../gen/SavedQuery";
@@ -47,7 +48,7 @@ export function EmptyOutput({ saved, onOpen }: { saved: SavedQuery[]; onOpen: (q
   );
 }
 
-export function OutputPane({ output, look, onLook, empty }: { output: Output; look: PlanLook; onLook: (look: PlanLook) => void; empty: ReactNode }) {
+export function OutputPane({ output, look, onLook, empty, nativeDetail }: { output: Output; nativeDetail?: string; look: PlanLook; onLook: (look: PlanLook) => void; empty: ReactNode }) {
   switch (output.kind) {
     case "none":
       return <>{empty}</>;
@@ -67,6 +68,7 @@ export function OutputPane({ output, look, onLook, empty }: { output: Output; lo
           <div>
             <b>{output.error.message}</b>
             {output.error.hint && <div style={{ marginTop: 4 }}>{output.error.hint}</div>}
+            <NativeErrorDetail text={nativeDetail} />
           </div>
         </div>
       );

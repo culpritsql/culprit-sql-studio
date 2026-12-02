@@ -12,16 +12,22 @@ import { dateLocale, percent, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { querySummary } from "../../lib/query-summary";
-import { scan, setState } from "../../lib/store";
+import { currentReport, getState, scan, setState } from "../../lib/store";
 import { openLive } from "../Live";
 import { slot, tx, withElements } from "../../lib/message-parts";
-import { rememberQueryTab } from "../Queries";
+import { initialQueryPlanId, rememberQueryTab } from "../Queries";
+import { askForPlanRead } from "../../lib/query-plan-reads";
 import { queryHistoryEmptyState } from "../../lib/query-history";
 
 /** Open a query in Queries, on one of its tabs. */
 export function openQuery(id: string, tab?: "summary" | "plan" | "history"): void {
   if (tab) rememberQueryTab(tab);
   setState({ view: "queries", query: id });
+  if (tab === "plan") {
+    const report = currentReport(getState());
+    const query = report?.snapshot.workload?.queries.find((value) => value.id === id);
+    if (report && query) askForPlanRead([report.snapshot.connection, report.snapshot.id, id, initialQueryPlanId(query), "plan"]);
+  }
 }
 
 export function openFinding(id: string): void {

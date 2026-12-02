@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Signal } from "../gen/Signal";
 import type { WaitSample } from "../gen/WaitSample";
 import type { WaitStat } from "../gen/WaitStat";
-import { api, errorMessage, type ApiError } from "./api";
+import { api, operationError, type ApiError } from "./api";
 import { bytes, count, duration, percentValue } from "./format";
 import { t } from "./i18n";
 
@@ -221,15 +221,17 @@ export function useSample(connection: string): SampleState {
   return useSyncExternalStore(subscribe, () => samples.get(connection) ?? IDLE);
 }
 
-export async function startSample(connection: string, seconds: number): Promise<void> {
+export async function startSample(connection: string, seconds: number, present?: (failure: { error: ApiError; nativeDetail: string }) => void): Promise<void> {
   if (samples.get(connection)?.status === "running") return;
   samples.set(connection, { status: "running", seconds, startedAt: Date.now() });
   emit();
   try {
-    const sample = await (await api()).waitSample(connection, seconds);
+    const sample = await (await api()).waitSample(connection, seconds, true);
     samples.set(connection, { status: "done", sample });
   } catch (e) {
-    samples.set(connection, { status: "error", error: errorMessage(e) });
+    const { error, nativeDetail } = operationError(e);
+    samples.set(connection, { status: "error", error });
+    if (nativeDetail !== undefined) present?.({ error, nativeDetail });
   }
   emit();
 }

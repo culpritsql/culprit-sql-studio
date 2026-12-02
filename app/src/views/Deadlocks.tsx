@@ -1,4 +1,5 @@
 import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory } from "../lib/deadlock-scope";
+import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { evidencePresentation } from "../lib/engines";
 import { ArrowUpRight, CircleCheck, ClipboardPaste, FileWarning } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,7 @@ import type { DeadlockPattern } from "../gen/DeadlockPattern";
 import type { DeadlockProcess } from "../gen/DeadlockProcess";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, errorMessage, operationError, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import "../lib/clipboard";
@@ -40,7 +41,7 @@ function rangeLabel(hours: number): string {
   return hours === 168 ? t("ui.deadlocks.range.week") : t("ui.deadlocks.range.day");
 }
 
-type Load = { status: "loading" } | { status: "ready"; report: DeadlockReport } | { status: "error"; error: ApiError };
+type Load = { status: "loading" } | { status: "ready"; report: DeadlockReport } | { status: "error"; error: ApiError; nativeDetail?: string };
 
 function when(iso: string | null): { short: string; full: string } {
   if (!iso) return { short: t("ui.deadlocks.time_unknown"), full: t("ui.deadlocks.time_unknown_full") };
@@ -62,8 +63,9 @@ function victimText(p: DeadlockProcess): string {
 }
 
 /** Recent deadlocks, explained: what pattern it is, who was rolled back, and the fix. Paste or drop one to explain it. */
-export default function Deadlocks({ connection, engine }: { connection: string; engine: Engine }) {
+export default function Deadlocks({ connection, engine, takeOpenRequest }: { connection: string; engine: Engine; takeOpenRequest: () => boolean }) {
   const [hours, setHours] = useState<number>(24);
+  const requestedRange = useRef<number | null>(null);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [pasted, setPasted] = useState<Deadlock[]>([]);
   const [pasteError, setPasteError] = useState<ApiError | null>(null);
@@ -75,14 +77,25 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
   useEffect(() => {
     let cancelled = false;
     setLoad({ status: "loading" });
+    let askedFor = false;
     api()
-      .then((client) => client.deadlocks(connection, hours))
-      .then((r) => !cancelled && setLoad({ status: "ready", report: r }))
-      .catch((e) => !cancelled && setLoad({ status: "error", error: errorMessage(e) }));
+      .then((client) => {
+        if (cancelled) return;
+        const opened = takeOpenRequest();
+        askedFor = opened || requestedRange.current === hours;
+        requestedRange.current = null;
+        return client.deadlocks(connection, hours, askedFor);
+      })
+      .then((r) => { if (!cancelled && r) setLoad({ status: "ready", report: r }); })
+      .catch((e) => {
+        if (cancelled) return;
+        const { error, nativeDetail } = operationError(e);
+        setLoad({ status: "error", error, nativeDetail: askedFor ? nativeDetail : undefined });
+      });
     return () => {
       cancelled = true;
     };
-  }, [connection, hours]);
+  }, [connection, hours, takeOpenRequest]);
 
   const all = useMemo(() => [...pasted, ...(load.status === "ready" ? load.report.deadlocks : [])], [pasted, load]);
   const current = all.find((d) => d.id === selected) ?? all[0] ?? null;
@@ -152,7 +165,7 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
         {evidencePresentation(engine).deadlock_time_window && (
           <span className="seg" role="radiogroup" aria-label={t("ui.deadlocks.how_far_back")}>
             {RANGES.map((r) => (
-              <button type="button" key={r} role="radio" aria-checked={hours === r} className={hours === r ? "on" : ""} onClick={() => setHours(r)}>
+              <button type="button" key={r} role="radio" aria-checked={hours === r} className={hours === r ? "on" : ""} onClick={() => { if (r !== hours) { requestedRange.current = r; setHours(r); } }}>
                 {rangeLabel(r)}
               </button>
             ))}
@@ -185,6 +198,7 @@ export default function Deadlocks({ connection, engine }: { connection: string; 
           <h3>{t("ui.deadlocks.read_failed")}</h3>
           <p>{load.error.message}</p>
           {load.error.hint && <p className="muted">{load.error.hint}</p>}
+          <NativeErrorDetail text={load.nativeDetail} />
         </div>
       ) : all.length === 0 ? (
         <div className="dl-empty">

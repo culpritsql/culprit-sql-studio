@@ -1,4 +1,4 @@
-import { isApiError } from "./api";
+import { errorMessage } from "./api";
 import type { Plan } from "../gen/Plan";
 
 // Only journal contention before admission may be retried. A running native plan always settles with its owner.
@@ -11,7 +11,7 @@ async function readAfterAdmission(read: () => Promise<Plan>, signal: AbortSignal
       return await read();
     } catch (error) {
       const delay = admissionDelaysMs[attempt];
-      if (delay === undefined || !isApiError(error) || error.detail !== "source-admission-busy") throw error;
+      if (delay === undefined || errorMessage(error).detail !== "source-admission-busy") throw error;
       await waitForAdmission(delay, signal);
     }
   }
@@ -44,3 +44,21 @@ export class QueryPlanReads {
 }
 
 export const queryPlanReads = new QueryPlanReads();
+
+export type PlanReadTarget = readonly [connection: string, reportId: string | undefined, queryId: string, planId: string | null, source: "plan" | "actual"];
+
+// A plan component can remount on report publication. Only an action can leave a one-use request here.
+let requestedRead: string | null = null;
+export function askForPlanRead(target: PlanReadTarget): void {
+  requestedRead = JSON.stringify(target);
+}
+
+export function takePlanRead(target: PlanReadTarget): boolean {
+  if (requestedRead !== JSON.stringify(target)) return false;
+  retirePlanRead();
+  return true;
+}
+
+export function retirePlanRead(): void {
+  requestedRead = null;
+}

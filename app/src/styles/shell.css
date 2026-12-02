@@ -316,7 +316,14 @@ button.update-item:hover {
   visibility: hidden;
 }
 
-.capturing .toast {
+.native-error-detail {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.capturing .toast,
+.capturing .native-error-detail {
   display: none;
 }
 

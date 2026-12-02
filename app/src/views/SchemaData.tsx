@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowUp, Filter, Play, SquarePen, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { ResultGrid } from "../components/ResultGrid";
 import type { ColumnSort } from "../gen/ColumnSort";
 import type { Report } from "../gen/Report";
 import type { TablePreview } from "../gen/TablePreview";
 import type { TablePreviewOptions } from "../gen/TablePreviewOptions";
 import type { TableStat } from "../gen/TableStat";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, operationError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { nextColumnSort, previewSql } from "../lib/schema-model";
@@ -22,7 +23,8 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
   const [filter, setFilter] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [failure, setError] = useState<ReturnType<typeof operationError> | null>(null);
+  const error = failure?.error;
   const request = useRef(new LatestRequest());
   const running = useRef(false);
   const pending = useRef<AbortController | null>(null);
@@ -46,10 +48,10 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
     const options: TablePreviewOptions = { schema: table.schema, table: table.name, filter: nextFilter.trim() || null, order: nextOrder, limit: ROWS };
     setBusy(true); setError(null);
     try {
-      const result = await (await api()).previewTable(snapshot.connection, options, controller.signal);
+      const result = await (await api()).previewTable(snapshot.connection, options, controller.signal, true);
       if (owns() && getState().active === snapshot.connection) setPreview({ ...result, options });
     } catch (error) {
-      if (owns() && getState().active === snapshot.connection) setError(errorMessage(error));
+      if (owns() && getState().active === snapshot.connection) setError(operationError(error));
     } finally {
       running.current = false;
       if (pending.current === controller) pending.current = null;
@@ -77,7 +79,7 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
       </button>}
       {dirty && preview && <span className="data-draft">{t("ui.schema_data.not_applied")}</span>}
     </div>
-    {error && <div className="notice error" role="alert"><div><b>{t("ui.schema_data.read_failed")}</b> {error.message}{error.hint && <div>{error.hint}</div>}</div></div>}
+    {error && <div className="notice error" role="alert"><div><b>{t("ui.schema_data.read_failed")}</b> {error.message}{error.hint && <div>{error.hint}</div>}<NativeErrorDetail text={failure?.nativeDetail} /></div></div>}
     {!preview && !busy && <p className="muted data-note">{t("ui.schema_data.note")}</p>}
     {!preview && busy && <div className="empty" style={{ padding: 30 }}><span className="spinner" /> {t("ui.schema_data.reading_rows")}</div>}
     {preview && <ResultGrid result={preview.result} types={types} order={order} sortDisabled={busy}

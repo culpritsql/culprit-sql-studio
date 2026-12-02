@@ -1,4 +1,5 @@
 //! Desktop editor capability; native work remains with the existing Workspace owner.
+use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::{Result, ResultSet};
@@ -11,8 +12,26 @@ impl Default for PreviewRequests {
     }
 }
 #[tauri::command]
-pub(crate) async fn run_sql(ws: Ws<'_>, name: String, sql: String, limit: usize, confirmed: bool) -> Result<ResultSet> {
-    ws.run(&name, &sql, limit.min(10_000), confirmed).await
+pub(crate) async fn run_sql(
+    ws: Ws<'_>,
+    name: String,
+    sql: String,
+    limit: usize,
+    confirmed: bool,
+    asked_for: Option<bool>,
+) -> DesktopResult<ResultSet> {
+    run_read_or_statement(&ws, &name, &sql, limit, confirmed, asked_for).await
+}
+
+pub(super) async fn run_read_or_statement(
+    ws: &culprit_engine::Workspace,
+    name: &str,
+    sql: &str,
+    limit: usize,
+    confirmed: bool,
+    asked_for: Option<bool>,
+) -> DesktopResult<ResultSet> {
+    ws.run(name, sql, limit.min(10_000), confirmed).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_preview(
@@ -34,8 +53,13 @@ pub(crate) async fn preview_table(
     request_id: String,
     name: String,
     options: culprit_core::TablePreviewOptions,
-) -> Result<culprit_core::TablePreview> {
-    requests.0.run(window.label(), &request_id, ws.preview_table(&name, &options)).await
+    asked_for: Option<bool>,
+) -> DesktopResult<culprit_core::TablePreview> {
+    requests
+        .0
+        .run(window.label(), &request_id, ws.preview_table(&name, &options))
+        .await
+        .map_err(DesktopError::for_call(asked_for))
 }
 /// Every check Culprit can run, so the app can say what it looked at and found fine.
 #[tauri::command]

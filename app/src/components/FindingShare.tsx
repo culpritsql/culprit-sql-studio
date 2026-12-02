@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import type { VerifiedFinding } from "../gen/VerifiedFinding";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, operationError, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { language, subscribe, t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
@@ -11,7 +11,9 @@ import { deliver, exportOptions } from "../lib/share";
 import { getState, showVerifiedReport } from "../lib/store";
 import { ShareMenu } from "./ShareMenu";
 
-type Result = { status: "running" } | { status: "done"; item: VerifiedFinding; summary: string; newCount: number; afterReportId: string | null } | { status: "error"; error: ApiError };
+import { NativeErrorDetail } from "./NativeErrorDetail";
+
+type Result = { status: "running" } | { status: "done"; item: VerifiedFinding; summary: string; newCount: number; afterReportId: string | null } | { status: "error"; error: ApiError; nativeDetail?: string };
 
 /** "Share" (copy for a PR, save HTML) for the action bar. */
 export function FindingShareMenu({ report, finding }: { report: Report; finding: Finding }) {
@@ -63,14 +65,17 @@ export function useVerify(report: Report, finding: Finding) {
     try {
       const client = await api();
       if (!current()) return;
-      const v = await client.verifyFindings(report.snapshot.connection, report.snapshot.id, [finding.id]);
+      const v = await client.verifyFindings(report.snapshot.connection, report.snapshot.id, [finding.id], true);
       if (!current()) return;
       if (v.before_report_id !== report.snapshot.id) throw new Error(t("ui.population_picker.report_scope_mismatch"));
       const item = v.findings[0];
       if (!item) throw new Error(t("ui.finding_share.no_status"));
       setResult({ status: "done", item, summary: v.summary, newCount: v.new_findings.length, afterReportId: v.after_report_id ?? null });
     } catch (e) {
-      if (current()) setResult({ status: "error", error: errorMessage(e) });
+      if (current()) {
+        const { error, nativeDetail } = operationError(e);
+        setResult({ status: "error", error, nativeDetail });
+      }
     }
   };
   useHotkeys({ v: run });
@@ -96,6 +101,7 @@ export function VerifyResult({ result, report, onClose }: { result: Result | nul
         <div>
           <b>{result.error.message}</b>
           {result.error.hint && <div className="muted">{result.error.hint}</div>}
+          <NativeErrorDetail text={result.nativeDetail} />
         </div>
         <button type="button" className="btn icon ghost" aria-label={t("ui.common.close")} onClick={onClose}>
           <X size={13} />

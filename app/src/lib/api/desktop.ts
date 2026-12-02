@@ -1,5 +1,6 @@
 import { desktopWarehouses } from "./warehouses";
-import type { Api } from "../api";
+import { type Api, desktopRejection } from "../api";
+import type { Invoke } from "../owned-requests";
 import { language } from "../i18n";
 import { desktopConnections } from "./connections";
 import { desktopDiscovery } from "./discovery";
@@ -15,7 +16,15 @@ import { desktopUpdates } from "./updates";
 import { desktopLocalization } from "./localization";
 
 export async function desktopApi(): Promise<Api> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
+  const invoke: Invoke = async <T>(command: string, args?: Record<string, unknown>) => {
+    try {
+      return await tauriInvoke<T>(command, args);
+    } catch (error) {
+      const detail = typeof error === "object" && error !== null && "native_detail" in error ? error.native_detail : undefined;
+      throw desktopRejection(error, detail);
+    }
+  };
   const discovery = desktopDiscovery(invoke);
   const connections = desktopConnections(invoke);
   const editor = desktopEditor(invoke);

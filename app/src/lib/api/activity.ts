@@ -12,14 +12,14 @@ import type { Invoke } from "../owned-requests";
 export interface ActivityApi {
   /** Refresh sessions and their assessment while retaining this report's selected window. */
   dashboardLive(name: string, dashboard: Dashboard): Promise<DashboardLive>;
-  live(name: string): Promise<LiveState>;
+  live(name: string, askedFor?: boolean): Promise<LiveState>;
   /** Where the latest scan's database time went, by wait category with the queries behind each. */
   waits(name: string, windowMinutes: number | null, reportId?: string): Promise<WaitsReport | null>;
   /** What the server waits on right now, sampled for `seconds`. */
-  waitSample(name: string, seconds: number): Promise<WaitSample>;
-  interruptSession(request: SessionActionRequest): Promise<SessionActionOutcome>;
+  waitSample(name: string, seconds: number, askedFor?: boolean): Promise<WaitSample>;
+  interruptSession(request: SessionActionRequest, askedFor?: boolean): Promise<SessionActionOutcome>;
   /** Recent deadlocks on a connection, explained. */
-  deadlocks(name: string, sinceHours: number): Promise<DeadlockReport>;
+  deadlocks(name: string, sinceHours: number, askedFor?: boolean): Promise<DeadlockReport>;
   /** Deadlocks in pasted text: SQL Server .xdl XML, InnoDB status, PostgreSQL log lines. */
   parseDeadlock(text: string): Promise<Deadlock[]>;
 }
@@ -27,11 +27,11 @@ export interface ActivityApi {
 export function desktopActivity(invoke: Invoke): ActivityApi {
   return {
     dashboardLive: (name, dashboard) => invoke("dashboard_live", { name, dashboard }),
-    live: (name) => invoke("live", { name }),
+    live: (name, askedFor) => invoke("live", { name, askedFor }),
     waits: (name, windowMinutes, reportId) => invoke("waits", { name, windowMinutes, reportId }),
-    waitSample: (name, seconds) => invoke("wait_sample", { name, seconds }),
-    interruptSession: (request) => invoke("interrupt_session", { request }),
-    deadlocks: (name, sinceHours) => invoke("deadlocks", { name, sinceHours }),
+    waitSample: (name, seconds, askedFor) => invoke("wait_sample", { name, seconds, askedFor }),
+    interruptSession: (request, askedFor) => invoke("interrupt_session", { request, askedFor }),
+    deadlocks: (name, sinceHours, askedFor) => invoke("deadlocks", { name, sinceHours, askedFor }),
     parseDeadlock: (text) => invoke("parse_deadlock", { text }),
   };
 }

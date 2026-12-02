@@ -1,6 +1,7 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
 import { Lock, Pause, Play } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { SessionCensus } from "../components/SessionCensus";
 import { liveSessionPresentation, sessionPresentationKey } from "../lib/live-census";
@@ -12,7 +13,7 @@ import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { SessionActionControls } from "../components/SessionActionControls";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, operationError, type ApiError } from "../lib/api";
 import { can, serverName } from "../lib/engines";
 import { bytes, count, dateLocale, duration, oneLine } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -61,7 +62,7 @@ export function Live({ connection }: { connection: string }) {
 }
 
 type LiveRead = { owner: ConnectionInfo | undefined; value: LiveState };
-type LiveError = { owner: ConnectionInfo | undefined; value: ApiError };
+type LiveError = { owner: ConnectionInfo | undefined; value: ApiError; nativeDetail?: string };
 
 function LiveSessions({ connection }: { connection: string }) {
   const owner = useStore((s) => s.connections.find((c) => c.name === connection));
@@ -88,9 +89,25 @@ function LiveSessions({ connection }: { connection: string }) {
   stoppedRef.current = stopped;
   const [watching, setWatching] = useState<string | null>(null);
 
-  useHotkeys({ " ": () => setPaused((p) => !p) });
+  const requestedRead = useRef(false);
+  const requestedDeadlocks = useRef(false);
+  const takeDeadlockRequest = useCallback(() => {
+    const askedFor = requestedDeadlocks.current;
+    requestedDeadlocks.current = false;
+    return askedFor;
+  }, []);
+  const togglePolling = () => {
+    if (paused && !hidden && activeTab === "sessions") requestedRead.current = true;
+    setPaused(!paused);
+  };
+  useHotkeys({ " ": togglePolling });
 
   const chooseTab = (next: Tab) => {
+    if (next !== activeTab) {
+      const sessions = next === "sessions";
+      requestedRead.current = sessions && !paused && !hidden;
+      requestedDeadlocks.current = !sessions;
+    }
     setTab(next);
     remember(TAB_KEY, next);
   };
@@ -120,21 +137,26 @@ function LiveSessions({ connection }: { connection: string }) {
     if (stopped && hasRead()) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
+    const tick = async (askedFor = false) => {
       try {
-        const next = await (await api()).live(connection);
+        const client = await api();
+        if (cancelled) return;
+        const next = await client.live(connection, askedFor);
         if (cancelled) return;
         setLive({ owner, value: next });
         setError(null);
       } catch (e) {
-        const error = errorMessage(e);
-        if (!cancelled) setError({ owner, value: error });
+        if (cancelled) return;
+        const { error, nativeDetail } = operationError(e);
+        setError({ owner, value: error, nativeDetail: askedFor ? nativeDetail : undefined });
         // An engine that can't answer won't answer on the next tick either.
         if (error.code === "unsupported") return;
       }
       if (!cancelled && !stoppedRef.current) timer = setTimeout(tick, REFRESH_MS);
     };
-    tick();
+    const askedFor = !stopped && requestedRead.current;
+    requestedRead.current = false;
+    void tick(askedFor);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -148,7 +170,7 @@ function LiveSessions({ connection }: { connection: string }) {
   };
 
   const interrupt = async (request: SessionActionRequest): Promise<SessionActionOutcome> => {
-    const outcome = await (await api()).interruptSession(request);
+    const outcome = await (await api()).interruptSession(request, true);
     setRefresh((n) => n + 1);
     return outcome;
   };
@@ -201,7 +223,7 @@ function LiveSessions({ connection }: { connection: string }) {
             <label className="muted live-idle">
               <input type="checkbox" checked={showIdle} onChange={(e) => setShowIdle(e.target.checked)} /> {t("ui.live.show_idle")}
             </label>
-            <button type="button" className="btn" onClick={() => setPaused((p) => !p)} aria-pressed={paused}>
+            <button type="button" className="btn" onClick={togglePolling} aria-pressed={paused}>
               {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? t("ui.live.resume") : t("ui.live.pause")} <span className="kbd">Space</span>
             </button>
           </>
@@ -209,7 +231,7 @@ function LiveSessions({ connection }: { connection: string }) {
       </div>
       {activeTab === "deadlocks" && engine ? (
         <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-          <Deadlocks connection={connection} engine={engine} />
+          <Deadlocks connection={connection} engine={engine} takeOpenRequest={takeDeadlockRequest} />
         </Suspense>
       ) : (
         <>
@@ -217,6 +239,7 @@ function LiveSessions({ connection }: { connection: string }) {
         <div className="live-calm error" role="alert">
           <span className="sev high" aria-hidden /> {error.message}
           {error.hint && <span className="muted"> {error.hint}</span>}
+          <NativeErrorDetail text={failure?.nativeDetail} />
         </div>
       ) : chains.length > 0 && state?.blocking ? (
         <BlockingChains

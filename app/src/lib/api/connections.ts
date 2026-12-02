@@ -10,21 +10,21 @@ import type { SshConfig } from "../../gen/SshConfig";
 import type { ServerInfo } from "../../gen/ServerInfo";
 import type { Engine } from "../../gen/Engine";
 import { ownedRequests, type Invoke } from "../owned-requests";
-import { requireProbe } from "../provider-acquisition";
+import { decodeDesktopAttempt, requireProbe } from "../provider-acquisition";
 
 export interface ConnectionsApi {
   connections(): Promise<ConnectionInfo[]>;
   /** What `input` connects to, read as `engine` wherever the text leaves the engine open. */
   parseConnection(input: string, engine: Engine | null, ssh?: boolean): Promise<ParsedConnection>;
-  testConnection(input: NewConnection, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void): Promise<ServerInfo>;
+  testConnection(input: NewConnection, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   setConnectionSettings(name: string, settings: ConnectionSettings): Promise<ConnectionInfo>;
-  testConnectionSettings(name: string, settings: ConnectionSettings, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void): Promise<ServerInfo>;
+  testConnectionSettings(name: string, settings: ConnectionSettings, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   addConnection(input: NewConnection): Promise<ConnectionInfo>;
   removeConnection(name: string): Promise<void>;
   renameConnection(old: string, next: string): Promise<ConnectionInfo>;
   setPassword(name: string, password: string): Promise<ConnectionInfo>;
   setSsh(name: string, ssh: SshConfig | null): Promise<ConnectionInfo>;
-  testSsh(name: string, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void): Promise<ServerInfo>;
+  testSsh(name: string, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   importCandidates(source: ImportSource | null): Promise<ImportCandidate[]>;
   importConnections(items: ImportCandidate[]): Promise<ConnectionInfo[]>;
   /** The log scans read the statements from when the database keeps none (SQLite); null stops. */
@@ -36,20 +36,20 @@ export function desktopConnections(invoke: Invoke): ConnectionsApi {
   return {
     connections: () => invoke("connections"),
     parseConnection: (input, engine, ssh = false) => invoke("parse_connection", { input, engine, ssh }),
-    testConnection: async (input, signal, acquisition) => requireProbe(
-      await connectionTests<ObservedProbeAttempt>("test_connection", { input }, signal), acquisition,
+    testConnection: async (input, signal, acquisition, askedFor) => requireProbe(
+      decodeDesktopAttempt<ObservedProbeAttempt>(await connectionTests<unknown>("test_connection", { input, askedFor }, signal)), acquisition,
     ),
     setConnectionSettings: (name, settings) => invoke("set_connection_settings", { name, settings }),
-    testConnectionSettings: async (name, settings, signal, acquisition) => requireProbe(
-      await connectionTests<ObservedProbeAttempt>("test_connection_settings", { name, settings }, signal), acquisition,
+    testConnectionSettings: async (name, settings, signal, acquisition, askedFor) => requireProbe(
+      decodeDesktopAttempt<ObservedProbeAttempt>(await connectionTests<unknown>("test_connection_settings", { name, settings, askedFor }, signal)), acquisition,
     ),
     addConnection: (input) => invoke("add_connection", { input }),
     removeConnection: (name) => invoke("remove_connection", { name }),
     renameConnection: (old, next) => invoke("rename_connection", { old, new: next }),
     setPassword: (name, password) => invoke("set_password", { name, password }),
     setSsh: (name, ssh) => invoke("set_ssh", { name, ssh }),
-    testSsh: async (name, ssh, signal, acquisition) => requireProbe(
-      await connectionTests<ObservedProbeAttempt>("test_ssh", { name, ssh }, signal), acquisition,
+    testSsh: async (name, ssh, signal, acquisition, askedFor) => requireProbe(
+      decodeDesktopAttempt<ObservedProbeAttempt>(await connectionTests<unknown>("test_ssh", { name, ssh, askedFor }, signal)), acquisition,
     ),
     importCandidates: (source) => invoke("import_candidates", { source }),
     importConnections: (items) => invoke("import_connections", { items }),

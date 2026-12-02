@@ -1,4 +1,5 @@
 //! Desktop connections capability; native work remains with the existing Workspace owner.
+use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
@@ -39,11 +40,13 @@ pub(crate) async fn test_connection(
     tests: State<'_, ConnectionTests>,
     input: NewConnection,
     request_id: String,
-) -> Result<culprit_core::ObservedProbeAttempt> {
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let operation = observation.operation()?;
+    asked_for: Option<bool>,
+) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+    let reject = DesktopError::for_call(asked_for);
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
+    let operation = observation.operation().map_err(reject)?;
     let result = tests.0.run(window.label(), &request_id, ws.test_connection(&input, operation)).await;
-    Ok(culprit_engine::project_probe_attempt(observation.finish_call(result)))
+    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_connection_test(
@@ -69,11 +72,13 @@ pub(crate) async fn test_ssh(
     name: String,
     ssh: Option<SshConfig>,
     request_id: String,
-) -> Result<culprit_core::ObservedProbeAttempt> {
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let operation = observation.operation()?;
+    asked_for: Option<bool>,
+) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+    let reject = DesktopError::for_call(asked_for);
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
+    let operation = observation.operation().map_err(reject)?;
     let result = tests.0.run(window.label(), &request_id, ws.test_ssh(&name, ssh, operation)).await;
-    Ok(culprit_engine::project_probe_attempt(observation.finish_call(result)))
+    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) async fn set_ssh(ws: Ws<'_>, name: String, ssh: Option<SshConfig>) -> Result<ConnectionInfo> {
@@ -107,12 +112,14 @@ pub(crate) async fn test_connection_settings(
     name: String,
     settings: ConnectionSettings,
     request_id: String,
-) -> Result<culprit_core::ObservedProbeAttempt> {
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let operation = observation.operation()?;
+    asked_for: Option<bool>,
+) -> DesktopResult<DesktopAttempt<culprit_core::ObservedProbeAttempt>> {
+    let reject = DesktopError::for_call(asked_for);
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe).map_err(reject)?;
+    let operation = observation.operation().map_err(reject)?;
     let result =
         tests.0.run(window.label(), &request_id, ws.test_connection_settings(&name, &settings, operation)).await;
-    Ok(culprit_engine::project_probe_attempt(observation.finish_call(result)))
+    Ok(DesktopAttempt::probe(culprit_engine::project_probe_attempt(observation.finish_call(result)), asked_for))
 }
 #[tauri::command]
 pub(crate) async fn rename_connection(ws: Ws<'_>, old: String, new: String) -> Result<ConnectionInfo> {

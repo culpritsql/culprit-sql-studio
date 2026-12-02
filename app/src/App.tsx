@@ -2,7 +2,7 @@ import { ProviderAcquisition } from "./components/ProviderAcquisition";
 import { evidencePresentation } from "./lib/engines";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { ScreenshotButton } from "./components/ScreenshotButton";
 import { SignInDialog } from "./components/SignInDialog";
@@ -13,7 +13,7 @@ import { editorScope } from "./lib/editor-tabs";
 import { when, windowSpan } from "./lib/format";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { getState, lastConnection, loadConnections, openConnection, scan, setState, useStore, type View } from "./lib/store";
+import { getState, lastConnection, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, useStore, type View } from "./lib/store";
 import { Connections } from "./views/Connections";
 import { Live } from "./views/Live";
 import { Overview } from "./views/Overview";
@@ -24,7 +24,7 @@ import { DashboardSkeleton } from "./components/DashboardSkeleton";
 import { startUpdateChecks } from "./lib/updates";
 import { workloadSource, windowUnknown } from "./lib/rates";
 import { errorMessage, isArchiveWeb } from "./lib/api";
-import { toast as notify } from "./lib/store";
+import type { ScanErrorDisplay } from "./lib/report-requests";
 import { queryHistoryEmptyState } from "./lib/query-history";
 
 const Editor = lazy(() => import("./views/Editor"));
@@ -71,6 +71,8 @@ export function App() {
   const environment = useStore((s) => s.connections.find((c) => c.name === s.active)?.environment);
   const palette = useStore((s) => s.palette);
   const toast = useStore((s) => s.toast);
+  const [scanFailure, setScanFailure] = useState<ScanErrorDisplay | null>(null);
+  useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
   useEffect(() => installPlanPaste(() => getState().view), []);
   useEffect(() => startUpdateChecks(), []);
@@ -89,7 +91,7 @@ export function App() {
         void import("./views/Dashboard").catch(() => {});
         return openConnection(last);
       }
-    }).catch((error) => { if (!cancelled) notify(errorMessage(error).message); });
+    }).catch((error) => { if (!cancelled) notifyError(errorMessage(error)); });
     return () => { cancelled = true; };
   }, []);
 
@@ -127,7 +129,7 @@ export function App() {
           ) : view === "connections" || !active ? (
             <Connections />
           ) : (
-            <Workspace view={view} name={active} />
+            <Workspace view={view} name={active} scanFailure={scanFailure} />
           )}
         </div>
       </main>
@@ -223,8 +225,9 @@ function TopBar() {
   );
 }
 
-function Workspace({ view, name }: { view: View; name: string }) {
+function Workspace({ view, name, scanFailure }: { view: View; name: string; scanFailure: ScanErrorDisplay | null }) {
   const state = useStore((s) => s.report);
+  const nativeDetail = scanFailure?.report === state ? scanFailure.nativeDetail : undefined;
   const connection = useStore((s) => s.connections.find((c) => c.name === name));
   if (view === "live") return <Live connection={name} />;
   if (view === "editor" && connection) {
@@ -239,12 +242,12 @@ function Workspace({ view, name }: { view: View; name: string }) {
     if (!scanNeedsVerification(state.error) && connection?.auth === "password" && (state.error.code === "auth_failed" || !connection.has_secret)) {
       return (
         <>
-          <PasswordNeeded connection={connection} message={state.error.message} />
+          <PasswordNeeded connection={connection} message={state.error.message} nativeDetail={nativeDetail} />
           <ProviderAcquisition report={state.acquisition} />
         </>
       );
     }
-    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} acquisition={state.acquisition} /></div>;
+    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} acquisition={state.acquisition} /></div>;
   }
   const report = state.report;
   let content: ReactNode;
@@ -268,7 +271,7 @@ function Workspace({ view, name }: { view: View; name: string }) {
           <summary>{t("ui.scan_recovery.saved", { time: when(report.snapshot.taken_at).full })}
             <span className="saved-scan-reason">{scanNeedsVerification(state.scanError) ? t("ui.scan_recovery.paused") : scanFailureSummary(state.scanError)}</span>
           </summary>
-          <ScanFailure key={name} name={name} error={state.scanError} acquisition={state.scanAcquisition} />
+          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} acquisition={state.scanAcquisition} />
         </details>
       )}
       {content}

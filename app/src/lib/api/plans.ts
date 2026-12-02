@@ -8,10 +8,10 @@ import type { PlanDiff } from "../../gen/PlanDiff";
 import type { Invoke } from "../owned-requests";
 
 export interface PlansApi {
-  explain(name: string, sql: string, mode: ExplainMode, confirmed: boolean): Promise<Plan>;
-  queryPlan(name: string, queryId: string, planId: string | null, reportId?: string): Promise<Plan>;
+  explain(name: string, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
+  queryPlan(name: string, queryId: string, planId: string | null, reportId?: string, askedFor?: boolean): Promise<Plan>;
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
-  lastActualPlan(name: string, queryId: string, planId: string | null, reportId?: string): Promise<Plan>;
+  lastActualPlan(name: string, queryId: string, planId: string | null, reportId?: string, askedFor?: boolean): Promise<Plan>;
   /** How far along a session's running statement is; `withPlan` asks for the plan too. */
   queryProgress(name: string, session: string, withPlan: boolean): Promise<QueryProgress>;
   parsePlan(text: string): Promise<Plan>;
@@ -25,9 +25,9 @@ export interface PlansApi {
 
 export function desktopPlans(invoke: Invoke): PlansApi {
   return {
-    explain: (name, sql, mode, confirmed) => invoke("explain", { name, sql, mode, confirmed }),
-    queryPlan: (name, queryId, planId, reportId) => invoke("query_plan", { name, queryId, planId, reportId }),
-    lastActualPlan: (name, queryId, planId, reportId) => invoke("last_actual_plan", { name, queryId, planId, reportId }),
+    explain: (name, sql, mode, confirmed, askedFor) => invoke("explain", { name, sql, mode, confirmed, askedFor }),
+    queryPlan: (name, queryId, planId, reportId, askedFor) => invoke("query_plan", { name, queryId, planId, reportId, askedFor }),
+    lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
     queryProgress: (name, session, withPlan) => invoke("query_progress", { name, session, withPlan }),
     parsePlan: (text) => invoke("parse_plan", { text }),
     diffPlans: (a, b, nameA, nameB, connection) =>

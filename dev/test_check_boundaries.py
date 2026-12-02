@@ -1807,6 +1807,24 @@ class NativeFailureTextTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: attach_native_detail"):
                 BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
 
+    def test_desktop_presenter_has_one_fixed_release_site(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "app/src-tauri/src/commands/operation_error.rs"
+            path.parent.mkdir(parents=True)
+            release = "culprit_core::error::local_operation_error_detail(error);"
+            path.write_text(f"fn present() {{ {release} }}")
+            BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            for other in (path, path.with_name("reports.rs")):
+                with self.subTest(path=other.name):
+                    if other == path:
+                        other.write_text(f"fn present() {{ {release} {release} }}")
+                    else:
+                        path.write_text(f"fn present() {{ {release} }}")
+                        other.write_text(f"fn present() {{ {release} }}")
+                    with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: local_operation_error_detail"):
+                        BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+
     def test_mcp_presenter_rejects_function_items_and_duplicate_releases(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

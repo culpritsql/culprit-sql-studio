@@ -2,7 +2,7 @@ import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import type { ResultSet } from "../gen/ResultSet";
 import type { StatementCheck } from "../gen/StatementCheck";
-import { type Api, type ApiError, errorMessage } from "./api";
+import { type Api, type ApiError, operationError } from "./api";
 import { t } from "./i18n";
 
 /** What running a batch needs from the API. */
@@ -21,7 +21,7 @@ export type PendingRun = { kind: "run"; sql: string; check: StatementCheck; lint
 export type BatchOutcome =
   | { kind: "rows"; results: StatementResult[] }
   | { kind: "confirm"; pending: PendingRun }
-  | { kind: "error"; error: ApiError }
+  | { kind: "error"; error: ApiError; nativeDetail?: string }
   | { kind: "stopped"; ran: number };
 
 export type Batch = {
@@ -84,19 +84,20 @@ export async function runBatch(
       const place = { number: String(i + 1), total: String(statements.length) };
       progress(statements.length > 1 ? t("ui.run_batch.running_statement", place) : t("ui.run_batch.running"));
       try {
-        results.push({ result: await api.run(batch.connection, sql, batch.limit, batch.confirmed), sql });
+        results.push({ result: await api.run(batch.connection, sql, batch.limit, batch.confirmed, true), sql });
       } catch (e) {
-        const error = errorMessage(e);
+        const { error, nativeDetail } = operationError(e);
         if (error.code === "confirmation_required") {
           const pending = await confirmation(api, batch, true);
           if (pending) return { kind: "confirm", pending };
         }
         const message = statements.length > 1 ? t("ui.run_batch.statement_failed", { ...place, message: error.message }) : error.message;
-        return { kind: "error", error: { ...error, message } };
+        return { kind: "error", error: { ...error, message }, ...(nativeDetail === undefined ? {} : { nativeDetail }) };
       }
     }
     return { kind: "rows", results };
   } catch (e) {
-    return { kind: "error", error: errorMessage(e) };
+    const { error, nativeDetail } = operationError(e);
+    return { kind: "error", error, ...(nativeDetail === undefined ? {} : { nativeDetail }) };
   }
 }

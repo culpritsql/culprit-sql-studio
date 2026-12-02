@@ -1,3 +1,4 @@
+import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import type { ProviderAcquisitionReport } from "../../gen/ProviderAcquisitionReport";
 import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Cable, Check, X } from "lucide-react";
@@ -5,7 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { sameSsh, sshConfig, sshDraft, type SshDraft } from "../../lib/ssh";
-import { api, errorMessage, type ApiError } from "../../lib/api";
+import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
 import { useFocusTrap } from "../../lib/focus";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -30,7 +31,7 @@ export function SshSetting({ connection }: { connection: ConnectionInfo }) {
   </>;
 }
 
-type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError };
+type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError; nativeDetail?: string };
 
 function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const [draft, setDraft] = useState<SshDraft | null>(() => sshDraft(connection.ssh));
@@ -58,9 +59,12 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
     try {
       const server = await (await api()).testSsh(connection.name, sshConfig(draft), controller.signal, (report) => {
         if (current()) setAcquisition(report);
-      });
+      }, true);
       if (current()) setStatus({ kind: "ok", label: `${server.product} · ${server.database}` });
-    } catch (error) { if (current()) setStatus({ kind: "error", error: errorMessage(error) }); }
+    } catch (error) { if (current()) {
+      const failure = operationError(error);
+      setStatus({ kind: "error", error: failure.error, nativeDetail: failure.nativeDetail });
+    } }
   };
   const save = async () => {
     if (!root.current?.reportValidity()) return;
@@ -91,7 +95,7 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
         setStatus({ kind: "idle" });
       }} />
       <ProviderAcquisition report={acquisition} />
-      {status.kind === "error" && <div className="notice error" role="alert"><div><b>{status.error.message}</b>{status.error.hint && <div>{status.error.hint}</div>}</div></div>}
+      {status.kind === "error" && <div className="notice error" role="alert"><div><b>{status.error.message}</b>{status.error.hint && <div>{status.error.hint}</div>}<NativeErrorDetail text={status.nativeDetail} /></div></div>}
       {status.kind === "ok" && <div className="ssh-tested"><Check size={14} /> {t("ui.ssh_setting.connected", { server: status.label })}</div>}
       <footer className="ssh-dialog-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? t("ui.ssh_setting.testing") : t("ui.ssh_setting.test")}</button><span className="spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={saving}>{saving ? t("ui.common.saving") : t("ui.ssh_setting.save")}</button></footer>
     </form>

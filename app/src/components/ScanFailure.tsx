@@ -6,7 +6,8 @@ import { contextPreview } from "../lib/context-preview";
 import { dateFormat } from "../lib/format";
 import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
-import { scan } from "../lib/store";
+import { prepareScan, scan } from "../lib/store";
+import { NativeErrorDetail } from "./NativeErrorDetail";
 import { ProviderAcquisition } from "./ProviderAcquisition";
 
 export function scanNeedsVerification(error: ApiError) {
@@ -20,8 +21,8 @@ export function scanFailureSummary(error: ApiError): string {
   return contextPreview((error.hint || error.message).replace(/\s+/gu, " ").trim(), SUMMARY_CHARACTERS).text;
 }
 
-export function ScanFailure({ name, error, acquisition }: {
-  name: string; error: ApiError; acquisition?: ProviderAcquisitionReport | null;
+export function ScanFailure({ name, error, acquisition, nativeDetail }: {
+  name: string; error: ApiError; acquisition?: ProviderAcquisitionReport | null; nativeDetail?: string;
 }) {
   const paused = scanNeedsVerification(error);
   const summary = scanFailureSummary(error);
@@ -30,6 +31,7 @@ export function ScanFailure({ name, error, acquisition }: {
       <h2>{paused ? t("ui.scan_recovery.paused") : t("ui.app.scan_failed", { name })}</h2>
       {paused ? <ScanRecovery name={name} /> : <>
         <p className="selectable">{summary}</p>
+        <NativeErrorDetail text={nativeDetail} />
         <button type="button" className="btn" onClick={() => scan(name)}>{t("ui.common.try_again")}</button>
         {(error.message !== summary || (error.hint && error.hint !== summary)) && <details className="scan-error-details">
           <summary>{t("ui.scan_recovery.full_error")}</summary>
@@ -72,13 +74,14 @@ function ScanRecovery({ name }: { name: string }) {
   const id = status?.observation_id;
   async function resume() {
     if (busy || !verified || !id || !status?.source_quiescence_required) return;
+    const scanAfterVerification = prepareScan(name);
     const current = owner.start();
     setBusy(true);
     try {
       const client = await api();
       if (!current()) return;
       await client.acknowledgeCollectionQuiescence(id, true);
-      if (current()) void scan(name);
+      if (current()) void scanAfterVerification();
     } catch (error) {
       if (!current()) return;
       setFailure(errorMessage(error).message);

@@ -1,12 +1,20 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
+use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{ExplainMode, Plan, Result};
 use culprit_engine::export::{ExportFile, ExportFormat, ExportOptions};
 use culprit_plans::PlanDiff;
 
 #[tauri::command]
-pub(crate) async fn explain(ws: Ws<'_>, name: String, sql: String, mode: ExplainMode, confirmed: bool) -> Result<Plan> {
-    ws.explain(&name, &sql, mode, confirmed).await
+pub(crate) async fn explain(
+    ws: Ws<'_>,
+    name: String,
+    sql: String,
+    mode: ExplainMode,
+    confirmed: bool,
+    asked_for: Option<bool>,
+) -> DesktopResult<Plan> {
+    ws.explain(&name, &sql, mode, confirmed).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn query_plan(
@@ -15,8 +23,12 @@ pub(crate) async fn query_plan(
     query_id: String,
     plan_id: Option<String>,
     report_id: Option<String>,
-) -> Result<Plan> {
-    let mut plan = ws.query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref()).await?;
+    asked_for: Option<bool>,
+) -> DesktopResult<Plan> {
+    let mut plan = ws
+        .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+        .await
+        .map_err(DesktopError::for_call(asked_for))?;
     plan.raw = None;
     Ok(plan)
 }
@@ -28,8 +40,12 @@ pub(crate) async fn last_actual_plan(
     query_id: String,
     plan_id: Option<String>,
     report_id: Option<String>,
-) -> Result<Plan> {
-    let mut plan = ws.last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref()).await?;
+    asked_for: Option<bool>,
+) -> DesktopResult<Plan> {
+    let mut plan = ws
+        .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
+        .await
+        .map_err(DesktopError::for_call(asked_for))?;
     plan.raw = None;
     Ok(plan)
 }

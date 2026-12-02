@@ -1,4 +1,5 @@
 //! Desktop reports capability; native work remains with the existing Workspace owner.
+use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::{Drift, Error, Report, Result, SnapshotOptions, Verification};
 use culprit_engine::export::{ExportFile, ExportFormat, ExportOptions};
@@ -53,19 +54,32 @@ pub(crate) async fn scan(
     name: String,
     window_minutes: Option<u32>,
     population: Option<culprit_core::telemetry::NativeIdentity>,
-) -> Result<culprit_core::ObservedScanAttempt> {
+    asked_for: Option<bool>,
+) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
+    scan_report(&ws, &name, window_minutes, population, asked_for).await
+}
+
+pub(super) async fn scan_report(
+    ws: &culprit_engine::Workspace,
+    name: &str,
+    window_minutes: Option<u32>,
+    population: Option<culprit_core::telemetry::NativeIdentity>,
+    asked_for: Option<bool>,
+) -> DesktopResult<DesktopAttempt<culprit_core::ObservedScanAttempt>> {
     let defaults = SnapshotOptions::default();
     let window = requested_window(window_minutes).unwrap_or(defaults.window_in_minutes());
     let options = SnapshotOptions { workload_population: population, ..defaults.with_window_minutes(window) };
-    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-    let result = ws.scan_with_log(&name, &options, None, observation.operation()?).await;
+    let reject = DesktopError::for_call(asked_for);
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).map_err(reject)?;
+    let result = ws.scan_with_log(name, &options, None, observation.operation().map_err(reject)?).await;
     let attempt = culprit_engine::project_scan_attempt(observation.finish_call(result));
-    Ok(match attempt {
+    let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => {
             culprit_core::ObservedScanAttempt::Complete { report: Box::new(for_ui(*report)) }
         }
         other => other,
-    })
+    };
+    Ok(DesktopAttempt::scan(attempt, asked_for))
 }
 #[tauri::command]
 pub(crate) async fn collection_admission_record(
@@ -121,8 +135,9 @@ pub(crate) async fn verify_findings(
     name: String,
     report_id: String,
     ids: Vec<String>,
-) -> Result<Verification> {
-    ws.verify_at(&name, &report_id, &ids).await
+    asked_for: Option<bool>,
+) -> DesktopResult<Verification> {
+    ws.verify_at(&name, &report_id, &ids).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) async fn drift(ws: Ws<'_>, a: String, b: String) -> Result<Drift> {
