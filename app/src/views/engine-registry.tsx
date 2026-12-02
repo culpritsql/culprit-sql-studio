@@ -1,8 +1,10 @@
+import type { SQLDialect } from "@codemirror/lang-sql";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
 import type { ActivityHistory } from "../gen/ActivityHistory";
 import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
+import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { Engine } from "../gen/Engine";
 import type { EngineFact } from "../gen/EngineFact";
 import type { IndexStat } from "../gen/IndexStat";
@@ -21,7 +23,7 @@ import type { SourceState } from "../gen/SourceState";
 import type { StateSourceCoverage } from "../gen/StateSourceCoverage";
 import type { TableStat } from "../gen/TableStat";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
-import { ENGINES } from "../lib/engines";
+import { databaseProduct, ENGINES } from "../lib/engines";
 import { t } from "../lib/i18n";
 import { clickhouseViews } from "./clickhouse";
 import { mssqlViews } from "./mssql";
@@ -90,103 +92,131 @@ export type NativeEngineViews = {
   resolveNodeHealthSummary?: (snapshot: Pick<Snapshot, "observations" | "sources">) => "available" | "unavailable" | null;
 };
 
-const REGISTRY: Record<Engine, NativeEngineViews> = {
-  mssql: mssqlViews,
-  postgres: postgresViews,
-  mysql: mysqlViews,
-  yugabyte: yugabyteViews,
-  clickhouse: clickhouseViews,
-  sqlite: sqliteViews,
+type EngineUi = {
+  views: NativeEngineViews;
+  logo: string;
+  productLogos?: Partial<Record<DatabaseProduct, string>>;
+  editor: (languages: typeof import("@codemirror/lang-sql"), product?: string | null) => SQLDialect;
 };
 
-export const ALL_JOB_SOURCES: readonly string[] = ENGINES.flatMap((engine) => REGISTRY[engine].jobSources ?? []);
+/** MariaDB is a product of the MySQL provider and uses its own CodeMirror language. */
+export function isMariadb(engine: Engine, product?: string | null): boolean {
+  return databaseProduct(engine, product) === "mariadb";
+}
+
+// Vite resolves these assets in the browser. Node-side evidence fixtures can also import the registry.
+function asset(url: URL): string {
+  return url.protocol === "file:" ? decodeURIComponent(url.pathname) : url.href;
+}
+
+const REGISTRY: Partial<Record<Engine, EngineUi>> = {
+  mssql: { views: mssqlViews, logo: asset(new URL("../../../assets/providers/mssql.svg", import.meta.url)), editor: (languages) => languages.MSSQL },
+  postgres: {
+    views: postgresViews, logo: asset(new URL("../../../assets/providers/postgres.svg", import.meta.url)), productLogos: { timescale: asset(new URL("../../../assets/providers/timescale.svg", import.meta.url)) }, editor: (languages) => languages.PostgreSQL,
+  },
+  mysql: {
+    views: mysqlViews, logo: asset(new URL("../../../assets/providers/mysql.svg", import.meta.url)), productLogos: { mariadb: asset(new URL("../../../assets/providers/mariadb.svg", import.meta.url)) },
+    editor: (languages, product) => isMariadb("mysql", product) ? languages.MariaSQL : languages.MySQL,
+  },
+  yugabyte: { views: yugabyteViews, logo: asset(new URL("../../../assets/providers/yugabyte.svg", import.meta.url)), editor: (languages) => languages.PostgreSQL },
+  clickhouse: { views: clickhouseViews, logo: asset(new URL("../../../assets/providers/clickhouse.svg", import.meta.url)), editor: (languages) => languages.StandardSQL },
+  sqlite: { views: sqliteViews, logo: asset(new URL("../../../assets/providers/sqlite.svg", import.meta.url)), editor: (languages) => languages.SQLite },
+};
+
+export function engineUi(engine: Engine): EngineUi | undefined {
+  return Object.hasOwn(REGISTRY, engine) ? REGISTRY[engine] : undefined;
+}
+
+export function jobSources(): readonly string[] {
+  return ENGINES.flatMap((engine) => engineUi(engine)?.views.jobSources ?? []);
+}
 
 export function healthLeadPanelFor(engine?: Engine): ComponentType<{ snapshot: Snapshot }> | undefined {
-  return engine ? REGISTRY[engine]?.HealthLeadPanel : undefined;
+  return engine ? engineUi(engine)?.views.HealthLeadPanel : undefined;
 }
 
 export function archivePanels(): [Engine, ComponentType<{ telemetry: WindowTelemetry }>][] {
   return ENGINES.flatMap((engine) => {
-    const panel = REGISTRY[engine].ArchivePanel;
+    const panel = engineUi(engine)?.views.ArchivePanel;
     return panel ? [[engine, panel] as [Engine, ComponentType<{ telemetry: WindowTelemetry }>]] : [];
   });
 }
 
 export function archiveLookupPanels(): [Engine, ComponentType<ArchiveLookupProps>][] {
   return ENGINES.flatMap((engine) => {
-    const panel = REGISTRY[engine].ArchiveLookupPanel;
+    const panel = engineUi(engine)?.views.ArchiveLookupPanel;
     return panel ? [[engine, panel] as [Engine, ComponentType<ArchiveLookupProps>]] : [];
   });
 }
 
 export function NativeQueryWork({ query, target }: { query: QueryStat; target: DatabaseIdentity | null }) {
   return <>{ENGINES.map((engine) => {
-    const Panel = REGISTRY[engine].QueryWork;
+    const Panel = engineUi(engine)?.views.QueryWork;
     return Panel ? <Panel key={engine} query={query} target={target} /> : null;
   })}</>;
 }
 
 export function hasNativeOperationalHealth(report: Report): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].hasOperationalHealth?.(report) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.hasOperationalHealth?.(report) === true);
 }
 
 export function NativeOperationalHealthLeadCards({ report }: { report: Report }) {
   return <>{ENGINES.map((engine) => {
-    const Cards = REGISTRY[engine].OperationalHealthLeadCards;
+    const Cards = engineUi(engine)?.views.OperationalHealthLeadCards;
     return Cards ? <Cards key={engine} report={report} /> : null;
   })}</>;
 }
 
 export function NativeOperationalHealthCards({ report }: { report: Report }) {
   return <>{ENGINES.map((engine) => {
-    const Cards = REGISTRY[engine].OperationalHealthCards;
+    const Cards = engineUi(engine)?.views.OperationalHealthCards;
     return Cards ? <Cards key={engine} report={report} /> : null;
   })}</>;
 }
 
 export function NativeOperationalHealthDetails({ report }: { report: Report }) {
   return <>{ENGINES.map((engine) => {
-    const Details = REGISTRY[engine].OperationalHealthDetails;
+    const Details = engineUi(engine)?.views.OperationalHealthDetails;
     return Details ? <Details key={engine} report={report} /> : null;
   })}</>;
 }
 
 export function hasNativeInstanceResourceOriginals(snapshot: Snapshot): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].hasInstanceResourceOriginals?.(snapshot) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.hasInstanceResourceOriginals?.(snapshot) === true);
 }
 
 export function hasNativeHealthEvidence(report: Report): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].hasHealthEvidence?.(report) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.hasHealthEvidence?.(report) === true);
 }
 
 export function hasNativeHealthReadIssue(report: Report): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].hasHealthReadIssue?.(report) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.hasHealthReadIssue?.(report) === true);
 }
 
 export function NativeHealthPanels({ report }: { report: Report }) {
   return <>{ENGINES.map((engine) => {
-    const Panels = REGISTRY[engine].HealthPanels;
+    const Panels = engineUi(engine)?.views.HealthPanels;
     return Panels ? <Panels key={engine} report={report} /> : null;
   })}</>;
 }
 
 export function NativeSchemaTableHeaderPanels({ report, table, sourceState }: { report: Report; table: TableStat; sourceState: SourceState | null }) {
-  const Panels = REGISTRY[report.snapshot.server.engine]?.SchemaTableHeaderPanels;
+  const Panels = engineUi(report.snapshot.server.engine)?.views.SchemaTableHeaderPanels;
   return Panels ? <Panels report={report} table={table} sourceState={sourceState} /> : null;
 }
 
 export function NativeSchemaIndexRows({ report, index, sourceState }: { report: Report; index: IndexStat; sourceState: SourceState | null }) {
-  const Rows = REGISTRY[report.snapshot.server.engine]?.SchemaIndexRows;
+  const Rows = engineUi(report.snapshot.server.engine)?.views.SchemaIndexRows;
   return Rows ? <Rows report={report} index={index} sourceState={sourceState} /> : null;
 }
 
 export function extractNativeCleanupReads(snapshot: Pick<Snapshot, "observations">): CleanupSnapshot[] {
-  return ENGINES.flatMap((engine) => REGISTRY[engine].extractCleanupReads?.(snapshot) ?? []);
+  return ENGINES.flatMap((engine) => engineUi(engine)?.views.extractCleanupReads?.(snapshot) ?? []);
 }
 
 export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactNode } | null {
   for (const engine of ENGINES) {
-    const match = REGISTRY[engine].matchCleanupFact?.(body);
+    const match = engineUi(engine)?.views.matchCleanupFact?.(body);
     if (match) return match;
   }
   return null;
@@ -194,31 +224,31 @@ export function matchNativeCleanupFact(body?: ObservationBody): { detail: ReactN
 
 export function extractNativeJobs(snapshot: Pick<Snapshot, "observations">): JobsViewEvidence | null {
   for (const engine of ENGINES) {
-    const jobs = REGISTRY[engine].extractJobs?.(snapshot);
+    const jobs = engineUi(engine)?.views.extractJobs?.(snapshot);
     if (jobs) return jobs;
   }
   return null;
 }
 
 export function fromNativeJobsFact(fact: EngineFact): JobsViewEvidence | null {
-  return REGISTRY[fact.engine]?.fromJobsFact?.(fact) ?? null;
+  return engineUi(fact.engine)?.views.fromJobsFact?.(fact) ?? null;
 }
 
 export function resolveNativeJobsHeader(evidence: JobsViewEvidence | null, sources: SourceOutcome[]): JobsHeaderPresentation {
   for (const engine of ENGINES) {
-    const resolved = REGISTRY[engine].resolveJobsHeader?.(evidence, sources);
+    const resolved = engineUi(engine)?.views.resolveJobsHeader?.(evidence, sources);
     if (resolved) return resolved;
   }
-  return { source: ALL_JOB_SOURCES[0] ?? "", scope: t("ui.jobs.scope"), title: t("view.jobs.title") };
+  return { source: jobSources()[0] ?? "", scope: t("ui.jobs.scope"), title: t("view.jobs.title") };
 }
 
 export function matchNativeJobEntry(entry: JobEntry, body: ObservationBody): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].matchJobEntry?.(entry, body) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.matchJobEntry?.(entry, body) === true);
 }
 
 export function renderNativeJobExecutionTime(time: JobExecutionTime): ReactNode | null {
   for (const engine of ENGINES) {
-    const rendered = REGISTRY[engine].renderJobExecutionTime?.(time);
+    const rendered = engineUi(engine)?.views.renderJobExecutionTime?.(time);
     if (rendered) return rendered;
   }
   return null;
@@ -226,23 +256,23 @@ export function renderNativeJobExecutionTime(time: JobExecutionTime): ReactNode 
 
 export function extractNativeFailures(snapshot: Pick<Snapshot, "observations">): NativeFailureViewEvidence | null {
   for (const engine of ENGINES) {
-    const failures = REGISTRY[engine].extractNativeFailures?.(snapshot);
+    const failures = engineUi(engine)?.views.extractNativeFailures?.(snapshot);
     if (failures) return failures;
   }
   return null;
 }
 
 export function fromNativeFailureFact(fact: EngineFact): NativeFailureViewEvidence | null {
-  return REGISTRY[fact.engine]?.fromNativeFailureFact?.(fact) ?? null;
+  return engineUi(fact.engine)?.views.fromNativeFailureFact?.(fact) ?? null;
 }
 
 export function matchNativeFailureRow(fact: EngineFact, position: number): NativeFailureRowPresentation | null {
-  return REGISTRY[fact.engine]?.matchNativeFailureRow?.(fact, position) ?? null;
+  return engineUi(fact.engine)?.views.matchNativeFailureRow?.(fact, position) ?? null;
 }
 
 export function extractNativeActivityHistory(snapshot: Pick<Snapshot, "observations">): ActivityHistory | null {
   for (const engine of ENGINES) {
-    const activity = REGISTRY[engine].extractActivityHistory?.(snapshot);
+    const activity = engineUi(engine)?.views.extractActivityHistory?.(snapshot);
     if (activity) return activity;
   }
   return null;
@@ -250,19 +280,19 @@ export function extractNativeActivityHistory(snapshot: Pick<Snapshot, "observati
 
 export function extractNativeSessionMemory(snapshot: Pick<Snapshot, "observations">): SessionMemorySnapshot | null {
   for (const engine of ENGINES) {
-    const memory = REGISTRY[engine].extractSessionMemory?.(snapshot);
+    const memory = engineUi(engine)?.views.extractSessionMemory?.(snapshot);
     if (memory) return memory;
   }
   return null;
 }
 
 export function hasNativeTerminationHistory(snapshot: Pick<Snapshot, "observations">): boolean {
-  return ENGINES.some((engine) => REGISTRY[engine].hasTerminationHistory?.(snapshot) === true);
+  return ENGINES.some((engine) => engineUi(engine)?.views.hasTerminationHistory?.(snapshot) === true);
 }
 
 export function resolveNativeNodeHealthSummary(snapshot: Pick<Snapshot, "observations" | "sources">): "available" | "unavailable" | null {
   for (const engine of ENGINES) {
-    const resolved = REGISTRY[engine].resolveNodeHealthSummary?.(snapshot);
+    const resolved = engineUi(engine)?.views.resolveNodeHealthSummary?.(snapshot);
     if (resolved) return resolved;
   }
   return null;

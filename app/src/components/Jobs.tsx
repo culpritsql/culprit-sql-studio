@@ -5,7 +5,6 @@ import { findingMetric } from "../lib/format";
 import { t } from "../lib/i18n";
 import { observationRowsBySource } from "../lib/observation-rows";
 import {
-  ALL_JOB_SOURCES,
   fromNativeJobsFact,
   type JobsViewEvidence,
   matchNativeJobEntry,
@@ -14,8 +13,6 @@ import {
 } from "../views/engine-registry";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
-
-export const JOBS_SOURCES = ALL_JOB_SOURCES;
 
 function normalizeJobsEvidence(evidence: JobsViewEvidence | EngineFact): JobsViewEvidence | null {
   return "engine" in evidence ? fromNativeJobsFact(evidence) : evidence;

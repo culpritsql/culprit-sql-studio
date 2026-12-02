@@ -4,7 +4,7 @@ import type { Engine } from "../../gen/Engine";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { ConnectionSecurityInfo } from "../../gen/ConnectionSecurityInfo";
 import { api, errorMessage, type ApiError } from "../../lib/api";
-import { connectionSecurityFacts } from "../../lib/engines";
+import { connectFacts, connectionSecurityFacts } from "../../lib/engines";
 import { securityMode } from "../../lib/connection-security";
 import { key, t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
@@ -40,7 +40,9 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
   const choosing = useRef(new LatestRequest());
   useEffect(() => () => choosing.current.invalidate(), []);
   const facts = connectionSecurityFacts(engine);
-  if (!facts) return <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t("ui.connection_security.sqlite")}</div>;
+  if (!facts) return connectFacts(engine)?.file
+    ? <div className="connection-file-security"><ShieldCheck size={17} aria-hidden />{t("ui.connection_security.sqlite")}</div>
+    : null;
   const mode = securityMode(facts, info, value);
   const defaultMode = facts.modes.find((mode) => mode.value === (info?.default_mode ?? facts.default_mode));
   const requiresVerification = info?.requires_verified_tls ?? false;

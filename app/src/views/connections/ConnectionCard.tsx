@@ -23,7 +23,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
 
   const nameId = useId();
   const product = serverName(c.engine, c.last_report?.product);
-  const file = connectFacts(c.engine).file;
+  const file = connectFacts(c.engine)?.file;
   const database = c.database ?? (file ? c.host.split(/[\\/]/).pop() : null);
   const host = c.host.includes(":") && !c.host.startsWith("[") ? `[${c.host}]` : c.host;
   const endpoint = file ? c.display : `${host}${c.port ? `:${c.port}` : ""}`;
@@ -101,7 +101,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         <span className="conn-tools">
           {c.auth === "password" && !c.has_secret && <SetPassword name={c.name} />}
           {(file || c.query_log) && <QueryLogSetting connection={c} />}
-          {connectFacts(c.engine).ssh && <SshSetting connection={c} />}
+          {connectFacts(c.engine)?.ssh && <SshSetting connection={c} />}
           <ConnectionSettingsButton connection={c} />
           <AgentAccessMenu connection={c} />
           <button type="button" className="btn ghost conn-rename" title={t("ui.connection_card.rename", { name: c.name })} aria-label={t("ui.connection_card.rename", { name: c.name })}

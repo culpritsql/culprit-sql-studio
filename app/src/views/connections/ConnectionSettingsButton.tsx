@@ -46,7 +46,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
   const saving = status.kind === "saving";
   const securityChanged = !sameSecurity(draft.security, initial.current.security);
   const changed = draft.environment !== initial.current.environment || securityChanged;
-  const file = connectFacts(connection.engine).file;
+  const file = connectFacts(connection.engine)?.file;
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
   useEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
   const update = (changes: Partial<ConnectionSettings>) => {

@@ -21,6 +21,7 @@ import {
   extractNativeSessionMemory,
   hasNativeHealthEvidence,
   hasNativeHealthReadIssue,
+  jobSources,
   hasNativeInstanceResourceOriginals,
   NativeHealthPanels,
   resolveNativeJobsHeader,
@@ -32,7 +33,7 @@ import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { CounterRatios } from "./CounterRatios";
 import { IncidentHistoryImport } from "./IncidentHistory";
 import { InstanceResources } from "./InstanceResources";
-import { JOBS_SOURCES, Jobs } from "./Jobs";
+import { Jobs } from "./Jobs";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth } from "./OperationalHealth";
@@ -113,7 +114,8 @@ export function HealthTab({
   const jobs = extractNativeJobs(report.snapshot);
   const jobsReport = report.jobs;
   const jobsTitle = resolveNativeJobsHeader(jobs, sources).title;
-  const jobsAssessed = Boolean(jobs) || sources.some((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
+  const knownJobSources = jobSources();
+  const jobsAssessed = Boolean(jobs) || sources.some((outcome) => knownJobSources.some((source) => source === outcome.source));
   const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
   const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.options?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
   const requests = report.snapshot.pressure?.request_memory;
@@ -122,7 +124,7 @@ export function HealthTab({
   const sessions = extractNativeSessionMemory(report.snapshot);
   const sessionReport = report.session_memory;
   const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.options?.collect_session_memory === true);
-  const jobsSources = sources.filter((outcome) => JOBS_SOURCES.some((source) => source === outcome.source));
+  const jobsSources = sources.filter((outcome) => knownJobSources.some((source) => source === outcome.source));
   const jobsIssues = jobsSources.map((source) => observationReadIssue(source.source, jobsSources, true)).filter((source) => source !== undefined);
   const statementWork = statementWorkOf(report.snapshot);
   const statementWorkReport = report.statement_work;

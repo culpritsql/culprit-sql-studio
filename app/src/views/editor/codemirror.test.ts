@@ -41,7 +41,19 @@ test("CodeMirror keeps dialect and qualified completion behavior for each engine
   }
 });
 
-test("CodeMirror cannot currently open SQL for an unregistered id", () => {
-  // Landing 1: install plain SQL with generic completion for an unregistered id.
-  expect(() => sqlLanguage("unregistered" as Engine, null, null, null)).toThrow(TypeError);
+test("an unregistered id can edit SQL and complete bare table names without a language", async () => {
+  const engine = "unregistered" as Engine;
+  const catalog: Catalog = {
+    databases: [], truncated: false,
+    tables: [
+      { schema: "sales", name: "orders", view: false, columns: [] },
+      { schema: "sales", name: "order details", view: false, columns: [] },
+    ],
+  };
+  const extensions = sqlLanguage(engine, null, catalog, null);
+  const state = EditorState.create({ doc: "SELECT * FROM or", extensions });
+  expect(state.facet(language)).toBeNull();
+  expect(await labels(state)).toEqual(["orders"]);
+  expect(await labels(EditorState.create({ doc: "SELECT orders.", extensions }))).toEqual([]);
+  expect(state.update({ changes: { from: state.doc.length, insert: "ders" } }).newDoc.toString()).toBe("SELECT * FROM orders");
 });

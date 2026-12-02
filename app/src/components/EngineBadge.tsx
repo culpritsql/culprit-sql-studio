@@ -1,18 +1,8 @@
+import { Database } from "lucide-react";
 import type { Engine } from "../gen/Engine";
-import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { Environment } from "../gen/Environment";
-import { databaseProduct, serverName } from "../lib/engines";
-import mssqlLogo from "../../../assets/providers/mssql.svg";
-import postgresLogo from "../../../assets/providers/postgres.svg";
-import clickhouseLogo from "../../../assets/providers/clickhouse.svg";
-import yugabyteLogo from "../../../assets/providers/yugabyte.svg";
-import mysqlLogo from "../../../assets/providers/mysql.svg";
-import mariadbLogo from "../../../assets/providers/mariadb.svg";
-import sqliteLogo from "../../../assets/providers/sqlite.svg";
-import timescaleLogo from "../../../assets/providers/timescale.svg";
-
-/** The same local SVG assets are used by the marketing website. Labels still come from the engine facts. */
-const LOGOS: Record<DatabaseProduct, string> = { clickhouse: clickhouseLogo, mssql: mssqlLogo, postgres: postgresLogo, yugabyte: yugabyteLogo, mysql: mysqlLogo, mariadb: mariadbLogo, sqlite: sqliteLogo, timescale: timescaleLogo };
+import { databaseProduct, engineLabel, serverName } from "../lib/engines";
+import { engineUi } from "../views/engine-registry";
 
 /**
  * The database engine's logo, with the environment as a dot on its corner (production stays unmistakable).
@@ -31,12 +21,15 @@ export function EngineBadge({
   size?: "sm" | "md";
 }) {
   const brand = databaseProduct(engine, product);
-  const label = serverName(engine, product);
-  const logo = LOGOS[brand];
+  const ui = engineUi(engine);
+  const label = ui ? serverName(engine, product) : engineLabel(engine);
+  const logo = ui?.productLogos?.[brand] ?? ui?.logo;
   const title = environment ? `${label} · ${environment}` : label;
   return (
-    <span className={`engine-badge engine-${brand} size-${size}`} title={title} role="img" aria-label={title}>
-      <img src={logo} width={size === "md" ? 28 : 22} height={size === "md" ? 28 : 22} alt="" aria-hidden="true" draggable={false} />
+    <span className={`engine-badge engine-${logo ? brand : "neutral"} size-${size}`} title={title} role="img" aria-label={title}>
+      {logo
+        ? <img src={logo} width={size === "md" ? 28 : 22} height={size === "md" ? 28 : 22} alt="" aria-hidden="true" draggable={false} />
+        : <Database size={size === "md" ? 24 : 18} aria-hidden="true" />}
       {environment && <span className={`engine-env env-${environment}`} />}
     </span>
   );

@@ -18,7 +18,12 @@ export const ENGINES = Object.keys(FACTS) as Engine[];
 /** Products and their execution providers, from the same generated catalog as core. */
 export const PRODUCTS = ENGINES.flatMap((engine) => FACTS[engine].products.map((product) => ({ ...product, engine })));
 export const engineFacts = (engine: Engine): EngineFacts => FACTS[engine];
-export const sqlSyntax = (engine: Engine) => FACTS[engine].sql_syntax;
+
+function findEngineFacts(engine: Engine): EngineFacts | undefined {
+  return Object.hasOwn(FACTS, engine) ? FACTS[engine] : undefined;
+}
+
+export const sqlSyntax = (engine: Engine) => findEngineFacts(engine)?.sql_syntax;
 export const statementMetrics = (engine: Engine) => FACTS[engine].statement_metrics;
 /** The meaning of a collected constraint issue comes from the engine, independently of its SQL grammar. */
 export function constraintLabel(engine: Engine): string {
@@ -29,13 +34,13 @@ export function constraintLabel(engine: Engine): string {
     case "unsupported": return t("check.untrusted_constraint.metric.constraints");
   }
 }
-export const connectionSecurityFacts = (engine: Engine) => FACTS[engine].connection_security;
+export const connectionSecurityFacts = (engine: Engine) => findEngineFacts(engine)?.connection_security ?? null;
 export const evidencePresentation = (engine: Engine) => FACTS[engine].evidence_presentation;
 export const waitSampling = (engine: Engine) => FACTS[engine].wait_sampling;
 
 function productIdentity(engine: Engine, product?: string | null) {
-  const products = FACTS[engine].products;
-  return products.find((p) => p.prefix !== null && product?.startsWith(p.prefix)) ?? products[0];
+  const products = findEngineFacts(engine)?.products;
+  return products?.find((p) => p.prefix !== null && product?.startsWith(p.prefix)) ?? products?.[0];
 }
 
 /** Branding follows the product the provider actually identified, without changing its execution engine. */
@@ -43,26 +48,19 @@ export function databaseProduct(engine: Engine, product?: string | null): Databa
   return productIdentity(engine, product)?.id ?? engine;
 }
 
-const LABEL = Object.fromEntries(Object.entries(FACTS).map(([e, f]) => [e, f.label])) as Record<Engine, string>;
-
 /** The engine's name in sentences: "SQL Server", "PostgreSQL", "MySQL", "SQLite". */
 export function engineLabel(engine: Engine): string {
-  return LABEL[engine];
+  return findEngineFacts(engine)?.label ?? engine;
 }
 
 /** How a person connects to the engine: its name where they pick it, whether it's a file they choose, and what they
  *  paste otherwise (`accepts` is a message key). */
-export function connectFacts(engine: Engine): EngineFacts["connect"] {
-  return FACTS[engine].connect;
+export function connectFacts(engine: Engine): EngineFacts["connect"] | undefined {
+  return findEngineFacts(engine)?.connect;
 }
 
 /** What a scan of the engine can't establish, in the app's language. */
 export function engineLimitations(engine: Engine): string[] { return FACTS[engine].limitations.map((key) => t(key)); }
-
-/** MariaDB is served by the MySQL engine; the server's product string (or a plan's flavor) tells them apart. */
-export function isMariadb(engine: Engine, product?: string | null): boolean {
-  return databaseProduct(engine, product) === "mariadb";
-}
 
 /** Why a scan has no waits, in the engine's own terms. */
 export function waitHistoryExplanation(engine: Engine, product: string): string {
@@ -72,17 +70,17 @@ export function waitHistoryExplanation(engine: Engine, product: string): string 
 export type Ability = EngineAbility;
 
 export function can(engine: Engine, ability: Ability): boolean {
-  return FACTS[engine].abilities[ability];
+  return findEngineFacts(engine)?.abilities?.[ability] ?? false;
 }
 
 /** The error the engine gives for something it can't do, as the desktop returns it. */
 export function refusal(engine: Engine, ability: Ability): { code: "unsupported"; message: string; hint: string | null } {
-  const r = FACTS[engine].refusals[ability];
+  const r = findEngineFacts(engine)?.refusals?.[ability];
   // The engine's messages say its label and the ability's id where they need them, as the desktop says them.
-  const args = { engine: LABEL[engine], ability };
+  const args = { engine: engineLabel(engine), ability };
   return {
     code: "unsupported",
-    message: r ? t(r.message, args) : t("ui.engines.refused", { engine: LABEL[engine] }),
+    message: r ? t(r.message, args) : t("ui.engines.refused", { engine: engineLabel(engine) }),
     hint: r?.hint ? t(r.hint, args) : null,
   };
 }
@@ -111,7 +109,7 @@ export function measuresRuns(engine: Engine): boolean {
 
 /** The server's name in sentences: "SQL Server", "PostgreSQL", "MySQL" or "MariaDB". */
 export function serverName(engine: Engine, product?: string | null): string {
-  return productIdentity(engine, product)?.label ?? LABEL[engine];
+  return productIdentity(engine, product)?.label ?? engineLabel(engine);
 }
 
 /** The engine a plan came from, telling MariaDB's plans from MySQL's. */

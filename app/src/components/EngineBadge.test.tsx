@@ -8,7 +8,7 @@ import mysqlLogo from "../../../assets/providers/mysql.svg";
 import mariadbLogo from "../../../assets/providers/mariadb.svg";
 import sqliteLogo from "../../../assets/providers/sqlite.svg";
 import clickhouseLogo from "../../../assets/providers/clickhouse.svg";
-import type { Engine } from "../gen/Engine";
+import { seventh, withSeventhProfile } from "../test/seventh-engine";
 import { EngineBadge } from "./EngineBadge";
 
 const badges = [
@@ -38,7 +38,13 @@ for (const [engine, product, brand, label, logo] of badges) {
   });
 }
 
-test("a badge for an unregistered id currently fails to render", () => {
-  // Landing 1: render a neutral, accessible badge and preserve the environment dot.
-  expect(() => renderToStaticMarkup(<EngineBadge engine={"unregistered" as Engine} environment="production" />)).toThrow(TypeError);
+test("a badge for an unregistered id uses a neutral icon and the generated accessible name", () => {
+  withSeventhProfile(() => {
+    const html = renderToStaticMarkup(<EngineBadge engine={seventh} environment="production" />);
+    expect(html).toContain('class="engine-badge engine-neutral size-sm"');
+    expect(html).toContain('role="img" aria-label="Seventh · production"');
+    expect(html).toContain('class="engine-env env-production"');
+    expect(html).toContain("<svg");
+    expect(html).not.toContain("<img");
+  });
 });

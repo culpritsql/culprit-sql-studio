@@ -1,4 +1,5 @@
 import type { Engine } from "../gen/Engine";
+import type { SqlSyntax } from "../gen/SqlSyntax";
 import type { Finding } from "../gen/Finding";
 import type { ForeignKey } from "../gen/ForeignKey";
 import type { IndexStat } from "../gen/IndexStat";
@@ -101,8 +102,8 @@ export function referenceOf(outgoing: Relation[], column: string): ForeignKey | 
 }
 
 
-export function quoteIdent(engine: Engine, name: string): string {
-  switch (sqlSyntax(engine)) {
+function quoteIdent(syntax: SqlSyntax, name: string): string {
+  switch (syntax) {
     case "mssql":
       return `[${name.replaceAll("]", "]]")}]`;
     case "clickhouse":
@@ -116,12 +117,14 @@ export function quoteIdent(engine: Engine, name: string): string {
 }
 
 /** A read-only statement for the first `limit` rows of a table, with every name quoted for the engine. */
-export function previewSql(engine: Engine, table: Pick<TableStat, "schema" | "name">, limit: number, options?: Pick<TablePreviewOptions, "filter" | "order">): string {
-  const name = `${quoteIdent(engine, table.schema)}.${quoteIdent(engine, table.name)}`;
-  let sql = sqlSyntax(engine) === "mssql" ? `SELECT TOP (${limit}) * FROM ${name}` : `SELECT * FROM ${name}`;
+export function previewSql(engine: Engine, table: Pick<TableStat, "schema" | "name">, limit: number, options?: Pick<TablePreviewOptions, "filter" | "order">): string | null {
+  const syntax = sqlSyntax(engine);
+  if (!syntax) return null;
+  const name = `${quoteIdent(syntax, table.schema)}.${quoteIdent(syntax, table.name)}`;
+  let sql = syntax === "mssql" ? `SELECT TOP (${limit}) * FROM ${name}` : `SELECT * FROM ${name}`;
   if (options?.filter?.trim()) sql += ` WHERE (\n${options.filter.trim()}\n)`;
-  if (options?.order) sql += ` ORDER BY ${quoteIdent(engine, options.order.column)} ${options.order.direction.toUpperCase()}`;
-  if (sqlSyntax(engine) !== "mssql") sql += ` LIMIT ${limit}`;
+  if (options?.order) sql += ` ORDER BY ${quoteIdent(syntax, options.order.column)} ${options.order.direction.toUpperCase()}`;
+  if (syntax !== "mssql") sql += ` LIMIT ${limit}`;
   return sql;
 }
 

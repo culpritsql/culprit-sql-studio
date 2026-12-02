@@ -209,7 +209,7 @@ export async function demoApi(): Promise<Api> {
       name: r.snapshot.connection,
       engine: r.snapshot.server.engine,
       environment: r.snapshot.environment,
-      host: connectFacts(r.snapshot.server.engine).file ? r.snapshot.server.database : "localhost",
+      host: connectFacts(r.snapshot.server.engine)?.file ? r.snapshot.server.database : "localhost",
       port: { clickhouse: 8443, mssql: 1433, postgres: 5432, yugabyte: 5433, mysql: 3306, sqlite: null }[r.snapshot.server.engine],
       database: r.snapshot.server.database,
       user: null,
@@ -344,7 +344,7 @@ export async function demoApi(): Promise<Api> {
     setSsh: async (name, ssh) => {
       const current = connections.find((c) => c.name === name);
       if (!current) throw noConnection(name);
-      if (ssh && connectFacts(current.engine).file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
+      if (ssh && connectFacts(current.engine)?.file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
       const updated = { ...current, ssh: ssh ?? undefined };
       connections = connections.map((c) => c.name === name ? updated : c);
       return updated;
@@ -665,7 +665,9 @@ export async function demoApi(): Promise<Api> {
       const report = byConnection(name);
       if (!report) return unsupported();
       const sql = previewSql(report.snapshot.server.engine, { schema: options.schema, name: options.table }, options.limit, options);
-      const result = demoRows(report, previewSql(report.snapshot.server.engine, { schema: options.schema, name: options.table }, options.limit));
+      const plain = previewSql(report.snapshot.server.engine, { schema: options.schema, name: options.table }, options.limit);
+      if (sql === null || plain === null) return unsupported();
+      const result = demoRows(report, plain);
       if (!result) return unsupported();
       if (options.order) {
         const column = result.columns.indexOf(options.order.column);

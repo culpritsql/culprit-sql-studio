@@ -291,7 +291,10 @@ test("the editor keeps quoted delimiters and placeholder spellings in every prod
   }
 });
 
-test("splitting a draft for an unregistered id currently fails", () => {
-  // Landing 1: keep the generic SQL editor usable when there is no native registry entry.
-  expect(() => splitSqlStatements("SELECT 1;", "unregistered" as Engine)).toThrow(TypeError);
+test("the splitter withholds statements when an engine has no known grammar", () => {
+  const engine = "unregistered" as Engine;
+  expect(splitSqlStatements("SELECT 1;", engine)).toEqual([]);
+  expect(splitSqlStatements("SELECT 'a;b';\nGO\nSELECT 2;", engine)).toEqual([]);
+  const query = partial<QueryStat>({ text: "(@P1 int) SELECT @P1;", parameters: "@P1 int" });
+  expect(prepareQueryForEditor(query, engine)).toBe(query.text);
 });

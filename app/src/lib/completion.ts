@@ -77,7 +77,8 @@ export function completionConfig(engine: Engine, catalog: Catalog | null, report
 
 /** Unqualified table names resolve against this schema. */
 function defaultSchema(engine: Engine, schemas: string[]): string | undefined {
-  const preferred = { clickhouse: undefined, mssql: "dbo", postgres: "public", mysql: undefined, sqlite: "main" }[sqlSyntax(engine)];
+  const syntax = sqlSyntax(engine);
+  const preferred = syntax && { clickhouse: undefined, mssql: "dbo", postgres: "public", mysql: undefined, sqlite: "main" }[syntax];
   if (preferred && schemas.includes(preferred)) return preferred;
   // MySQL's catalog only holds the current database; elsewhere, a database with one schema uses it.
   return schemas.length === 1 ? schemas[0] : preferred;

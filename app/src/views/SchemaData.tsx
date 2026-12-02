@@ -70,7 +70,7 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
       </div>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Play size={12} />}
         {busy ? t("ui.schema_data.reading") : !preview ? t("ui.schema_data.preview_rows", { count: ROWS }) : dirty ? t("ui.schema_data.apply_filter") : t("ui.common.refresh")}</button>
-      <button className="btn ghost" type="button" onClick={() => setState({ view: "editor", editorSql: sql })}><SquarePen size={12} /> {t("ui.common.open_in_editor")}</button>
+      {sql && <button className="btn ghost" type="button" onClick={() => setState({ view: "editor", editorSql: sql })}><SquarePen size={12} /> {t("ui.common.open_in_editor")}</button>}
     </form>
     <div className="data-preview-meta">
       <span id={help}>{preview ? t("ui.schema_data.up_to", { count: ROWS }) : t("ui.schema_data.nothing_fetched")}</span>
@@ -87,6 +87,6 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
         ? t("ui.schema_data.loaded_partial", { count: preview.result.rows.length, limit: ROWS })
         : t("ui.schema_data.loaded", { count: preview.result.rows.length, limit: ROWS })}
       onSort={(column) => void run(nextColumnSort(order, column), applied)} />}
-    <details className="data-query"><summary>{preview ? t("ui.schema_data.preview_sql") : t("ui.schema_data.sql")}</summary><pre>{preview?.sql ?? sql}</pre></details>
+    {(preview || sql) && <details className="data-query"><summary>{preview ? t("ui.schema_data.preview_sql") : t("ui.schema_data.sql")}</summary><pre>{preview?.sql ?? sql}</pre></details>}
   </div>;
 }

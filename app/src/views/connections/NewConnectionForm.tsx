@@ -120,8 +120,8 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const pick = (next: Engine) => {
     if (next === engine) return;
     // A path and a connection string are different things: switching between a file and a server starts over.
-    if (engine && connectFacts(engine).file !== connectFacts(next).file) setInput("");
-    if (!connectFacts(next).ssh) setSsh(null);
+    if (engine && connectFacts(engine)?.file !== connectFacts(next)?.file) setInput("");
+    if (!connectFacts(next)?.ssh) setSsh(null);
     setEngine(next);
     setSwitched(false);
     setTest({ status: "idle" });

@@ -35,7 +35,11 @@ test("completion selects the preferred or only observed schema for each product"
   expect(completionConfig("postgres", catalog())).toEqual({});
 });
 
-test("catalog completion for an unregistered id currently needs a profile", () => {
-  // Landing 1: keep the catalog completions, with no engine-specific preferred schema.
-  expect(() => completionConfig("unregistered" as Engine, catalog("sales", "warehouse"))).toThrow(TypeError);
+test("catalog completion retains observed schemas without guessing a preferred one", () => {
+  const unknown = "unregistered" as Engine;
+  const config = completionConfig(unknown, catalog("sales", "warehouse"));
+  expect(config.defaultSchema).toBeUndefined();
+  expect(config.schema).toHaveProperty("sales");
+  expect(config.schema).toHaveProperty("warehouse");
+  expect(completionConfig(unknown, catalog("sales")).defaultSchema).toBe("sales");
 });

@@ -3,7 +3,8 @@ import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { Engine } from "../gen/Engine";
 import type { EngineFacts } from "../gen/EngineFacts";
 import engines from "../gen/engines.json";
-import { databaseProduct, engineLabel, isMariadb, planEngineName, serverName } from "./engines";
+import { isMariadb } from "../views/engine-registry";
+import { databaseProduct, engineLabel, planEngineName, serverName } from "./engines";
 
 test("Product identity: every product, defaults, plan labels and provider boundaries", () => {
   function check(ok: boolean, message: string) {

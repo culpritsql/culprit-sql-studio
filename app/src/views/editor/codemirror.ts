@@ -1,9 +1,9 @@
 // What the SQL editor adds to CodeMirror: lint marks, colors from the app's code tokens, and the dialect's language
 // with completion from the connection's catalog.
-import type { CompletionSource } from "@codemirror/autocomplete";
-import { StandardSQL, MariaSQL, MSSQL, MySQL, PostgreSQL, SQLite, keywordCompletionSource, schemaCompletionSource } from "@codemirror/lang-sql";
+import { completeFromList, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
+import * as languages from "@codemirror/lang-sql";
 import { HighlightStyle, LanguageSupport, syntaxHighlighting } from "@codemirror/language";
-import { StateEffect, StateField, type Extension } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Catalog } from "../../gen/Catalog";
@@ -12,7 +12,7 @@ import type { Finding } from "../../gen/Finding";
 import type { Report } from "../../gen/Report";
 import { completionConfig } from "../../lib/completion";
 import { locateFindingSpan } from "../../lib/editor-sql";
-import { isMariadb, sqlSyntax } from "../../lib/engines";
+import { engineUi } from "../engine-registry";
 
 /** Replace the lint marks with these findings' spans. */
 export const setLintEffect = StateEffect.define<{ engine: Engine; findings: Finding[] }>();
@@ -55,16 +55,24 @@ export const sqlColors = syntaxHighlighting(
   ]),
 );
 
-/**
- * The engine's SQL dialect with completion: tables and columns from the catalog (or the report), keywords except
- * after `alias.`, where only that table's columns make sense.
- */
+function inMemberName(context: CompletionContext): boolean {
+  return /[\w"`\]]\.\w*$/.test(context.state.sliceDoc(Math.max(0, context.pos - 120), context.pos));
+}
+
+/** The engine's SQL language and completions, or plain editing with bare catalog names. */
 export function sqlLanguage(engine: Engine, product: string | null | undefined, catalog: Catalog | null, report: Report | null): Extension {
-  const dialect = { clickhouse: StandardSQL, mssql: MSSQL, postgres: PostgreSQL, mysql: isMariadb(engine, product) ? MariaSQL : MySQL, sqlite: SQLite }[sqlSyntax(engine)];
-  const keywords = keywordCompletionSource(dialect, true);
-  const keywordsOutsideMembers: CompletionSource = (context) => (/[\w"`\]]\.\w*$/.test(context.state.sliceDoc(Math.max(0, context.pos - 120), context.pos)) ? null : keywords(context));
+  const dialect = engineUi(engine)?.editor(languages, product);
+  if (!dialect) {
+    // Without a language we cannot resolve aliases or quote names. Offer only observed bare table names.
+    const names = new Set(catalog?.tables.map((table) => table.name).filter((name) => /^[a-z_]\w*$/i.test(name)));
+    if (!names.size) return [];
+    const tables = completeFromList([...names].map((label) => ({ label, type: "class" })));
+    return EditorState.languageData.of(() => [{ autocomplete: (context: CompletionContext) => inMemberName(context) ? null : tables(context) }]);
+  }
+  const keywords = languages.keywordCompletionSource(dialect, true);
+  const keywordsOutsideMembers: CompletionSource = (context) => inMemberName(context) ? null : keywords(context);
   return new LanguageSupport(dialect.language, [
-    dialect.language.data.of({ autocomplete: schemaCompletionSource({ dialect, ...completionConfig(engine, catalog, report) }) }),
+    dialect.language.data.of({ autocomplete: languages.schemaCompletionSource({ dialect, ...completionConfig(engine, catalog, report) }) }),
     dialect.language.data.of({ autocomplete: keywordsOutsideMembers }),
   ]);
 }

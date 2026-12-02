@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Engine } from "../../gen/Engine";
+import { seventh, withSeventhProfile } from "../../test/seventh-engine";
 import { EnginePicker } from "./EnginePicker";
 
-test("the picker currently fails to render an unregistered saved selection", () => {
-  // Landing 1: the saved selection has a neutral label and the picker remains usable.
-  expect(() => renderToStaticMarkup(
-    <EnginePicker id="engine" value={"unregistered" as Engine} onChange={() => {}} autoFocus={false} />,
-  )).toThrow(TypeError);
+test("the picker keeps an unregistered saved selection with its generated label", () => {
+  withSeventhProfile(() => {
+    const html = renderToStaticMarkup(
+      <EnginePicker id="engine" value={seventh} onChange={() => {}} autoFocus={false} />,
+    );
+    expect(html).toContain('class="engine-trigger"');
+    expect(html).toContain('aria-label="Seventh"');
+    expect(html).toContain("<span>Seventh</span>");
+  });
 });

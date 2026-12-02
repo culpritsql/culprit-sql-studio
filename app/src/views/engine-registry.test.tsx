@@ -14,7 +14,7 @@ import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
   extractNativeFailures, extractNativeJobs, extractNativeSessionMemory, fromNativeFailureFact,
   fromNativeJobsFact, hasNativeHealthEvidence, hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals,
-  hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
+  engineUi, jobSources, hasNativeOperationalHealth, hasNativeTerminationHistory, healthLeadPanelFor, matchNativeCleanupFact,
   matchNativeFailureRow, matchNativeJobEntry, NativeHealthPanels, NativeOperationalHealthCards,
   NativeOperationalHealthDetails, NativeOperationalHealthLeadCards, NativeQueryWork, NativeSchemaIndexRows,
   NativeSchemaTableHeaderPanels, renderNativeJobExecutionTime, resolveNativeJobsHeader, resolveNativeNodeHealthSummary,
@@ -27,7 +27,6 @@ const table = partial<TableStat>({ schema: "sales", name: "orders" });
 const index = partial<IndexStat>({ schema: "sales", table: "orders", name: "orders_id" });
 
 test("direct lookups already omit native UI for an unregistered id", () => {
-  // Landing 1: retain these empty native slots so the generic UI can render independently.
   const fact = { engine } as EngineFact;
   expect(healthLeadPanelFor(engine)).toBeUndefined();
   expect(renderToStaticMarkup(<NativeSchemaTableHeaderPanels report={report} table={table} sourceState={null} />)).toBe("");
@@ -37,47 +36,52 @@ test("direct lookups already omit native UI for an unregistered id", () => {
   expect(matchNativeFailureRow(fact, 0)).toBeNull();
 });
 
-test("shared registry readers currently fail when the roster has an unregistered id", () => {
-  // Landing 1: run only registered contributions. Without matching evidence return
-  // empty fragments, false, null or the existing generic header, as appropriate.
+test("shared registry readers skip an unregistered id and keep their empty results", () => {
   const routes = {
-    archivePanels,
-    archiveLookupPanels,
-    queryWork: () => renderToStaticMarkup(<NativeQueryWork query={partial<QueryStat>({})} target={null} />),
-    operationalHealth: () => hasNativeOperationalHealth(report),
-    healthLeadCards: () => renderToStaticMarkup(<NativeOperationalHealthLeadCards report={report} />),
-    healthCards: () => renderToStaticMarkup(<NativeOperationalHealthCards report={report} />),
-    healthDetails: () => renderToStaticMarkup(<NativeOperationalHealthDetails report={report} />),
-    instanceResources: () => hasNativeInstanceResourceOriginals(snapshot),
-    healthEvidence: () => hasNativeHealthEvidence(report),
-    healthReadIssue: () => hasNativeHealthReadIssue(report),
-    healthPanels: () => renderToStaticMarkup(<NativeHealthPanels report={report} />),
-    cleanupReads: () => extractNativeCleanupReads(snapshot),
-    cleanupFact: () => matchNativeCleanupFact(),
-    jobs: () => extractNativeJobs(snapshot),
-    jobsHeader: () => resolveNativeJobsHeader(null, []),
-    jobEntry: () => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }),
-    jobTime: () => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }),
-    failures: () => extractNativeFailures(snapshot),
-    activity: () => extractNativeActivityHistory(snapshot),
-    memory: () => extractNativeSessionMemory(snapshot),
-    termination: () => hasNativeTerminationHistory(snapshot),
-    nodeHealth: () => resolveNativeNodeHealthSummary(snapshot),
-  };
-  ENGINES.unshift(engine);
+    archivePanels: [archivePanels, []],
+    archiveLookupPanels: [archiveLookupPanels, []],
+    queryWork: [() => renderToStaticMarkup(<NativeQueryWork query={partial<QueryStat>({})} target={null} />), ""],
+    operationalHealth: [() => hasNativeOperationalHealth(report), false],
+    healthLeadCards: [() => renderToStaticMarkup(<NativeOperationalHealthLeadCards report={report} />), ""],
+    healthCards: [() => renderToStaticMarkup(<NativeOperationalHealthCards report={report} />), ""],
+    healthDetails: [() => renderToStaticMarkup(<NativeOperationalHealthDetails report={report} />), ""],
+    instanceResources: [() => hasNativeInstanceResourceOriginals(snapshot), false],
+    healthEvidence: [() => hasNativeHealthEvidence(report), false],
+    healthReadIssue: [() => hasNativeHealthReadIssue(report), false],
+    healthPanels: [() => renderToStaticMarkup(<NativeHealthPanels report={report} />), ""],
+    cleanupReads: [() => extractNativeCleanupReads(snapshot), []],
+    cleanupFact: [() => matchNativeCleanupFact(), null],
+    jobs: [() => extractNativeJobs(snapshot), null],
+    jobsHeader: [() => resolveNativeJobsHeader(null, []), { source: "", scope: "database-native scheduler points; worker ownership unverified", title: "Recorded TimescaleDB jobs" }],
+    jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
+    jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
+    failures: [() => extractNativeFailures(snapshot), null],
+    activity: [() => extractNativeActivityHistory(snapshot), null],
+    memory: [() => extractNativeSessionMemory(snapshot), null],
+    termination: [() => hasNativeTerminationHistory(snapshot), false],
+    nodeHealth: [() => resolveNativeNodeHealthSummary(snapshot), null],
+  } as const;
+  const roster = ENGINES.splice(0, ENGINES.length, engine);
   try {
-    for (const [route, call] of Object.entries(routes)) expect(call, route).toThrow(TypeError);
+    for (const [route, [call, expected]] of Object.entries(routes)) expect(call(), route).toEqual(expected);
   } finally {
-    ENGINES.shift();
+    ENGINES.splice(0, ENGINES.length, ...roster);
   }
 });
 
-test("job source initialization currently fails when an engine has no UI entry", async () => {
-  // Landing 1: initialize job sources from the registered owners only.
+test("job sources retain their order even when the roster begins with an unregistered engine", async () => {
+  const expected = jobSources();
+  expect(expected.length).toBeGreaterThan(0);
+  const archiveOrder = archivePanels().map(([id]) => id);
+  expect(archiveOrder.length).toBeGreaterThan(0);
   const isolatedModule = "./engine-registry.tsx?unregistered-roster";
   ENGINES.unshift(engine);
   try {
-    await expect(import(isolatedModule)).rejects.toThrow(TypeError);
+    const isolated: typeof import("./engine-registry") = await import(isolatedModule);
+    expect(isolated.jobSources()).toEqual(expected);
+    expect(isolated.archivePanels().map(([id]) => id)).toEqual(archiveOrder);
+    expect(engineUi(engine)).toBeUndefined();
+    expect(engineUi("constructor" as Engine)).toBeUndefined();
   } finally {
     ENGINES.shift();
   }

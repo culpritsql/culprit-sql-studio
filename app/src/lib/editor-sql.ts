@@ -114,8 +114,10 @@ export function hasExecutableSql(sql: string): boolean {
  * Segments that contain only comments, `[mysqld]` INI blocks, or unedited `<placeholder>` templates are omitted.
  */
 export function splitSqlStatements(rawText: string, engine: Engine): string[] {
+  const syntax = sqlSyntax(engine);
+  if (!syntax) return [];
   const docText = stripMyCnfBlocks(rawText);
-  const escapes = SINGLE_QUOTE_ESCAPES[sqlSyntax(engine)];
+  const escapes = SINGLE_QUOTE_ESCAPES[syntax];
   const statements: string[] = [];
   for (let start = 0; start < docText.length; ) {
     const boundary = findStatementBoundary(docText, start, escapes, { allowLeadingGo: true });
@@ -354,6 +356,7 @@ export function prepareRawQueryTextForEditor(text: string): string {
  *   to fill in.
  */
 export function prepareQueryForEditor(query: QueryStat, engine: Engine): string {
+  if (!sqlSyntax(engine)) return query.text;
   const { parameters: leadingParams, body } = splitLeadingParameterList(query.text);
   const params = query.parameters ?? leadingParams;
   const compiled =
@@ -388,7 +391,7 @@ function lineSpanFromOffset(docText: string, startOffset: number): [number, numb
 export function locateStatementSpan(docText: string, f: { facts?: Finding["facts"] }, engine: Engine): [number, number] | null {
   const statement = f.facts?.statement;
   // A source-less finding, or one from a retired lint request, cannot authorize an edit.
-  if (!statement || docText.slice(statement.start, statement.end) !== statement.sql) return null;
+  if (!sqlSyntax(engine) || !statement || docText.slice(statement.start, statement.end) !== statement.sql) return null;
   const end = statementEndOffset(docText, statement.start, statement.end, engine);
   if (end < statement.end) return null;
   const remaining = docText.slice(statement.end, end).trim();
@@ -404,6 +407,7 @@ export function locateFindingSpan(docText: string, f: { facts?: Finding["facts"]
 
 /** Find the end offset (including the terminating `;`) of the statement starting at `from`. */
 export function statementEndOffset(docText: string, from: number, fallbackTo: number, engine: Engine): number {
-  const escapes = SINGLE_QUOTE_ESCAPES[sqlSyntax(engine)];
-  return findStatementBoundary(docText, from, escapes, { allowLeadingGo: false }).statementEnd ?? fallbackTo;
+  const syntax = sqlSyntax(engine);
+  if (!syntax) return fallbackTo;
+  return findStatementBoundary(docText, from, SINGLE_QUOTE_ESCAPES[syntax], { allowLeadingGo: false }).statementEnd ?? fallbackTo;
 }

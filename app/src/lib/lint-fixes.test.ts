@@ -119,7 +119,8 @@ test("a lint replacement keeps the exact grammar-dependent statement range for e
   }
 });
 
-test("editing from a lint result currently throws for an unregistered id", () => {
-  // Landing 1: keep the draft usable and withhold a fix when its statement range cannot be verified.
-  expect(() => lintFix(doc, blockingIndex, "unregistered" as Engine)).toThrow(TypeError);
+test("editing from a lint result requires a verified statement range", () => {
+  const unknown = "unregistered" as Engine;
+  expect(lintFix(doc, blockingIndex, unknown)).toBeNull();
+  expect(allLintFixes(doc, [blockingIndex], unknown)).toEqual({ changes: [], applied: 0 });
 });

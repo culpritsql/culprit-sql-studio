@@ -58,7 +58,7 @@ test("Table previews preserve catalog names, foreign-key verdicts and sort trans
 
   for (const engine of ENGINES) {
     const query = previewSql(engine, { schema: " schema ", name: " table " }, 1000, { filter: null, order: { column: " key ", direction: "asc" } });
-    for (const identifier of [" schema ", " table ", " key "]) check(query.includes(identifier), "Preview SQL must preserve catalog identifiers verbatim");
+    for (const identifier of [" schema ", " table ", " key "]) check(query?.includes(identifier) === true, "Preview SQL must preserve catalog identifiers verbatim");
   }
   const ascending = nextColumnSort(null, "id");
   const descending = nextColumnSort(ascending, "id");
@@ -87,7 +87,6 @@ test("table previews preserve the exact identifier escaping and limit placement 
   }
 });
 
-test("a table preview for an unregistered id currently has no quoting policy", () => {
-  // Landing 1: leave the draft editable and withhold a dialect-dependent preview when the profile is unavailable.
-  expect(() => previewSql("unregistered" as Engine, { schema: "sales", name: "orders" }, 3)).toThrow(TypeError);
+test("a table preview for an unregistered id withholds dialect-dependent SQL", () => {
+  expect(previewSql("unregistered" as Engine, { schema: "sales", name: "orders" }, 3)).toBeNull();
 });
