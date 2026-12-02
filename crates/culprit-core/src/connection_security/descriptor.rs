@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::normalized;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 pub struct ConnectionSecurityMode {
@@ -70,10 +72,6 @@ pub struct ConnectionSecuritySpec {
     pub ca_aliases: Vec<String>,
     pub trust_certificate_option: Option<String>,
     pub hostname_option: Option<String>,
-}
-
-pub(crate) fn normalized(value: &str) -> String {
-    value.trim().to_ascii_lowercase().replace([' ', '-', '_'], "")
 }
 
 impl ConnectionSecuritySpec {

@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod descriptor;
-pub use crate::connection::security::{apply_connection_security, connection_security};
-pub(crate) use descriptor::normalized;
+pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};
+pub use route::{apply_connection_security, connection_security};
 
 #[cfg(test)]
 use crate::{AuthKind, ConnectionSpec};
@@ -27,6 +27,10 @@ pub struct ConnectionSecurityInfo {
     pub default_mode: String,
     pub effective_mode: String,
     pub requires_verified_tls: bool,
+}
+
+fn normalized(value: &str) -> String {
+    value.trim().to_ascii_lowercase().replace([' ', '-', '_'], "")
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(doc)]
+use crate::Engine;
 use crate::catalog_key;
 use crate::i18n::{self, CatalogKey, StoredCatalogKey};
 

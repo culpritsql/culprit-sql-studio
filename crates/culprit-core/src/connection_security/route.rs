@@ -1,6 +1,6 @@
 //! Apply a TLS descriptor to a concrete connection route.
 
-use crate::connection_security::normalized;
+use super::normalized;
 use crate::{
     AuthKind, ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpec, ConnectionSpec, Error, Result,
     is_local_host, t,
