@@ -45,6 +45,7 @@ import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
 import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
 import { CompilerAdmission } from "./CompilerAdmission";
+import { FindingEvidence } from "./FindingEvidence";
 import {
   agentJobs,
   cachedRuntime,
@@ -70,6 +71,7 @@ import { IndexConfiguration } from "./IndexConfiguration";
 import { QueryCompilation } from "./QueryCompilation";
 import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "./RetainedMemoryFailures";
 import { StorageConfiguration } from "./StorageConfiguration";
+import { TableSignalFacts } from "./TableSignalFacts";
 import { TemporalConfiguration } from "./TemporalConfiguration";
 
 export const AGENT_JOB_SOURCES = [
@@ -286,6 +288,8 @@ function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
 
 export const mssqlViews: NativeEngineViews = {
   StatementGrantPanel: CachedGrantStatement,
+  FindingEvidence,
+  SchemaTableFacts: TableSignalFacts,
   hasInstanceResourceOriginals: (snapshot: Snapshot) => processCpuOriginals(snapshot).length > 0,
   hasHealthEvidence: (report: Report) => {
     const s = mssqlHealthState(report);

@@ -12,6 +12,7 @@ import { count } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } from "../engine-registry";
+import { TableSignalFacts } from "./TableSignalFacts";
 
 export const TIMESCALE_JOB_SOURCES = [
   SOURCE_IDS.TIMESCALE_JOBS,
@@ -86,6 +87,7 @@ function PostgresMetadata({ row }: { row: PostgresLogFailureObservation }) {
 }
 
 export const postgresViews: NativeEngineViews = {
+  SchemaTableFacts: TableSignalFacts,
   hasOperationalHealth: (report: Report) => postgresMultixacts(report.snapshot).length > 0,
   OperationalHealthDetails: PostgresOperationalHealthDetails,
   jobSources: TIMESCALE_JOB_SOURCES,

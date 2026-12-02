@@ -7,6 +7,7 @@ import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { Engine } from "../gen/Engine";
 import type { EngineFact } from "../gen/EngineFact";
+import type { Finding } from "../gen/Finding";
 import type { IndexStat } from "../gen/IndexStat";
 import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";
@@ -63,6 +64,9 @@ export type NativeFailureRowPresentation = {
 
 export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
 
+export type TableSignalProps = { report: Report; table: TableStat };
+export type FindingEvidenceProps = { report: Report; finding: Finding };
+
 type QueryCosts = Pick<QueryStat, "costs">;
 
 type QueryExecutionWindow = { bytes_read: number; memory: number; p95: number | null };
@@ -83,7 +87,11 @@ export type NativeEngineViews = {
   queryExecutionWindow?: (query: QueryCosts) => QueryExecutionWindow | null;
   queryStorageEntries?: (query: QueryCosts) => number | null;
   StatementGrantPanel?: ComponentType<StatementGrantProps>;
+  FindingEvidence?: ComponentType<FindingEvidenceProps>;
+  SchemaTableFacts?: ComponentType<TableSignalProps>;
+  SchemaColumnStatistics?: ComponentType<TableSignalProps>;
   SchemaTableHeaderPanels?: ComponentType<{ report: Report; table: TableStat; sourceState: SourceState | null }>;
+  SchemaIndexKeyDetail?: ComponentType<{ index: IndexStat }>;
   SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupSnapshot[];
   matchCleanupFact?: (body?: ObservationBody) => { detail: ReactNode } | null;

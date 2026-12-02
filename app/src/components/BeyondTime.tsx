@@ -1,18 +1,17 @@
-import type { ReactNode } from "react";
 import type { Engine } from "../gen/Engine";
 import type { CompilationMemory } from "../gen/CompilationMemory";
 import type { FileIo } from "../gen/FileIo";
-import type { Finding } from "../gen/Finding";
 import type { QueryStat } from "../gen/QueryStat";
 import type { Replica } from "../gen/Replica";
 import type { Report } from "../gen/Report";
-import type { TableStat } from "../gen/TableStat";
 import { evidencePresentation, constraintLabel, serverName, statementMetrics } from "../lib/engines";
-import { bytes, count, duration, percent, rowCount, storageLatency, when } from "../lib/format";
-import { key, t } from "../lib/i18n";
+import { bytes, count, duration, percent, rowCount, storageLatency } from "../lib/format";
+import { t } from "../lib/i18n";
 import { waitKey } from "../lib/waits";
 import { fileIoKey, ioContext, recordedIoDetails, storageAverage } from "../lib/file-io";
-import { querySignalStatus, replicaState, replicaStatus, storageStatus, tableSignalWarning, worstFinding } from "../lib/health";
+import { querySignalStatus, replicaState, replicaStatus, storageStatus, worstFinding } from "../lib/health";
+import { engineUi, type FindingEvidenceProps, type TableSignalProps } from "../views/engine-registry";
+import { IoHeader, IoRow, TableFact } from "./EvidenceLayout";
 import { SignalTile } from "./Health";
 import { ReplicationEvidence } from "./ReplicationEvidence";
 
@@ -388,106 +387,23 @@ export function Replication({ replicas, report }: { replicas: Replica[]; report:
 
 // ── table hot spots ─────────────────────────────────────────────────────────────────────────────
 
-function Fact({ label, value, detail, warn, title }: { label: string; value: string; detail?: ReactNode; warn?: boolean; title?: string }) {
-  return (
-    <div className={`fact ${warn ? "warn" : ""}`} title={title}>
-      <div className="l">{label}</div>
-      <div className="v">{value}</div>
-      {detail && <div className="d">{detail}</div>}
-    </div>
-  );
-}
-
-/** Facts for a table's header: how updates land, empty space, lock and latch waits, untrusted constraints, histograms. */
-export function TableSignalFacts({ report, table }: { report: Report; table: TableStat }) {
+/** Table evidence stays in the header, around the shared constraint status. */
+export function TableSignalFacts({ report, table }: TableSignalProps) {
   const { snapshot } = report;
-  const facts: ReactNode[] = [];
-  const s = table.storage ?? null;
-  if (s?.docdb) {
-    const native = s.docdb;
-    facts.push(<Fact key="docdb-tablets" label={t("ui.beyond_time.docdb.tablets")} value={native.tablets == null ? t("ui.beyond_time.unknown") : count(native.tablets)} detail={native.colocated ? t("ui.beyond_time.docdb.colocated") : t("ui.beyond_time.docdb.distributed")} />);
-    facts.push(<Fact key="docdb-sharding" label={t("ui.beyond_time.docdb.sharding")} value={native.hash_key_columns == null ? t("ui.beyond_time.unknown") : native.hash_key_columns > 0 ? t("ui.beyond_time.docdb.hash_columns", { n: native.hash_key_columns }) : t("ui.beyond_time.docdb.range")} detail={native.colocated ? t("ui.beyond_time.docdb.shared_size") : t("ui.beyond_time.docdb.no_heap")} />);
-  }
-  if (s?.hot_updates != null && (table.updates ?? 0) >= 100) {
-    const ratio = s.hot_updates / Math.max(1, table.updates ?? 1);
-    facts.push(
-      <Fact
-        key="hot"
-        label={t("ui.beyond_time.hot.label")}
-        value={percent(ratio)}
-        warn={tableSignalWarning(report, table, ["hot-updates"])}
-        detail={s.new_page_updates != null ? t("ui.beyond_time.hot.fillfactor_moved", { fillfactor: String(s.fillfactor ?? 100), moved: count(s.new_page_updates) }) : t("ui.beyond_time.hot.fillfactor", { fillfactor: String(s.fillfactor ?? 100) })}
-        title={t("ui.beyond_time.hot.hint")}
-      />,
-    );
-  }
-  if (s?.bloat_bytes != null && s.bloat_bytes > 0) {
-    const size = table.data_bytes ?? table.total_bytes ?? 0;
-    const share = size > 0 ? s.bloat_bytes / size : 0;
-    facts.push(
-      <Fact
-        key="bloat"
-        label={t("ui.beyond_time.bloat.label")}
-        value={`≈ ${bytes(s.bloat_bytes)}`}
-        warn={tableSignalWarning(report, table, ["table-bloat"])}
-        detail={t("ui.beyond_time.bloat.share", { share: percent(share) })}
-        title={t("ui.beyond_time.bloat.hint")}
-      />,
-    );
-  }
-  const contended = snapshot.indexes.filter((i) => i.schema === table.schema && i.table === table.name && i.contention);
-  if (contended.length) {
-    const lockMs = contended.reduce((a, i) => a + i.contention!.row_lock_wait_ms + i.contention!.page_lock_wait_ms, 0);
-    const waits = contended.reduce((a, i) => a + i.contention!.row_lock_waits + i.contention!.page_lock_waits, 0);
-    const worst = [...contended].sort((a, b) => b.contention!.row_lock_wait_ms - a.contention!.row_lock_wait_ms)[0]!;
-    if (waits > 0)
-      facts.push(
-        <Fact
-          key="locks"
-          label={t("ui.beyond_time.lock_waits")}
-          value={duration(lockMs)}
-          warn={tableSignalWarning(report, table, ["hot-rows", "lock-escalations"])}
-          detail={t("ui.beyond_time.locks.detail", { n: waits, waits: count(waits), index: worst.name })}
-          title={t("ui.beyond_time.locks.hint")}
-        />,
-      );
-    const latch = contended.reduce((a, i) => a + i.contention!.page_latch_wait_ms, 0);
-    const sequential = contended.find((i) => i.contention!.sequential_key && i.contention!.page_latch_waits > 0);
-    if (latch >= 1_000)
-      facts.push(
-        <Fact
-          key="latch"
-          label={t("ui.beyond_time.latch.label")}
-          value={duration(latch)}
-          warn={tableSignalWarning(report, table, ["last-page-insert"])}
-          detail={sequential ? t("ui.beyond_time.latch.last_page", { index: sequential.name }) : t("ui.beyond_time.latch.hot_pages")}
-        />,
-      );
-  }
+  const { SchemaTableFacts, SchemaColumnStatistics } = engineUi(snapshot.server.engine)?.views ?? {};
   const untrusted = snapshot.constraints.filter((c) => c.schema === table.schema && c.table === table.name);
-  if (untrusted.length)
-    facts.push(
-      <Fact
-        key="constraints"
+  return <>
+    {SchemaTableFacts && <SchemaTableFacts report={report} table={table} />}
+    {untrusted.length > 0 && (
+      <TableFact
         label={constraintLabel(snapshot.server.engine)}
         value={t("ui.beyond_time.constraints.count", { n: untrusted.length })}
         warn
         detail={untrusted.map((c) => c.name).join(", ")}
-      />,
-    );
-  if (snapshot.histograms != null) {
-    const columns = snapshot.histograms.filter((h) => h.table.toLowerCase() === table.name.toLowerCase());
-    // MariaDB keeps statistics for a column with or without a histogram; one without says so by having no kind.
-    facts.push(
-      <Fact
-        key="histograms"
-        label={columns.some((h) => h.kind == null) ? t("ui.beyond_time.histograms.column_statistics") : t("ui.beyond_time.histograms.label")}
-        value={columns.length ? t("ui.beyond_time.histograms.columns", { n: columns.length }) : t("ui.beyond_time.none")}
-        detail={columns.length ? columns.map((h) => h.column).join(", ") : t("ui.beyond_time.histograms.none")}
-      />,
-    );
-  }
-  return <>{facts}</>;
+      />
+    )}
+    {SchemaColumnStatistics && <SchemaColumnStatistics report={report} table={table} />}
+  </>;
 }
 
 // ── finding evidence ────────────────────────────────────────────────────────────────────────────
@@ -495,21 +411,7 @@ export function TableSignalFacts({ report, table }: { report: Report; table: Tab
 const CHURN = ["new-connections", "session-length", "sessions-abandoned", "pooled-reuse", "thread-cache-misses", "aborted-connects", "aborted-clients"];
 
 /** The data behind server and object findings, which have no query to show. */
-/** The metric the lock-escalations check counts new escalations under, when an earlier scan is there to compare with. */
-const ESCALATIONS_SINCE = key("check.lock_escalations.metric.since_previous");
-
-/** Native metadata-cache totals have no per-event timestamps. Only a backend-qualified comparison supplies a delta. */
-function escalationsSince(previousScan: string | undefined, finding: Finding): string {
-  const counted = t("ui.beyond_time.escalations.since_load");
-  const since = finding.metrics.find((m) => m.key === ESCALATIONS_SINCE)?.value;
-  if (since === undefined || !previousScan) return `${counted} ${t("ui.beyond_time.escalations.unqualified_comparison")}`;
-  const at = when(previousScan).short;
-  return since > 0
-    ? `${counted} ${t("ui.beyond_time.escalations.since_previous", { count: count(since), at })}`
-    : `${counted} ${t("ui.beyond_time.escalations.none_since_previous", { at })}`;
-}
-
-export function SignalEvidence({ report, finding }: { report: Report; finding: Finding }) {
+export function SignalEvidence({ report, finding }: FindingEvidenceProps) {
   const { snapshot } = report;
   const p = snapshot.pressure ?? null;
   switch (finding.check) {
@@ -540,111 +442,9 @@ export function SignalEvidence({ report, finding }: { report: Report; finding: F
         </section>
       ) : null;
     }
-    case "lock-escalations": {
-      const indexes = snapshot.indexes.filter((i) => {
-        const c = i.contention;
-        return `${i.schema}.${i.table}` === finding.subject.name && c && c.lock_escalations > 0;
-      });
-      if (!indexes.length) return null;
-      const table = indexes[0]!.table;
-      return (
-        <section>
-          <h3>{t("ui.beyond_time.evidence")}</h3>
-          <div className="io-table" role="table" aria-label={t("ui.beyond_time.escalations.label", { table })}>
-            <IoRow className="io-th">
-              <IoHeader>{t("ui.beyond_time.on", { object: table })}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.escalations.table_locks")}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.lock_waits")}</IoHeader>
-            </IoRow>
-            {indexes.map((i) => {
-              const c = i.contention!;
-              const waits = c.row_lock_waits + c.page_lock_waits;
-              return (
-                <IoRow key={i.name}>
-                  <span className="io-name" role="cell">
-                    {i.name}
-                  </span>
-                  <span className="io-cell" role="cell">
-                    {c.lock_escalations > 0 ? <b>{count(c.lock_escalations)}</b> : t("ui.beyond_time.none")}
-                  </span>
-                  <span className="io-cell" role="cell">
-                    {waits > 0 ? `${count(waits)}, ${duration(c.row_lock_wait_ms + c.page_lock_wait_ms)}` : t("ui.beyond_time.none")}
-                  </span>
-                </IoRow>
-              );
-            })}
-          </div>
-          <p className="beyond-foot">
-            {t("ui.beyond_time.escalations.explain")}{" "}
-            {escalationsSince(snapshot.escalations_before?.taken_at, finding)}
-          </p>
-        </section>
-      );
+    default: {
+      const Panel = engineUi(snapshot.server.engine)?.views.FindingEvidence;
+      return Panel ? <Panel report={report} finding={finding} /> : null;
     }
-    case "hot-rows":
-    case "last-page-insert": {
-      const index = snapshot.indexes.find((i) => `${i.schema}.${i.table}.${i.name}` === finding.subject.name);
-      const c = index?.contention;
-      if (!index || !c) return null;
-      const rows: [string, number, number][] = [
-        [t("ui.beyond_time.waits.row_locks"), c.row_lock_waits, c.row_lock_wait_ms],
-        [t("ui.beyond_time.waits.page_locks"), c.page_lock_waits, c.page_lock_wait_ms],
-        [t("ui.beyond_time.waits.page_latches"), c.page_latch_waits, c.page_latch_wait_ms],
-      ];
-      return (
-        <section>
-          <h3>{t("ui.beyond_time.evidence")}</h3>
-          <div className="io-table" role="table" aria-label={t("ui.beyond_time.waits.label", { index: index.name })}>
-            <IoRow className="four io-th">
-              <IoHeader>{t("ui.beyond_time.on", { object: index.name })}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.waits.waits")}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.waits.in_all")}</IoHeader>
-              <IoHeader>{t("ui.beyond_time.waits.average")}</IoHeader>
-            </IoRow>
-            {rows.map(([label, n, ms]) => (
-              <IoRow key={label} className={`four ${n > 0 ? "" : "quiet"}`}>
-                <span className="io-name" role="cell">
-                  {label}
-                </span>
-                <span className="io-cell" role="cell">
-                  {n > 0 ? count(n) : t("ui.beyond_time.none")}
-                </span>
-                <span className="io-cell" role="cell">
-                  {n > 0 ? duration(ms) : "—"}
-                </span>
-                <span className="io-cell" role="cell">
-                  {n > 0 ? <b>{duration(ms / n)}</b> : "—"}
-                </span>
-              </IoRow>
-            ))}
-          </div>
-          <p className="beyond-foot">
-            {c.lock_escalations > 0 ? `${t("ui.beyond_time.waits.escalations", { n: c.lock_escalations, count: count(c.lock_escalations) })} ` : ""}
-            {c.sequential_key ? `${index.columns[0] != null ? t("ui.beyond_time.waits.column_grows", { column: index.columns[0] }) : t("ui.beyond_time.waits.key_grows")} ` : ""}
-            {t("ui.beyond_time.waits.since_loaded")}
-          </p>
-        </section>
-      );
-    }
-    default:
-      return null;
   }
-}
-
-/** A row of a static table (role="table"): read, never focused or operated, unlike a grid's row. */
-function IoRow({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/useFocusableInteractive: a static table's row; only a grid's rows take focus
-    <div className={className ? `io-row ${className}` : "io-row"} role="row">
-      {children}
-    </div>
-  );
-}
-
-/** A column header of a static table. */
-function IoHeader({ children }: { children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/useFocusableInteractive: a static table's column header; only a grid's headers take focus
-    <span role="columnheader">{children}</span>
-  );
 }

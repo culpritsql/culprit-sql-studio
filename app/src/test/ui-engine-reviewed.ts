@@ -2,7 +2,6 @@ import type { Counts } from "./ui-engine-boundary";
 
 // Reviewed counts at the start of the open-engine migration. Lower counts as sites move.
 export const reviewed: Record<string, Counts> = {
-  "app/src/components/BeyondTime.tsx": { b: 10, d: 1, g: 1 },
   "app/src/components/ChangeCaptureHistory.tsx": { d: 5 },
   "app/src/components/CompletedSpills.tsx": { d: 3 },
   "app/src/components/ConfiguredLogRates.tsx": { b: 1, d: 3 },
@@ -43,7 +42,6 @@ export const reviewed: Record<string, Counts> = {
   "app/src/views/archives/ArchiveConnectionForm.tsx": { b: 3, g: 3 },
   "app/src/views/connections/ConnectionSecurityFields.tsx": { b: 1 },
   "app/src/views/schema-table/FullText.tsx": { d: 3 },
-  "app/src/views/schema-table/Indexes.tsx": { g: 6 },
   "packages/culprit-plan-viewer/src/DocdbWork.tsx": { b: 20, e: 3 },
   "packages/culprit-plan-viewer/src/ExtendedEventsViewer.tsx": { d: 3 },
   "packages/culprit-plan-viewer/src/NodeDetails.tsx": { d: 2, e: 8 },

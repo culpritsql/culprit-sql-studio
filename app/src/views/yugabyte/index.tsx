@@ -9,6 +9,7 @@ import { t } from "../../lib/i18n";
 import type { NativeEngineViews } from "../engine-registry";
 import { DocdbWork } from "./DocdbWork";
 import { NodeResourcesView } from "./NodeResources";
+import { IndexKeyDetail, TableSignalFacts } from "./Placement";
 import { measuredStorageEntries } from "./query-measurements";
 import { TerminationHistoryView } from "./TerminationHistory";
 
@@ -71,6 +72,8 @@ function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdenti
 }
 
 export const yugabyteViews: NativeEngineViews = {
+  SchemaTableFacts: TableSignalFacts,
+  SchemaIndexKeyDetail: IndexKeyDetail,
   hasOperationalHealth: (report: Report) => {
     const s = report.snapshot;
     return Boolean(yugabyteTerminationHistory(s))

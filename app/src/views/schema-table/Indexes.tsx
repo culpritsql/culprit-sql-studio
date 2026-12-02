@@ -10,11 +10,12 @@ import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { indexKey, indexUsage, plannedQueryCount } from "../../lib/index-usage";
 import { setState } from "../../lib/store";
-import { NativeSchemaIndexRows } from "../engine-registry";
+import { engineUi, NativeSchemaIndexRows } from "../engine-registry";
 
 /** Each index: keys, the captured queries that use it, reads and writes, size, and what its counters do and don't show. */
 export function Indexes({ report, table, indexes }: { report: Report; table: TableStat; indexes: IndexStat[] }) {
   const engine = report.snapshot.server.engine;
+  const IndexKeyDetail = engineUi(engine)?.views.SchemaIndexKeyDetail;
   const sourceState = report.snapshot.sources?.find((source) => source.source === SOURCE_IDS.INDEXES)?.state ?? null;
   const usageId = useId();
   const usage = useMemo(() => indexUsage(report), [report]);
@@ -89,7 +90,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                     </td>
                     <td className="ix-keys mono">
                       <span className="ix-key-list" title={i.columns.join(", ")}>{i.columns.join(", ")}</span>
-                      {i.docdb && <div className="muted">{i.docdb.hash_columns.length ? `HASH (${i.docdb.hash_columns.join(", ")})` : t("ui.indexes.range_sharded")}{i.docdb.tablets != null ? ` · ${t("ui.indexes.tablets", { n: i.docdb.tablets, count: String(i.docdb.tablets) })}` : ""}</div>}
+                      {IndexKeyDetail && <IndexKeyDetail index={i} />}
                       {i.include.length > 0 && (
                         <div className="muted" title={`INCLUDE (${i.include.join(", ")})`}>
                           + {i.include.join(", ")}

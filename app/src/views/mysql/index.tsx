@@ -15,6 +15,7 @@ import { percent } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } from "../engine-registry";
+import { ColumnStatistics } from "./ColumnStatistics";
 import { Galera } from "./Galera";
 import { GroupReplication } from "./GroupReplication";
 
@@ -86,6 +87,7 @@ function MysqlMetadata({ row }: { row: MysqlErrorLogObservation }) {
 }
 
 export const mysqlViews: NativeEngineViews = {
+  SchemaColumnStatistics: ColumnStatistics,
   hasOperationalHealth: (report: Report) => Boolean(mysqlClusterHealth(report.snapshot)),
   OperationalHealthCards: MysqlOperationalHealthCards,
   hasHealthEvidence: (report: Report) => (report.group_replication?.length ?? 0) > 0 || (report.galera?.length ?? 0) > 0,

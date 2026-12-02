@@ -1,0 +1,110 @@
+import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { Engine } from "../gen/Engine";
+import type { Finding } from "../gen/Finding";
+import type { IndexStat } from "../gen/IndexStat";
+import type { Report } from "../gen/Report";
+import type { TableStat } from "../gen/TableStat";
+import { partial } from "../test/fixtures";
+import { seventh, withSeventhProfile } from "../test/seventh-engine";
+import { SignalEvidence, TableSignalFacts } from "./BeyondTime";
+
+const table = partial<TableStat>({ schema: "sales", name: "orders" });
+const index = partial<IndexStat>({
+  schema: table.schema, table: table.name, name: "orders_by_id", columns: ["id"],
+  contention: {
+    row_lock_wait_ms: 200, row_lock_waits: 2, page_lock_wait_ms: 0, page_lock_waits: 0,
+    page_latch_wait_ms: 1_000, page_latch_waits: 1, sequential_key: true, lock_escalations: 3,
+  },
+});
+
+function reportFor(engine: Engine, product?: string): Report {
+  return partial<Report>({
+    findings: [],
+    snapshot: {
+      server: { engine, product },
+      constraints: [{ schema: table.schema, table: table.name, name: "orders_total" }],
+      indexes: [index, { ...index, schema: "other", name: "other_index" }],
+      histograms: null,
+    },
+  });
+}
+
+function labels(markup: string): string[] {
+  return Array.from(markup.matchAll(/<div class="l">([^<]+)<\/div>/g), (match) => match[1]!);
+}
+
+test("native table facts keep their positions relative to shared constraint status", () => {
+  const ysql = partial<TableStat>({ ...table, storage: { docdb: { tablets: 0, hash_key_columns: null, colocated: true } } });
+  const placement = renderToStaticMarkup(<TableSignalFacts report={reportFor("yugabyte")} table={ysql} />);
+  expect(labels(placement)).toEqual(["DocDB tablets", "Sharding", "Validation deferred"]);
+  expect(placement).toContain('<div class="v">0</div>');
+  expect(placement).toContain('<div class="v">unknown</div>');
+
+  const heap = partial<TableStat>({ ...table, updates: 100, data_bytes: 4096, storage: { hot_updates: 0, new_page_updates: 0, bloat_bytes: 1024, fillfactor: null } });
+  for (const product of ["PostgreSQL", "TimescaleDB"]) {
+    const markup = renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres", product)} table={heap} />);
+    expect(labels(markup)).toEqual(["HOT updates", "Empty space", "Not validated"]);
+    expect(markup).toContain("fillfactor 100 · 0 moved to a new page");
+  }
+  expect(labels(renderToStaticMarkup(<TableSignalFacts report={reportFor("postgres")} table={{ ...heap, updates: 99 }} />)))
+    .toEqual(["Empty space", "Not validated"]);
+
+  const contention = renderToStaticMarkup(<TableSignalFacts report={reportFor("mssql")} table={table} />);
+  expect(labels(contention)).toEqual(["Lock waits", "Page latch waits", "Untrusted"]);
+  expect(contention).toContain('<div class="v">200 ms</div>');
+  expect(contention).not.toContain("other_index");
+});
+
+test("column statistics follow shared constraints and distinguish a missing read from a recorded empty one", () => {
+  for (const [product, kind, label] of [["MySQL", "singleton", "Histograms"], ["MariaDB", null, "Column statistics"]] as const) {
+    const report = reportFor("mysql", product);
+    const render = () => renderToStaticMarkup(<TableSignalFacts report={report} table={table} />);
+    expect(labels(render())).toEqual(["Constraints"]);
+    report.snapshot.histograms = [];
+    expect(labels(render())).toEqual(["Constraints", "Histograms"]);
+    expect(render()).toContain("the optimizer guesses for unindexed filters");
+    report.snapshot.histograms = [
+      { schema: table.schema, table: "ORDERS", column: "total", kind, buckets: null },
+      { schema: table.schema, table: "customers", column: "unused_column", kind, buckets: null },
+    ];
+    const markup = render();
+    expect(labels(markup)).toEqual(["Constraints", label]);
+    expect(markup).toContain("1 column");
+    expect(markup).not.toContain("unused_column");
+  }
+});
+
+test("native finding evidence keeps index scope and requires the recorded comparison before showing a delta", () => {
+  const report = reportFor("mssql");
+  const finding = partial<Finding>({ check: "lock-escalations", subject: { name: "sales.orders" }, metrics: [] });
+  const render = () => renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />);
+  expect(render()).toContain('aria-label="Lock escalations on orders"');
+  expect(render()).not.toContain("other_index");
+  expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
+  report.snapshot.escalations_before = { taken_at: "2026-01-02T03:04:05Z", tables: {} };
+  expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
+  finding.metrics = [{ key: "check.lock_escalations.metric.since_previous", label: "Escalations", unit: "count", text: null, value: 0 }];
+  expect(render()).toContain("None since the previous scan");
+  finding.metrics[0]!.value = 2;
+  expect(render()).toContain("2 since the previous scan");
+
+  finding.subject.name = "sales.orders.orders_by_id";
+  for (const check of ["hot-rows", "last-page-insert"]) {
+    finding.check = check;
+    expect(render()).toContain('aria-label="Waits on orders_by_id"');
+    expect(render()).toContain("id only grows, so inserts land on the last page.");
+  }
+  finding.subject.name = "sales.orders.missing";
+  expect(render()).toBe("");
+});
+
+test("a profile without native slots retains portable constraints and omits native evidence", () => {
+  withSeventhProfile(() => {
+    const report = reportFor(seventh);
+    const markup = renderToStaticMarkup(<TableSignalFacts report={report} table={table} />);
+    expect(labels(markup)).toEqual(["Constraints"]);
+    const finding = partial<Finding>({ check: "hot-rows", subject: { name: "sales.orders.orders_by_id" } });
+    expect(renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />)).toBe("");
+  });
+});
