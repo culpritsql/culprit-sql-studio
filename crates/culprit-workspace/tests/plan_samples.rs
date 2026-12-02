@@ -14,10 +14,12 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
         .collect();
     let mut seen = BTreeSet::new();
     for sample in captured::samples() {
-        assert!(seen.insert(sample.product), "Duplicate sample: {:?}", sample.product);
+        let wire_product = serde_json::to_value(sample.product).unwrap();
+        let product_id = wire_product.as_str().unwrap();
+        assert!(seen.insert(product_id.to_owned()), "Duplicate sample: {:?}", sample.product);
         for (name, plan) in sample.names.iter().zip(&sample.plans) {
             assert!(!name.trim().is_empty());
-            assert_eq!(Some(&plan.engine), expected.get(&sample.product), "{:?}", sample.product);
+            assert_eq!(Some(&plan.engine), expected.get(product_id), "{:?}", sample.product);
         }
         assert!(
             !plan_diff(&sample.plans[0], &sample.plans[1]).changes.is_empty(),
@@ -25,7 +27,11 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
             sample.product
         );
     }
-    assert_eq!(seen, expected.into_keys().collect(), "Add captured samples for every product in EngineSpec::products");
+    assert_eq!(
+        seen,
+        expected.into_keys().map(str::to_owned).collect(),
+        "Add captured samples for every product in EngineSpec::products"
+    );
 }
 
 #[test]

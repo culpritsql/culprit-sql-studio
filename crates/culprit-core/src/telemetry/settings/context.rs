@@ -1,6 +1,7 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
 use super::*;
-use crate::{DatabaseProduct, Engine, ServerInfo, Setting};
+use crate::engines::retained_settings_product_id;
+use crate::{Engine, ServerInfo, Setting};
 
 const MAX_NATIVE_VERSION_BYTES: usize = 128;
 
@@ -68,8 +69,8 @@ impl NativeSettingsContext {
             return false;
         }
         let Some(version) = self.normalized_version() else { return false };
-        let Some(product) = server.engine.spec().products().iter().find(|product| product.id == self.format.product())
-        else {
+        let product_id = retained_settings_product_id(self.format);
+        let Some(product) = server.engine.spec().products().iter().find(|product| product.id == product_id) else {
             return false;
         };
         server.product = match self.format {
@@ -89,14 +90,6 @@ impl NativeSettingsFormat {
             Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,
             Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => super::mysql::SETTINGS_ENGINE,
             Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => super::mssql::SETTINGS_ENGINE,
-        }
-    }
-    fn product(self) -> DatabaseProduct {
-        match self {
-            Self::PostgresSettings => DatabaseProduct::Postgres,
-            Self::MysqlGlobalVariables => DatabaseProduct::Mysql,
-            Self::MariaDbGlobalVariables => DatabaseProduct::Mariadb,
-            Self::MssqlSettings | Self::AzureSqlManagedInstanceSettings => DatabaseProduct::Mssql,
         }
     }
 }

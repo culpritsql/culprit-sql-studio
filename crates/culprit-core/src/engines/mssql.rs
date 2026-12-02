@@ -10,6 +10,22 @@ use crate::model::Capability;
 
 pub(super) struct Mssql;
 
+pub(super) const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mssql",
+    label: "SQL Server",
+    plan_format: key!("core.engines.mssql.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
+
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME, c.DATA_TYPE
                FROM INFORMATION_SCHEMA.COLUMNS c
@@ -403,9 +419,7 @@ impl EngineSpec for Mssql {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::Unbounded
     }
-    fn products(&self) -> &'static [ProductSpec] {
-        const PRODUCTS: &[ProductSpec] =
-            &[ProductSpec::primary(DatabaseProduct::Mssql, "SQL Server", key!("core.engines.mssql.plan_format"))];
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn hide_index(&self, _server: &ServerInfo, schema: &str, table: &str, index: &str) -> Option<String> {

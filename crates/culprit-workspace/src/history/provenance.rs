@@ -77,7 +77,9 @@ pub(crate) fn date_new_indexes_traced(
 
 /// MariaDB counting index reads with userstat (performance_schema off).
 fn usage_from_userstat(s: &Snapshot) -> bool {
-    s.server.is_mariadb() && s.server.has(Capability::IndexUsage) && !s.server.has(Capability::PerformanceSchema)
+    s.server.product_descriptor().is_some_and(|product| product.has_userstat_index_counters)
+        && s.server.has(Capability::IndexUsage)
+        && !s.server.has(Capability::PerformanceSchema)
 }
 
 /// Earlier scans read back to date userstat's counters.

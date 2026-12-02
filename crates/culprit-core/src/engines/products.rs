@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::presentation::TextSpec;
+
 /// The database product a provider identified. Product branding does not select an execution provider.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -16,45 +18,65 @@ pub enum DatabaseProduct {
     Sqlite,
 }
 
-/// Product identity owned by an engine specification, without per-query allocation.
+/// Product identity and policy owned by its engine.
 #[derive(Clone, Copy, Debug)]
-pub struct ProductSpec {
-    pub id: DatabaseProduct,
+pub struct ProductDescriptor {
+    pub id: &'static str,
     pub label: &'static str,
     /// Message key: the native plan formats a person can open without a connection.
     pub plan_format: &'static str,
-    /// `None` identifies the provider's default product; named variants match their recorded product prefix.
+    /// Named variants match this recorded product prefix; a primary product has no prefix.
     pub prefix: Option<&'static str>,
     pub wait_history_override: Option<&'static str>,
+    pub index_visibility: Option<IndexVisibility>,
+    pub allows_set_persist: bool,
+    pub sequence_advice: Option<TextSpec>,
+    pub histogram: Option<HistogramStrategy>,
+    pub slow_log_table_lock_time_counts_run: bool,
+    pub has_userstat_index_counters: bool,
 }
 
-impl ProductSpec {
-    pub const fn primary(id: DatabaseProduct, label: &'static str, plan_format: &'static str) -> Self {
-        Self { id, label, plan_format, prefix: None, wait_history_override: None }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexVisibility {
+    Invisible,
+    Ignored,
+}
 
-    pub const fn variant(
-        id: DatabaseProduct,
-        label: &'static str,
-        prefix: &'static str,
-        plan_format: &'static str,
-    ) -> Self {
-        Self { id, label, plan_format, prefix: Some(prefix), wait_history_override: None }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistogramStrategy {
+    AnalyzeUpdateHistogram,
+    AnalyzePersistent,
+}
 
-    pub const fn with_wait_history(mut self, message: &'static str) -> Self {
-        self.wait_history_override = Some(message);
-        self
-    }
+pub type ProductSpec = ProductDescriptor;
 
-    pub fn facts(self) -> ProductFacts {
-        ProductFacts {
-            id: self.id,
-            label: self.label.into(),
-            plan_format: self.plan_format.into(),
-            prefix: self.prefix.map(str::to_string),
-            wait_history_override: self.wait_history_override.map(str::to_string),
-        }
+impl ProductDescriptor {
+    pub fn facts(&self) -> ProductFacts {
+        product_facts(self)
+    }
+}
+
+fn database_product(id: &str) -> Option<DatabaseProduct> {
+    Some(match id {
+        "clickhouse" => DatabaseProduct::Clickhouse,
+        "mssql" => DatabaseProduct::Mssql,
+        "postgres" => DatabaseProduct::Postgres,
+        "timescale" => DatabaseProduct::Timescale,
+        "yugabyte" => DatabaseProduct::Yugabyte,
+        "mysql" => DatabaseProduct::Mysql,
+        "mariadb" => DatabaseProduct::Mariadb,
+        "sqlite" => DatabaseProduct::Sqlite,
+        _ => return None,
+    })
+}
+
+fn product_facts(product: &ProductDescriptor) -> ProductFacts {
+    ProductFacts {
+        id: database_product(product.id).expect("a built-in product must have a wire id"),
+        label: product.label.into(),
+        plan_format: product.plan_format.into(),
+        prefix: product.prefix.map(str::to_string),
+        wait_history_override: product.wait_history_override.map(str::to_string),
     }
 }
 
@@ -121,9 +143,12 @@ mod tests {
                 capabilities: vec![],
                 missing: vec![],
             };
-            assert_eq!(server.database_product(), Some(expected), "{product}");
+            assert_eq!(server.product_descriptor().map(|product| product.facts().id), Some(expected), "{product}");
             assert_eq!(server.name(), label, "{product}");
-            assert_eq!(server.is_mariadb(), expected == DatabaseProduct::Mariadb);
+            assert_eq!(
+                server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run),
+                expected == DatabaseProduct::Mariadb
+            );
             assert_eq!(server.engine, engine);
         }
     }
@@ -140,32 +165,34 @@ mod tests {
         ];
         for (engine, products) in cases {
             let profile = engine.spec();
-            let declared: Vec<_> = profile.products().iter().map(|product| product.id).collect();
+            let declared: Vec<_> = profile.products().iter().map(|product| product.facts().id).collect();
             assert_eq!(declared, products, "{engine:?}");
             for recorded in ["", "UNKNOWN", " MariaDB 11", "mariadb 11", " TimescaleDB", "Timescaledb", "Other MariaDB"]
             {
-                assert_eq!(profile.product(recorded).unwrap().id, products[0], "{engine:?}: {recorded:?}");
+                assert_eq!(profile.product(recorded).unwrap().facts().id, products[0], "{engine:?}: {recorded:?}");
             }
             for recorded in ["MariaDB", "MariaDB-extra", "MariaDB 11.8.9"] {
                 let product = profile.product(recorded).unwrap();
+                let id = product.facts().id;
                 if engine == Engine::Mysql {
                     assert_eq!(
-                        (product.id, product.label, product.wait_history_override),
+                        (id, product.label, product.wait_history_override),
                         (DatabaseProduct::Mariadb, "MariaDB", Some("ui.waits_panel.no_history.mariadb"),)
                     );
                 } else {
-                    assert_eq!(product.id, products[0], "{engine:?}: {recorded:?}");
+                    assert_eq!(id, products[0], "{engine:?}: {recorded:?}");
                 }
             }
             for recorded in ["TimescaleDB", "TimescaleDB-tail", "TimescaleDB 2.31"] {
                 let product = profile.product(recorded).unwrap();
+                let id = product.facts().id;
                 if engine == Engine::Postgres {
                     assert_eq!(
-                        (product.id, product.label, product.wait_history_override),
+                        (id, product.label, product.wait_history_override),
                         (DatabaseProduct::Timescale, "TimescaleDB", None,)
                     );
                 } else {
-                    assert_eq!(product.id, products[0], "{engine:?}: {recorded:?}");
+                    assert_eq!(id, products[0], "{engine:?}: {recorded:?}");
                 }
             }
         }
@@ -193,7 +220,7 @@ mod tests {
             let json = serde_json::to_string(&facts).unwrap();
             let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();
             for (spec, fact) in engine.spec().products().iter().zip(&decoded.products) {
-                assert_eq!(spec.id, fact.id);
+                assert_eq!(database_product(spec.id), Some(fact.id));
                 assert_eq!(spec.label, fact.label);
                 assert_eq!(spec.plan_format, fact.plan_format);
                 assert_eq!(spec.prefix, fact.prefix.as_deref());

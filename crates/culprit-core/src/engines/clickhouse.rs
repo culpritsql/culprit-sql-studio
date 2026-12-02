@@ -4,8 +4,21 @@ use crate::dialect::NewIndex;
 
 pub(super) struct ClickHouse;
 
-const PRODUCTS: &[ProductSpec] =
-    &[ProductSpec::primary(DatabaseProduct::Clickhouse, "ClickHouse", key!("core.engines.clickhouse.plan_format"))];
+const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "clickhouse",
+    label: "ClickHouse",
+    plan_format: key!("core.engines.clickhouse.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position",
@@ -81,7 +94,7 @@ impl EngineSpec for ClickHouse {
     fn default_port(&self) -> Option<u16> {
         Some(8443)
     }
-    fn products(&self) -> &'static [ProductSpec] {
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn connect(&self) -> Connect {

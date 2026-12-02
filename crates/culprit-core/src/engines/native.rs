@@ -191,6 +191,20 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 }
 
+#[cfg(feature = "telemetry")]
+pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSettingsFormat) -> &'static str {
+    use crate::telemetry::NativeSettingsFormat;
+
+    match format {
+        NativeSettingsFormat::PostgresSettings => super::postgres::PRIMARY_PRODUCT.id,
+        NativeSettingsFormat::MysqlGlobalVariables => super::mysql::PRIMARY_PRODUCT.id,
+        NativeSettingsFormat::MariaDbGlobalVariables => super::mysql::MARIADB_PRODUCT.id,
+        NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
+            super::mssql::PRIMARY_PRODUCT.id
+        }
+    }
+}
+
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
     match engine {
         Engine::Mssql => &super::mssql::Mssql,

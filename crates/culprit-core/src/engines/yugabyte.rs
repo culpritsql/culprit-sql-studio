@@ -4,6 +4,22 @@ use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
 pub(super) struct Yugabyte;
 
+const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "yugabyte",
+    label: "YugabyteDB",
+    plan_format: key!("core.engines.yugabyte.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
+
 /// Native TServer identity shared by YSQL read contexts and statement-counter qualification. This is a member
 /// identifier, not a process generation, database identity or proof of cluster-wide visibility.
 pub fn node_member(node: &str) -> Option<crate::telemetry::SharedResourceIdentity> {
@@ -254,9 +270,7 @@ impl EngineSpec for Yugabyte {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::FromCatalog
     }
-    fn products(&self) -> &'static [ProductSpec] {
-        const PRODUCTS: &[ProductSpec] =
-            &[ProductSpec::primary(DatabaseProduct::Yugabyte, "YugabyteDB", key!("core.engines.yugabyte.plan_format"))];
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn unused_index_advice(&self, _server: &ServerInfo, _table_kind: Option<&str>) -> String {

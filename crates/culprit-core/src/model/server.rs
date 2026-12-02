@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Capability, Engine, MissingCapability};
+use crate::engines::ProductDescriptor;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -67,18 +68,12 @@ impl ServerInfo {
     }
 
     /// The identified product, independently of the provider's execution family.
-    pub fn database_product(&self) -> Option<crate::DatabaseProduct> {
-        self.engine.spec().product(&self.product).map(|product| product.id)
+    pub fn product_descriptor(&self) -> Option<&'static ProductDescriptor> {
+        self.engine.spec().product(&self.product)
     }
 
     /// The server's product name in sentences, from its provider's declared identities.
     pub fn name(&self) -> &'static str {
-        self.engine.spec().product(&self.product).map_or_else(|| self.engine.label(), |product| product.label)
-    }
-
-    /// MariaDB, which Culprit reads through the MySQL provider: where the two differ (histograms, userstat, ignored
-    /// indexes), the rules ask this.
-    pub fn is_mariadb(&self) -> bool {
-        self.database_product() == Some(crate::DatabaseProduct::Mariadb)
+        self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
     }
 }

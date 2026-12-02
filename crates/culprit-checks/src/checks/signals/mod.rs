@@ -110,10 +110,6 @@ pub(crate) fn engine_name(snapshot: &Snapshot) -> &'static str {
     snapshot.server.name()
 }
 
-pub(crate) fn is_mariadb(snapshot: &Snapshot) -> bool {
-    snapshot.server.is_mariadb()
-}
-
 /// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words
 /// every window is said in ([`culprit_core::last_span`]), never "1277.0 days".
 pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {

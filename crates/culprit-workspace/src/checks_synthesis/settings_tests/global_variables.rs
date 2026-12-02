@@ -121,7 +121,10 @@ impl culprit_checks::pipeline::Prepare for GlobalWitness {
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());
         assert_eq!(snapshot.setting("performance_schema").unwrap().value, "OFF");
-        assert_eq!(snapshot.server.is_mariadb(), self.format == NativeSettingsFormat::MariaDbGlobalVariables);
+        assert_eq!(
+            snapshot.server.product_descriptor().is_some_and(|product| product.id == "mariadb"),
+            self.format == NativeSettingsFormat::MariaDbGlobalVariables
+        );
         self.entered.store(true, Ordering::SeqCst);
     }
 }

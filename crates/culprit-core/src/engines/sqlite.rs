@@ -6,6 +6,22 @@ use crate::dialect::{IndexKeys, NewIndex, unique};
 
 pub(super) struct Sqlite;
 
+const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "sqlite",
+    label: "SQLite",
+    plan_format: key!("core.engines.sqlite.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
+
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns:
         "/* culprit */ SELECT 'main', m.name, CASE m.type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END, p.name, p.type
@@ -143,9 +159,7 @@ impl EngineSpec for Sqlite {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::Unsupported
     }
-    fn products(&self) -> &'static [ProductSpec] {
-        const PRODUCTS: &[ProductSpec] =
-            &[ProductSpec::primary(DatabaseProduct::Sqlite, "SQLite", key!("core.engines.sqlite.plan_format"))];
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn unused_index_advice(&self, _server: &ServerInfo, _table_kind: Option<&str>) -> String {

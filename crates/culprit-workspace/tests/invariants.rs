@@ -1915,7 +1915,7 @@ fn an_upsert_is_said_to_insert_or_update() {
 #[test]
 fn a_mariadb_slow_log_in_a_table_says_what_it_does_to_lock_time() {
     for (name, report) in demo_reports() {
-        if !report.snapshot.server.is_mariadb() {
+        if !report.snapshot.server.product_descriptor().is_some_and(|product| product.id == "mariadb") {
             continue;
         }
         for f in &report.findings {

@@ -9,6 +9,36 @@ mod connection_outcomes;
 
 pub(super) struct Mysql;
 
+pub(super) const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mysql",
+    label: "MySQL",
+    plan_format: key!("core.engines.mysql.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: Some(IndexVisibility::Invisible),
+    allows_set_persist: true,
+    sequence_advice: Some(TextSpec { key: catalog_key!("check.chatty_query.sequence.mysql"), args: &[] }),
+    histogram: Some(HistogramStrategy::AnalyzeUpdateHistogram),
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+pub(super) const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mariadb",
+    label: "MariaDB",
+    plan_format: key!("core.engines.mysql.mariadb_plan_format"),
+    prefix: Some("MariaDB"),
+    wait_history_override: Some(key!("ui.waits_panel.no_history.mariadb")),
+    index_visibility: Some(IndexVisibility::Ignored),
+    allows_set_persist: false,
+    sequence_advice: Some(TextSpec { key: catalog_key!("check.chatty_query.sequence.mariadb"), args: &[] }),
+    histogram: Some(HistogramStrategy::AnalyzePersistent),
+    slow_log_table_lock_time_counts_run: true,
+    has_userstat_index_counters: true,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
+
 /// One Performance Schema event belongs to a physical thread and its native timer generation.
 #[cfg(feature = "telemetry")]
 pub fn activity_statement_identity(
@@ -39,12 +69,21 @@ fn version_pair(server: &ServerInfo) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-fn index_hiding(server: &ServerInfo) -> Option<&'static str> {
-    let version = version_pair(server)?;
-    if server.is_mariadb() {
-        (version >= (10, 6)).then_some("IGNORED")
-    } else {
-        (version >= (8, 0)).then_some("INVISIBLE")
+fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
+    server
+        .product_descriptor()
+        .filter(|resolved| PRODUCTS.iter().any(|product| product.id == resolved.id))
+        .unwrap_or(&PRIMARY_PRODUCT)
+}
+
+fn index_visibility(server: &ServerInfo) -> IndexVisibility {
+    mysql_product(server).index_visibility.unwrap_or(IndexVisibility::Invisible)
+}
+
+fn supports_index_hiding(visibility: IndexVisibility, version: (u32, u32)) -> bool {
+    match visibility {
+        IndexVisibility::Ignored => version >= (10, 6),
+        IndexVisibility::Invisible => version >= (8, 0),
     }
 }
 
@@ -216,10 +255,9 @@ impl NativeEngineSpec for Mysql {
         let index = &change.index;
         let target = self.qualified(&[&index.schema, &index.table]);
         let name = self.quote(&index.name);
-        let (visibility, summary) = if change.server.is_mariadb() {
-            ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name))
-        } else {
-            ("VISIBLE", t!("common.bring_back.mysql", index = &index.name))
+        let (visibility, summary) = match index_visibility(change.server) {
+            IndexVisibility::Ignored => ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name)),
+            IndexVisibility::Invisible => ("VISIBLE", t!("common.bring_back.mysql", index = &index.name)),
         };
         change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
     }
@@ -305,34 +343,31 @@ impl EngineSpec for Mysql {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::FromCatalog
     }
-    fn products(&self) -> &'static [ProductSpec] {
-        const PRODUCTS: &[ProductSpec] = &[
-            ProductSpec::primary(DatabaseProduct::Mysql, "MySQL", key!("core.engines.mysql.plan_format")),
-            ProductSpec::variant(
-                DatabaseProduct::Mariadb,
-                "MariaDB",
-                "MariaDB",
-                key!("core.engines.mysql.mariadb_plan_format"),
-            )
-            .with_wait_history(key!("ui.waits_panel.no_history.mariadb")),
-        ];
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn unused_index_advice(&self, server: &ServerInfo, _table_kind: Option<&str>) -> String {
-        if version_pair(server).is_none() {
-            t!("core.engines.mysql.unused_index.unknown_version")
-        } else if index_hiding(server) == Some("IGNORED") {
-            t!("core.engines.mysql.unused_index.ignored")
-        } else if server.is_mariadb() {
-            t!("core.engines.mysql.unused_index.mariadb_cant_hide")
-        } else if index_hiding(server).is_none() {
-            t!("core.engines.mysql.unused_index.mysql_cant_hide")
-        } else {
-            t!("core.engines.mysql.unused_index.invisible")
+        let Some(version) = version_pair(server) else {
+            return t!("core.engines.mysql.unused_index.unknown_version");
+        };
+        let visibility = index_visibility(server);
+        match (visibility, supports_index_hiding(visibility, version)) {
+            (IndexVisibility::Ignored, true) => t!("core.engines.mysql.unused_index.ignored"),
+            (IndexVisibility::Ignored, false) => t!("core.engines.mysql.unused_index.mariadb_cant_hide"),
+            (IndexVisibility::Invisible, false) => t!("core.engines.mysql.unused_index.mysql_cant_hide"),
+            (IndexVisibility::Invisible, true) => t!("core.engines.mysql.unused_index.invisible"),
         }
     }
     fn hide_index(&self, server: &ServerInfo, schema: &str, table: &str, index: &str) -> Option<String> {
-        let state = index_hiding(server)?;
+        let version = version_pair(server)?;
+        let visibility = index_visibility(server);
+        if !supports_index_hiding(visibility, version) {
+            return None;
+        }
+        let state = match visibility {
+            IndexVisibility::Ignored => "IGNORED",
+            IndexVisibility::Invisible => "INVISIBLE",
+        };
         Some(format!("ALTER TABLE {} ALTER INDEX {} {state};", self.qualified(&[schema, table]), self.quote(index)))
     }
     fn constraint_validation(&self) -> ConstraintValidation {
@@ -373,7 +408,10 @@ impl EngineSpec for Mysql {
         Some(t!("core.engines.mysql.deadlocks"))
     }
     fn inactive_index_state(&self, server: &ServerInfo) -> crate::IndexState {
-        if server.is_mariadb() { crate::IndexState::Ignored } else { crate::IndexState::Invisible }
+        match index_visibility(server) {
+            IndexVisibility::Ignored => crate::IndexState::Ignored,
+            IndexVisibility::Invisible => crate::IndexState::Invisible,
+        }
     }
     fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
@@ -419,7 +457,7 @@ impl EngineSpec for Mysql {
 
     fn change_setting(&self, server: &ServerInfo, name: &str, value: &str) -> SettingChange {
         let literal = self.sql_syntax().setting_literal(value);
-        if !server.is_mariadb() && crate::version_at_least(&server.version, [8, 0, 0]) {
+        if mysql_product(server).allows_set_persist && crate::version_at_least(&server.version, [8, 0, 0]) {
             return SettingChange {
                 how: t!("core.engines.mysql.change_setting.persist", name = name, value = value),
                 sql: literal.map(|literal| format!("SET PERSIST {name} = {literal};")),
@@ -508,11 +546,8 @@ impl EngineSpec for Mysql {
         t!("queries.bulk_insert.mysql")
     }
     fn sequence_allocation_advice(&self, server: &ServerInfo) -> SequenceAllocationAdvice {
-        SequenceAllocationAdvice::CounterSequence(if server.is_mariadb() {
-            t!("check.chatty_query.sequence.mariadb")
-        } else {
-            t!("check.chatty_query.sequence.mysql")
-        })
+        let advice = mysql_product(server).sequence_advice.expect("MySQL-family products declare sequence advice");
+        SequenceAllocationAdvice::CounterSequence(advice.render())
     }
     fn deadlocks_keep_latest_only(&self) -> bool {
         true

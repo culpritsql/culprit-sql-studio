@@ -41,6 +41,8 @@ pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
+#[cfg(feature = "telemetry")]
+pub(crate) use native::retained_settings_product_id;
 pub use policy_values::{
     CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, IndexWriteAccounting, LockCapture, LockHistory, OnlineIndexDdlKind,
@@ -49,8 +51,11 @@ pub use policy_values::{
 };
 #[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
+pub(crate) use presentation::TextSpec;
 pub use presentation::{Connect, EvidencePresentation, Refusal, StatisticsFreshness};
+pub(crate) use products::IndexVisibility;
 pub use products::{DatabaseProduct, ProductFacts, ProductSpec};
+pub use products::{HistogramStrategy, ProductDescriptor};
 pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
@@ -136,9 +141,9 @@ pub trait EngineSpec: Send + Sync {
     /// Whether a finite last catalog boundary can establish that inserts will run out of range partitions.
     fn partition_tail(&self) -> PartitionTail;
     /// The provider's default product followed by any independently identified products it also serves.
-    fn products(&self) -> &'static [ProductSpec];
+    fn products(&self) -> &'static [ProductDescriptor];
 
-    fn product(&self, recorded: &str) -> Option<&'static ProductSpec> {
+    fn product(&self, recorded: &str) -> Option<&'static ProductDescriptor> {
         let products = self.products();
         products
             .iter()

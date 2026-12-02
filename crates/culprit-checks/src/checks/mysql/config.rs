@@ -147,13 +147,17 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
                     sql: change.sql,
                     // What the table costs the lock time every check reads: the reason Culprit asks for it said
                     // beside it.
-                    cost: snapshot.server.is_mariadb().then(|| {
-                        [
-                            t!("check.config.slow_query_log.fix_cost.mariadb_lock_time"),
-                            t!("check.config.slow_query_log.fix_cost.leaving_table_out"),
-                        ]
-                        .join(" ")
-                    }),
+                    cost: snapshot
+                        .server
+                        .product_descriptor()
+                        .is_some_and(|product| product.slow_log_table_lock_time_counts_run)
+                        .then(|| {
+                            [
+                                t!("check.config.slow_query_log.fix_cost.mariadb_lock_time"),
+                                t!("check.config.slow_query_log.fix_cost.leaving_table_out"),
+                            ]
+                            .join(" ")
+                        }),
                 },
             );
             f.impact.score = 4.0;

@@ -5,7 +5,20 @@ use ts_rs::TS;
 #[cfg(doc)]
 use crate::Engine;
 use crate::catalog_key;
-use crate::i18n::{self, CatalogKey, StoredCatalogKey};
+use crate::i18n::{self, Arg, CatalogKey, StoredCatalogKey};
+
+#[derive(Clone, Copy, Debug)]
+pub struct TextSpec {
+    pub key: CatalogKey<'static>,
+    pub args: &'static [(&'static str, &'static str)],
+}
+
+impl TextSpec {
+    pub fn render(&self) -> String {
+        let args: Vec<_> = self.args.iter().map(|&(name, value)| (name, Arg::from(value))).collect();
+        i18n::t(self.key, &args)
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

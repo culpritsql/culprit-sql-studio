@@ -2,6 +2,7 @@
 
 use crate::checks::signals::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
+use culprit_core::engines::HistogramStrategy;
 
 pub fn missing_histogram_info() -> CheckInfo {
     CheckInfo {
@@ -31,9 +32,7 @@ pub struct GuessedFilter<'s> {
     /// The share EXPLAIN showed for the step, in percent: the guess.
     guess: f64,
     queries: Vec<&'s QueryStat>,
-    /// MariaDB counts the condition as keeping every row and collects column statistics; MySQL guesses a fixed share
-    /// and builds histograms.
-    mariadb: bool,
+    histogram_strategy: HistogramStrategy,
     severity: Severity,
 }
 
@@ -71,7 +70,11 @@ fn no_choice(snapshot: &Snapshot, q: &QueryStat, plan: &culprit_core::Plan, node
 
 fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
     let Some(histograms) = snapshot.histograms.as_ref() else { return Vec::new() };
-    let mariadb = is_mariadb(snapshot);
+    let histogram_strategy = snapshot
+        .server
+        .product_descriptor()
+        .and_then(|product| product.histogram)
+        .unwrap_or(HistogramStrategy::AnalyzeUpdateHistogram);
     let has_histogram = |table: &str, column: &str| {
         histograms.iter().any(|h| h.table.eq_ignore_ascii_case(table) && h.column.eq_ignore_ascii_case(column))
     };
@@ -114,13 +117,12 @@ fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
             // for BETWEEN (and their products for several conditions); MariaDB without statistics for the column counts
             // the condition as keeping every row, 100%. Anything else came from somewhere other than a guess.
             let Some(filtered) = node.facts().estimated_filtered_percent else { continue };
-            let guess = if mariadb {
-                (filtered - 100.0).abs() < 0.01
-            } else {
-                culprit_plans::insights::mysql_guessed_filtered(
+            let guess = match histogram_strategy {
+                HistogramStrategy::AnalyzePersistent => (filtered - 100.0).abs() < 0.01,
+                HistogramStrategy::AnalyzeUpdateHistogram => culprit_plans::insights::mysql_guessed_filtered(
                     filtered,
                     culprit_plans::insights::condition_count(&predicate),
-                )
+                ),
             };
             if !guess || no_choice(snapshot, q, plan, node) {
                 continue;
@@ -149,26 +151,29 @@ fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
                 } else {
                     Severity::Low
                 };
-            GuessedFilter { schema, table, columns, guess, queries, mariadb, severity }
+            GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, severity }
         })
         .collect()
 }
 
 fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) -> Finding {
-    let GuessedFilter { schema, table, columns, guess, queries, mariadb, .. } = guessed;
+    let GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, .. } = guessed;
     let engine = engine_name(snapshot);
     let name = format!("{schema}.{table}");
     let mut f = finding("missing-histogram", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
     f.facts.focuses_plan_view = true;
     let list = format::list(&columns);
-    f.title = if mariadb {
-        t!("check.missing_histogram.title.mariadb", engine = engine, table = &table, columns = &list)
-    } else {
-        t!("check.missing_histogram.title.mysql", engine = engine, table = &table, columns = &list)
+    f.title = match histogram_strategy {
+        HistogramStrategy::AnalyzePersistent => {
+            t!("check.missing_histogram.title.mariadb", engine = engine, table = &table, columns = &list)
+        }
+        HistogramStrategy::AnalyzeUpdateHistogram => {
+            t!("check.missing_histogram.title.mysql", engine = engine, table = &table, columns = &list)
+        }
     };
     // MariaDB doesn't guess a share: without statistics for a column it counts the condition as keeping every row.
-    f.summary = match (mariadb, queries.as_slice()) {
-        (true, [one]) => t!(
+    f.summary = match (histogram_strategy, queries.as_slice()) {
+        (HistogramStrategy::AnalyzePersistent, [one]) => t!(
             "check.missing_histogram.summary.mariadb_one",
             handle = capitalize(&query_handle(one)),
             table = &table,
@@ -176,7 +181,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
             engine = engine,
             guess = format!("{guess:.0}")
         ),
-        (true, _) => t!(
+        (HistogramStrategy::AnalyzePersistent, _) => t!(
             "check.missing_histogram.summary.mariadb_many",
             count = queries.len().to_string(),
             table = &table,
@@ -184,7 +189,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
             engine = engine,
             guess = format!("{guess:.0}")
         ),
-        (false, [one]) => t!(
+        (HistogramStrategy::AnalyzeUpdateHistogram, [one]) => t!(
             "check.missing_histogram.summary.mysql_one",
             handle = capitalize(&query_handle(one)),
             table = &table,
@@ -192,7 +197,7 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
             engine = engine,
             guess = format!("{guess:.2}")
         ),
-        (false, _) => t!(
+        (HistogramStrategy::AnalyzeUpdateHistogram, _) => t!(
             "check.missing_histogram.summary.mysql_many",
             count = queries.len().to_string(),
             table = &table,
@@ -215,18 +220,17 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
     let target = qualified(Engine::Mysql, &schema, &table);
     f.facts.histogram_columns = columns.clone();
     let quoted = columns.iter().map(|c| quote(Engine::Mysql, c)).collect::<Vec<_>>().join(", ");
-    f.fix = Some(if mariadb {
-        Fix {
+    f.fix = Some(match histogram_strategy {
+        HistogramStrategy::AnalyzePersistent => Fix {
             summary: t!("check.missing_histogram.fix.mariadb"),
             sql: Some(format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({quoted}) INDEXES ();")),
             cost: Some(t!("check.missing_histogram.fix.cost_mariadb")),
-        }
-    } else {
-        Fix {
+        },
+        HistogramStrategy::AnalyzeUpdateHistogram => Fix {
             summary: t!("check.missing_histogram.fix.mysql"),
             sql: Some(format!("ANALYZE TABLE {target} UPDATE HISTOGRAM ON {quoted} WITH 64 BUCKETS;")),
             cost: Some(t!("check.missing_histogram.fix.cost_mysql")),
-        }
+        },
     });
     f.verify = vec![t!("check.missing_histogram.verify")];
     f

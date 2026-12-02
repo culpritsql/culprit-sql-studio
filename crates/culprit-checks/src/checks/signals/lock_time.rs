@@ -44,7 +44,9 @@ pub(crate) fn lock_time_counts_the_run(snapshot: &Snapshot, q: &QueryStat) -> bo
     let setting = |name: &str| snapshot.setting(name).map(|s| s.value.trim().to_ascii_uppercase());
     let slow_log_to_table = setting("log_output").is_some_and(|v| v.contains("TABLE"))
         && ["slow_query_log", "log_slow_query"].iter().any(|n| setting(n).is_some_and(|v| crate::config::is_on(&v)));
-    if !is_mariadb(snapshot) || !slow_log_to_table {
+    if !snapshot.server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run)
+        || !slow_log_to_table
+    {
         return false;
     }
     let logged = setting("long_query_time")

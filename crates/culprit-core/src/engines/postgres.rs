@@ -19,6 +19,36 @@ pub fn activity_statement_identity(
 
 pub(super) struct Postgres;
 
+pub(super) const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "postgres",
+    label: "PostgreSQL",
+    plan_format: key!("core.engines.postgres.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const TIMESCALE_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "timescale",
+    label: "TimescaleDB",
+    plan_format: key!("core.engines.postgres.timescale_plan_format"),
+    prefix: Some("TimescaleDB"),
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, TIMESCALE_PRODUCT];
+
 pub(super) fn session_reset_advice(command: &str) -> Option<String> {
     matches!(command, "discard" | "reset").then(|| t!("core.engines.postgres.session_reset"))
 }
@@ -335,16 +365,7 @@ impl EngineSpec for Postgres {
     fn partition_tail(&self) -> PartitionTail {
         PartitionTail::FromCatalog
     }
-    fn products(&self) -> &'static [ProductSpec] {
-        const PRODUCTS: &[ProductSpec] = &[
-            ProductSpec::primary(DatabaseProduct::Postgres, "PostgreSQL", key!("core.engines.postgres.plan_format")),
-            ProductSpec::variant(
-                DatabaseProduct::Timescale,
-                "TimescaleDB",
-                "TimescaleDB",
-                key!("core.engines.postgres.timescale_plan_format"),
-            ),
-        ];
+    fn products(&self) -> &'static [ProductDescriptor] {
         PRODUCTS
     }
     fn unused_index_advice(&self, _server: &ServerInfo, table_kind: Option<&str>) -> String {

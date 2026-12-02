@@ -1068,7 +1068,7 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
                 let keeps =
                     t!("support.lock_holder.mysql.keeps", logging = logging, bar = &bar, server = server.name());
                 // MariaDB writing its slow log to a table counts a statement's whole run as its lock time.
-                if server.is_mariadb() {
+                if server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run) {
                     [keeps, t!("check.config.slow_query_log.fix_cost.mariadb_lock_time")].join(" ")
                 } else {
                     keeps

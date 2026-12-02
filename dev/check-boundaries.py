@@ -1148,7 +1148,7 @@ PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Res
 PORTABLE_SPEC_TYPES = {
     "Ability", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
     "ConstraintValidation", "CounterResetBasis", "Dialect", "EngineAbilities", "EvidencePresentation", "Fix",
-    "IndexWriteAccounting", "LockHistory", "OnlineIndexDdlKind", "PartitionTail", "ProductSpec", "QueryFamilyGrouping",
+    "IndexWriteAccounting", "LockHistory", "OnlineIndexDdlKind", "PartitionTail", "ProductDescriptor", "QueryFamilyGrouping",
     "Refusal", "ReplicaLagKind", "SequenceAllocationAdvice", "ServerInfo", "SessionAction", "SessionIdFormat",
     "SettingChange", "SqlSyntax", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage",
     "WaitReportPeriod", "WaitSampling", "crate::ConnectionSecuritySpec", "crate::FileKind", "crate::IndexState",
@@ -1841,6 +1841,7 @@ BROWSER_CATALOG_RAW = {
         "i18n::t(key)", "i18n::t(i18n::borrow_catalog_key(&r.message))",
         "i18n::t(i18n::borrow_catalog_key(&hint))", "i18n::t(key)",
     ),
+    "crates/culprit-core/src/engines/presentation.rs": ("i18n::t(self.key)",),
     "crates/culprit-core/src/engines/statement_metrics.rs": ("i18n::t(rows.per_run_key())",),
     "crates/culprit-core/src/events.rs": ("i18n::t(key)",),
     "crates/culprit-core/src/finding.rs": ("i18n::t(key)", "i18n::t(key)"),
