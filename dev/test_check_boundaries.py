@@ -1621,10 +1621,35 @@ class NativeSpecBoundaryTests(unittest.TestCase):
                         "impl EngineSpec for First { fn policy(&self) -> bool { helper() } }")
         self.reject(r"first.rs:.*(?:native_spec|\.read\()")
 
+    def test_portable_default_refuses_native_call_in_declaration_file_helper(self):
+        self.replace_in(self.portable, "fn policy(&self) -> bool { true }", "fn policy(&self) -> bool { helper() }")
+        self.replace_in(self.portable, "impl Engine {", "fn helper() -> bool { true } impl Engine {")
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.portable, "fn helper() -> bool { true }",
+                        "fn helper() -> bool { native_spec(Engine::First).read() }")
+        self.reject(r"portable EngineSpec reaches the native spec at .*engines/mod.rs:.*(?:native_spec|\.read)")
+
+    def test_portable_region_refuses_native_method_item(self):
+        self.replace_in(self.first, "impl EngineSpec for First {}", """
+            fn portable_callback(_: &First) -> bool { true }
+            impl EngineSpec for First {
+                fn policy(&self) -> bool { Some(self).is_some_and(portable_callback) }
+            }
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.first, "is_some_and(portable_callback)", "is_some_and(First::read)")
+        self.reject(r"first.rs:.*::read")
+
+    def test_portable_region_refuses_bare_native_method_name(self):
+        self.replace_in(self.first, "impl EngineSpec for First {}",
+                        "impl EngineSpec for First { fn policy(&self) -> bool { let _callback = read; true } }")
+        self.reject(r"first.rs:.*read")
+
     def test_portable_region_accepts_native_calls_in_native_impl_and_module_namesakes(self):
         self.replace_in(self.first, "impl NativeEngineSpec for First {}",
                         "use super::NativeEngineSpec as Native; "
-                        "use super::native_spec as select; mod read {} "
+                        "use super::native_spec as select; mod read { pub fn other() {} } "
+                        "use self::read::{other}; fn helper() { read::other(); other(); } "
                         "impl Native for First { fn read(&self) -> bool { select(Engine::Second).read() } }")
         BOUNDARIES.verify_native_spec_boundary(self.root)
 
@@ -1646,6 +1671,43 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             fn another_native_spec() -> &'static Native { native_spec(Engine::First) }
         """)
         self.reject(r"only native_spec may return a native spec trait object \(type alias\)")
+
+    def test_native_selector_refuses_trait_object_after_fixed_size_array(self):
+        self.native.write_text(self.native.read_text() + """
+            fn another_native_spec(_engine: Engine) -> ([u8; 16], bool) {
+                ([0; 16], true)
+            }
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "([u8; 16], bool)", "([u8; 16], &'static dyn NativeEngineSpec)")
+        self.replace_in(self.native, "([0; 16], true)", "([0; 16], native_spec(_engine))")
+        self.reject(r"only native_spec may return a native spec trait object \(another_native_spec\)")
+
+    def test_native_selector_refuses_alias_of_compound_trait_object_result(self):
+        self.native.write_text(self.native.read_text() + """
+            type Selection = ([u8; 16], bool);
+            fn another_native_spec(_engine: Engine) -> Selection {
+                ([0; 16], true)
+            }
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "([u8; 16], bool)", "([u8; 16], &'static dyn NativeEngineSpec)")
+        self.replace_in(self.native, "([0; 16], true)", "([0; 16], native_spec(_engine))")
+        self.reject(r"only native_spec may return a native spec trait object \(type alias\)")
+
+    def test_portable_signature_refuses_snapshot_after_nested_const_block(self):
+        self.replace_in(self.portable, "fn policy(&self) -> bool { true }",
+                        "fn policy(&self) -> ([u8; { 2 }], Option<bool>) { ([0; 2], None) }")
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.portable, "{ 2 }], Option<bool>", "{ let width = 2; width }], Option<crate::model::Snapshot>")
+        self.reject(r"crate::model::Snapshot, outside the portable type allow-list")
+
+    def test_native_selector_refuses_opaque_type_macro(self):
+        self.native.write_text(self.native.read_text() + """
+            macro_rules! result { () => { &'static dyn NativeEngineSpec } }
+            fn second(engine: Engine) -> result!{} { native_spec(engine) }
+        """)
+        self.reject(r"cannot scan Rust type reliably")
 
     def test_native_result_ratchet_accepts_engine_neutral_variant(self):
         with patch.object(BOUNDARIES, "SPEC_VARIANT_CEILING", 0):

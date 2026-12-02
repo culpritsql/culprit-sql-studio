@@ -1135,8 +1135,11 @@ MODEL_ITEM = re.compile(r"\b(enum|struct)\s+([A-Z]\w*)\s*(?:<[^;{]*?>\s*)?(?:whe
 MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)")
 # Serialized field names may use snake_case, kebab-case or camelCase.
 ENGINE_FIELD = re.compile(rf"(?i:{alternatives(ENGINE_DIRS)})(?=[_-]|[A-Z])")
-RETURN_TYPE = re.compile(r"\s*->\s*(.+?)(?=\bwhere\b|[;{])", re.DOTALL)
-TRAIT_METHOD = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?:<[^;{]*?>\s*)?\(")
+RETURN_ARROW = re.compile(r"\s*->\s*")
+RUST_FUNCTION = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?=[<(])")
+TYPE_ALIAS = re.compile(r"\btype\s+(?:r#)?(\w+)\b")
+TYPE_DELIMITERS = re.compile(r"->|(?<!#)\bwhere\b|[()\[\]{}<>=;]")
+TYPE_GROUPS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 SPEC_RESULT_TRAITS = {("engines",): "EngineSpec", ("engines", "native"): "NativeEngineSpec"}
 PRIMITIVE_TYPES = set("bool char str f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize".split())
 PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Result": "result", "Box": "boxed"}
@@ -1200,12 +1203,61 @@ def generic_type_parameters(module):
         yield (*module.name, decl[1]), params
 
 
+def type_boundary(syntax, start, stops):
+    """Find an outer type delimiter in already masked Rust syntax."""
+    angles = 0
+    skip = start
+    for token in TYPE_DELIMITERS.finditer(syntax, start):
+        if token.start() < skip:
+            continue
+        spelling = token[0]
+        if not angles and spelling in stops:
+            if spelling == "{" and re.search(r"\w\s*!\s*$", syntax[start:token.start()]):
+                break  # The brace belongs to a type macro, not a function body.
+            return token
+        if spelling in TYPE_GROUPS:
+            skip = after_balanced(syntax, token.end(), TYPE_GROUPS[spelling], spelling)
+        elif spelling == "<":
+            angles += 1
+        elif spelling == ">" and angles:
+            angles -= 1
+        elif spelling in {")", "]", "}", ">", ";"}:
+            break
+    raise RuntimeError(f"cannot scan Rust type reliably at source offset {start}")
+
+
+def return_type(syntax, params_end):
+    arrow = RETURN_ARROW.match(syntax, params_end)
+    if not arrow:
+        return "", params_end
+    start = arrow.end()
+    boundary = type_boundary(syntax, start, {"where", "{", ";"})
+    return syntax[start:boundary.start()], boundary.start()
+
+
+def alias_type(syntax, alias_end):
+    assignment = type_boundary(syntax, alias_end, {"=", ";"})
+    if assignment[0] == ";":
+        return ""
+    end = type_boundary(syntax, assignment.end(), {"where", ";"})
+    return syntax[assignment.end():end.start()]
+
+
+def function_params_end(syntax, start):
+    if syntax[start:start + 1] == "<":
+        start = type_boundary(syntax, start + 1, {">"}).end()
+    params = re.compile(r"\s*\(").match(syntax, start)
+    if not params:
+        raise RuntimeError(f"cannot scan Rust function parameters reliably at source offset {start}")
+    return after_balanced(syntax, params.end(), PARENTHESES, "(")
+
+
 def trait_methods(module, trait):
     end = after_balanced(module.syntax, trait.end(), BRACES, "{") - 1
     body = module.syntax[trait.end():end]
-    for method in TRAIT_METHOD.finditer(module_surface(body)):
-        end = after_balanced(body, method.end(), PARENTHESES, "(")
-        yield method, body, end, RETURN_TYPE.match(body, end)
+    for method in RUST_FUNCTION.finditer(module_surface(body)):
+        result, _ = return_type(body, function_params_end(body, method.end()))
+        yield method, result
 
 
 def portable_spec_signature_sites(root, module, trait, names):
@@ -1227,9 +1279,8 @@ def portable_spec_signature_sites(root, module, trait, names):
             yield site(method.start(), f"{method[1]} has an unsupported signature")
             continue
         params_close = after_balanced(body, method.end() + 1, PARENTHESES, "(")
-        end = item_end(body, params_close)
-        tail = body[params_close:end].partition("{")[0].removesuffix(";")
-        types = [tail]
+        result, boundary = return_type(body, params_close)
+        types = [result]
         for _, param in comma_separated(body[method.end() + 1:params_close - 1]):
             if not param.strip() or re.fullmatch(r"\s*(?:&\s*(?:'\w+\s*)?)?(?:mut\s+)?self\s*", param):
                 continue
@@ -1241,7 +1292,7 @@ def portable_spec_signature_sites(root, module, trait, names):
         if re.search(r"\bimpl\b", signature):
             yield site(method.start(), f"{method[1]} uses impl Trait")
             continue
-        if re.search(r"\bwhere\b", tail):
+        if re.match(r"\s*where\b", body[boundary:]):
             yield site(method.start(), f"{method[1]} uses a where clause")
             continue
         if re.search(r"\w\s*!", signature):
@@ -1298,12 +1349,13 @@ def spec_and_field_sites(root, rust, crate_modules, sources):
         portable = not engine_owned(path.relative_to(source_root)) and not ENGINE_DIRS.intersection(model)
         if trait_name := SPEC_RESULT_TRAITS.get(model):
             for trait in re.finditer(rf"\btrait\s+{trait_name}\b[^{{]*\{{", module.surface):
-                returned.extend((package, model, result[1], ())
-                                for _, _, _, result in trait_methods(module, trait) if result)
+                returned.extend((package, model, result, ())
+                                for _, result in trait_methods(module, trait) if result)
                 if trait_name == "EngineSpec":
                     portable_traits.append((path, module.offset + trait.start()))
-        for alias in re.finditer(r"\btype\s+([A-Z]\w*)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.surface):
-            edges.setdefault((package, (*model, alias[1])), []).append(alias[2])
+        for alias in TYPE_ALIAS.finditer(module.surface):
+            if alias[1][:1].isupper() and (target := alias_type(module.syntax, alias.end())):
+                edges.setdefault((package, (*model, alias[1])), []).append(target)
         # Type edges and member declarations require syntax. For each declared member, also test
         # its literal serde names and aliases. Macro-generated fields have no declaration to inspect.
         for kind, name, member_names, offset, payload in model_members(module):
@@ -1453,22 +1505,25 @@ def verify_unique_native_spec_result(root, rust, modules, names, selector):
     path, start, end = selector
     for module in modules:
         def native_object(types):
+            if re.search(r"\w\s*!\s*[{(\[]", types):
+                raise RuntimeError(f"{module.path.relative_to(root)}: cannot scan a Rust type macro reliably")
             return re.search(r"\bdyn\b", types) and any(
                 names_native_spec(names, module, path_parts(token[0]), (NATIVE_TRAIT,)) for token in PATH.finditer(types)
             )
 
         # Refuse aliases to a native trait object so the single-selector rule needs no alias traversal.
-        for alias in re.finditer(r"\btype\s+(\w+)(?:<[^;=]*>)?\s*=\s*([^;]+);", module.syntax):
-            if native_object(alias[2]):
+        for alias in TYPE_ALIAS.finditer(module.syntax):
+            if native_object(alias_type(module.syntax, alias.end())):
                 offset = module.offset + alias.start()
                 raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
                                             "only native_spec may return a native spec trait object (type alias)"))
-        for function in TRAIT_METHOD.finditer(module.syntax):
+        for function in RUST_FUNCTION.finditer(module.syntax):
             offset = module.offset + function.start()
             if module.path == path and start <= offset < end:
                 continue
-            params_end = after_balanced(module.syntax, function.end(), PARENTHESES, "(")
-            if (result := RETURN_TYPE.match(module.syntax, params_end)) and native_object(result[1]):
+            params_end = function_params_end(module.syntax, function.end())
+            result, _ = return_type(module.syntax, params_end)
+            if native_object(result):
                 raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
                                             f"only native_spec may return a native spec trait object ({function[1]})"))
 
@@ -1491,14 +1546,18 @@ def verify_portable_spec_dispatch(root, rust, modules, names, portable_module, n
     if not portable or not native:
         raise RuntimeError("expected EngineSpec and NativeEngineSpec declarations in Core's engines")
     verify_portable_spec_header(portable_module, portable, names)
-    native_methods = {method[1] for method, _, _, _ in trait_methods(native_module, native)}
-    for method, _, _, _ in trait_methods(portable_module, portable):
+    native_methods = {method[1] for method, _ in trait_methods(native_module, native)}
+    for method, _ in trait_methods(portable_module, portable):
         if method[1] in native_methods:
             raise RuntimeError(f"{portable_module.path.relative_to(root)}: {method[1]} appears on both spec facets")
-    native_call = re.compile(rf"(?:\.|::)\s*(?:{alternatives(native_methods)})\b{CALL_ARGUMENTS}")
+    method_name = rf"\b(?:r#)?(?:{alternatives(native_methods)})\b"
+    native_method = re.compile(
+        rf"(?P<module>\bmod\s+{method_name}\s*(?=[;{{]))|"
+        rf"(?:(?:\.|::)\s*)?{method_name}(?!\s*::(?!\s*<))(?:\s*\()?"
+    )
     trait_impl = re.compile(rf"\bimpl\s*(?:<[^{{;]*?>\s*)?({PATH.pattern})\s+for\b[^{{]*\{{")
     native_impls = {}
-    portable_files = set()
+    portable_files = {portable_module.path}
     for module in modules:
         for block in trait_impl.finditer(module.surface):
             identity = names.resolve(module.name, path_parts(block[1]))
@@ -1511,30 +1570,32 @@ def verify_portable_spec_dispatch(root, rust, modules, names, portable_module, n
     # This walk sees declarations and calls in the same file, including its inline modules. It does
     # not follow a helper in another file or expand macros. The stage 2c crate boundary closes that gap.
     for module in modules:
-        items = (NATIVE_TRAIT, NATIVE_SELECTOR)
-        if module.path in portable_files:
-            allowed = native_impls.get(module, [])
-            imports = []
-            native_body = " ".join(module.syntax[start:end] for start, end in allowed)
-            for use in USE.finditer(module.surface):
-                end = module.syntax.index(";", use.end()) + 1
-                bindings = [alias for parts, alias in import_paths(module.syntax[use.end():end - 1])
-                            if names_native_spec(names, module, parts, items)]
-                if all(re.search(rf"\b{re.escape(alias)}\b", native_body) for alias in bindings):
-                    imports.append((use.start(), end))
-            code = blank_ranges(module.syntax, sorted(allowed + imports))
-            offset = 0
-        elif module is portable_module:
-            offset = portable.end()
-            code = module.syntax[offset:after_balanced(module.syntax, offset, BRACES, "{") - 1]
-        else:
+        if module.path not in portable_files:
             continue
-        hit = native_call.search(code) or next(
+        items = (NATIVE_TRAIT, NATIVE_SELECTOR)
+        allowed = native_impls.get(module, [])
+        imports = []
+        native_body = " ".join(module.syntax[start:end] for start, end in allowed)
+        for use in USE.finditer(module.surface):
+            end = module.syntax.index(";", use.end()) + 1
+            statement = module.syntax[use.start():end]
+            if module is portable_module and re.fullmatch(
+                    r"pub\s+use\s+native\s*::\s*\{\s*NativeEngineSpec\s*,\s*native_spec\s*\}\s*;", statement):
+                imports.append((use.start(), end))
+                continue
+            bindings = [alias for parts, alias in import_paths(module.syntax[use.end():end - 1])
+                        if names_native_spec(names, module, parts, items)]
+            if bindings and all(re.search(rf"\b{re.escape(alias)}\b", native_body) for alias in bindings):
+                imports.append((use.start(), end))
+        code = blank_ranges(module.syntax, allowed)
+        hit = next((token for token in native_method.finditer(code) if token["module"] is None), None)
+        code = blank_ranges(code, imports)
+        hit = hit or next(
             (token for token in PATH.finditer(code) if names_native_spec(names, module, path_parts(token[0]), items)), None,
         )
         if hit:
             site = location(module.path.relative_to(root), rust.read(module.path).code,
-                            module.offset + offset + hit.start(), hit[0])
+                            module.offset + hit.start(), hit[0])
             raise RuntimeError(f"portable EngineSpec reaches the native spec at {site}")
 
 
