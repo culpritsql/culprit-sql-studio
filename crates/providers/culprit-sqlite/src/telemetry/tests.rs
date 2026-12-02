@@ -31,12 +31,10 @@ impl Fixture {
         conn.execute_batch(&format!("PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;")).unwrap();
         Self(path)
     }
-    fn provider(&self) -> crate::SqliteProvider {
-        crate::SqliteProvider::new(&ConnectionSpec {
-            database: Some(self.0.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .unwrap()
+    fn source(&self, request: &CollectionRequest) -> SnapshotSource<Reader> {
+        let path = self.0.clone();
+        let cap = Duration::from_millis(request.budget.statement_timeout_ms.into());
+        source_with_metadata_cap(FileReader::new(path.clone()), path, request, cap).unwrap()
     }
 }
 impl Drop for Fixture {
@@ -46,11 +44,32 @@ impl Drop for Fixture {
         let _ = std::fs::remove_file(self.0.with_extension("sqlite-shm"));
     }
 }
+
+fn generous_metadata_budget() -> CollectionBudget {
+    let limits = CollectionBudget::upper_limits();
+    CollectionBudget {
+        statement_timeout_ms: limits.statement_timeout_ms,
+        total_timeout_ms: limits.total_timeout_ms,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn provider_source_caps_native_metadata_reads_at_250_ms() {
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
+        budget: generous_metadata_budget(),
+    };
+    let path = PathBuf::from("unused.sqlite");
+    let source = source(FileReader::new(path.clone()), path, &request).unwrap();
+    assert_eq!(source.reader().metadata_read_cap, Duration::from_millis(250));
+}
+
 #[tokio::test]
 async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
     for mode in ["DELETE", "WAL"] {
         let fixture = Fixture::new(mode);
-        let provider = fixture.provider();
         for dataset in [
             SnapshotDataset::Settings,
             SnapshotDataset::Operational,
@@ -66,9 +85,9 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
             let request = CollectionRequest {
                 subject: culprit_core::telemetry::CollectionSubject::Database,
                 selection: CollectionSelection::plain_snapshot(dataset),
-                budget: CollectionBudget { page_rows: 1, ..Default::default() },
+                budget: CollectionBudget { page_rows: 1, ..generous_metadata_budget() },
             };
-            let mut source = provider.telemetry_source(&request).unwrap();
+            let mut source = fixture.source(&request);
             assert_eq!(source.query_count(), 0);
             let initial = source.describe().await.unwrap();
             let metrics = source.read_metrics().unwrap();
@@ -120,13 +139,12 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
 #[tokio::test]
 async fn file_replacement_invalidates_the_observation() {
     let fixture = Fixture::new("DELETE");
-    let provider = fixture.provider();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: Default::default(),
+        budget: generous_metadata_budget(),
     };
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = fixture.source(&request);
     let initial = source.describe().await.unwrap();
     let old = fixture.0.with_extension("old");
     std::fs::rename(&fixture.0, &old).unwrap();
@@ -140,13 +158,12 @@ async fn file_replacement_invalidates_the_observation() {
 #[tokio::test]
 async fn query_limit_preserves_failed_read_accounting_and_still_rolls_back_and_closes() {
     let fixture = Fixture::new("DELETE");
-    let provider = fixture.provider();
     let request = CollectionRequest {
         subject: culprit_core::telemetry::CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
-        budget: CollectionBudget { max_queries: 4, ..Default::default() },
+        budget: CollectionBudget { max_queries: 4, ..generous_metadata_budget() },
     };
-    let mut source = provider.telemetry_source(&request).unwrap();
+    let mut source = fixture.source(&request);
     assert_eq!(source.describe().await.unwrap_err().detail, CollectionStop::QueryLimit.error().detail);
     assert_eq!(source.query_count(), 5, "four admitted statements plus mandatory rollback");
     let metrics = source.read_metrics().unwrap();

@@ -141,19 +141,28 @@ async fn cancelled_plan_replays_the_exact_point_refs_after_restart() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
-    let cancellation =
-        Arc::new(Mutex::new(Some(OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap())));
-    let observer = automatic(seen.clone(), Some(cancellation.clone()));
-    install(&mut outbox, &observer).await;
+    let budget = CompletedCaptureBudget { timeout: std::time::Duration::from_secs(300), ..Default::default() };
+    let cancellation = Arc::new(Mutex::new(None));
+    let observer = AutomaticSynthesis::new(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: Some(cancellation.clone()) }),
+        budget,
+    )
+    .unwrap();
+    let owner = OperationGuard::new(budget.timeout).unwrap();
+    outbox.register_automatic_synthesis(&observer, owner.handle(), ()).await.unwrap();
     let manifests = originals(&mut outbox, Case::Exact).await;
-    let operation = cancellation.lock().unwrap().as_ref().unwrap().handle();
-    assert!(outbox.delivery().synthesize_pending(&observer, operation, ()).await.is_err());
+    let cancelling_owner = OperationGuard::new(budget.timeout).unwrap();
+    let operation = cancelling_owner.handle();
+    *cancellation.lock().unwrap() = Some(cancelling_owner);
+    let error = outbox.delivery().synthesize_pending(&observer, operation, ()).await.unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
     let expected = seen.lock().unwrap()[0].context.clone();
     assert_eq!(expected.len(), 4);
     drop(outbox);
     let mut outbox = Outbox::open(&root).unwrap();
-    install(&mut outbox, &observer).await;
-    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Committed { .. }));
+    outbox.register_automatic_synthesis(&observer, owner.handle(), ()).await.unwrap();
+    let replayed = outbox.delivery().synthesize_pending(&observer, owner.handle(), ()).await.unwrap();
+    assert!(matches!(replayed, SynthesisTurn::Committed { .. }));
     assert_eq!(seen.lock().unwrap()[1].context, expected);
     assert_eq!(seen.lock().unwrap()[1].primary.capture, manifests[0].capture);
 }
@@ -163,13 +172,21 @@ async fn a_foreign_canonical_point_inserted_into_a_frozen_plan_is_refused_before
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
-    let cancellation =
-        Arc::new(Mutex::new(Some(OperationGuard::new(CompletedCaptureBudget::default().timeout).unwrap())));
-    let observer = automatic(seen.clone(), Some(cancellation.clone()));
-    install(&mut outbox, &observer).await;
+    let budget = CompletedCaptureBudget { timeout: std::time::Duration::from_secs(300), ..Default::default() };
+    let cancellation = Arc::new(Mutex::new(None));
+    let observer = AutomaticSynthesis::new(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: Some(cancellation.clone()) }),
+        budget,
+    )
+    .unwrap();
+    let owner = OperationGuard::new(budget.timeout).unwrap();
+    outbox.register_automatic_synthesis(&observer, owner.handle(), ()).await.unwrap();
     let manifests = originals(&mut outbox, Case::Exact).await;
-    let operation = cancellation.lock().unwrap().as_ref().unwrap().handle();
-    assert!(outbox.delivery().synthesize_pending(&observer, operation, ()).await.is_err());
+    let cancelling_owner = OperationGuard::new(budget.timeout).unwrap();
+    let operation = cancelling_owner.handle();
+    *cancellation.lock().unwrap() = Some(cancelling_owner);
+    let error = outbox.delivery().synthesize_pending(&observer, operation, ()).await.unwrap_err();
+    assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
     let foreign = commit_pipeline_fixture(Case::ForeignMember).originals.remove(2);
     let foreign = captured_fixture(&mut outbox, foreign.source, foreign.records).await;
     let reference = original(&root, &foreign);
@@ -208,7 +225,8 @@ async fn a_foreign_canonical_point_inserted_into_a_frozen_plan_is_refused_before
         })
         .await
         .unwrap();
-    assert!(matches!(turn(&outbox, &observer).await, SynthesisTurn::Failed { .. }));
+    let replayed = outbox.delivery().synthesize_pending(&observer, owner.handle(), ()).await.unwrap();
+    assert!(matches!(replayed, SynthesisTurn::Failed { .. }));
     assert_eq!(seen.lock().unwrap().len(), 1, "authentic foreign rows cannot repair the original native owner");
 }
 

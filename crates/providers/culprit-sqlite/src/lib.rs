@@ -130,7 +130,7 @@ impl culprit_core::TelemetryProvider for SqliteProvider {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
-        telemetry::source(self.reader.clone(), self.path.clone(), request)
+        Ok(Box::new(telemetry::source(self.reader.clone(), self.path.clone(), request)?))
     }
 }
 

@@ -84,48 +84,48 @@ impl Synthesizer for HeldOnce {
         self.ordinary.synthesize(input)
     }
 }
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_actual_local_deadline_is_a_durable_failed_job_without_expiring_the_outer_owner_or_losing_later_work() {
     let temp = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temp);
     let (entered, started) = tokio::sync::oneshot::channel();
     let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-    let automatic = Arc::new(
-        AutomaticSynthesis::new(
-            Arc::new(HeldOnce {
-                ordinary: QueueAnalysis { seen: Arc::new(Mutex::new(vec![])), cancel: None },
-                entered: Mutex::new(Some(entered)),
-                release: release.clone(),
-            }),
-            CompletedCaptureBudget { timeout: std::time::Duration::from_secs(1), ..Default::default() },
-        )
-        .unwrap(),
-    );
-    install(&mut outbox, &automatic).await;
+    let local_timeout = std::time::Duration::from_secs(1);
+    let automatic = AutomaticSynthesis::new(
+        Arc::new(HeldOnce {
+            ordinary: QueueAnalysis { seen: Arc::new(Mutex::new(vec![])), cancel: None },
+            entered: Mutex::new(Some(entered)),
+            release: release.clone(),
+        }),
+        CompletedCaptureBudget { timeout: local_timeout, ..Default::default() },
+    )
+    .unwrap();
+    let owner = OperationGuard::new(std::time::Duration::from_secs(300)).unwrap();
+    outbox.register_automatic_synthesis(&automatic, owner.handle(), ()).await.unwrap();
     let first = complete(&mut outbox).await;
     let second = complete(&mut outbox).await;
-    let owner = OperationGuard::new(std::time::Duration::from_secs(20)).unwrap();
-    let handle = owner.handle();
     let delivery = outbox.delivery();
-    let worker = automatic.clone();
-    let task = tokio::spawn(async move { delivery.synthesize_pending(&worker, handle, ()).await });
-    started.await.unwrap();
-    // The real read/analysis deadline expires while its existing blocking owner remains held.
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let synthesis = delivery.synthesize_pending(&automatic, owner.handle(), ());
+    tokio::pin!(synthesis);
+    tokio::select! {
+        entered = started => entered.unwrap(),
+        early = &mut synthesis => panic!("synthesis returned before entering analysis: {early:?}"),
+    }
+    // The held blocking worker keeps Tokio's clock from advancing until the test advances it.
+    tokio::time::advance(local_timeout).await;
     {
         let (mutex, ready) = release.as_ref();
         *mutex.lock().unwrap() = true;
         ready.notify_one();
     }
-    let SynthesisTurn::Failed { primary, code } = task.await.unwrap().unwrap() else { panic!() };
+    let SynthesisTurn::Failed { primary, code } = synthesis.await.unwrap() else { panic!() };
     assert_eq!(primary, original(&root, &first));
     assert_eq!(code, culprit_core::ErrorCode::Timeout);
     assert!(!owner.handle().is_cancelled());
     assert!(!owner.handle().remaining().is_zero());
-    assert_eq!(backlog(&outbox).await.failure_watermark.total, 1);
-    assert!(
-        matches!(turn(&outbox,&automatic).await,SynthesisTurn::Committed{primary,..} if primary==original(&root,&second))
-    );
+    assert_eq!(delivery.synthesis_backlog(owner.handle(), ()).await.unwrap().failure_watermark.total, 1);
+    let next = delivery.synthesize_pending(&automatic, owner.handle(), ()).await.unwrap();
+    assert!(matches!(next, SynthesisTurn::Committed { primary, .. } if primary == original(&root, &second)));
     assert_eq!(counts(&outbox).await, (0, 2, 1, 0));
 }
 

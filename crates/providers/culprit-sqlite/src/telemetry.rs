@@ -13,24 +13,31 @@ use culprit_read::{
 };
 use std::{path::PathBuf, time::Duration};
 
-const METADATA_BUDGET: Duration = Duration::from_millis(250);
+// Bound native file ownership for metadata capture before handing pages to the caller.
+const METADATA_READ_CAP: Duration = Duration::from_millis(250);
 pub(crate) mod recipes;
 
-pub(crate) fn source(
+pub(crate) fn source(reader: FileReader, path: PathBuf, request: &CollectionRequest) -> Result<SnapshotSource<Reader>> {
+    source_with_metadata_cap(reader, path, request, METADATA_READ_CAP)
+}
+
+fn source_with_metadata_cap(
     reader: FileReader,
     path: PathBuf,
     request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+    metadata_read_cap: Duration,
+) -> Result<SnapshotSource<Reader>> {
     request.validate()?;
     request.subject.require_database()?;
     let recipe = recipes::select(request).ok_or_else(unsupported)?;
     let dataset = recipe.dataset;
     let request = recipe.bounded_request(request);
-    Ok(Box::new(SnapshotSource::new(
+    SnapshotSource::new(
         Reader {
             reader,
             path,
             dataset,
+            metadata_read_cap,
             records: None,
             identity: None,
             accounting: FileAccounting::new(request.budget.max_queries),
@@ -38,15 +45,16 @@ pub(crate) fn source(
             scope: None,
         },
         &request,
-    )?))
+    )
 }
 fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported"))
 }
-struct Reader {
+pub(crate) struct Reader {
     reader: FileReader,
     path: PathBuf,
     dataset: SnapshotDataset,
+    metadata_read_cap: Duration,
     records: Option<SnapshotBuffer>,
     identity: Option<FileIdentity>,
     accounting: FileAccounting,
@@ -65,7 +73,8 @@ impl SnapshotReader for Reader {
         let identity = tokio::task::spawn_blocking(move || FileIdentity::read(&path))
             .await
             .map_err(|_| crate::task_stopped())??;
-        let duration = METADATA_BUDGET
+        let duration = self
+            .metadata_read_cap
             .min(Duration::from_millis(budget.total_timeout_ms.into()))
             .min(Duration::from_millis(budget.statement_timeout_ms.into()));
         let captured = self
