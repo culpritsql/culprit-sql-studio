@@ -1069,6 +1069,43 @@ fn grammar_facts_preserve_readings() {
 }
 
 #[test]
+fn clickhouse_redaction_keeps_escaped_double_quotes_inside_identifiers() {
+    // The admission lexer treats the backslash as literal in a double-quoted identifier.
+    // This pin preserves the archive reading, which can disagree with admission on where the name ends.
+    let sql = r#"SELECT "left\"--right", 17"#;
+    assert_eq!(crate::redact::redact_sql(sql, Engine::Clickhouse), r#"SELECT "left\"--right", ?"#);
+    assert_eq!(crate::redact::redact_sql(sql, Engine::Postgres), r#"SELECT "left\"-- …"#);
+}
+
+#[test]
+fn catalog_lookup_refuses_backslash_names_only_when_the_engine_cannot_resolve_them() {
+    let name = r#""order\items""#;
+
+    assert_eq!(Engine::Clickhouse.statement_identifier_prefix(name), None, "ClickHouse statement identifier");
+    assert!(Engine::Clickhouse.catalog_identifier_parts(name).is_none(), "ClickHouse catalog identifier");
+
+    assert_eq!(Engine::Postgres.statement_identifier_prefix(name), Some(name));
+    let parts = Engine::Postgres.catalog_identifier_parts(name).unwrap();
+    assert!(matches!(parts.as_slice(), [part] if part.is_exact(r"order\items")));
+}
+
+#[test]
+fn statement_identifier_prefix_does_not_truncate_engine_word_suffixes() {
+    for (engine, prefix) in [
+        (Engine::Clickhouse, None),
+        (Engine::Mssql, None),
+        (Engine::Mysql, None),
+        (Engine::Sqlite, None),
+        (Engine::Postgres, Some("orders")),
+        (Engine::Yugabyte, Some("orders")),
+    ] {
+        for source in ["orders@batch,", "orders#batch,"] {
+            assert_eq!(engine.statement_identifier_prefix(source), prefix, "{engine:?} · {source}");
+        }
+    }
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 

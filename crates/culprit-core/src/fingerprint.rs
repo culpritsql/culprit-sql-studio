@@ -237,6 +237,13 @@ mod tests {
     }
 
     #[test]
+    fn mysql_fingerprints_normalize_native_interval_unit_prefixes() {
+        let sql = "SELECT INTERVAL 3 SQL_TSI_DAY";
+        assert_eq!(fingerprint(sql, Engine::Mysql).key, fingerprint("SELECT INTERVAL 3 DAY", Engine::Mysql).key);
+        assert_eq!(fingerprint(sql, Engine::Postgres).key, "select interval ? sql_tsi_day");
+    }
+
+    #[test]
     fn lists_of_any_length_are_one_shape() {
         let key = |s: &str| fingerprint(s, Engine::Sqlite).key;
         assert_eq!(key("SELECT * FROM t WHERE id IN (1, 2, 3)"), key("SELECT * FROM t WHERE id IN (?, ?)"));
