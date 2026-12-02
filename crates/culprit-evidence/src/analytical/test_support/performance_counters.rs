@@ -103,7 +103,7 @@ pub fn performance_counter_evidence(case: PerformanceCounterCase) -> (Collection
 fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
     let mut counters = Vec::new();
     let mut add = |object: &str, name: &str, instance: Option<&str>, code: i32, value: u64| {
-        let profile = Engine::Mssql.spec().performance_counters().unwrap();
+        let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
         let spec = profile.field(object, name, instance).unwrap();
         let native_type =
             if case == PerformanceCounterCase::UnknownNativeType && name == "Granted Workspace Memory (KB)" {
@@ -179,6 +179,6 @@ fn sample(case: PerformanceCounterCase) -> NativeCounterSet {
         ratio_gaps: vec![],
         properties,
     };
-    Engine::Mssql.spec().performance_counters().unwrap().validate(&set).unwrap();
+    culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap().validate(&set).unwrap();
     set
 }

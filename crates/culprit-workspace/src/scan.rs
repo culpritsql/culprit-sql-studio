@@ -393,7 +393,7 @@ mod tests {
     fn clickhouse_backstop_accounts_for_all_opt_ins_with_empty_result_and_no_collector_exercised() {
         let engine = culprit_core::Engine::Clickhouse;
         for &opt_in in SnapshotOptIn::ALL {
-            assert!(engine.spec().snapshot_opt_in_sources(opt_in).is_empty());
+            assert!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in).is_empty());
         }
         assert_empty_collector_backstop(engine);
     }
@@ -408,7 +408,7 @@ mod tests {
                 SnapshotOptIn::RequestMemory => &[CURRENT_REQUEST_MEMORY],
                 _ => &[],
             };
-            assert_eq!(engine.spec().snapshot_opt_in_sources(opt_in), expected);
+            assert_eq!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in), expected);
         }
         assert_empty_collector_backstop(engine);
     }

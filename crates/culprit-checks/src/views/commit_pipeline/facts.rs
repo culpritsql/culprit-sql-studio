@@ -130,8 +130,7 @@ pub(super) fn counter_values(engine: Engine, source: &str, set: &NativeCounterSe
     set.counters
         .iter()
         .filter_map(|sample| {
-            engine
-                .spec()
+            culprit_core::native_spec(engine)
                 .commit_counter_kind(source, set, sample)
                 .map(|kind| CommitPipelineCounter { kind, sample: sample.clone() })
         })

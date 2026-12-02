@@ -434,7 +434,7 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
         }
         for &opt_in in SnapshotOptIn::ALL {
             assert!(source_id::ALL.contains(&opt_in.fallback_source()), "{opt_in:?}");
-            for id in engine.spec().snapshot_opt_in_sources(opt_in) {
+            for id in culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in) {
                 assert!(source_id::ALL.contains(id), "{engine:?} {opt_in:?}: {id}");
                 assert!(
                     sources.is_empty()

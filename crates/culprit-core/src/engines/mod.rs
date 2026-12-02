@@ -1,8 +1,8 @@
 //! Everything Culprit knows about each engine, one file per engine: its name, what it can answer, how it spells the SQL
 //! Culprit suggests ([`Dialect`]), and how it says what every check needs to say about it (applying a setting,
 //! refreshing statistics, what its statement statistics don't record). Checks ask the engine's [`EngineSpec`] instead of
-//! matching the engine. A new engine is one more file here and one arm in [`Engine::spec`]; advice a single check gives
-//! for one engine (how to fix a spill on PostgreSQL) stays with that check.
+//! matching the engine. A new engine adds a file here and an arm in each of [`Engine::spec`] and [`native_spec`].
+//! Advice a single check gives for one engine (how to fix a spill on PostgreSQL) stays with that check.
 //!
 //! Its words are messages in the language catalogs (`core.engines.*`): what Rust asks for is said in the current
 //! language, and what the app reads (`app/src/gen/engines.json`, [`EngineFacts`]) are message keys, with ids its messages
@@ -15,6 +15,8 @@ mod existing_index;
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod mssql;
 mod mysql;
+mod native;
+pub use native::{NativeEngineSpec, native_spec};
 mod pg_identifiers;
 mod postgres;
 mod presentation;
@@ -192,12 +194,8 @@ pub enum OperationalDashboard {
     ClickHouseSystemTables,
 }
 
-/// One engine, as checks and every surface see it.
+/// Portable capabilities, SQL grammar, and presentation policy for one engine.
 pub trait EngineSpec: Send + Sync {
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        None
-    }
-
     /// A native source without wait categories can explain which request measurements it does retain.
     fn unavailable_wait_categories(&self) -> Option<CatalogKey<'static>> {
         None
@@ -214,21 +212,6 @@ pub trait EngineSpec: Send + Sync {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         None
     }
-    /// Source IDs the built-in collector reports in response to this request.
-    /// An empty slice means the collector leaves accounting to the scan backstop.
-    #[cfg(feature = "telemetry")]
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str];
-
-    /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
-    #[cfg(feature = "telemetry")]
-    fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::Snapshot) -> bool {
-        false
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence;
-    #[cfg(feature = "telemetry")]
-    fn operational_dashboard(&self) -> OperationalDashboard;
 
     /// Database selected by discovery when the source supplies no application database.
     fn default_database(&self) -> &'static str;
@@ -237,22 +220,6 @@ pub trait EngineSpec: Send + Sync {
     }
     /// Source-free network endpoint default. None means this provider does not have a network port.
     fn default_port(&self) -> Option<u16>;
-
-    /// Fixed native counter vocabulary is source-owned, not inferred by common consumers from an engine name.
-    #[cfg(feature = "telemetry")]
-    fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
-        None
-    }
-
-    /// Only the native source owner defines connection-counter populations and optional same-read clocks.
-    #[cfg(feature = "telemetry")]
-    fn connection_outcome_profile(
-        &self,
-        _source: &str,
-        _counters: &crate::telemetry::NativeCounterSet,
-    ) -> Option<crate::ConnectionOutcomeProfile> {
-        None
-    }
     /// Native provenance of a recorded integrity-check result, where this engine exposes one.
     fn integrity_history_note(&self) -> Option<&'static str> {
         None
@@ -278,70 +245,10 @@ pub trait EngineSpec: Send + Sync {
     fn sql_syntax(&self) -> SqlSyntax;
     /// Meaning and presentation of statement counters, independently of SQL grammar or storage.
     fn statement_metrics(&self) -> StatementMetrics;
-    /// Source-owned native statement qualifiers may identify a compute member. A scope label, endpoint or query
-    /// identifier alone cannot supply that identity; the enclosing read must independently qualify its epoch.
-    fn statement_counter_member(
-        &self,
-        _identity: &crate::telemetry::NativeQueryIdentity,
-    ) -> Option<crate::telemetry::SharedResourceIdentity> {
-        None
-    }
-    /// Additional native retry counts from a qualified statement row. Engines without this evidence leave it absent.
-    #[cfg(feature = "telemetry")]
-    fn statement_retries(
-        &self,
-        _source: &str,
-        _sample: &crate::telemetry::StatementCounterSample,
-    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
-        None
-    }
-    /// Retry accounting for a recorded query population with a native identity.
-    #[cfg(feature = "telemetry")]
-    fn query_retries(
-        &self,
-        _query: &crate::QueryStat,
-    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
-        None
-    }
     fn constraint_validation(&self) -> ConstraintValidation;
     fn cleanup_evidence(&self) -> CleanupEvidence;
     /// How a live wait sample is collected. Required so a new engine cannot inherit another engine's description.
     fn wait_sampling(&self) -> Option<WaitSampling>;
-    /// Meaning of an individual source-native wait type, independently of translated category labels.
-    #[cfg(feature = "telemetry")]
-    fn native_wait_mechanism(&self, _native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
-        None
-    }
-    /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.
-    #[cfg(feature = "telemetry")]
-    fn native_wait_class(&self, _native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        None
-    }
-    /// Exact endpoint task-wait meaning, independent of a plan operator or a causal diagnosis.
-    #[cfg(feature = "telemetry")]
-    fn execution_task_wait(&self, _native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
-        None
-    }
-    /// Exact native commit-stage meaning, separate from historical wait-counter classification.
-    #[cfg(feature = "telemetry")]
-    fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
-        match self.native_wait_mechanism(native_type) {
-            Some(crate::telemetry::WaitMechanism::LogRateGovernance(component)) => {
-                Some(crate::CommitPipelineStage::RateGovernance { component: Some(component) })
-            }
-            _ => None,
-        }
-    }
-    /// Native log-counter meaning. Source/type/unit/reset/scope are preserved by the pure consumer.
-    #[cfg(feature = "telemetry")]
-    fn commit_counter_kind(
-        &self,
-        _source: &str,
-        _set: &crate::telemetry::NativeCounterSet,
-        _counter: &crate::telemetry::NativeCounterSample,
-    ) -> Option<crate::CommitPipelineCounterKind> {
-        None
-    }
     /// Whether a health counter measures this database or a shared server, independently of its temporal scope.
     fn signal_scope(&self, server: &ServerInfo, key: &str) -> crate::MeasurementScope;
     /// A native label that already names its shared scope.
@@ -370,26 +277,6 @@ pub trait EngineSpec: Send + Sync {
     /// includes all threads, `Some(false)` when the leader's rows must be derived from `act_rows - sum(workers)`, or
     /// `None` when per-worker row skew is not modeled).
     fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        None
-    }
-    /// Whether un-incarnated database captures require an explicit local member/owner witness before pairing catalogs.
-    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
-        false
-    }
-    /// Whether target-level schema catalogs (`Tables`, `Indexes`, `Columns`, etc., excluding node-local `Settings`)
-    /// apply across node-partitioned captures within the same cluster incarnation.
-    fn shares_cluster_catalog_across_nodes(&self) -> bool {
-        false
-    }
-
-    /// Normalizes and validates a raw version string for a native telemetry Settings format owned by this engine.
-    /// Fails closed (`None`) on unsupported or unrecognized major versions.
-    #[cfg(feature = "telemetry")]
-    fn normalize_native_settings_version(
-        &self,
-        _format: crate::telemetry::NativeSettingsFormat,
-        _raw_version: &str,
-    ) -> Option<String> {
         None
     }
     fn inactive_index_state(&self, server: &ServerInfo) -> crate::IndexState;
@@ -450,10 +337,6 @@ pub trait EngineSpec: Send + Sync {
     fn database_setting(&self, _server: &ServerInfo, _name: &str, _value: &str) -> Option<SettingChange> {
         None
     }
-
-    /// A safe edit of the recorded definition, or the reason a separate index is needed.
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice;
     fn supports_online_rebuild(&self, _server: &ServerInfo) -> bool {
         false
     }
@@ -553,17 +436,6 @@ pub trait EngineSpec: Send + Sync {
         period: WaitReportPeriod<'_>,
         attributed: bool,
     ) -> (crate::WaitScope, String);
-
-    /// Engine-specific explanatory notes for the Waits report.
-    #[cfg(feature = "telemetry")]
-    fn wait_report_notes(
-        &self,
-        _snapshot: &crate::Snapshot,
-        _scope: crate::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        Vec::new()
-    }
 
     /// How a person connects to it, as the new-connection form asks.
     fn connect(&self) -> Connect;
@@ -828,54 +700,11 @@ pub trait EngineSpec: Send + Sync {
     /// Short one-sentence tile gist of the `"log"` wait category on this engine.
     fn wait_log_category_gist(&self) -> String;
 
-    /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
-    #[cfg(feature = "telemetry")]
-    fn compare_engine_observations(&self, _previous: &crate::Snapshot, _current: &mut crate::Snapshot) {}
-
-    /// Baseline reading recorded on an engine-specific operational observation, if any.
-    #[cfg(feature = "telemetry")]
-    fn snapshot_baseline_reference<'a>(
-        &self,
-        _snapshot: &'a crate::Snapshot,
-    ) -> Option<&'a crate::operations::CounterReading> {
-        None
-    }
-
-    /// When `Some(note)`, `table_ddl` emits only a captured original table definition or `note` (never synthesized DDL).
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
-        None
-    }
-
     /// Clauses rendered for a generated/identity column in synthesized `CREATE TABLE` DDL, or `None` when generated
     /// columns require the original captured table definition.
     #[cfg(feature = "telemetry")]
     fn table_ddl_generated_column_clauses(&self, _nullability: &str, _default: Option<&str>) -> Option<Vec<String>> {
         None
-    }
-
-    /// Primary-key column list rendered inside `CONSTRAINT ... PRIMARY KEY (...)` in synthesized `CREATE TABLE` DDL.
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
-        pk.columns.iter().map(|c| quote(crate::dialect::strip_asc_desc(c).0)).collect::<Vec<_>>().join(", ")
-    }
-
-    /// Trailing storage/distribution clause appended before `;` on synthesized `CREATE TABLE` DDL (`YugabyteDB`).
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_table_suffix(&self, _table: &crate::TableStat) -> String {
-        String::new()
-    }
-
-    /// Optional explanatory comment emitted ahead of `CREATE TABLE` in `TableDdl` (`YugabyteDB`).
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_leading_note(&self, _table: &crate::TableStat) -> Option<crate::i18n::Message> {
-        None
-    }
-
-    /// Whether `table_ddl` skips secondary indexes that have no captured `CREATE INDEX` definition (`SQLite`).
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
-        false
     }
 
     /// Clustering keyword (`"CLUSTERED "` / `"NONCLUSTERED "` on SQL Server, `""` elsewhere) for synthesized `CREATE INDEX`.

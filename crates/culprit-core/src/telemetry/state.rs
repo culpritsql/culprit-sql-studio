@@ -539,7 +539,7 @@ impl WaitCounterObservation {
     }
 
     pub fn is_valid_for(&self, engine: crate::Engine) -> bool {
-        self.is_valid() && self.mechanism == engine.spec().native_wait_mechanism(&self.wait_type)
+        self.is_valid() && self.mechanism == crate::native_spec(engine).native_wait_mechanism(&self.wait_type)
     }
 
     pub fn is_valid(&self) -> bool {

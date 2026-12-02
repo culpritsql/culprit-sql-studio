@@ -203,8 +203,7 @@ impl MssqlPoolCurrentAuthority {
                         == Some(MSSQL_SCHEDULER_OBJECT)
             }
             (crate::ObservationBody::CounterSet(sample), crate::source_id::PERFORMANCE_COUNTERS) => {
-                crate::Engine::Mssql
-                    .spec()
+                crate::native_spec(crate::Engine::Mssql)
                     .performance_counters()
                     .is_some_and(|profile| profile.validate(sample).is_ok())
                     && (!resource_governor_candidate(sample) || self.accepts_governor_sample(sample))

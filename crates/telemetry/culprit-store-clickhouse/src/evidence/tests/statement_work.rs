@@ -52,7 +52,10 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
             let SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) } = &source.partition else {
                 panic!("node points require native member and process qualification")
             };
-            assert_eq!(source.target.engine().spec().statement_counter_member(&native.identity).as_ref(), Some(member));
+            assert_eq!(
+                culprit_core::native_spec(source.target.engine()).statement_counter_member(&native.identity).as_ref(),
+                Some(member)
+            );
             assert_eq!(native.reset, ResetMarker::Unknown);
             let expected = records.iter().map(sample).find(|expected| expected.identity == native.identity).unwrap();
             assert_eq!(native.totals, expected.totals);

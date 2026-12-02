@@ -199,7 +199,7 @@ impl ConnectionOutcomeSnapshot {
     }
 
     pub fn profile(&self, row: &ConnectionOutcomeObservation) -> Option<ConnectionOutcomeProfile> {
-        self.target.engine().spec().connection_outcome_profile(&row.source, &row.counters)
+        crate::native_spec(self.target.engine()).connection_outcome_profile(&row.source, &row.counters)
     }
 
     /// One source-owned cumulative counter with a same-read native clock and explicit native reset. This is not a

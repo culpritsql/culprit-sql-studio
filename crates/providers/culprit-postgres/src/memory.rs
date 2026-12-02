@@ -93,7 +93,7 @@ mod tests {
         let outcomes = coverage.outcomes();
         assert_eq!(
             outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-            Engine::Postgres.spec().snapshot_opt_in_sources(SnapshotOptIn::SharedResources)
+            culprit_core::native_spec(Engine::Postgres).snapshot_opt_in_sources(SnapshotOptIn::SharedResources)
         );
         assert_eq!(outcomes[0].state, SourceState::Collected);
     }

@@ -42,7 +42,7 @@ pub fn session_target(session: &str) -> crate::Result<(String, i32, String)> {
     Ok((node, pid, started.to_string()))
 }
 
-impl EngineSpec for Yugabyte {
+impl NativeEngineSpec for Yugabyte {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
@@ -62,6 +62,144 @@ impl EngineSpec for Yugabyte {
         Some(super::postgres::EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Unavailable,
+            empty_message: key!("view.dashboard.replication.yugabyte"),
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable {
+            explanation: key!("view.dashboard.waits.yugabyte"),
+            source: Some(crate::source_id::DOCDB_ACTIVITY_HISTORY),
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+        super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
+    }
+
+    fn shares_cluster_catalog_across_nodes(&self) -> bool {
+        true
+    }
+
+    fn statement_counter_member(
+        &self,
+        identity: &crate::telemetry::NativeQueryIdentity,
+    ) -> Option<crate::telemetry::SharedResourceIdentity> {
+        fn oid(value: &str) -> bool {
+            value.parse::<u32>().ok().is_some_and(|number| number > 0 && number.to_string() == value)
+        }
+        if !identity.is_valid()
+            || !identity.query_id.parse::<i64>().ok().is_some_and(|value| value.to_string() == identity.query_id)
+            || !identity.qualifiers.get("database_oid").is_some_and(|value| oid(value))
+            || !identity.qualifiers.get("userid").is_some_and(|value| oid(value))
+            || identity.qualifiers.get("toplevel").is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
+        {
+            return None;
+        }
+        node_member(identity.qualifiers.get("node")?)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn statement_retries(
+        &self,
+        source: &str,
+        sample: &crate::telemetry::StatementCounterSample,
+    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
+        use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
+        if !sample.is_valid()
+            || source != "ysql-node-pg-stat-statements"
+            || sample.scope != crate::MeasurementScope::Node
+            || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
+        {
+            return None;
+        }
+        let count = |name: &str| {
+            let point = sample.totals.iter().find(|counter| {
+                matches!(&counter.key, RuntimeMetricKey::Native(native) if native == name)
+                    && counter.unit == RuntimeMetricUnit::Count
+            })?;
+            point.total.integer().map(|value| value.to_string())
+        };
+        crate::statement_work_report::StatementRetryCounts::recorded(
+            count("ysql.total_retries"),
+            count("ysql.conflict_retries"),
+            count("ysql.read_restart_retries"),
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn query_retries(
+        &self,
+        query: &crate::QueryStat,
+    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
+        let identity = query.native_identity.as_ref()?;
+        let member = self.statement_counter_member(identity)?;
+        if query.id != identity.query_id {
+            return None;
+        }
+        let costs = query.costs.as_ref()?.docdb.as_ref()?;
+        let count = |value: Option<f64>| {
+            let value = value?;
+            (value.fract() == 0.0 && (0.0..(1u64 << 53) as f64).contains(&value)).then(|| (value as u64).to_string())
+        };
+        let counts = crate::statement_work_report::StatementRetryCounts::recorded(
+            count(costs.retries),
+            count(costs.conflict_retries),
+            count(costs.read_restarts),
+        )?;
+        Some((member, counts))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
+        }
+        change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        vec![t!("view.waits.note.yugabyte")]
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
+        ysql_native_keys(pk, quote)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_table_suffix(&self, table: &crate::TableStat) -> String {
+        let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
+            return String::new();
+        };
+        let split = if !native.colocated && native.hash_key_columns.unwrap_or(0) > 0 && native.tablets.unwrap_or(0) > 1
+        {
+            format!(" SPLIT INTO {} TABLETS", native.tablets.unwrap_or(0))
+        } else {
+            String::new()
+        };
+        format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
+        table.storage.as_ref().and_then(|s| s.docdb.as_ref()).map(|_| crate::message!("ui.schema_model.logical_ysql"))
+    }
+}
+
+impl EngineSpec for Yugabyte {
     fn deadlock_retry_detail(&self) -> Option<String> {
         Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
     }
@@ -80,30 +218,11 @@ impl EngineSpec for Yugabyte {
     fn uuid_storage(&self) -> Option<UuidStorage> {
         Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" })
     }
-    #[cfg(feature = "telemetry")]
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Unavailable,
-            empty_message: key!("view.dashboard.replication.yugabyte"),
-        }
-    }
-    #[cfg(feature = "telemetry")]
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable {
-            explanation: key!("view.dashboard.waits.yugabyte"),
-            source: Some(crate::source_id::DOCDB_ACTIVITY_HISTORY),
-        }
-    }
     fn default_database(&self) -> &'static str {
         "yugabyte"
     }
     fn default_port(&self) -> Option<u16> {
         Some(5433)
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        super::postgres::postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
 
     fn session_id_format(&self) -> SessionIdFormat {
@@ -154,75 +273,6 @@ impl EngineSpec for Yugabyte {
             runtime_note: key!("core.engines.yugabyte.runtime_note").into(),
             ..StatementMetrics::pg_stat_statements(WriteLog::TransactionLog)
         }
-    }
-    fn shares_cluster_catalog_across_nodes(&self) -> bool {
-        true
-    }
-    fn statement_counter_member(
-        &self,
-        identity: &crate::telemetry::NativeQueryIdentity,
-    ) -> Option<crate::telemetry::SharedResourceIdentity> {
-        fn oid(value: &str) -> bool {
-            value.parse::<u32>().ok().is_some_and(|number| number > 0 && number.to_string() == value)
-        }
-        if !identity.is_valid()
-            || !identity.query_id.parse::<i64>().ok().is_some_and(|value| value.to_string() == identity.query_id)
-            || !identity.qualifiers.get("database_oid").is_some_and(|value| oid(value))
-            || !identity.qualifiers.get("userid").is_some_and(|value| oid(value))
-            || identity.qualifiers.get("toplevel").is_some_and(|value| !matches!(value.as_str(), "true" | "false"))
-        {
-            return None;
-        }
-        node_member(identity.qualifiers.get("node")?)
-    }
-    #[cfg(feature = "telemetry")]
-    fn statement_retries(
-        &self,
-        source: &str,
-        sample: &crate::telemetry::StatementCounterSample,
-    ) -> Option<crate::statement_work_report::StatementRetryCounts> {
-        use crate::telemetry::{RuntimeMetricKey, RuntimeMetricUnit};
-        if !sample.is_valid()
-            || source != "ysql-node-pg-stat-statements"
-            || sample.scope != crate::MeasurementScope::Node
-            || sample.member.as_ref()? != &self.statement_counter_member(&sample.identity)?
-        {
-            return None;
-        }
-        let count = |name: &str| {
-            let point = sample.totals.iter().find(|counter| {
-                matches!(&counter.key, RuntimeMetricKey::Native(native) if native == name)
-                    && counter.unit == RuntimeMetricUnit::Count
-            })?;
-            point.total.integer().map(|value| value.to_string())
-        };
-        crate::statement_work_report::StatementRetryCounts::recorded(
-            count("ysql.total_retries"),
-            count("ysql.conflict_retries"),
-            count("ysql.read_restart_retries"),
-        )
-    }
-    #[cfg(feature = "telemetry")]
-    fn query_retries(
-        &self,
-        query: &crate::QueryStat,
-    ) -> Option<(crate::telemetry::SharedResourceIdentity, crate::statement_work_report::StatementRetryCounts)> {
-        let identity = query.native_identity.as_ref()?;
-        let member = self.statement_counter_member(identity)?;
-        if query.id != identity.query_id {
-            return None;
-        }
-        let costs = query.costs.as_ref()?.docdb.as_ref()?;
-        let count = |value: Option<f64>| {
-            let value = value?;
-            (value.fract() == 0.0 && (0.0..(1u64 << 53) as f64).contains(&value)).then(|| (value as u64).to_string())
-        };
-        let counts = crate::statement_work_report::StatementRetryCounts::recorded(
-            count(costs.retries),
-            count(costs.conflict_retries),
-            count(costs.read_restarts),
-        )?;
-        Some((member, counts))
     }
     fn signal_scope(&self, _server: &ServerInfo, key: &str) -> crate::MeasurementScope {
         if key == "oldest-transaction" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Server }
@@ -334,13 +384,6 @@ impl EngineSpec for Yugabyte {
             sql: None,
         })
     }
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.yugabyte", index = &change.index.name));
-        }
-        change.restore(None, t!("common.bring_back.yugabyte", index = &change.index.name))
-    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.yugabyte.refresh_statistics.summary"),
@@ -450,16 +493,6 @@ impl EngineSpec for Yugabyte {
     ) -> (crate::WaitScope, String) {
         (crate::WaitScope::Statements, t!("view.waits.source.yugabyte"))
     }
-
-    #[cfg(feature = "telemetry")]
-    fn wait_report_notes(
-        &self,
-        _snapshot: &crate::Snapshot,
-        _scope: crate::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        vec![t!("view.waits.note.yugabyte")]
-    }
     fn idle_in_transaction_prevention_advice(&self) -> String {
         t!("core.blocking.advice.prevent.postgres")
     }
@@ -474,27 +507,6 @@ impl EngineSpec for Yugabyte {
     }
     fn wait_log_category_gist(&self) -> String {
         t!("core.waits.category.log.gist.yugabyte")
-    }
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_primary_key_columns(&self, pk: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
-        ysql_native_keys(pk, quote)
-    }
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_table_suffix(&self, table: &crate::TableStat) -> String {
-        let Some(native) = table.storage.as_ref().and_then(|s| s.docdb.as_ref()) else {
-            return String::new();
-        };
-        let split = if !native.colocated && native.hash_key_columns.unwrap_or(0) > 0 && native.tablets.unwrap_or(0) > 1
-        {
-            format!(" SPLIT INTO {} TABLETS", native.tablets.unwrap_or(0))
-        } else {
-            String::new()
-        };
-        format!(" WITH (colocation = {}){split}", if native.colocated { "true" } else { "false" })
-    }
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_leading_note(&self, table: &crate::TableStat) -> Option<crate::i18n::Message> {
-        table.storage.as_ref().and_then(|s| s.docdb.as_ref()).map(|_| crate::message!("ui.schema_model.logical_ysql"))
     }
 }
 

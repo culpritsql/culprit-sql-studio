@@ -1,7 +1,7 @@
 use super::*;
 
 fn sample() -> NativeCounterSet {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
     let mut sample = super::common::sample();
     sample.ratios.clear();
     sample.counters = profile
@@ -26,7 +26,7 @@ fn sample() -> NativeCounterSet {
 }
 #[test]
 fn detailed_access_descriptors_are_exact_bounded_informational_inputs_with_no_ratio_or_application_projection() {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
     assert_eq!(
         profile
             .detailed_fields
@@ -73,7 +73,7 @@ fn detailed_access_descriptors_are_exact_bounded_informational_inputs_with_no_ra
 }
 #[test]
 fn detailed_rows_cannot_borrow_ordinary_database_or_resource_governor_authority() {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
     let sample = sample();
     profile.validate(&sample).unwrap();
     for declared in [
@@ -93,7 +93,7 @@ fn detailed_rows_cannot_borrow_ordinary_database_or_resource_governor_authority(
 }
 #[test]
 fn detailed_type_scope_reset_duplicate_and_missing_counter_population_remain_distinct() {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
     for cause in ["unknown-type", "scope", "reset", "duplicate", "missing"] {
         let mut changed = sample();
         match cause {

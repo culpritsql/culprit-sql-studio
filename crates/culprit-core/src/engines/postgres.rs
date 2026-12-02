@@ -93,7 +93,7 @@ pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-impl EngineSpec for Postgres {
+impl NativeEngineSpec for Postgres {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
@@ -125,16 +125,6 @@ impl EngineSpec for Postgres {
         }
     }
 
-    fn connection_option(&self, normalized: &str) -> Option<&'static str> {
-        (normalized == "culpritaggregatefreshness").then_some(crate::telemetry::TIMESCALE_FRESHNESS_OPTION)
-    }
-    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
-        Some(250.0)
-    }
-    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        Some(false)
-    }
-
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }
@@ -148,6 +138,7 @@ impl EngineSpec for Postgres {
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
+
     #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
@@ -167,21 +158,7 @@ impl EngineSpec for Postgres {
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         postgres_wait_class(self.native_wait_mechanism(native_type), native_type)
     }
-    fn deadlock_retry_detail(&self) -> Option<String> {
-        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
-    }
-    fn index_write_accounting(&self) -> IndexWriteAccounting {
-        IndexWriteAccounting::NonHotRows
-    }
-    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
-        Some(QueryFamilyGrouping::NormalizedValueLists)
-    }
-    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
-        LockHistory { capture: LockCapture::LogLockWaits, label: key!("support.lock_holder.log.postgres") }
-    }
-    fn uuid_storage(&self) -> Option<UuidStorage> {
-        Some(UuidStorage { data_type: "uuid", cost_context: "postgres" })
-    }
+
     #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
@@ -189,18 +166,10 @@ impl EngineSpec for Postgres {
             empty_message: key!("view.dashboard.replication.none_postgres"),
         }
     }
+
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::SampledSessions
-    }
-    fn default_database(&self) -> &'static str {
-        "postgres"
-    }
-    fn system_databases(&self) -> &'static [&'static str] {
-        &["template0", "template1"]
-    }
-    fn default_port(&self) -> Option<u16> {
-        Some(5432)
     }
 
     #[cfg(feature = "telemetry")]
@@ -263,6 +232,79 @@ impl EngineSpec for Postgres {
             metrics,
             observed_at: counters.properties.get("counter_observed_at").cloned(),
         })
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
+        }
+        let name = change.qualified_name();
+        let index = &change.index.name;
+        if crate::version_at_least(&change.server.version, [12, 0, 0]) {
+            change.restore(
+                Some(format!("REINDEX INDEX CONCURRENTLY {name};")),
+                t!("common.bring_back.postgres", index = index),
+            )
+        } else {
+            change.restore(
+                Some(format!("REINDEX INDEX {name};")),
+                t!("common.bring_back.postgres_not_concurrently", index = index),
+            )
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        _snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
+        if let Some(change) = io_timing_change {
+            notes.push(match &change.sql {
+                Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
+                None => t!("view.waits.note.track_io_timing", how = &change.how),
+            });
+        }
+        notes
+    }
+}
+
+impl EngineSpec for Postgres {
+    fn connection_option(&self, normalized: &str) -> Option<&'static str> {
+        (normalized == "culpritaggregatefreshness").then_some(crate::telemetry::TIMESCALE_FRESHNESS_OPTION)
+    }
+    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
+        Some(250.0)
+    }
+    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        Some(false)
+    }
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::NonHotRows
+    }
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        Some(QueryFamilyGrouping::NormalizedValueLists)
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory { capture: LockCapture::LogLockWaits, label: key!("support.lock_holder.log.postgres") }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "uuid", cost_context: "postgres" })
+    }
+    fn default_database(&self) -> &'static str {
+        "postgres"
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["template0", "template1"]
+    }
+    fn default_port(&self) -> Option<u16> {
+        Some(5432)
     }
     fn session_id_format(&self) -> SessionIdFormat {
         SessionIdFormat::NativeId
@@ -417,26 +459,6 @@ impl EngineSpec for Postgres {
                 format!("ALTER DATABASE {} SET {name} = {literal};", Dialect::quote(self, &server.database))
             }),
         })
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
-        }
-        let name = change.qualified_name();
-        let index = &change.index.name;
-        if crate::version_at_least(&change.server.version, [12, 0, 0]) {
-            change.restore(
-                Some(format!("REINDEX INDEX CONCURRENTLY {name};")),
-                t!("common.bring_back.postgres", index = index),
-            )
-        } else {
-            change.restore(
-                Some(format!("REINDEX INDEX {name};")),
-                t!("common.bring_back.postgres_not_concurrently", index = index),
-            )
-        }
     }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
@@ -631,23 +653,6 @@ impl EngineSpec for Postgres {
                 None => t!("view.waits.source.pg_stat_statements"),
             },
         )
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn wait_report_notes(
-        &self,
-        _snapshot: &crate::Snapshot,
-        _scope: crate::WaitScope,
-        io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        let mut notes = vec![t!("view.waits.note.postgres", now = t!("core.dashboard.tile.now"))];
-        if let Some(change) = io_timing_change {
-            notes.push(match &change.sql {
-                Some(sql) => t!("view.waits.note.track_io_timing_sql", how = &change.how, sql = sql.replace('\n', " ")),
-                None => t!("view.waits.note.track_io_timing", how = &change.how),
-            });
-        }
-        notes
     }
 }
 

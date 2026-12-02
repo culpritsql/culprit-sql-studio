@@ -76,7 +76,7 @@ fn duplicate_canonical_source_and_wait_type_cannot_gain_identity_from_changed_sc
         match change {
             "scope" => another.scope = MeasurementScope::Database,
             "reset" => another.reset = ResetMarker::Generation("other".into()),
-            _ => another.mechanism = Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_STORAGE"),
+            _ => another.mechanism = crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
         }
         read.observations.push(another);
         read.sources[0].records = 2;
@@ -118,7 +118,7 @@ fn foreign_headers_sources_and_native_mechanisms_fail_without_repair() {
     read.observations[0] = row();
     read.observations[0].wait_type = "RBIO_RG_STORAGE".into();
     assert!(!read.is_valid_for(Engine::Mssql));
-    read.observations[0].mechanism = Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_STORAGE");
+    read.observations[0].mechanism = crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE");
     assert!(read.is_valid_for(Engine::Mssql));
     assert!(!read.is_valid_for(Engine::Postgres));
     read.sources.push(read.sources[0].clone());

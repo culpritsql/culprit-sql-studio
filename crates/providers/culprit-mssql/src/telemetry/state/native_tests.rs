@@ -157,7 +157,8 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                             native_governor_kinds.insert(metadata.kind);
                         }
                         if source == crate::sources::PERFORMANCE_COUNTERS.name && !resource_governor_counter_set(&set) {
-                            let profile = culprit_core::Engine::Mssql.spec().performance_counters().unwrap();
+                            let profile =
+                                culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().unwrap();
                             profile.validate(&set).unwrap();
                             assert!(profile.common_requested(&set), "the real investigation reader must select Common");
                             for name in [

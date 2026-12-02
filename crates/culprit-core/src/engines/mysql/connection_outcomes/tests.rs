@@ -27,7 +27,7 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
         ("Connection_errors_select", ConnectionOutcomeMetricKind::ConnectionErrorsSelect),
     ] {
         let native = row(name, 1, CounterNature::Cumulative);
-        let policy = Engine::Mysql.spec().connection_outcome_profile("global-status", &native).unwrap();
+        let policy = crate::native_spec(Engine::Mysql).connection_outcome_profile("global-status", &native).unwrap();
         assert_eq!(policy.metrics.len(), 1);
         assert_eq!(policy.metrics[0].native_key, name);
         assert_eq!(policy.metrics[0].kind, expected);
@@ -41,16 +41,15 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
 #[test]
 fn source_schema_and_engine_ownership_do_not_fall_back_from_lookalike_names() {
     let native = row("Connections", 0, CounterNature::Cumulative);
-    assert!(Engine::Mysql.spec().connection_outcome_profile("session-status", &native).is_none());
+    assert!(crate::native_spec(Engine::Mysql).connection_outcome_profile("session-status", &native).is_none());
     assert!(
-        Engine::Mysql
-            .spec()
+        crate::native_spec(Engine::Mysql)
             .connection_outcome_profile("global-status", &row("Questions", 0, CounterNature::Cumulative))
             .is_none()
     );
     for engine in Engine::ALL {
         assert_eq!(
-            engine.spec().connection_outcome_profile("global-status", &native).is_some(),
+            crate::native_spec(engine).connection_outcome_profile("global-status", &native).is_some(),
             engine == Engine::Mysql,
             "{engine:?}"
         );
@@ -92,10 +91,10 @@ fn current_thread_gauges_keep_their_native_nature_and_unknown_statuses_gain_no_m
         ("Threads_running", ConnectionOutcomeMetricKind::ThreadsRunning),
     ] {
         let native = row(name, 0, CounterNature::Gauge);
-        let profile = Engine::Mysql.spec().connection_outcome_profile("global-status", &native).unwrap();
+        let profile = crate::native_spec(Engine::Mysql).connection_outcome_profile("global-status", &native).unwrap();
         assert_eq!(profile.metrics[0].kind, expected);
         assert_eq!(profile.metrics[0].kind.nature(), CounterNature::Gauge);
     }
     let native = row("sessions_fatal", 2, CounterNature::Cumulative);
-    assert!(Engine::Mysql.spec().connection_outcome_profile("global-status", &native).is_none());
+    assert!(crate::native_spec(Engine::Mysql).connection_outcome_profile("global-status", &native).is_none());
 }

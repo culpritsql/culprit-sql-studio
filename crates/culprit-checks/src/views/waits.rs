@@ -110,7 +110,7 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
         None => !snapshot.waits.iter().any(|w| category_key(&w.category) == "io"),
     };
     let io_timing_change = timing_off.then(|| setting_change(&snapshot.server, "track_io_timing", "on"));
-    notes.extend(engine.spec().wait_report_notes(snapshot, scope, io_timing_change.as_ref()));
+    notes.extend(culprit_core::native_spec(engine).wait_report_notes(snapshot, scope, io_timing_change.as_ref()));
     Some(WaitsReport { engine, scope, source, total_ms: Some(total_ms), categories, notes, activity })
 }
 
@@ -123,7 +123,7 @@ fn mechanisms(snapshot: &Snapshot, category: &str) -> Vec<culprit_core::waits::W
         if !wait.wait_ms.is_finite()
             || wait.wait_ms <= 0.0
             || mechanism.class().key() != category
-            || snapshot.server.engine.spec().native_wait_mechanism(native_type) != Some(mechanism)
+            || culprit_core::native_spec(snapshot.server.engine).native_wait_mechanism(native_type) != Some(mechanism)
         {
             continue;
         }
@@ -683,7 +683,7 @@ mod log_governance_tests {
                 wait_type: Some(name.into()),
                 wait_ms: 100.0,
                 tasks: Some(1.0),
-                mechanism: Engine::Mssql.spec().native_wait_mechanism(name),
+                mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism(name),
             })
             .collect();
         snapshot.waits.push(WaitStat {
@@ -720,7 +720,7 @@ mod log_governance_tests {
                 wait_type: Some("WRITELOG".into()),
                 wait_ms: 100.0,
                 tasks: None,
-                mechanism: Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_STORAGE"),
+                mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
             }];
             let report = explain(&snapshot).unwrap();
             assert!(report.categories.iter().all(|row| row.mechanisms.is_empty()));

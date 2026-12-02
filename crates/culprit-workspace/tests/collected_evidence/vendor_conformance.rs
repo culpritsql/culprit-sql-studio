@@ -60,7 +60,7 @@ async fn export_vendor_field_conformance_from_canonical_original_evidence() {
             })
         })
         .collect::<Vec<_>>();
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     let counters = profile
         .fields
         .iter()

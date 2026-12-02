@@ -38,7 +38,7 @@ pub enum PerformanceCounterEvidence<'a> {
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
-    let profile = snapshot.server.engine.spec().performance_counters();
+    let profile = culprit_core::native_spec(snapshot.server.engine).performance_counters();
     let samples =
         snapshot.pressure.as_ref().and_then(|pressure| pressure.resource_counters.as_deref()).unwrap_or_default();
     let samples =
@@ -148,7 +148,9 @@ fn captured(
     population: PerformanceCounterPopulation,
     original: Option<&CollectionDescription>,
 ) -> Result<PerformanceCounterReport> {
-    let profile = context.target.engine().spec().performance_counters().ok_or_else(|| locate_error!(invalid()))?;
+    let profile = culprit_core::native_spec(context.target.engine())
+        .performance_counters()
+        .ok_or_else(|| locate_error!(invalid()))?;
     if !context.is_valid()
         || !profile.source_is_valid(coverage)
         || observations.len() > coverage.records as usize
@@ -212,7 +214,7 @@ fn render(
     read_complete: Option<bool>,
     population: PerformanceCounterPopulation,
 ) -> Result<PerformanceCounterReport> {
-    let profile = engine.spec().performance_counters().ok_or_else(|| locate_error!(invalid()))?;
+    let profile = culprit_core::native_spec(engine).performance_counters().ok_or_else(|| locate_error!(invalid()))?;
     if samples.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
         || source.is_some_and(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS)
         || !super::source_coverage::consistent_source(

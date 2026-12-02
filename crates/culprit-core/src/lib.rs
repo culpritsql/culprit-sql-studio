@@ -67,6 +67,7 @@ pub use engines::{
     CleanupEvidence, DatabaseProduct, EngineSpec, PlanningStep, ProductFacts, ProductSpec, ReadUnit, SettingChange,
     SqlSyntax, WriteLog, WriteRows, ysql_session_target,
 };
+pub use engines::{NativeEngineSpec, native_spec};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
 pub use finding::*;
 pub use io_accounting::{FileIoContext, IoAccounting};

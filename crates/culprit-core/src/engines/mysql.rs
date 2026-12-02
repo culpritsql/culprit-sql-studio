@@ -89,7 +89,7 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-impl EngineSpec for Mysql {
+impl NativeEngineSpec for Mysql {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::MYSQL_SCHEDULED_EVENTS_SOURCE;
@@ -119,15 +119,6 @@ impl EngineSpec for Mysql {
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         Some(EDITOR_CATALOG)
     }
-    fn plan_work_threshold(&self, is_mariadb: bool, has_row_cost_basis: bool) -> Option<f64> {
-        Some(if is_mariadb && has_row_cost_basis {
-            10_000.0
-        } else if is_mariadb {
-            1.0
-        } else {
-            1_000.0
-        })
-    }
 
     #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
@@ -139,18 +130,6 @@ impl EngineSpec for Mysql {
         commit_pipeline::counter_kind(source, set, counter)
     }
 
-    fn deadlock_retry_detail(&self) -> Option<String> {
-        Some(t!("core.deadlock.fix.retry.detail_error", error = "1213"))
-    }
-    fn index_write_accounting(&self) -> IndexWriteAccounting {
-        IndexWriteAccounting::Changes
-    }
-    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
-        LockHistory { capture: LockCapture::SlowQueryLog, label: key!("support.lock_holder.log.mysql") }
-    }
-    fn uuid_storage(&self) -> Option<UuidStorage> {
-        Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" })
-    }
     #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
@@ -158,18 +137,10 @@ impl EngineSpec for Mysql {
             empty_message: key!("view.dashboard.replication.none_mysql"),
         }
     }
+
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::InstrumentedWaits
-    }
-    fn default_database(&self) -> &'static str {
-        ""
-    }
-    fn system_databases(&self) -> &'static [&'static str] {
-        &["information_schema", "mysql", "performance_schema", "sys"]
-    }
-    fn default_port(&self) -> Option<u16> {
-        Some(3306)
     }
 
     #[cfg(feature = "telemetry")]
@@ -226,6 +197,83 @@ impl EngineSpec for Mysql {
     #[cfg(feature = "telemetry")]
     fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
         wait_instrument(native_type).map(|(class, _)| class)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn connection_outcome_profile(
+        &self,
+        source: &str,
+        counters: &crate::telemetry::NativeCounterSet,
+    ) -> Option<crate::ConnectionOutcomeProfile> {
+        connection_outcomes::profile(source, counters)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+        }
+        let index = &change.index;
+        let target = self.qualified(&[&index.schema, &index.table]);
+        let name = self.quote(&index.name);
+        let (visibility, summary) = if change.server.is_mariadb() {
+            ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name))
+        } else {
+            ("VISIBLE", t!("common.bring_back.mysql", index = &index.name))
+        };
+        change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        snapshot: &crate::Snapshot,
+        _scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        if !snapshot.server.has(Capability::PerformanceSchema) {
+            vec![t!(
+                "view.waits.note.mysql_no_performance_schema",
+                server = snapshot.server.name(),
+                now = t!("core.dashboard.tile.now")
+            )]
+        } else {
+            vec![t!("view.waits.note.mysql", server = snapshot.server.name())]
+        }
+    }
+}
+
+impl EngineSpec for Mysql {
+    fn plan_work_threshold(&self, is_mariadb: bool, has_row_cost_basis: bool) -> Option<f64> {
+        Some(if is_mariadb && has_row_cost_basis {
+            10_000.0
+        } else if is_mariadb {
+            1.0
+        } else {
+            1_000.0
+        })
+    }
+
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_error", error = "1213"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Changes
+    }
+    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
+        LockHistory { capture: LockCapture::SlowQueryLog, label: key!("support.lock_holder.log.mysql") }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" })
+    }
+    fn default_database(&self) -> &'static str {
+        ""
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["information_schema", "mysql", "performance_schema", "sys"]
+    }
+    fn default_port(&self) -> Option<u16> {
+        Some(3306)
     }
 
     fn session_id_format(&self) -> SessionIdFormat {
@@ -301,15 +349,6 @@ impl EngineSpec for Mysql {
     }
     fn signal_scope(&self, _server: &ServerInfo, key: &str) -> crate::MeasurementScope {
         if key == "oldest-transaction" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Server }
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn connection_outcome_profile(
-        &self,
-        source: &str,
-        counters: &crate::telemetry::NativeCounterSet,
-    ) -> Option<crate::ConnectionOutcomeProfile> {
-        connection_outcomes::profile(source, counters)
     }
 
     #[cfg(feature = "telemetry")]
@@ -390,22 +429,6 @@ impl EngineSpec for Mysql {
             how: t!("core.engines.mysql.change_setting.global", name = name, value = value),
             sql: literal.map(|literal| format!("SET GLOBAL {name} = {literal};")),
         }
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
-        }
-        let index = &change.index;
-        let target = self.qualified(&[&index.schema, &index.table]);
-        let name = self.quote(&index.name);
-        let (visibility, summary) = if change.server.is_mariadb() {
-            ("NOT IGNORED", t!("common.bring_back.mariadb", index = &index.name))
-        } else {
-            ("VISIBLE", t!("common.bring_back.mysql", index = &index.name))
-        };
-        change.restore(Some(format!("ALTER TABLE {target} ALTER INDEX {name} {visibility};")), summary)
     }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
@@ -576,24 +599,6 @@ impl EngineSpec for Mysql {
                 None => t!("view.waits.source.performance_schema", server = name),
             },
         )
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn wait_report_notes(
-        &self,
-        snapshot: &crate::Snapshot,
-        _scope: crate::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        if !snapshot.server.has(Capability::PerformanceSchema) {
-            vec![t!(
-                "view.waits.note.mysql_no_performance_schema",
-                server = snapshot.server.name(),
-                now = t!("core.dashboard.tile.now")
-            )]
-        } else {
-            vec![t!("view.waits.note.mysql", server = snapshot.server.name())]
-        }
     }
 }
 

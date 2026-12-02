@@ -19,15 +19,15 @@ mod tests {
     fn every_engine_retains_its_own_supported_endpoint_semantics() {
         for engine in crate::Engine::ALL {
             assert_eq!(
-                engine.spec().execution_task_wait("PAGEIOLATCH_SH"),
+                crate::native_spec(engine).execution_task_wait("PAGEIOLATCH_SH"),
                 (engine == crate::Engine::Mssql).then_some(Kind::BufferRead)
             );
             assert_eq!(
-                engine.spec().execution_task_wait("LCK_M_S"),
+                crate::native_spec(engine).execution_task_wait("LCK_M_S"),
                 (engine == crate::Engine::Mssql).then_some(Kind::NativeLock)
             );
             for unknown in ["PAGEIOLATCH_EX", "PAGEIOLATCH_NL", "PAGELATCH_SH", "LCK_M_future", ""] {
-                assert_eq!(engine.spec().execution_task_wait(unknown), None);
+                assert_eq!(crate::native_spec(engine).execution_task_wait(unknown), None);
             }
         }
     }

@@ -928,7 +928,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
     assert_eq!(total_fields, 169, "exact 169 documented Hub Microsoft SQL fields across 13 tables");
 
     let catalog = LogicalCatalog::new().unwrap();
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     assert_eq!(profile.common_fields.len(), 20, "Common performance counter inventory");
     assert_eq!(profile.detailed_fields.len(), 12, "Detailed performance counter inventory");
     assert_eq!(profile.investigation_fields.len(), 7, "Resource Governor counter inventory");

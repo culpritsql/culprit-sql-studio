@@ -1046,7 +1046,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                          if scope == "culprit-workspace" for site in sites]
                 self.assertEqual(len(sites), expected, sites)
 
-    def test_portable_spec_accepts_narrow_inputs_and_leaves_native_methods_in_scope_for_later(self):
+    def test_portable_spec_accepts_narrow_inputs_and_checks_only_the_portable_trait(self):
         core = "crates/culprit-core/src/"
         self.write(core + "lib.rs", "pub mod engines; pub struct Snapshot;")
         self.write(core + "engines/mod.rs", '''
@@ -1059,6 +1059,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     -> (WaitScope, String);
                 fn scoped_signal_label(&self, key: &str, scope: SignalScope) -> Option<Message>;
                 fn live_session_id(&self, id: &str, generation: &str) -> String;
+            }
+            pub trait NativeEngineSpec {
                 fn wait_report_notes(&self, snapshot: &crate::Snapshot) -> Vec<String>;
             }
         ''')
@@ -1446,6 +1448,69 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertIn("culprit-workspace: 1 check-ID comparison", output.getvalue())
         self.assertIn("src/shared.rs:1", output.getvalue())
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
+
+
+class NativeSpecBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.src = self.root / "crates/culprit-core/src"
+        self.write(self.src / "lib.rs", "pub mod engines; pub mod model;")
+        self.write(self.src / "model/mod.rs", """
+            pub enum Engine { First, Second }
+            impl Engine { const ALL: [Self; 2] = [Self::First, Self::Second]; }
+            pub struct Snapshot;
+        """)
+        self.portable = self.src / "engines/mod.rs"
+        self.write(self.portable, "mod native; pub trait EngineSpec { fn policy(&self) -> bool; }")
+        self.native = self.src / "engines/native.rs"
+        self.write(self.native, """
+            pub trait NativeEngineSpec { fn read(&self); }
+            pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
+                match engine {
+                    Engine::First => &super::first::First,
+                    Engine::Second => &super::second::Second,
+                }
+            }
+        """)
+
+    @staticmethod
+    def write(path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+
+    def test_native_selector_uses_the_declared_engine_roster_and_has_no_fallback(self):
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        source = self.native.read_text()
+        for arm in ("", "_ => &super::second::Second,", "Engine::First => &super::second::Second,"):
+            with self.subTest(arm=arm):
+                self.native.write_text(source.replace("Engine::Second => &super::second::Second,", arm))
+                with self.assertRaisesRegex(RuntimeError, "must match every declared Engine exactly once"):
+                    BOUNDARIES.verify_native_spec_boundary(self.root)
+
+    def test_only_core_may_define_the_native_selector(self):
+        other = self.root / "crates/culprit-other/src/lib.rs"
+        self.write(other, "fn native_spec(engine: Engine) {}")
+        with self.assertRaisesRegex(RuntimeError, "expected a single native_spec selector"):
+            BOUNDARIES.verify_native_spec_boundary(self.root)
+
+    def test_portable_methods_cannot_reach_the_native_selector_or_a_native_method(self):
+        for body in ("crate::engines::native::native_spec(engine);", "self.read();", "resolve(engine);"):
+            with self.subTest(body=body):
+                self.portable.write_text(
+                    "mod native; use native::native_spec as resolve; pub trait EngineSpec { fn policy(&self) { "
+                    + body + " } }"
+                )
+                with self.assertRaisesRegex(RuntimeError, "portable EngineSpec reaches the native spec"):
+                    BOUNDARIES.verify_native_spec_boundary(self.root)
+
+    def test_any_portable_method_signature_rejects_a_native_type(self):
+        self.portable.write_text(
+            "mod native; pub trait EngineSpec { fn new_policy(&self, snapshot: &crate::model::Snapshot) -> bool; }"
+        )
+        with self.assertRaisesRegex(RuntimeError, r"(?s)native type in portable spec signature.*new_policy"):
+            BOUNDARIES.verify_ceilings(self.root)
 
 
 class SecretBoundaryTests(unittest.TestCase):

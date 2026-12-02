@@ -31,8 +31,8 @@ pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProje
     {
         return false;
     }
-    let spec = database.engine.spec();
-    let has_local_owner = spec.requires_local_catalog_owner_without_incarnation()
+    let native = culprit_core::native_spec(database.engine);
+    let has_local_owner = native.requires_local_catalog_owner_without_incarnation()
         || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
         || matches!(original.source().partition, SourcePartition::InstanceLocal { .. })
         || primary.source().observation.snapshot_acquisition_context().is_some()
@@ -49,7 +49,7 @@ pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProje
         };
     }
     if database.incarnation.is_some()
-        && spec.shares_cluster_catalog_across_nodes()
+        && native.shares_cluster_catalog_across_nodes()
         && original.source().partition == SourcePartition::Target
         && dataset(original) != Some(SnapshotDataset::Settings)
     {

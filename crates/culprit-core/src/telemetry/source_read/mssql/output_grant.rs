@@ -245,7 +245,7 @@ fn output_wait_ms(grant: &ExecutionGrantObservation, engine: crate::Engine) -> O
         .as_ref()
         .filter(|wait| {
             wait.native_type.as_deref().is_some_and(|native| {
-                engine.spec().native_wait_mechanism(native) == Some(WaitMechanism::ClientResultOutput)
+                crate::native_spec(engine).native_wait_mechanism(native) == Some(WaitMechanism::ClientResultOutput)
             })
         })?
         .elapsed_ms

@@ -8,7 +8,7 @@ fn read() -> WaitCounterSnapshot {
         .map(|name| WaitCounterObservation {
             source: culprit_core::source_id::WAITS.into(),
             wait_type: name.into(),
-            mechanism: Engine::Mssql.spec().native_wait_mechanism(name),
+            mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism(name),
             scope: MeasurementScope::Server,
             reset: ResetMarker::Unknown,
             waiting_tasks_count: "9007199254740993".into(),
@@ -175,7 +175,7 @@ fn unknown_original_namespace_keeps_independent_waits_with_an_explicit_qualifica
     assert_eq!(report.entries.len(), 3);
     assert!(report.limitations.contains(&t!("view.observations.limit.namespace")));
     assert!(report.limitations.contains(&t!("view.wait_counters.limit.native_clock")));
-    let mechanism = Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_STORAGE").unwrap();
+    let mechanism = culprit_core::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE").unwrap();
     assert!(report.entries[2].explanation.contains(&mechanism.label()));
     snapshot.pressure.as_mut().unwrap().wait_counters.as_mut().unwrap().context = None;
     let report = explain_snapshot(&snapshot).unwrap().unwrap();

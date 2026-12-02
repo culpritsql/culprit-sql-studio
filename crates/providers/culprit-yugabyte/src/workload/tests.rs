@@ -129,7 +129,7 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(identity.qualifiers["userid"], "10");
     assert_eq!(identity.qualifiers["toplevel"], "true");
     assert_eq!(
-        Engine::Yugabyte.spec().statement_counter_member(identity),
+        culprit_core::native_spec(Engine::Yugabyte).statement_counter_member(identity),
         culprit_core::engines::ysql_node_member(NODE)
     );
     let StatementTemporaryWork::BlockIo { read_blocks, written_blocks, read_time_ms, write_time_ms, .. } =

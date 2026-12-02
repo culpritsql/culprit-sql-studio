@@ -41,7 +41,8 @@ pub(crate) async fn read<R: NativeRead>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let profile = culprit_core::Engine::Mssql.spec().performance_counters().ok_or_else(invalid_data)?;
+    let profile =
+        culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().ok_or_else(invalid_data)?;
     let rows = reader.query(&query(true), vec![], limit + 1).await.map_err(ReadError::into_error)?;
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
@@ -161,7 +162,8 @@ pub(crate) async fn read_pool<R: NativeRead>(
     if rows.len() > limit {
         return Err(CollectionStop::RowLimit.error());
     }
-    let profile = culprit_core::Engine::Mssql.spec().performance_counters().ok_or_else(invalid_data)?;
+    let profile =
+        culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().ok_or_else(invalid_data)?;
     let mut at = None;
     for row in &rows {
         let time = canonical_time(&text(row, "counter_observed_at")?)?;

@@ -62,7 +62,7 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
 #[test]
 fn native_ids_and_offset_unknown_stat_clock_are_separate_from_raw_cumulative_counter_reset() {
     let (source, sample) = original();
-    let profile = crate::Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap();
     profile.validate(&sample).unwrap();
     assert!(resource_governor_fits_source(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap().context();
@@ -81,7 +81,7 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
     for field in ["group_id", "pool_id", "statistics_started_without_offset"] {
         sample.properties.remove(field);
     }
-    crate::Engine::Mssql.spec().performance_counters().unwrap().validate(&sample).unwrap();
+    crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap().validate(&sample).unwrap();
     assert!(resource_governor_fits_source(&sample, &source));
     let metadata = MssqlResourceGovernorCounterSet::from_sample(&sample).unwrap();
     assert!(!metadata.has_native_ids());
@@ -153,7 +153,7 @@ fn wrong_instance_epoch_clock_dataset_or_database_route_refuses_original_source_
 #[test]
 fn masked_ids_native_role_gauge_type_and_reset_claims_cannot_repair_counter_meaning() {
     let (_, sample) = original();
-    let profile = crate::Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(crate::Engine::Mssql).performance_counters().unwrap();
     for case in 0..5 {
         let mut invalid = sample.clone();
         match case {

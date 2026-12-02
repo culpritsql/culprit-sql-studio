@@ -256,7 +256,7 @@ pub(super) fn project(
                 }
             }
             let mut waits = Vec::new();
-            let spec = curr.4.spec();
+            let native = culprit_core::native_spec(curr.4);
             for row in &curr.6 {
                 if row.reset == ResetMarker::Unknown {
                     continue;
@@ -293,7 +293,7 @@ pub(super) fn project(
                 let category = row
                     .mechanism
                     .map(|mechanism| mechanism.class())
-                    .or_else(|| spec.native_wait_class(&row.wait_type))
+                    .or_else(|| native.native_wait_class(&row.wait_type))
                     .map_or_else(|| "Other".to_owned(), |class| class.category().to_owned());
                 waits.push(WindowWaitDelta {
                     category,
@@ -464,7 +464,7 @@ mod tests {
                         source: culprit_core::source_id::WAITS.into(),
                         scope: MeasurementScope::Database,
                         wait_type: name.into(),
-                        mechanism: Engine::Mssql.spec().native_wait_mechanism(name),
+                        mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism(name),
                         reset: ResetMarker::Generation("shared-generation".into()),
                         wait_time_ms: total_ms.into(),
                         waiting_tasks_count: "2".into(),

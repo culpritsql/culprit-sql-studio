@@ -60,7 +60,7 @@ async fn measured_zero_and_missing_optional_variables_remain_distinct_server_cou
     assert_eq!(set.scope, MeasurementScope::Server);
     assert_eq!(set.counters[0].value.integer(), Some(0));
     assert_eq!(set.counters[0].reset, ResetMarker::Unknown);
-    let profile = Engine::Mysql.spec().connection_outcome_profile(&points[0].source, set).unwrap();
+    let profile = culprit_core::native_spec(Engine::Mysql).connection_outcome_profile(&points[0].source, set).unwrap();
     assert_eq!(profile.metrics.len(), 1);
     assert_eq!(profile.metrics[0].native_key, "Aborted_clients");
     assert!(profile.observed_at.is_none());

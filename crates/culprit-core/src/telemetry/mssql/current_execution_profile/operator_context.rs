@@ -140,7 +140,8 @@ impl ParallelOperatorContext {
         let Some(wait) = task.wait.as_ref() else {
             return;
         };
-        let Some(kind) = point.context.target.engine().spec().execution_task_wait(&wait.native_type) else {
+        let Some(kind) = crate::native_spec(point.context.target.engine()).execution_task_wait(&wait.native_type)
+        else {
             self.add_gap(ParallelOperatorContextGap::UnsupportedWait);
             return;
         };

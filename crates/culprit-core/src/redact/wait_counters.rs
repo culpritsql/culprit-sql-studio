@@ -18,7 +18,7 @@ pub(super) fn redact(mut read: Box<WaitCounterSnapshot>, engine: Engine) -> Resu
     for row in &mut read.observations {
         row.source = source_name(&row.source);
         // Only a positively mapped native name establishes public schema semantics.
-        if engine.spec().native_wait_mechanism(&row.wait_type).is_none() {
+        if crate::native_spec(engine).native_wait_mechanism(&row.wait_type).is_none() {
             row.wait_type = opaque(&row.wait_type);
         }
         if let ResetMarker::Generation(generation) = &mut row.reset {

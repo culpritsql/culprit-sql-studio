@@ -23,10 +23,9 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
             })
             .collect::<Result<Vec<_>>>()?;
         let mut outcomes = sample.outcomes().map_err(|_| locate_error!(invalid()))?;
-        outcomes.retries = snapshot
-            .context
-            .as_ref()
-            .and_then(|context| context.target.engine().spec().statement_retries(&observation.source, sample));
+        outcomes.retries = snapshot.context.as_ref().and_then(|context| {
+            culprit_core::native_spec(context.target.engine()).statement_retries(&observation.source, sample)
+        });
         entries.push(StatementWorkEntry {
             source: observation.source.to_string(),
             observation_key: observation.key.clone(),

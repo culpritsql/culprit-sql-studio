@@ -192,7 +192,7 @@ pub(super) fn in_sentence(key: &str) -> String {
 pub(super) fn waits_missing(s: &Snapshot) -> Tile {
     let family = family(&s.server);
     use culprit_core::engines::MissingWaitEvidence;
-    let mut tile = match s.server.engine.spec().missing_wait_evidence() {
+    let mut tile = match culprit_core::native_spec(s.server.engine).missing_wait_evidence() {
         MissingWaitEvidence::Unavailable { explanation, source } => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_core::i18n::t(explanation, &[]));
             tile.detail = source.and_then(|name| s.source_problem(&[name]));

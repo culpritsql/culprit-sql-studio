@@ -72,7 +72,7 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         .into_iter()
         .map(|name| {
             TelemetryRecord::WaitCounter(WaitCounterObservation {
-                mechanism: culprit_core::Engine::Mssql.spec().native_wait_mechanism(name),
+                mechanism: culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(name),
                 source: culprit_core::source_id::WAITS.into(),
                 wait_type: name.into(),
                 scope: culprit_core::MeasurementScope::Database,

@@ -203,11 +203,9 @@ fn signals(
         return signals;
     }
     if row.scope == ActivityScopeBasis::RequestDatabase
-        && row
-            .wait
-            .as_ref()
-            .and_then(|wait| wait.native_type.as_deref())
-            .is_some_and(|wait| engine.spec().native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput))
+        && row.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
+            crate::native_spec(engine).native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
+        })
     {
         signals.push(DiagnosticSignal::ClientResultOutput {
             key: row.key.clone(),

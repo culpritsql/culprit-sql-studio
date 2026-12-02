@@ -414,7 +414,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
                 crate::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
-        let result = resource_counters::redact(counters, engine.spec().performance_counters());
+        let result = resource_counters::redact(counters, crate::native_spec(engine).performance_counters());
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,

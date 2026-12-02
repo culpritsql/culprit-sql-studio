@@ -13,7 +13,7 @@ pub(super) fn counter_kind(source: &str, set: &NativeCounterSet, counter: &Nativ
     if source != crate::source_id::PERFORMANCE_COUNTERS {
         return None;
     }
-    let profile = crate::Engine::Mssql.spec().performance_counters()?;
+    let profile = crate::native_spec(crate::Engine::Mssql).performance_counters()?;
     let spec = profile.field_in_sample(
         set,
         &counter.native_object,

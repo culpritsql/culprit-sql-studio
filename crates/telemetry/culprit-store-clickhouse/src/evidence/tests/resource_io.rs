@@ -44,7 +44,10 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
                 assert_eq!(point.wait_time_ms, "9007199254740993");
                 assert_eq!(point.signal_wait_time_ms, "0");
                 assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
-                assert_eq!(point.mechanism, culprit_core::Engine::Mssql.spec().native_wait_mechanism(&point.wait_type));
+                assert_eq!(
+                    point.mechanism,
+                    culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(&point.wait_type)
+                );
             }
         }
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
@@ -70,8 +73,11 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
             "accounting" => rows[0][index("DataIoAccounting")] = json!("data-files"),
             "mechanism" => {
                 rows[0][index("WaitMechanism")] = json!(
-                    serde_json::to_string(&culprit_core::Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_REPLICA"))
-                        .unwrap()
+                    serde_json::to_string(
+                        &culprit_core::native_spec(culprit_core::Engine::Mssql)
+                            .native_wait_mechanism("RBIO_RG_REPLICA")
+                    )
+                    .unwrap()
                 )
             }
             "null-mechanism" => {

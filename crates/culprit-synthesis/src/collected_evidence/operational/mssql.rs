@@ -185,7 +185,7 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
     }
-    let spec = snapshot.server.engine.spec();
+    let native = culprit_core::native_spec(snapshot.server.engine);
     let mut waits = Vec::new();
     for obs in &read.observations {
         if obs.scope != MeasurementScope::Database || obs.wait_type.starts_with("SLEEP_") {
@@ -196,7 +196,7 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
             continue;
         }
         let tasks = obs.waiting_tasks_count.parse::<u64>().map_err(|_| locate_error!(invalid()))? as f64;
-        let class = spec.native_wait_class(&obs.wait_type).unwrap_or(WaitClass::Other);
+        let class = native.native_wait_class(&obs.wait_type).unwrap_or(WaitClass::Other);
         waits.push(WaitStat {
             mechanism: obs.mechanism,
             category: class.category().into(),

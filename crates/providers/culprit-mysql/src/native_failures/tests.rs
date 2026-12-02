@@ -92,7 +92,7 @@ async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        Engine::Mysql.spec().snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+        culprit_core::native_spec(Engine::Mysql).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
     );
 }
 

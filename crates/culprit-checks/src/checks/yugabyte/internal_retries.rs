@@ -28,10 +28,10 @@ pub struct RetriedStatement<'a> {
 }
 
 fn frequent_retries(snapshot: &Snapshot) -> Vec<RetriedStatement<'_>> {
-    let spec = snapshot.server.engine.spec();
+    let native = culprit_core::native_spec(snapshot.server.engine);
     app_queries(snapshot)
         .filter_map(|query| {
-            let (member, reasons) = spec.query_retries(query)?;
+            let (member, reasons) = native.query_retries(query)?;
             let retries: u64 = reasons.total.as_deref()?.parse().ok()?;
             if query.executions.fract() != 0.0 || !(MIN_CALLS as f64..(1u64 << 53) as f64).contains(&query.executions) {
                 return None;

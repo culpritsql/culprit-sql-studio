@@ -12,10 +12,9 @@ pub fn append(
     let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record else { return Ok(()) };
     let supported = actor.wait.as_ref().is_some_and(|wait| {
         wait.class == Some(ActivityWaitClass::LogRateGovernance)
-            || wait
-                .native_type
-                .as_deref()
-                .is_some_and(|native| basis.source().target.engine().spec().commit_wait_stage(native).is_some())
+            || wait.native_type.as_deref().is_some_and(|native| {
+                culprit_core::native_spec(basis.source().target.engine()).commit_wait_stage(native).is_some()
+            })
     });
     if !supported {
         return Ok(());

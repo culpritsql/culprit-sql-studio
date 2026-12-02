@@ -35,7 +35,8 @@ impl ActivityRequestFocus {
             && self.original.scope == ActivityScopeBasis::RequestDatabase
             && self.partition.native_epoch().is_some()
             && self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
-                self.target.engine().spec().native_wait_mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
+                crate::native_spec(self.target.engine()).native_wait_mechanism(wait)
+                    == Some(WaitMechanism::ClientResultOutput)
             })
     }
     /// A grant follow-up requires the original connected compute member and generation, not a target namespace.

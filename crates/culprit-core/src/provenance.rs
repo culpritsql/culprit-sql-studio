@@ -158,7 +158,7 @@ impl Snapshot {
         for before in self.counters().filter_map(|c| c.before.as_ref()) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
-        if let Some(before) = self.server.engine.spec().snapshot_baseline_reference(self) {
+        if let Some(before) = crate::native_spec(self.server.engine).snapshot_baseline_reference(self) {
             record(BaselinePurpose::Operations, &before.at, &before.reference, None);
         }
         references

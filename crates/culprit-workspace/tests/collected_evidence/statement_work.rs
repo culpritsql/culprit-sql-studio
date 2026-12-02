@@ -228,7 +228,9 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
                     // The native producer uses this source-owned helper before signing. Generic replay keeps
                     // opaque qualifiers; it does not reinterpret redacted identities as native OIDs/booleans.
                     assert!(
-                        source.target.engine().spec().statement_counter_member(&sample.identity).is_none(),
+                        culprit_core::native_spec(source.target.engine())
+                            .statement_counter_member(&sample.identity)
+                            .is_none(),
                         "{changed}"
                     );
                     continue;
@@ -282,14 +284,14 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             total: MeasurementValue::Integer(count.into()),
         });
     }
-    let spec = culprit_core::Engine::Yugabyte.spec();
-    assert!(spec.statement_retries("foreign-statement-source", sample).is_none());
+    let native = culprit_core::native_spec(culprit_core::Engine::Yugabyte);
+    assert!(native.statement_retries("foreign-statement-source", sample).is_none());
     for engine in culprit_core::Engine::ALL.into_iter().filter(|engine| *engine != culprit_core::Engine::Yugabyte) {
-        assert!(engine.spec().statement_retries(&native_source, sample).is_none());
+        assert!(culprit_core::native_spec(engine).statement_retries(&native_source, sample).is_none());
     }
     let mut foreign = sample.as_ref().clone();
     foreign.identity.qualifiers.insert("node".into(), "fedcba9876543210fedcba9876543210".into());
-    assert!(spec.statement_retries(&native_source, &foreign).is_none());
+    assert!(native.statement_retries(&native_source, &foreign).is_none());
     let mut mixed = sample.as_ref().clone();
     mixed.totals.retain(|c| !matches!(&c.key, RuntimeMetricKey::Native(k) if k == "ysql.total_retries"));
     for counter in &mut mixed.totals {
@@ -300,7 +302,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
             counter.total = MeasurementValue::Integer("9007199254740993".into());
         }
     }
-    let counts = spec.statement_retries(&native_source, &mixed).unwrap();
+    let counts = native.statement_retries(&native_source, &mixed).unwrap();
     assert_eq!(
         (counts.total, counts.conflicts, counts.read_restarts.as_deref()),
         (None, None, Some("9007199254740993"))

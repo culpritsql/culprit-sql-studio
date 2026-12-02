@@ -13,7 +13,7 @@ const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     supplemental: None,
 };
 
-impl EngineSpec for ClickHouse {
+impl NativeEngineSpec for ClickHouse {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::SnapshotOptIn::*;
@@ -33,6 +33,28 @@ impl EngineSpec for ClickHouse {
         Some(EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ClickHouseSystemTables
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
+        Some(crate::message!("provider.clickhouse.ddl"))
+    }
+}
+
+impl EngineSpec for ClickHouse {
     fn index_write_accounting(&self) -> IndexWriteAccounting {
         IndexWriteAccounting::Changes
     }
@@ -41,14 +63,6 @@ impl EngineSpec for ClickHouse {
             capture: LockCapture::Existing(key!("core.engines.clickhouse.inspect_query")),
             label: key!("core.engines.clickhouse.inspect_query"),
         }
-    }
-    #[cfg(feature = "telemetry")]
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ClickHouseSystemTables
-    }
-    #[cfg(feature = "telemetry")]
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: key!("core.engines.clickhouse.waits"), source: None }
     }
     fn connection_option(&self, normalized: &str) -> Option<&'static str> {
         match normalized {
@@ -193,10 +207,6 @@ impl EngineSpec for ClickHouse {
     fn change_setting(&self, _: &ServerInfo, name: &str, value: &str) -> SettingChange {
         SettingChange { how: t!("core.engines.clickhouse.setting", name = name, value = value), sql: None }
     }
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, _change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        ExistingIndexAdvice::Refused(t!("core.engines.clickhouse.sort_key"))
-    }
     fn refresh_statistics(&self, _: &str) -> Fix {
         Fix { summary: t!("core.engines.clickhouse.sort_key"), sql: None, cost: None }
     }
@@ -279,10 +289,6 @@ impl EngineSpec for ClickHouse {
     }
     fn wait_log_category_gist(&self) -> String {
         t!("core.engines.clickhouse.waits")
-    }
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_captured_only(&self) -> Option<crate::i18n::Message> {
-        Some(crate::message!("provider.clickhouse.ddl"))
     }
 }
 

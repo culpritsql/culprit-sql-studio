@@ -1,6 +1,6 @@
 use super::*;
 fn detailed_sample() -> NativeCounterSet {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     let mut value = sample();
     value.ratios.clear();
     value.counters = profile
@@ -26,7 +26,7 @@ fn detailed_sample() -> NativeCounterSet {
 }
 
 fn missing_access_fields(report: &PerformanceCounterReport) -> usize {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     report
         .missing_fields
         .iter()

@@ -165,10 +165,9 @@ fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Op
         return Some(Purpose::TransactionMetadata);
     }
     (wait.class == Some(ActivityWaitClass::LogRateGovernance)
-        || wait
-            .native_type
-            .as_deref()
-            .is_some_and(|native| source.target.engine().spec().commit_wait_stage(native).is_some()))
+        || wait.native_type.as_deref().is_some_and(|native| {
+            culprit_core::native_spec(source.target.engine()).commit_wait_stage(native).is_some()
+        }))
     .then_some(Purpose::CommitPipeline)
 }
 fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {

@@ -4,7 +4,7 @@ use crate::Engine;
 #[test]
 fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existing_native_ceiling() {
     for engine in Engine::ALL {
-        let Some(profile) = engine.spec().performance_counters() else { continue };
+        let Some(profile) = crate::native_spec(engine).performance_counters() else { continue };
         assert_eq!(engine, Engine::Mssql);
         assert_eq!(profile.fields.len(), 34);
         let mut fields = std::collections::BTreeSet::new();
@@ -31,7 +31,7 @@ fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existin
 
 #[test]
 fn native_types_authorize_semantics_and_not_the_counter_suffix() {
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = crate::native_spec(Engine::Mssql).performance_counters().unwrap();
     let field = profile.fields.iter().find(|field| field.id == "compilations").unwrap();
     assert_eq!(field.meaning(272_696_576), (CounterNature::Cumulative, CounterUnit::Count));
     assert_eq!(field.meaning(65_792), (CounterNature::Unknown, CounterUnit::Unknown));

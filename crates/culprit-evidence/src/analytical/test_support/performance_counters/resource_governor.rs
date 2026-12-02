@@ -83,7 +83,7 @@ fn sample(
         MssqlResourceGovernorCounterKind::WorkloadGroup => "same-as-database-label",
         MssqlResourceGovernorCounterKind::ResourcePool => "same-as-elastic-pool-label",
     };
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     let family = match kind {
         MssqlResourceGovernorCounterKind::WorkloadGroup => PerformanceCounterFamily::WorkloadGroup,
         MssqlResourceGovernorCounterKind::ResourcePool => PerformanceCounterFamily::ResourcePool,

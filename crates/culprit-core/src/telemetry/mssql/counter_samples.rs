@@ -7,8 +7,7 @@ impl NativeCounterSet {
             && (!cpu_pool_candidate(self) || MssqlCpuPoolPoint::from_sample(self).is_ok())
             && (!cpu_history_candidate(self) || MssqlCpuHistoryPoint::from_sample(self).is_ok())
             && (!resource_governor_candidate(self)
-                || crate::Engine::Mssql
-                    .spec()
+                || crate::native_spec(crate::Engine::Mssql)
                     .performance_counters()
                     .is_some_and(|profile| profile.validate(self).is_ok()))
             && (self.identity.qualifiers.get("kind").map(String::as_str) != Some(MSSQL_PROCESS_CPU_KIND)

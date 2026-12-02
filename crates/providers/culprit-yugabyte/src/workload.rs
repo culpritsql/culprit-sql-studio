@@ -374,7 +374,7 @@ fn single_identity(row: &Row, probe: &Probe) -> Option<culprit_core::telemetry::
         qualifiers.insert("toplevel".into(), toplevel);
     }
     let identity = culprit_core::telemetry::NativeQueryIdentity { query_id: row.text("id")?, qualifiers };
-    culprit_core::Engine::Yugabyte.spec().statement_counter_member(&identity).map(|_| identity)
+    culprit_core::native_spec(culprit_core::Engine::Yugabyte).statement_counter_member(&identity).map(|_| identity)
 }
 
 async fn metric_settings(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Instruments {

@@ -344,7 +344,7 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
                 reference: Some(reference.clone()),
             });
     }
-    current.server.engine.spec().compare_engine_observations(previous, current);
+    crate::native_spec(current.server.engine).compare_engine_observations(previous, current);
 }
 
 #[cfg(all(test, feature = "telemetry"))]

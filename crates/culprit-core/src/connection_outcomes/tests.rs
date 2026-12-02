@@ -132,9 +132,9 @@ fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borr
     let read = snapshot();
     let native = &read.observations[0].counters;
     for engine in Engine::ALL {
-        assert!(engine.spec().connection_outcome_profile("unknown-native-source", native).is_none());
+        assert!(crate::native_spec(engine).connection_outcome_profile("unknown-native-source", native).is_none());
         if engine != Engine::Postgres {
-            assert!(engine.spec().connection_outcome_profile("pg_stat_database", native).is_none());
+            assert!(crate::native_spec(engine).connection_outcome_profile("pg_stat_database", native).is_none());
         }
     }
 }

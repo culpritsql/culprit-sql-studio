@@ -12,8 +12,7 @@ fn native(name: &str, code: i64, value: i64) -> Rec {
     )
 }
 fn rows() -> Vec<Rec> {
-    culprit_core::Engine::Mssql
-        .spec()
+    culprit_core::native_spec(culprit_core::Engine::Mssql)
         .performance_counters()
         .unwrap()
         .detailed_fields

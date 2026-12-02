@@ -81,17 +81,17 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
     for engine in Engine::ALL {
         let expected =
             (engine == Engine::Yugabyte).then(|| ysql_node_member("0123456789abcdef0123456789abcdef").unwrap());
-        assert_eq!(engine.spec().statement_counter_member(&identity), expected, "{engine:?}");
+        assert_eq!(crate::native_spec(engine).statement_counter_member(&identity), expected, "{engine:?}");
     }
     let mut legacy = identity.clone();
     legacy.qualifiers.remove("toplevel");
-    assert!(Engine::Yugabyte.spec().statement_counter_member(&legacy).is_some());
+    assert!(crate::native_spec(Engine::Yugabyte).statement_counter_member(&legacy).is_some());
     legacy.qualifiers.insert("future_native_dimension".into(), "retained".into());
-    assert!(Engine::Yugabyte.spec().statement_counter_member(&legacy).is_some());
+    assert!(crate::native_spec(Engine::Yugabyte).statement_counter_member(&legacy).is_some());
     for key in ["node", "userid", "database_oid"] {
         let mut missing = identity.clone();
         missing.qualifiers.remove(key);
-        assert!(Engine::Yugabyte.spec().statement_counter_member(&missing).is_none(), "{key}");
+        assert!(crate::native_spec(Engine::Yugabyte).statement_counter_member(&missing).is_none(), "{key}");
     }
     for (key, value) in [
         ("node", "00000000000000000000000000000000"),
@@ -106,12 +106,12 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
     ] {
         let mut changed = identity.clone();
         changed.qualifiers.insert(key.into(), value.into());
-        assert!(Engine::Yugabyte.spec().statement_counter_member(&changed).is_none(), "{key}={value}");
+        assert!(crate::native_spec(Engine::Yugabyte).statement_counter_member(&changed).is_none(), "{key}={value}");
     }
     for query in ["+42", "042", "9223372036854775808"] {
         let mut changed = identity.clone();
         changed.query_id = query.into();
-        assert!(Engine::Yugabyte.spec().statement_counter_member(&changed).is_none(), "{query}");
+        assert!(crate::native_spec(Engine::Yugabyte).statement_counter_member(&changed).is_none(), "{query}");
     }
 }
 
@@ -884,7 +884,7 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
 #[test]
 fn sql_server_native_wait_classes_match_wait_semantics() {
     use crate::telemetry::WaitClass::*;
-    let spec = Engine::Mssql.spec();
+    let native = crate::native_spec(Engine::Mssql);
     for (name, expected) in [
         ("RBIO_RG_STORAGE", Some(LogGovernance)),
         ("RBIO_RG_REPLICA", Some(LogGovernance)),
@@ -961,14 +961,14 @@ fn sql_server_native_wait_classes_match_wait_semantics() {
         ("SOS_SCHEDULER_YIELD_IDLE", None),
         ("UNKNOWN_WAIT", None),
     ] {
-        assert_eq!(spec.native_wait_class(name), expected, "{name}");
+        assert_eq!(native.native_wait_class(name), expected, "{name}");
     }
 }
 
 #[test]
 fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
     use crate::telemetry::WaitClass;
-    let mysql = crate::Engine::Mysql.spec();
+    let mysql = crate::native_spec(crate::Engine::Mysql);
     for (name, expected, category) in [
         ("wait/synch/mutex/innodb/redo_log_mutex", Some(WaitClass::Latch), "Latch"),
         ("wait/synch/rwlock/innodb/buf_block_lock", Some(WaitClass::Latch), "Latch"),
@@ -979,14 +979,17 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
         assert_eq!(mysql.native_wait_class(name), expected);
         assert_eq!(mysql_wait_category(name), category);
     }
-    assert_eq!(crate::Engine::Postgres.spec().native_wait_class("BufferPin: BufferPin"), Some(WaitClass::Latch));
-    assert_eq!(crate::Engine::Postgres.spec().commit_wait_stage("BufferPin: BufferPin"), None);
+    assert_eq!(
+        crate::native_spec(crate::Engine::Postgres).native_wait_class("BufferPin: BufferPin"),
+        Some(WaitClass::Latch)
+    );
+    assert_eq!(crate::native_spec(crate::Engine::Postgres).commit_wait_stage("BufferPin: BufferPin"), None);
 }
 
 #[test]
 fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_names() {
     for engine in Engine::ALL {
-        let catalog = engine.spec().editor_catalog_queries().expect("a built-in editor catalog");
+        let catalog = crate::native_spec(engine).editor_catalog_queries().expect("a built-in editor catalog");
         for sql in [catalog.columns, catalog.databases] {
             assert!(sql.starts_with("/* culprit */ SELECT"), "{engine:?}");
             assert!(crate::sql::reads_only(sql, engine), "{engine:?}: {sql}");

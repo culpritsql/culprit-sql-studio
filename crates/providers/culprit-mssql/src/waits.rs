@@ -7,7 +7,7 @@ use culprit_core::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) fn mechanism(wait_type: &str) -> Option<WaitMechanism> {
-    culprit_core::Engine::Mssql.spec().native_wait_mechanism(wait_type)
+    culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(wait_type)
 }
 
 pub(crate) type WaitTotals = HashMap<String, (f64, f64, f64)>;
@@ -262,7 +262,10 @@ pub(crate) fn is_lock_wait_type(wait_type: &str) -> bool {
     culprit_core::telemetry::mssql_lock_wait_type(wait_type)
 }
 pub(crate) fn wait_type_category(wait_type: &str) -> &'static str {
-    culprit_core::Engine::Mssql.spec().native_wait_class(wait_type).unwrap_or(WaitClass::Other).category()
+    culprit_core::native_spec(culprit_core::Engine::Mssql)
+        .native_wait_class(wait_type)
+        .unwrap_or(WaitClass::Other)
+        .category()
 }
 
 /// Native execution-grant admission only; compiler gateways and allocator waits have different owners.

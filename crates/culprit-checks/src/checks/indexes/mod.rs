@@ -43,7 +43,7 @@ pub(crate) use culprit_core::engines::ExistingIndexAdvice as Widening;
 /// insight that wants an index to cover a lookup can use it too.
 pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Widening {
     let change = culprit_core::engines::ExistingIndexChange::new(&snapshot.server, existing, include);
-    snapshot.server.engine.spec().modify_existing_index(&change)
+    culprit_core::native_spec(snapshot.server.engine).modify_existing_index(&change)
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.

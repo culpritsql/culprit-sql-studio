@@ -112,7 +112,7 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
         .then(|| {
             native_wait
                 .as_deref()
-                .and_then(|native| original.source.target.engine().spec().commit_wait_stage(native))
+                .and_then(|native| culprit_core::native_spec(original.source.target.engine()).commit_wait_stage(native))
                 .or_else(|| {
                     actor
                         .wait

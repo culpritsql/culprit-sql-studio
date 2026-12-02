@@ -170,7 +170,7 @@ fn observed_mechanism(observation: &ExecutionGrantObservation, engine: Engine) -
         return None;
     }
     let native_wait = observation.request.as_ref()?.wait.as_ref()?.native_type.as_deref()?;
-    (engine.spec().native_wait_mechanism(native_wait) == Some(WaitMechanism::ClientResultOutput))
+    (culprit_core::native_spec(engine).native_wait_mechanism(native_wait) == Some(WaitMechanism::ClientResultOutput))
         .then_some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
 }
 

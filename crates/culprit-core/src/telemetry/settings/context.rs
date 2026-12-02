@@ -80,7 +80,7 @@ impl NativeSettingsContext {
         true
     }
     fn normalized_version(&self) -> Option<String> {
-        self.format.engine().spec().normalize_native_settings_version(self.format, &self.version)
+        crate::native_spec(self.format.engine()).normalize_native_settings_version(self.format, &self.version)
     }
 }
 impl NativeSettingsFormat {

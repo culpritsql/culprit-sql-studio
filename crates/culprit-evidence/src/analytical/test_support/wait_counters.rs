@@ -87,7 +87,7 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     for (record, name) in rows.iter_mut().zip(names) {
         let TelemetryRecord::WaitCounter(row) = record else { unreachable!() };
         row.wait_type = name.into();
-        row.mechanism = culprit_core::Engine::Mssql.spec().native_wait_mechanism(name);
+        row.mechanism = culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(name);
         row.scope = culprit_core::MeasurementScope::Pool;
         row.reset = culprit_core::ResetMarker::Unknown;
     }

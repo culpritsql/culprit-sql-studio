@@ -36,7 +36,7 @@ impl Mssql {
     }
 }
 
-impl EngineSpec for Mssql {
+impl NativeEngineSpec for Mssql {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::telemetry::{
@@ -84,6 +84,7 @@ impl EngineSpec for Mssql {
     fn execution_task_wait(&self, native_type: &str) -> Option<crate::telemetry::ExecutionTaskWaitKind> {
         execution_profile::wait_kind(native_type)
     }
+
     #[cfg(feature = "telemetry")]
     fn commit_counter_kind(
         &self,
@@ -93,6 +94,7 @@ impl EngineSpec for Mssql {
     ) -> Option<crate::CommitPipelineCounterKind> {
         commit_pipeline::counter_kind(source, set, counter)
     }
+
     #[cfg(feature = "telemetry")]
     fn commit_wait_stage(&self, native_type: &str) -> Option<crate::CommitPipelineStage> {
         commit_pipeline::wait_stage(native_type).or_else(|| match self.native_wait_mechanism(native_type) {
@@ -103,26 +105,6 @@ impl EngineSpec for Mssql {
         })
     }
 
-    fn deadlock_retry_detail(&self) -> Option<String> {
-        Some(t!("core.deadlock.fix.retry.detail_error", error = "1205"))
-    }
-    fn index_write_accounting(&self) -> IndexWriteAccounting {
-        IndexWriteAccounting::Statements
-    }
-    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
-        Some(QueryFamilyGrouping::CachedStatements)
-    }
-    fn lock_history(&self, server: &ServerInfo) -> LockHistory {
-        let (capture, label) = if server.platform().is_some_and(|p| p.is_azure_sql_database()) {
-            (key!("support.lock_holder.azure_sql_database"), key!("support.lock_holder.log.azure_sql_database"))
-        } else {
-            (key!("support.lock_holder.mssql"), key!("support.lock_holder.log.mssql"))
-        };
-        LockHistory { capture: LockCapture::Existing(capture), label }
-    }
-    fn uuid_storage(&self) -> Option<UuidStorage> {
-        Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" })
-    }
     #[cfg(feature = "telemetry")]
     fn operational_dashboard(&self) -> OperationalDashboard {
         OperationalDashboard::ReplicaLag {
@@ -130,24 +112,10 @@ impl EngineSpec for Mssql {
             empty_message: key!("view.dashboard.replication.none_mssql"),
         }
     }
+
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence {
         MissingWaitEvidence::WaitCounters
-    }
-    fn default_database(&self) -> &'static str {
-        "master"
-    }
-    fn system_databases(&self) -> &'static [&'static str] {
-        &["master"]
-    }
-    fn default_port(&self) -> Option<u16> {
-        Some(1433)
-    }
-    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
-        Some(0.1)
-    }
-    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        Some(true)
     }
 
     #[cfg(feature = "telemetry")]
@@ -176,6 +144,237 @@ impl EngineSpec for Mssql {
     #[cfg(feature = "telemetry")]
     fn performance_counters(&self) -> Option<&'static crate::telemetry::PerformanceCounterProfile> {
         Some(&performance_counters::PROFILE)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
+        use crate::telemetry::{LogRateGovernanceReason as Reason, WaitMechanism};
+        // This wait reports result transfer, not whether client processing or transport caused the delay.
+        // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
+        if native_type == "ASYNC_NETWORK_IO" {
+            return Some(WaitMechanism::ClientResultOutput);
+        }
+        // Native role mapping, not translated role_desc. Keep DESTAGE (long-term log storage) separate from
+        // LOCALDESTAGE (log service). https://learn.microsoft.com/sql/relational-databases/system-functions/sys-dm-hs-database-log-rate
+        let reason = match native_type {
+            "RBIO_RG_STORAGE" => Reason::PageServerLogApply,
+            "RBIO_RG_REPLICA" => Reason::ReplicaLogApply,
+            "RBIO_RG_LOCALDESTAGE" => Reason::LogServiceDestage,
+            "RBIO_RG_DESTAGE" => Reason::LogStorageDestage,
+            "RBIO_RG_GEOREPLICA" => Reason::GeoReplicaLogApply,
+            "RBIO_RG_STORAGE_CHECKPOINT" => Reason::PageServerCheckpoint,
+            "RBIO_RG_MIGRATION_TARGET" => Reason::MigrationTargetLogApply,
+            _ => return None,
+        };
+        Some(WaitMechanism::LogRateGovernance(reason))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
+        use crate::telemetry::{WaitClass, mssql_lock_wait_type};
+        if let Some(mechanism) = self.native_wait_mechanism(native_type) {
+            return Some(mechanism.class());
+        }
+        let upper = native_type.to_ascii_uppercase();
+        Some(match upper.as_str() {
+            "ASYNC_IO_COMPLETION" | "IO_COMPLETION" => WaitClass::Io,
+            "WRITELOG" => WaitClass::Log,
+            "THREADPOOL" => WaitClass::Workers,
+            "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
+            // Only the exact compiler wait takes precedence over the memory semaphore family.
+            "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
+            "CMEMTHREAD" => WaitClass::Memory,
+            "ASYNC_NETWORK_IO" => WaitClass::Network,
+            wait if mssql_lock_wait_type(wait) => WaitClass::Lock,
+            wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
+            wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
+            wait if wait.contains("LOG_RATE_GOVERNOR")
+                || wait.starts_with("LOGBUFFER")
+                || wait.starts_with("HADR_SYNC_COMMIT") =>
+            {
+                WaitClass::Log
+            }
+            // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
+            "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
+            "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN" | "HTMEMO"
+            | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
+            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "BMP"]
+                .iter()
+                .any(|prefix| wait.starts_with(prefix)) =>
+            {
+                WaitClass::Parallelism
+            }
+            wait if wait.starts_with("RESOURCE_SEMAPHORE") => WaitClass::Memory,
+            wait if wait.starts_with("NET_") => WaitClass::Network,
+            _ => return None,
+        })
+    }
+
+    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
+        true
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        let portable = Engine::Mssql.spec();
+        let existing = change.index;
+        let target = self.qualified(&[&existing.schema, &existing.table]);
+        let name = self.quote(&existing.name);
+        let add = change.missing();
+        if existing.is_disabled && (add.is_empty() || existing.is_clustered || existing.is_primary_key) {
+            let online = portable.supports_online_rebuild(change.server) && !existing.is_clustered;
+            let sql =
+                format!("ALTER INDEX {name} ON {target} REBUILD{};", if online { " WITH (ONLINE = ON)" } else { "" });
+            return change.restore(Some(sql), t!("common.bring_back.mssql", index = &existing.name));
+        }
+        if let Some(reason) = change.definition_refusal() {
+            return ExistingIndexAdvice::Refused(reason);
+        }
+        let keys: Vec<String> = existing
+            .columns
+            .iter()
+            .map(|k| match k.strip_suffix(" DESC") {
+                Some(column) => format!("{} DESC", self.quote(column)),
+                None => self.quote(k),
+            })
+            .collect();
+        let all_include: Vec<String> = existing.include.iter().chain(add).map(|c| self.quote(c)).collect();
+        let mut options = vec!["DROP_EXISTING = ON"];
+        if portable.supports_online_rebuild(change.server) {
+            options.push("ONLINE = ON");
+        }
+        // The rebuild replaces the definition whole: without UNIQUE a unique index would stop enforcing it, and without its
+        // filter a filtered index would take every row.
+        let filter = existing.filter.as_deref().map(|f| format!("\n    WHERE {f}")).unwrap_or_default();
+        let sql = format!(
+            "CREATE {}NONCLUSTERED INDEX {name}\n    ON {target} ({})\n    INCLUDE ({}){filter}\n    WITH ({});",
+            if existing.is_unique { "UNIQUE " } else { "" },
+            keys.join(", "),
+            all_include.join(", "),
+            options.join(", ")
+        );
+        let columns = crate::format::list(add);
+        let mut summary = vec![if existing.is_disabled {
+            t!("common.widen_index.disabled", index = &existing.name, columns = &columns)
+        } else {
+            t!("common.widen_index.lookups", index = &existing.name, columns = &columns)
+        }];
+        summary.push(t!("common.widen_index.keeps"));
+        if existing.is_unique {
+            summary.push(t!("common.widen_index.unique", index = &existing.name));
+        }
+        ExistingIndexAdvice::Applicable(Fix {
+            summary: summary.join(" "),
+            sql: Some(sql),
+            cost: existing.size_bytes.map(|b| t!("common.widen_index.cost", size = crate::format::bytes(b))),
+        })
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn wait_report_notes(
+        &self,
+        snapshot: &crate::Snapshot,
+        scope: crate::WaitScope,
+        _io_timing_change: Option<&SettingChange>,
+    ) -> Vec<String> {
+        use crate::SourceState::{Collected, Empty, Unavailable};
+
+        if scope != crate::WaitScope::SinceStartup {
+            return Vec::new();
+        }
+        let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+            t!("view.waits.query_store.database_totals")
+        } else {
+            t!("view.waits.query_store.totals")
+        };
+        let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
+        let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
+        let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
+        let saved_reason =
+            |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
+        let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
+        let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let sentences = if let Some(source) = options.filter(|source| source.state == Unavailable) {
+            let reason = saved_reason(source).unwrap_or_else(|| t!("provider.mssql.capability.query_store_options"));
+            vec![totals, reason]
+        } else if !azure && major > 0 && major < 14 {
+            vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
+        } else if state.as_deref() == Some("OFF") {
+            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
+            vec![totals, t!("view.waits.query_store.off", sql = sql)]
+        } else if mode.is_none() {
+            let reason = match state {
+                Some(native) => t!("provider.mssql.capability.query_store_state", state = &native, native = &native),
+                None => t!("provider.mssql.capability.query_store_options"),
+            };
+            vec![totals, reason]
+        } else {
+            let capture = snapshot.setting("query_store_options.wait_stats_capture_mode_desc");
+            match capture.map(|setting| setting.value.to_ascii_uppercase()).as_deref() {
+                Some("ON") => match snapshot.source_outcome(crate::source_id::QUERY_WAITS) {
+                    Some(source) if matches!(source.state, Collected | Empty) => {
+                        vec![t!("view.waits.query_store.no_waits"), totals]
+                    }
+                    Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
+                    _ => vec![totals],
+                },
+                Some("OFF") if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) => {
+                    vec![totals, t!("common.query_store.primary_configuration")]
+                }
+                Some("OFF") => {
+                    let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
+                    vec![
+                        t!("view.waits.query_store.not_capturing"),
+                        totals,
+                        t!("view.waits.query_store.turn_on", sql = sql),
+                    ]
+                }
+                _ => {
+                    let reason =
+                        options.and_then(saved_reason).unwrap_or_else(|| t!("provider.mssql.query_waits.not_captured"));
+                    vec![totals, reason]
+                }
+            }
+        };
+        vec![sentences.join(" ")]
+    }
+}
+
+impl EngineSpec for Mssql {
+    fn deadlock_retry_detail(&self) -> Option<String> {
+        Some(t!("core.deadlock.fix.retry.detail_error", error = "1205"))
+    }
+    fn index_write_accounting(&self) -> IndexWriteAccounting {
+        IndexWriteAccounting::Statements
+    }
+    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        Some(QueryFamilyGrouping::CachedStatements)
+    }
+    fn lock_history(&self, server: &ServerInfo) -> LockHistory {
+        let (capture, label) = if server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+            (key!("support.lock_holder.azure_sql_database"), key!("support.lock_holder.log.azure_sql_database"))
+        } else {
+            (key!("support.lock_holder.mssql"), key!("support.lock_holder.log.mssql"))
+        };
+        LockHistory { capture: LockCapture::Existing(capture), label }
+    }
+    fn uuid_storage(&self) -> Option<UuidStorage> {
+        Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" })
+    }
+    fn default_database(&self) -> &'static str {
+        "master"
+    }
+    fn system_databases(&self) -> &'static [&'static str] {
+        &["master"]
+    }
+    fn default_port(&self) -> Option<u16> {
+        Some(1433)
+    }
+    fn plan_work_threshold(&self, _is_mariadb: bool, _has_row_cost_basis: bool) -> Option<f64> {
+        Some(0.1)
+    }
+    fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        Some(true)
     }
 
     fn session_id_format(&self) -> SessionIdFormat {
@@ -273,70 +472,6 @@ impl EngineSpec for Mssql {
         })
     }
 
-    #[cfg(feature = "telemetry")]
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
-        use crate::telemetry::{LogRateGovernanceReason as Reason, WaitMechanism};
-        // This wait reports result transfer, not whether client processing or transport caused the delay.
-        // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-query-async-network-io
-        if native_type == "ASYNC_NETWORK_IO" {
-            return Some(WaitMechanism::ClientResultOutput);
-        }
-        // Native role mapping, not translated role_desc. Keep DESTAGE (long-term log storage) separate from
-        // LOCALDESTAGE (log service). https://learn.microsoft.com/sql/relational-databases/system-functions/sys-dm-hs-database-log-rate
-        let reason = match native_type {
-            "RBIO_RG_STORAGE" => Reason::PageServerLogApply,
-            "RBIO_RG_REPLICA" => Reason::ReplicaLogApply,
-            "RBIO_RG_LOCALDESTAGE" => Reason::LogServiceDestage,
-            "RBIO_RG_DESTAGE" => Reason::LogStorageDestage,
-            "RBIO_RG_GEOREPLICA" => Reason::GeoReplicaLogApply,
-            "RBIO_RG_STORAGE_CHECKPOINT" => Reason::PageServerCheckpoint,
-            "RBIO_RG_MIGRATION_TARGET" => Reason::MigrationTargetLogApply,
-            _ => return None,
-        };
-        Some(WaitMechanism::LogRateGovernance(reason))
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn native_wait_class(&self, native_type: &str) -> Option<crate::telemetry::WaitClass> {
-        use crate::telemetry::{WaitClass, mssql_lock_wait_type};
-        if let Some(mechanism) = self.native_wait_mechanism(native_type) {
-            return Some(mechanism.class());
-        }
-        let upper = native_type.to_ascii_uppercase();
-        Some(match upper.as_str() {
-            "ASYNC_IO_COMPLETION" | "IO_COMPLETION" => WaitClass::Io,
-            "WRITELOG" => WaitClass::Log,
-            "THREADPOOL" => WaitClass::Workers,
-            "SOS_SCHEDULER_YIELD" => WaitClass::Cpu,
-            // Only the exact compiler wait takes precedence over the memory semaphore family.
-            "RESOURCE_SEMAPHORE_QUERY_COMPILE" | "WAIT_ON_SYNC_STATISTICS_REFRESH" => WaitClass::Compilation,
-            "CMEMTHREAD" => WaitClass::Memory,
-            "ASYNC_NETWORK_IO" => WaitClass::Network,
-            wait if mssql_lock_wait_type(wait) => WaitClass::Lock,
-            wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
-            wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
-            wait if wait.contains("LOG_RATE_GOVERNOR")
-                || wait.starts_with("LOGBUFFER")
-                || wait.starts_with("HADR_SYNC_COMMIT") =>
-            {
-                WaitClass::Log
-            }
-            // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
-            "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
-            "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN" | "HTMEMO"
-            | "HTREINIT" | "HTREPARTITION" => WaitClass::Parallelism,
-            wait if ["CXPACKET", "CXCONSUMER", "CXSYNC", "EXCHANGE", "BMP"]
-                .iter()
-                .any(|prefix| wait.starts_with(prefix)) =>
-            {
-                WaitClass::Parallelism
-            }
-            wait if wait.starts_with("RESOURCE_SEMAPHORE") => WaitClass::Memory,
-            wait if wait.starts_with("NET_") => WaitClass::Network,
-            _ => return None,
-        })
-    }
-
     fn wait_sampling(&self) -> Option<WaitSampling> {
         Some(WaitSampling::Counters)
     }
@@ -348,9 +483,6 @@ impl EngineSpec for Mssql {
     }
     fn page_size_kb(&self) -> Option<u32> {
         Some(8)
-    }
-    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
-        true
     }
     fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
         &[
@@ -549,61 +681,6 @@ impl EngineSpec for Mssql {
             _ => None,
         }
     }
-
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        let existing = change.index;
-        let target = self.qualified(&[&existing.schema, &existing.table]);
-        let name = self.quote(&existing.name);
-        let add = change.missing();
-        if existing.is_disabled && (add.is_empty() || existing.is_clustered || existing.is_primary_key) {
-            let online = self.supports_online_rebuild(change.server) && !existing.is_clustered;
-            let sql =
-                format!("ALTER INDEX {name} ON {target} REBUILD{};", if online { " WITH (ONLINE = ON)" } else { "" });
-            return change.restore(Some(sql), t!("common.bring_back.mssql", index = &existing.name));
-        }
-        if let Some(reason) = change.definition_refusal() {
-            return ExistingIndexAdvice::Refused(reason);
-        }
-        let keys: Vec<String> = existing
-            .columns
-            .iter()
-            .map(|k| match k.strip_suffix(" DESC") {
-                Some(column) => format!("{} DESC", self.quote(column)),
-                None => self.quote(k),
-            })
-            .collect();
-        let all_include: Vec<String> = existing.include.iter().chain(add).map(|c| self.quote(c)).collect();
-        let mut options = vec!["DROP_EXISTING = ON"];
-        if self.supports_online_rebuild(change.server) {
-            options.push("ONLINE = ON");
-        }
-        // The rebuild replaces the definition whole: without UNIQUE a unique index would stop enforcing it, and without its
-        // filter a filtered index would take every row.
-        let filter = existing.filter.as_deref().map(|f| format!("\n    WHERE {f}")).unwrap_or_default();
-        let sql = format!(
-            "CREATE {}NONCLUSTERED INDEX {name}\n    ON {target} ({})\n    INCLUDE ({}){filter}\n    WITH ({});",
-            if existing.is_unique { "UNIQUE " } else { "" },
-            keys.join(", "),
-            all_include.join(", "),
-            options.join(", ")
-        );
-        let columns = crate::format::list(add);
-        let mut summary = vec![if existing.is_disabled {
-            t!("common.widen_index.disabled", index = &existing.name, columns = &columns)
-        } else {
-            t!("common.widen_index.lookups", index = &existing.name, columns = &columns)
-        }];
-        summary.push(t!("common.widen_index.keeps"));
-        if existing.is_unique {
-            summary.push(t!("common.widen_index.unique", index = &existing.name));
-        }
-        ExistingIndexAdvice::Applicable(Fix {
-            summary: summary.join(" "),
-            sql: Some(sql),
-            cost: existing.size_bytes.map(|b| t!("common.widen_index.cost", size = crate::format::bytes(b))),
-        })
-    }
     fn supports_online_rebuild(&self, server: &ServerInfo) -> bool {
         server.platform().is_some_and(|p| p.is_azure())
             || server
@@ -711,75 +788,6 @@ impl EngineSpec for Mssql {
                 None => t!("view.waits.source.server_totals"),
             },
         )
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn wait_report_notes(
-        &self,
-        snapshot: &crate::Snapshot,
-        scope: crate::WaitScope,
-        _io_timing_change: Option<&SettingChange>,
-    ) -> Vec<String> {
-        use crate::SourceState::{Collected, Empty, Unavailable};
-
-        if scope != crate::WaitScope::SinceStartup {
-            return Vec::new();
-        }
-        let totals = if snapshot.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
-            t!("view.waits.query_store.database_totals")
-        } else {
-            t!("view.waits.query_store.totals")
-        };
-        let state = snapshot.setting("query_store_options.actual_state_desc").map(|s| s.value.to_ascii_uppercase());
-        let mode = state.as_deref().and_then(super::QueryStoreReadMode::from_native);
-        let options = snapshot.source_outcome(crate::source_id::QUERY_STORE_SETTINGS);
-        let saved_reason =
-            |source: &crate::SourceOutcome| source.reason.as_ref().map(|reason| reason.message().render());
-        let azure = snapshot.server.platform().is_some_and(|p| p.is_azure_sql());
-        let major: u32 = snapshot.server.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let sentences = if let Some(source) = options.filter(|source| source.state == Unavailable) {
-            let reason = saved_reason(source).unwrap_or_else(|| t!("provider.mssql.capability.query_store_options"));
-            vec![totals, reason]
-        } else if !azure && major > 0 && major < 14 {
-            vec![totals, t!("view.waits.query_store.old_version", product = &snapshot.server.product)]
-        } else if state.as_deref() == Some("OFF") {
-            let sql = "ALTER DATABASE CURRENT SET QUERY_STORE = ON (OPERATION_MODE = READ_WRITE, WAIT_STATS_CAPTURE_MODE = ON);";
-            vec![totals, t!("view.waits.query_store.off", sql = sql)]
-        } else if mode.is_none() {
-            let reason = match state {
-                Some(native) => t!("provider.mssql.capability.query_store_state", state = &native, native = &native),
-                None => t!("provider.mssql.capability.query_store_options"),
-            };
-            vec![totals, reason]
-        } else {
-            let capture = snapshot.setting("query_store_options.wait_stats_capture_mode_desc");
-            match capture.map(|setting| setting.value.to_ascii_uppercase()).as_deref() {
-                Some("ON") => match snapshot.source_outcome(crate::source_id::QUERY_WAITS) {
-                    Some(source) if matches!(source.state, Collected | Empty) => {
-                        vec![t!("view.waits.query_store.no_waits"), totals]
-                    }
-                    Some(source) if let Some(reason) = saved_reason(source) => vec![totals, reason],
-                    _ => vec![totals],
-                },
-                Some("OFF") if mode == Some(super::QueryStoreReadMode::ReadCaptureSecondary) => {
-                    vec![totals, t!("common.query_store.primary_configuration")]
-                }
-                Some("OFF") => {
-                    let sql = "ALTER DATABASE CURRENT SET QUERY_STORE (WAIT_STATS_CAPTURE_MODE = ON);";
-                    vec![
-                        t!("view.waits.query_store.not_capturing"),
-                        totals,
-                        t!("view.waits.query_store.turn_on", sql = sql),
-                    ]
-                }
-                _ => {
-                    let reason =
-                        options.and_then(saved_reason).unwrap_or_else(|| t!("provider.mssql.query_waits.not_captured"));
-                    vec![totals, reason]
-                }
-            }
-        };
-        vec![sentences.join(" ")]
     }
 }
 

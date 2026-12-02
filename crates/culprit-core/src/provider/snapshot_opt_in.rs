@@ -1,4 +1,4 @@
-use crate::{EngineSpec, Snapshot, SnapshotOptions, source_id};
+use crate::{Snapshot, SnapshotOptions, source_id};
 
 macro_rules! snapshot_opt_ins {
     ($($kind:ident => ($field:ident, $source:ident)),+ $(,)?) => {
@@ -45,13 +45,13 @@ snapshot_opt_ins! {
 }
 
 impl SnapshotOptIn {
-    pub(crate) fn matches_source(self, spec: &(impl EngineSpec + ?Sized), source: &str) -> bool {
+    pub(crate) fn matches_source(self, spec: &dyn crate::NativeEngineSpec, source: &str) -> bool {
         source == self.fallback_source() || spec.snapshot_opt_in_sources(self).contains(&source)
     }
 
     /// A matching source outcome or an engine-owned typed assessment answers an explicit request.
     pub fn is_assessed(self, snapshot: &Snapshot) -> bool {
-        let spec = snapshot.server.engine.spec();
+        let spec = crate::native_spec(snapshot.server.engine);
         snapshot.sources.iter().any(|outcome| self.matches_source(spec, &outcome.source))
             || spec.snapshot_opt_in_has_evidence(self, snapshot)
     }

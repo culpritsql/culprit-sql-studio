@@ -232,11 +232,12 @@ fn table_ddl_refs(
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
     let spec = engine.spec();
+    let native = crate::native_spec(engine);
     let original_sql = table.definition.as_deref().map(|d| format!("{};", d.trim_end().trim_end_matches(';')));
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(&table.schema, &table.name, has_original, vec![item]);
 
-    if let Some(missing) = spec.table_ddl_captured_only() {
+    if let Some(missing) = native.table_ddl_captured_only() {
         return match original_sql {
             Some(sql) => single(TableDdlItem::sql(sql)),
             None => single(TableDdlItem::note(missing)),
@@ -303,7 +304,7 @@ fn table_ddl_refs(
                 .collect();
 
             if let Some(pk) = pk {
-                let keys = spec.table_ddl_primary_key_columns(pk, &q);
+                let keys = native.table_ddl_primary_key_columns(pk, &q);
                 lines.push(format!("  CONSTRAINT {} PRIMARY KEY ({keys})", q(&pk.name)));
             }
 
@@ -318,20 +319,20 @@ fn table_ddl_refs(
                 ));
             }
 
-            let distribution = spec.table_ddl_table_suffix(table);
+            let distribution = native.table_ddl_table_suffix(table);
 
             format!("CREATE TABLE {qualified_table} (\n{}\n){distribution};", lines.join(",\n"))
         }
     };
 
     let mut items = Vec::new();
-    if let Some(note) = spec.table_ddl_leading_note(table) {
+    if let Some(note) = native.table_ddl_leading_note(table) {
         items.push(TableDdlItem::note(note));
     }
     items.push(TableDdlItem::sql(create_table));
 
     for idx in indexes.iter().copied().filter(|i| {
-        !i.is_primary_key && (!spec.table_ddl_skips_undefined_secondary_indexes() || i.definition.is_some())
+        !i.is_primary_key && (!native.table_ddl_skips_undefined_secondary_indexes() || i.definition.is_some())
     }) {
         if let Some(def) = idx.definition.as_deref()
             && def.len() >= 7

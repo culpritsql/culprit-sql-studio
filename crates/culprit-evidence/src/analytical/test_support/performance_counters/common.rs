@@ -66,7 +66,7 @@ pub fn common_performance_counter_evidence(
     sample.counters = common;
     sample.properties.insert(PERFORMANCE_COUNTER_PROFILE_PROPERTY.into(), MSSQL_COMMON_COUNTER_PROFILE.into());
     sample.properties.insert(PERFORMANCE_COUNTER_ROWS_PROPERTY.into(), sample.counters.len().to_string());
-    Engine::Mssql.spec().performance_counters().unwrap().validate(sample).unwrap();
+    culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap().validate(sample).unwrap();
     let header = match &mut source.observation {
         SourceObservation::Snapshot { snapshot: header, .. } => header,
         _ => panic!(),
@@ -86,7 +86,7 @@ fn counters(case: CommonPerformanceCounterCase) -> Vec<NativeCounterSample> {
     if case == CommonPerformanceCounterCase::MissingCommon {
         return vec![];
     }
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     profile
         .common_fields
         .iter()
@@ -173,7 +173,7 @@ pub fn assert_common_performance_counter_capture(
         return;
     }
     let sample = sample.unwrap();
-    let profile = Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
     profile.validate(sample).unwrap();
     assert!(profile.common_requested(sample));
     let common = sample

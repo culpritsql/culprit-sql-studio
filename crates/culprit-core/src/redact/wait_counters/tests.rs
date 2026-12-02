@@ -32,7 +32,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     let row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
         wait_type: "RBIO_RG_STORAGE".into(),
-        mechanism: Engine::Mssql.spec().native_wait_mechanism("RBIO_RG_STORAGE"),
+        mechanism: crate::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
         ..original.observations[0].clone()
     };
     original.sources.push(StateSourceCoverage::observed(row.source.clone(), 2, false));

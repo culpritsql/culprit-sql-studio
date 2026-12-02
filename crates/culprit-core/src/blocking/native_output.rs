@@ -106,14 +106,14 @@ mod tests {
     #[test]
     fn native_output_meaning_is_explicit_per_engine_and_never_a_generic_elapsed_or_client_read_inference() {
         assert_eq!(
-            crate::Engine::Mssql.spec().native_wait_mechanism("ASYNC_NETWORK_IO"),
+            crate::native_spec(crate::Engine::Mssql).native_wait_mechanism("ASYNC_NETWORK_IO"),
             Some(crate::telemetry::WaitMechanism::ClientResultOutput)
         );
         for engine in crate::Engine::ALL {
             let expected =
                 (engine == crate::Engine::Postgres).then_some(crate::telemetry::WaitMechanism::ClientResultOutput);
-            assert_eq!(engine.spec().native_wait_mechanism("Client: ClientWrite"), expected, "{engine:?}");
-            assert_eq!(engine.spec().native_wait_mechanism("Client: ClientRead"), None, "{engine:?}");
+            assert_eq!(crate::native_spec(engine).native_wait_mechanism("Client: ClientWrite"), expected, "{engine:?}");
+            assert_eq!(crate::native_spec(engine).native_wait_mechanism("Client: ClientRead"), None, "{engine:?}");
         }
     }
 }

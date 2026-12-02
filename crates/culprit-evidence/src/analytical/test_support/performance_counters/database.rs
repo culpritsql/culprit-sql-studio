@@ -23,7 +23,7 @@ pub fn database_performance_counter_evidence(
         .qualified("instance_epoch", "private-process-canary");
     let mut records = vec![];
     if case != DatabasePerformanceCounterCase::Denied {
-        let profile = Engine::Mssql.spec().performance_counters().unwrap();
+        let profile = culprit_core::native_spec(Engine::Mssql).performance_counters().unwrap();
         let mut counters = vec![];
         for (index, field) in profile.database_fields().enumerate() {
             if case == DatabasePerformanceCounterCase::Partial && index == 2 {

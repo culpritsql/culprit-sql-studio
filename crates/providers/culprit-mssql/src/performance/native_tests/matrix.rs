@@ -92,7 +92,7 @@ fn read_session(accounting: &Value) -> Result<NativeActivityIdentity> {
 
 fn verify_input(read: &PerformanceRead, raw_rows: &[crate::value::Rec], metrics: &ReadWorkMetrics, accounting: &Value) {
     assert!(read.sample.is_valid());
-    let profile = culprit_core::Engine::Mssql.spec().performance_counters().unwrap();
+    let profile = culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().unwrap();
     profile.validate(&read.sample).unwrap();
     assert!(profile.declares_selection(&read.sample));
     assert_eq!(profile.native_rows(&read.sample).unwrap(), Some(raw_rows.len() as u32));

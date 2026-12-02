@@ -115,7 +115,7 @@ fn assert_requested_outcomes(
     let mut expected_fallbacks = Vec::new();
     for &opt_in in requested {
         let sources = expected_opt_in_sources(engine, opt_in);
-        assert_eq!(engine.spec().snapshot_opt_in_sources(opt_in), sources, "{engine:?} {opt_in:?}");
+        assert_eq!(culprit_core::native_spec(engine).snapshot_opt_in_sources(opt_in), sources, "{engine:?} {opt_in:?}");
         if sources.is_empty() {
             expected_fallbacks.push(opt_in.fallback_source());
         } else {

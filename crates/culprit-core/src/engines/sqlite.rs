@@ -28,7 +28,7 @@ fn virtual_columns(name: &str) -> String {
     )
 }
 
-impl EngineSpec for Sqlite {
+impl NativeEngineSpec for Sqlite {
     #[cfg(feature = "telemetry")]
     fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
         use crate::{SnapshotOptIn::*, source_id};
@@ -48,6 +48,57 @@ impl EngineSpec for Sqlite {
         Some(EDITOR_CATALOG)
     }
 
+    #[cfg(feature = "telemetry")]
+    fn operational_dashboard(&self) -> OperationalDashboard {
+        OperationalDashboard::ReplicaLag {
+            empty_status: crate::TileStatus::Good,
+            empty_message: key!("view.dashboard.replication.none_sqlite"),
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
+        MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
+        if !change.index.is_disabled {
+            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+        }
+        change.restore(
+            Some(format!("REINDEX {};", change.qualified_name())),
+            t!("common.bring_back.sqlite", index = &change.index.name),
+        )
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn compare_engine_observations(&self, previous: &crate::Snapshot, current: &mut crate::Snapshot) {
+        let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
+        if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
+            sqlite.before = previous_wal.map(|count| crate::operations::CounterReading {
+                at: previous.taken_at.clone(),
+                count,
+                reference: Some(crate::ScanReference::of(previous)),
+            });
+        }
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn snapshot_baseline_reference<'a>(
+        &self,
+        snapshot: &'a crate::Snapshot,
+    ) -> Option<&'a crate::operations::CounterReading> {
+        crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
+        true
+    }
+}
+
+impl EngineSpec for Sqlite {
     fn deadlock_retry_detail(&self) -> Option<String> {
         Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLITE_BUSY"))
     }
@@ -59,17 +110,6 @@ impl EngineSpec for Sqlite {
             capture: LockCapture::Existing(key!("support.lock_holder.sqlite")),
             label: key!("support.lock_holder.log.sqlite"),
         }
-    }
-    #[cfg(feature = "telemetry")]
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: crate::TileStatus::Good,
-            empty_message: key!("view.dashboard.replication.none_sqlite"),
-        }
-    }
-    #[cfg(feature = "telemetry")]
-    fn missing_wait_evidence(&self) -> MissingWaitEvidence {
-        MissingWaitEvidence::Unavailable { explanation: key!("view.dashboard.waits.sqlite"), source: None }
     }
     fn default_database(&self) -> &'static str {
         "main"
@@ -218,17 +258,6 @@ impl EngineSpec for Sqlite {
             sql: Some(format!("PRAGMA {name} = {value};")),
         }
     }
-
-    #[cfg(feature = "telemetry")]
-    fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
-        }
-        change.restore(
-            Some(format!("REINDEX {};", change.qualified_name())),
-            t!("common.bring_back.sqlite", index = &change.index.name),
-        )
-    }
     fn refresh_statistics(&self, target: &str) -> Fix {
         Fix {
             summary: t!("core.engines.sqlite.refresh_statistics.summary"),
@@ -343,28 +372,6 @@ impl EngineSpec for Sqlite {
     }
     fn wait_log_category_gist(&self) -> String {
         t!("core.waits.category.log.gist.sqlite")
-    }
-    #[cfg(feature = "telemetry")]
-    fn compare_engine_observations(&self, previous: &crate::Snapshot, current: &mut crate::Snapshot) {
-        let previous_wal = crate::facts::sqlite::file_health(previous).and_then(|p| p.wal_bytes);
-        if let Some(sqlite) = crate::facts::sqlite::file_health_mut(current) {
-            sqlite.before = previous_wal.map(|count| crate::operations::CounterReading {
-                at: previous.taken_at.clone(),
-                count,
-                reference: Some(crate::ScanReference::of(previous)),
-            });
-        }
-    }
-    #[cfg(feature = "telemetry")]
-    fn snapshot_baseline_reference<'a>(
-        &self,
-        snapshot: &'a crate::Snapshot,
-    ) -> Option<&'a crate::operations::CounterReading> {
-        crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
-    }
-    #[cfg(feature = "telemetry")]
-    fn table_ddl_skips_undefined_secondary_indexes(&self) -> bool {
-        true
     }
 }
 

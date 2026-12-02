@@ -119,7 +119,7 @@ fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
         qualifiers.insert("toplevel".into(), value);
     }
     let identity = NativeQueryIdentity { query_id, qualifiers };
-    if Engine::Yugabyte.spec().statement_counter_member(&identity).is_none() {
+    if culprit_core::native_spec(Engine::Yugabyte).statement_counter_member(&identity).is_none() {
         return Err(invalid());
     }
     Ok(identity)

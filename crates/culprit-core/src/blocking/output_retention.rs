@@ -218,7 +218,7 @@ fn qualify(
         issues.insert(OutputBlockingIssue::UnknownNativeWait);
         return Ok(None);
     };
-    if frame.source().target.engine().spec().native_wait_mechanism(native)
+    if crate::native_spec(frame.source().target.engine()).native_wait_mechanism(native)
         != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
     {
         return Ok(None);

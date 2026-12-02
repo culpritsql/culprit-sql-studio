@@ -65,7 +65,7 @@ const PRIORITY: [TileKey; 14] = [
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
 fn operational_tiles(report: &Report) -> (Tile, Tile) {
     use culprit_core::engines::OperationalDashboard;
-    match report.snapshot.server.engine.spec().operational_dashboard() {
+    match culprit_core::native_spec(report.snapshot.server.engine).operational_dashboard() {
         OperationalDashboard::ClickHouseSystemTables => (
             crate::views::clickhouse::dashboard::health(report),
             crate::views::clickhouse::dashboard::replication(&report.snapshot),
