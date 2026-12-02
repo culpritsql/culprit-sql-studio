@@ -2,7 +2,8 @@
 use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, sqlite_failure};
-use crate::{blocking_state::BlockingState, durable_fs};
+use crate::{blocking_state::BlockingState, durable_fs, quarantine};
+use culprit_core::error::NamedRule;
 use culprit_core::locate_error;
 use culprit_core::{
     Result,
@@ -18,6 +19,8 @@ use std::{
     sync::Arc,
 };
 
+const JOURNAL_VERSION: i64 = 1;
+const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
 const MAX_UPDATE_PAGE: usize = 128;
@@ -71,6 +74,8 @@ pub(crate) struct State {
     pub head_known: bool,
     pub reconcile: bool,
     pub problem: Option<DeliveryProblem>,
+    #[serde(default, deserialize_with = "NamedRule::read")]
+    pub quarantine_rule: Option<NamedRule>,
     pub verification: Option<super::verification::VerificationProgress>,
     pub staged: Vec<culprit_evidence::delivery::mutations::StagedBatch>,
     pub dispatched_batches: usize,
@@ -86,6 +91,7 @@ impl Default for State {
             head_known: false,
             reconcile: false,
             problem: None,
+            quarantine_rule: None,
             verification: None,
             staged: vec![],
             dispatched_batches: 0,
@@ -114,6 +120,7 @@ impl PendingRange {
             attempt: self.state.attempt.as_ref().map_or(0, |attempt| attempt.ordinal),
             retry_at_ms: self.state.retry_at_ms.to_string(),
             problem: self.state.problem,
+            quarantine_rule: self.state.quarantine_rule.clone(),
         }
     }
 }
@@ -135,27 +142,39 @@ impl Journal {
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
         let owner = own(root)?;
-        let connection = Connection::open(root.join("delivery.sqlite3"))
+        let mut connection = Connection::open(root.join("delivery.sqlite3"))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&connection)?;
-        connection.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);
+        let tx = connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);
           CREATE TABLE delivery_manifests(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
           CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')));
           CREATE INDEX retired_delivery ON deliveries(phase,ordinal);
           CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        connection
-            .execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract)?])
+        tx.execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract)?])
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.pragma_update(None, "user_version", JOURNAL_VERSION)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         durable_fs::sync_directory(root).map_err(|io| io_failure(locate_error!(storage()), &io))?;
         Ok(Self { contract, connection, _owner: owner })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
         let owner = own(root)?;
-        durable_fs::regular_file(&root.join("delivery.sqlite3"))
-            .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let connection = Connection::open(root.join("delivery.sqlite3"))
+        let path = root.join("delivery.sqlite3");
+        let preflight = crate::journal_open::read_only(&path, true, storage)?;
+        let version = preflight
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        if version != JOURNAL_VERSION {
+            let problem = DeliveryProblem::UnsupportedSchema;
+            let error = problem.error().with_message(culprit_core::t!("delivery.journal.unsupported_format"));
+            return Err(locate_error!(error, "delivery.journal.format_supported"));
+        }
+        drop(preflight);
+        let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         configure(&connection)?;
         let stored: String = connection
@@ -309,6 +328,19 @@ impl Journal {
         }
         Ok(next_version)
     }
+    fn quarantine_counts(&self) -> Result<culprit_core::telemetry::QuarantineCounts> {
+        let mut statement = self.connection.prepare(
+            "SELECT CASE WHEN json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END FROM deliveries WHERE phase='quarantined' ORDER BY ordinal",
+        ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut rows = statement.query([]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut counts = culprit_core::telemetry::QuarantineCounts::default();
+        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            let rule = row.get_ref(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            quarantine::count_rule(&mut counts, quarantine::read_rule(rule));
+        }
+        Ok(counts)
+    }
+
     fn backlog(&self) -> Result<DeliveryBacklog> {
         // The covering index keeps this independent of native payload/manifest size.
         let mut statement = self
@@ -337,28 +369,61 @@ impl Journal {
                 }
             }
         }
+        if result.quarantined != 0 {
+            result.quarantine_rules = self.quarantine_counts()?;
+        }
         Ok(result)
     }
     fn status(&self, id: &str) -> Result<DeliveryEntry> {
         if !valid_digest(id) {
             return Err(locate_error!(integrity()));
         }
-        let row:Option<(String,Option<u32>,i64,Option<String>)>=self.connection.query_row(
-            "SELECT phase,json_extract(state,'$.attempt.ordinal'),json_extract(state,'$.retry_at_ms'),json_extract(state,'$.problem') FROM deliveries WHERE id=?1",
-            [id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
+        let row = self.connection.query_row(
+            "SELECT phase,json_extract(state,'$.attempt.ordinal'),json_extract(state,'$.retry_at_ms'),json_extract(state,'$.problem'),
+             CASE WHEN phase='quarantined' AND json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END
+             FROM deliveries WHERE id=?1",
+            [id],
+            |row| Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<u32>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                quarantine::read_rule(row.get_ref(4)?),
+            )),
         ).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let (phase, attempt, retry, problem) = row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
+        let (phase, attempt, retry, problem, quarantine_rule) =
+            row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
         Ok(DeliveryEntry {
             range_id: id.into(),
             phase: serde_json::from_value(decode_enum(phase)).map_err(|_| locate_error!(integrity()))?,
             attempt: attempt.unwrap_or(0),
             retry_at_ms: retry.to_string(),
+            quarantine_rule,
             problem: problem
                 .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| locate_error!(integrity())))
                 .transpose()?,
         })
     }
+    fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT ordinal,id FROM deliveries WHERE phase='quarantined' AND ordinal>?1 ORDER BY ordinal LIMIT ?2",
+            )
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut rows = statement
+            .query(params![after, QUARANTINE_PAGE_ROWS])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            let ordinal = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            let id: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            entries.push((ordinal, self.status(&id)?));
+        }
+        Ok(entries)
+    }
+
     pub fn pending(&self, after: u64, limit: u32) -> Result<(Vec<String>, Option<u64>)> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
@@ -430,6 +495,9 @@ impl Journal {
                 state.reconcile = true;
                 state.verification = None;
                 if quarantine && !matches!(state.phase, DeliveryPhase::Published | DeliveryPhase::Retired) {
+                    if state.phase != DeliveryPhase::Quarantined {
+                        state.quarantine_rule = None;
+                    }
                     state.phase = DeliveryPhase::Quarantined;
                     state.problem = Some(DeliveryProblem::Integrity);
                 }
@@ -522,6 +590,10 @@ impl DeliveryJournal {
             }),
         })
     }
+    pub(crate) async fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
+        self.state.run(|| move |journal| journal.quarantine_page(after)).await
+    }
+
     pub async fn register(&self, range: &PreparedRange) -> Result<()> {
         self.state
             .run(|| {
@@ -732,5 +804,150 @@ mod health_tests {
             .join("\n");
         assert!(plan.contains("COVERING INDEX delivery_backlog"), "{plan}");
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
+}
+
+#[cfg(test)]
+mod quarantine_tests {
+    use super::*;
+    use crate::delivery::{
+        driver::DeliveryPolicy,
+        operation,
+        tests::{contract, prepared},
+    };
+
+    #[test]
+    fn old_delivery_format_is_refused_before_configuration_and_left_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::File::create(root.path().join("owner.lock")).unwrap();
+        let path = root.path().join("delivery.sqlite3");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE identity(contract TEXT NOT NULL,poll_cursor TEXT,reconcile_after TEXT,store_id TEXT);",
+            )
+            .unwrap();
+        connection.execute("INSERT INTO identity VALUES(?1,NULL,NULL,NULL)", [encode(&contract()).unwrap()]).unwrap();
+        drop(connection);
+        let before = std::fs::read(&path).unwrap();
+        let error = Journal::open(root.path(), contract()).err().unwrap();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
+        assert_eq!(error.message, "This delivery journal uses an unsupported format.");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!root.path().join("delivery.sqlite3-wal").exists());
+    }
+
+    #[test]
+    fn old_delivery_format_in_abandoned_wal_preserves_the_main_and_log() {
+        use crate::journal_open::tests::{assert_wal_preserved, leave_abandoned_wal, sidecars};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        drop(DeliveryJournal::create(&path, contract()).unwrap());
+        let database = path.join("delivery.sqlite3");
+        leave_abandoned_wal(&database, 0);
+        let before = sidecars(&database);
+        let error = DeliveryJournal::open(&path, contract()).err().unwrap();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.journal.format_supported"));
+        assert_wal_preserved(&before, &sidecars(&database));
+    }
+
+    #[tokio::test]
+    async fn default_locator_is_never_written_and_forged_rule_reads_as_absent() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        let journal = DeliveryJournal::create(&path, contract()).unwrap();
+        let prepared = prepared(root.path(), 1);
+        let id = &prepared.manifest().range_id;
+        journal.register(&prepared).await.unwrap();
+        let error = locate_error!(integrity());
+        let line = error.diagnostic().unwrap().locator().unwrap().to_owned();
+        assert!(line.contains(':'));
+        let entry = journal.load(id).await.unwrap();
+        operation::finish(&journal, id, entry, Ok(Err(error)), 0, DeliveryPolicy::default()).await.unwrap_err();
+        assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
+        let connection = Connection::open(path.join("delivery.sqlite3")).unwrap();
+        let saved: String = connection.query_row("SELECT state FROM deliveries", [], |row| row.get(0)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&saved).unwrap()["quarantine_rule"],
+            serde_json::Value::Null
+        );
+        assert!(!saved.contains(&line));
+        connection.execute("UPDATE deliveries SET state=json_set(state,'$.quarantine_rule',?1)", [&line]).unwrap();
+        assert!(journal.status(id).await.unwrap().quarantine_rule.is_none());
+        assert!(journal.load(id).await.unwrap().state.quarantine_rule.is_none());
+        let backlog = journal.health_reader().backlog().await.unwrap();
+        assert_eq!(backlog.quarantine_rules.unknown, 1);
+        assert!(backlog.quarantine_rules.by_rule.is_empty());
+    }
+
+    #[tokio::test]
+    async fn forged_delivery_rules_bound_startup_status_and_current_counts() {
+        use crate::service::{DeliveryJournalRole, ServiceReporter, report_saved_quarantines};
+        use culprit_core::telemetry::FleetCollectionEvent;
+
+        struct Reporter {
+            reported: std::sync::atomic::AtomicBool,
+        }
+        impl ServiceReporter for Reporter {
+            fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+                unreachable!()
+            }
+            fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
+                panic!("persisted quarantines are not live delivery events")
+            }
+            fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+                unreachable!()
+            }
+            fn saved_quarantines(
+                &self,
+                _: DeliveryJournalRole,
+                entries: &[DeliveryEntry],
+                backlog: &DeliveryBacklog,
+            ) -> Result<()> {
+                assert_eq!(entries.len(), 128);
+                assert!(entries[0].quarantine_rule.is_none());
+                assert_eq!(entries[127].quarantine_rule.as_ref().unwrap().as_str(), "forged.rule_126");
+                assert_eq!(backlog.quarantined, 134);
+                assert_eq!(backlog.quarantine_rules.unknown, 1);
+                assert_eq!(backlog.quarantine_rules.by_rule.len(), 128);
+                assert_eq!(backlog.quarantine_rules.overflow, 5);
+                self.reported.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("journal");
+        let mut journal = Journal::create(&path, contract()).unwrap();
+        let prepared = prepared(root.path(), 1);
+        let original = &prepared.manifest().range_id;
+        journal.register(&prepared).unwrap();
+        journal.connection.execute(
+            "UPDATE deliveries SET phase='quarantined',state=json_set(state,'$.phase','quarantined','$.quarantine_rule',9)",
+            [],
+        ).unwrap();
+        for index in 0..133 {
+            let id = digest(format!("fixture-{index}").as_bytes());
+            journal
+                .connection
+                .execute(
+                    "INSERT INTO delivery_manifests(id,manifest,sha,bytes)
+                 SELECT ?1,manifest,sha,bytes FROM delivery_manifests WHERE id=?2",
+                    params![id, original],
+                )
+                .unwrap();
+            journal.connection.execute(
+                "INSERT INTO deliveries(id,directory,state,version,captured_at,phase)
+                 SELECT ?1,directory,json_set(state,'$.quarantine_rule',?2),version,captured_at,phase FROM deliveries WHERE id=?3",
+                params![id, format!("forged.rule_{index}"), original],
+            ).unwrap();
+        }
+        drop(journal);
+        let journal = DeliveryJournal::open(&path, contract()).unwrap();
+        let reporter = Reporter { reported: std::sync::atomic::AtomicBool::new(false) };
+        report_saved_quarantines(&journal, DeliveryJournalRole::Delivery, &reporter).await.unwrap();
+        assert!(reporter.reported.load(std::sync::atomic::Ordering::Relaxed));
     }
 }

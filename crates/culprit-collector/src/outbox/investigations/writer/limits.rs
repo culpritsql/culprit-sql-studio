@@ -91,16 +91,16 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
         writer.describe(source).unwrap();
         writer.begin_page(0).unwrap();
         let rejected = if total_limit {
-            assert_eq!(writer.write_page(0, &records[..1]).unwrap(), None);
+            assert!(writer.write_page(0, &records[..1]).unwrap().is_none());
             writer.begin_page(0).unwrap();
             &records[1..]
         } else {
             &records[..1]
         };
         let before = writer.manifest.files[0].rows;
-        assert_eq!(writer.write_page(0, rejected).unwrap(), Some(CollectionStop::ByteLimit));
+        assert_eq!(writer.write_page(0, rejected).unwrap().unwrap().reason, CollectionStop::ByteLimit);
         assert_eq!(writer.manifest.files[0].rows, before);
-        writer.stop(0, CollectionStop::ByteLimit);
+        writer.stop(0, CollectionStop::ByteLimit, None);
         assert_eq!(writer.finish(0).unwrap().status, CollectionStatus::Incomplete(CollectionStop::ByteLimit));
     }
 }

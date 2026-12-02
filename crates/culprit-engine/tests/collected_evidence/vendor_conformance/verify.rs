@@ -1115,11 +1115,24 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         })
         .unwrap();
     health
-        .archive_backlog(DeliveryBacklog { pending: 1, quarantined: 0, oldest_pending_collection_ms: Some(1_000) })
+        .archive_backlog(DeliveryBacklog {
+            quarantine_rules: Default::default(),
+            pending: 1,
+            quarantined: 0,
+            oldest_pending_collection_ms: Some(1_000),
+        })
         .unwrap();
-    health.backlog(DeliveryBacklog { pending: 2, quarantined: 0, oldest_pending_collection_ms: Some(2_000) }).unwrap();
+    health
+        .backlog(DeliveryBacklog {
+            quarantine_rules: Default::default(),
+            pending: 2,
+            quarantined: 0,
+            oldest_pending_collection_ms: Some(2_000),
+        })
+        .unwrap();
     health
         .outbox(&OutboxStatus {
+            quarantine_rules: Default::default(),
             outbox_id: "a".repeat(32),
             limits: OutboxLimits::default(),
             charged_bytes: 512,
@@ -1152,6 +1165,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
     // Unconfirmed native source work immediately marks readiness false and remains fenced without timer auto-clear.
     health
         .outbox(&OutboxStatus {
+            quarantine_rules: Default::default(),
             outbox_id: "a".repeat(32),
             limits: OutboxLimits::default(),
             charged_bytes: 512,

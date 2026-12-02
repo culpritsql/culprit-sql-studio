@@ -102,6 +102,6 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
     assert!(!capture.is_finished(), "the incomplete artifact is still waiting for its storage owner");
     release.send(()).unwrap();
     writing.await.unwrap().unwrap();
-    let manifest = capture.await.unwrap().unwrap();
+    let manifest = capture.await.unwrap().unwrap().manifest;
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
 }

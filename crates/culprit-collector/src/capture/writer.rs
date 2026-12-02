@@ -1,12 +1,10 @@
 //! Blocking artifact I/O has one owner and cannot occupy the runtime that cancels native source work.
+use super::{CaptureResult, CaptureStop};
 use crate::collection_files::ObservationFiles;
 use culprit_core::locate_error;
 use culprit_core::{
     Result,
-    telemetry::{
-        CaptureIdentity, CollectionManifest, CollectionRequest, CollectionStop, DiagnosticInvestigationLineage,
-        ReadWorkMetrics,
-    },
+    telemetry::{CaptureIdentity, CollectionRequest, CollectionStop, DiagnosticInvestigationLineage, ReadWorkMetrics},
 };
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
@@ -44,16 +42,16 @@ impl ObservationWriter {
         &self,
         queries: u32,
         metrics: Option<ReadWorkMetrics>,
-        stop: Option<CollectionStop>,
-    ) -> Result<CollectionManifest> {
+        stop: Option<CaptureStop>,
+    ) -> Result<CaptureResult> {
         let mut files = self.files.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
             let mut files = files.take().ok_or_else(|| locate_error!(CollectionStop::StorageFailed.error()))?;
             files.manifest.read_metrics = metrics;
-            if let Some(reason) = stop {
-                files.invalidate(reason);
+            if let Some(stop) = stop {
+                files.invalidate(stop.reason, stop.diagnostic());
             }
-            files.finish(queries)
+            files.finish_diagnosed(queries)
         })
         .await
         .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))?
@@ -100,12 +98,13 @@ mod tests {
         waiting.await.unwrap();
         writing.abort();
         assert!(writing.await.unwrap_err().is_cancelled());
-        let finishing = writer.finish(23, None, Some(CollectionStop::Cancelled));
+        let stop = CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error()));
+        let finishing = writer.finish(23, None, Some(stop));
         tokio::pin!(finishing);
         // A blocked filesystem operation must not stall this current-thread runtime or let finish overtake it.
         assert!(tokio::time::timeout(std::time::Duration::from_millis(20), &mut finishing).await.is_err());
         release.send(()).unwrap();
-        let result = finishing.await.unwrap();
+        let result = finishing.await.unwrap().manifest;
         assert_eq!(result.source_queries, 23);
         assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
         assert!(writer.apply(|_| Ok(())).await.is_err());

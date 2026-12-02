@@ -1,7 +1,7 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_collector::outbox::Outbox;
-use culprit_core::{Result, telemetry::OutboxLimits};
+use culprit_core::{Result, telemetry::*};
 use std::path::PathBuf;
 #[cfg(test)]
 mod tests;
@@ -70,18 +70,17 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out) -> Result<u8> {
                 ready = format::count(status.ready as f64),
                 debts = format::count(status.source_debts as f64)
             );
-            (encode(&status)?, message)
+            let lines = status
+                .entries
+                .iter()
+                .filter(|entry| entry.state == OutboxCaptureState::Quarantined)
+                .map(|entry| capture_quarantine_line(&entry.capture.observation_id, entry.quarantine_rule.as_ref()))
+                .chain(quarantine_counts_lines(&status.quarantine_rules));
+            (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {
             let report = Outbox::open(&directory)?.recover().await?;
-            let message = t!(
-                "outbox.cli.recovered",
-                committed = format::count(report.committed as f64),
-                interrupted = format::count(report.interrupted as f64),
-                quarantined = format::count(report.quarantined as f64),
-                debts = format::count(report.source_debts as f64)
-            );
-            (encode(&report)?, message)
+            (encode(&report)?, recovery_text(&report))
         }
         OutboxCommand::Verify { directory, observation } => {
             let manifest = Outbox::open(&directory)?.verify(&observation).await?;
@@ -107,6 +106,65 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out) -> Result<u8> {
     }
     Ok(0)
 }
+pub(crate) fn omitted_quarantine_line(count: u32) -> Option<String> {
+    (count != 0).then(|| {
+        culprit_core::t!("collector.quarantine.omitted", count = culprit_core::format::count(f64::from(count)))
+    })
+}
+
+pub(crate) fn rule_text(rule: Option<&culprit_core::error::NamedRule>) -> String {
+    rule.map_or_else(|| culprit_core::t!("collector.quarantine.unknown"), |rule| rule.as_str().to_owned())
+}
+
+pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_core::error::NamedRule>) -> String {
+    culprit_core::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+}
+
+pub(crate) fn quarantine_counts_lines(counts: &QuarantineCounts) -> impl Iterator<Item = String> + '_ {
+    counts
+        .by_rule
+        .iter()
+        .map(|(rule, count)| (rule.as_str().to_owned(), *count))
+        .chain([
+            (rule_text(None), counts.unknown),
+            (culprit_core::t!("collector.quarantine.overflow"), counts.overflow),
+        ])
+        .filter(|(_, count)| *count != 0)
+        .map(|(rule, count)| {
+            culprit_core::t!(
+                "collector.quarantine.count",
+                rule = rule,
+                count = culprit_core::format::count(f64::from(count))
+            )
+        })
+}
+
+pub(crate) fn recovery_text(report: &OutboxRecovery) -> String {
+    use culprit_core::{format, t};
+    let message = t!(
+        "outbox.cli.recovered",
+        committed = format::count(f64::from(report.committed)),
+        interrupted = format::count(f64::from(report.interrupted)),
+        quarantined = format::count(f64::from(report.quarantined)),
+        debts = format::count(f64::from(report.source_debts))
+    );
+    let lines = report
+        .quarantine_details
+        .iter()
+        .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
+        .chain(quarantine_counts_lines(&report.quarantine_rules))
+        .chain(omitted_quarantine_line(report.omitted_quarantine_details));
+    join_lines(message, lines)
+}
+
+fn join_lines(mut message: String, lines: impl IntoIterator<Item = String>) -> String {
+    for line in lines {
+        message.push('\n');
+        message.push_str(&line);
+    }
+    message
+}
+
 fn encode(value: &impl serde::Serialize) -> Result<serde_json::Value> {
     serde_json::to_value(value)
         .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))

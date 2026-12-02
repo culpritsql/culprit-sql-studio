@@ -159,7 +159,7 @@ impl FleetBackend for Backend {
             })
         }
         .await;
-        FleetCaptureOutcome { result, source_work: SourceWorkState::Quiescent, attempt: None }
+        FleetCaptureOutcome { result, diagnostic: None, source_work: SourceWorkState::Quiescent, attempt: None }
     }
 }
 pub(super) fn interval(hour: u32) -> TelemetryInterval {
@@ -258,3 +258,7 @@ pub async fn rejected_pool_capture() -> (FleetInventory, FleetCollectionEvent) {
     assert_eq!(checkpoint.pending.unwrap().subject, job.subject);
     (inventory, result.event)
 }
+
+#[path = "fixture/incomplete_capture.rs"]
+mod incomplete_capture;
+pub use incomplete_capture::incomplete_capture_events;

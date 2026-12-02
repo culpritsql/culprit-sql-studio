@@ -1,5 +1,5 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
-use super::{Files, Reservation, problem};
+use super::{Files, OutboxQuarantines, Reservation, problem};
 use crate::{
     blocking_state::{BlockingAccess, BlockingState},
     delivery,
@@ -324,6 +324,9 @@ impl Outbox {
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {
         self.files.run(|| |files| files.recover()).await
     }
+    pub(crate) async fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
+        self.files.run(|| |files| files.journal.saved_quarantines()).await
+    }
     pub async fn acknowledge_source_quiescence(&mut self, observation_id: &str) -> Result<()> {
         self.files
             .run(|| {
@@ -413,11 +416,15 @@ impl OutboxDelivery {
             })
             .await
     }
-    pub(crate) async fn quarantine_archive(&self, id: &str) -> Result<()> {
+    pub(crate) async fn quarantine_archive(
+        &self,
+        id: &str,
+        rule: Option<culprit_core::error::NamedRule>,
+    ) -> Result<()> {
         self.files
             .run(|| {
                 let id = id.to_owned();
-                move |files| files.quarantine_archive(&id)
+                move |files| files.quarantine_archive(&id, rule.as_ref())
             })
             .await
     }
@@ -500,6 +507,14 @@ impl CaptureLease<'_> {
         source: CollectionDescription,
         records: Vec<TelemetryRecord>,
     ) -> Result<CollectionManifest> {
+        self.finish_file_page_diagnosed(source, records).await.map(|result| result.manifest)
+    }
+
+    pub async fn finish_file_page_diagnosed(
+        self,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+    ) -> Result<crate::capture::CaptureResult> {
         self.outbox.files.run(|| move |files| files.write_file_page(self.reservation, source, records)).await
     }
     pub async fn finish(self) -> Result<()> {

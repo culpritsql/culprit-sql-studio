@@ -1,10 +1,19 @@
 //! The host composes source and delivery lifetimes; neither loop owns or cancels the other's I/O future.
-use crate::delivery::worker::DeliveryWorker;
+use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use crate::fleet::FleetRunner;
 use crate::lifecycle::with_background;
+use crate::outbox::Outbox;
 use culprit_core::{Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
+
+/// The two independent delivery journals whose quarantines remain visible at startup.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryJournalRole {
+    Archive,
+    Delivery,
+}
 
 pub trait ServiceReporter: Sync {
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
@@ -15,9 +24,60 @@ pub trait ServiceReporter: Sync {
     fn synthesis(&self, _turn: &crate::synthesis::SynthesisTurn) -> Result<()> {
         Ok(())
     }
+    fn saved_outbox_quarantines(
+        &self,
+        _entries: &[RecoveredQuarantine],
+        _rules: &QuarantineCounts,
+        _omitted: u32,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn saved_quarantines(
+        &self,
+        _role: DeliveryJournalRole,
+        _entries: &[DeliveryEntry],
+        _backlog: &DeliveryBacklog,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()>;
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()>;
     fn source_paused(&self, error: &culprit_core::Error) -> Result<()>;
+}
+
+/// Report durable state without calling the reporter that counts live operations.
+pub async fn report_saved_quarantines(
+    journal: &DeliveryJournal,
+    role: DeliveryJournalRole,
+    reporter: &dyn ServiceReporter,
+) -> Result<()> {
+    let backlog = journal.health_reader().backlog().await?;
+    if backlog.quarantined == 0 {
+        return Ok(());
+    }
+    let mut entries = Vec::new();
+    let mut after = 0;
+    while entries.len() < crate::quarantine::MAX_REPORTED_ENTRIES {
+        let page = journal.quarantine_page(after).await?;
+        if page.is_empty() {
+            break;
+        }
+        for (ordinal, entry) in page.into_iter().take(crate::quarantine::MAX_REPORTED_ENTRIES - entries.len()) {
+            entries.push(entry);
+            after = ordinal;
+        }
+    }
+    reporter.saved_quarantines(role, &entries, &backlog)
+}
+
+/// Report the committed state once, including rows quarantined by this recovery.
+pub async fn recover_outbox(outbox: &mut Outbox, reporter: &dyn ServiceReporter) -> Result<OutboxRecovery> {
+    let recovery = outbox.recover().await?;
+    let saved = outbox.saved_quarantines().await?;
+    if !saved.entries.is_empty() {
+        reporter.saved_outbox_quarantines(&saved.entries, &saved.quarantine_rules, saved.omitted)?;
+    }
+    Ok(recovery)
 }
 
 pub struct CollectorService<'a> {

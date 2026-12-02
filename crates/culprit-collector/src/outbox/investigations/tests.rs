@@ -500,7 +500,13 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
     files.journal.source_work(&uncertain.entry, SourceWorkState::Active).unwrap();
     files
         .journal
-        .fail(&uncertain.entry, OutboxCaptureState::Interrupted, None, super::super::CAPTURE_ACCOUNTING)
+        .fail_with_manifest(
+            &uncertain.entry,
+            OutboxCaptureState::Interrupted,
+            None,
+            super::super::CAPTURE_ACCOUNTING,
+            None,
+        )
         .unwrap();
     drop(files);
     let mut files = Files::open(&path).unwrap();

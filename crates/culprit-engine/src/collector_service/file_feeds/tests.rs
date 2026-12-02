@@ -56,6 +56,7 @@ impl Fixture {
         self.feed
             .capture("route", &self.request, outbox, &CollectionCancellation::default(), &admission, &mut work)
             .await
+            .map(|result| result.manifest)
     }
     async fn outbox(&self) -> Outbox {
         let mut outbox = Outbox::create(&self.path("outbox"), OutboxLimits::default()).unwrap();

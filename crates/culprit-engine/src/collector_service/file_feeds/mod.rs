@@ -205,7 +205,11 @@ impl Assignments {
         }
         let mut source_work = SourceWorkState::NotStarted;
         let result = feed.capture(connection, request, outbox, cancellation, admission, &mut source_work).await;
-        Some(FleetCaptureOutcome { result, source_work, attempt: None })
+        let (result, diagnostic) = match result {
+            Ok(capture) => (Ok(capture.manifest), capture.diagnostic),
+            Err(error) => (Err(error), None),
+        };
+        Some(FleetCaptureOutcome { result, diagnostic, source_work, attempt: None })
     }
 }
 
@@ -218,7 +222,7 @@ impl BoundFeed {
         cancellation: &CollectionCancellation,
         admission: &FleetSourceAdmission,
         source_work: &mut SourceWorkState,
-    ) -> Result<CollectionManifest> {
+    ) -> Result<culprit_collector::capture::CaptureResult> {
         admission.window.check_start()?;
         if cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error());
@@ -251,7 +255,9 @@ impl BoundFeed {
         .await;
         *source_work = SourceWorkState::Quiescent;
         match result {
-            Ok((source, records)) if !cancellation.is_cancelled() => lease.finish_file_page(source, records).await,
+            Ok((source, records)) if !cancellation.is_cancelled() => {
+                lease.finish_file_page_diagnosed(source, records).await
+            }
             other => {
                 lease.finish().await?;
                 Err(other.err().unwrap_or_else(|| CollectionStop::Cancelled.error()))

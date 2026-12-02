@@ -129,7 +129,9 @@ fn start_prepared(
 ) -> tokio::task::JoinHandle<Result<CollectionManifest>> {
     tokio::spawn(async move {
         let window = factory.admission_window();
-        collect_prepared(&gate, &factory, request, files, &cancellation, None, window).await
+        collect_prepared(&gate, &factory, request, files, &cancellation, None, window)
+            .await
+            .map(|result| result.manifest)
     })
 }
 fn assert_no_native(probe: &Probe) {
@@ -238,7 +240,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
             assert_eq!(probe.created_sources.load(Ordering::SeqCst), 1);
             tokio::time::advance(SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
             storage.finish().await;
-            capture.await.unwrap()
+            capture.await.unwrap().manifest
         };
         assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
         assert_eq!(probe.close_calls.load(Ordering::SeqCst), 1);

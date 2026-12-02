@@ -76,16 +76,14 @@ impl Files {
         self.evict_prepared(committed, expected)?;
         Ok(())
     }
-    pub(super) fn quarantine_archive(&mut self, id: &str) -> Result<()> {
+    pub(super) fn quarantine_archive(&mut self, id: &str, rule: Option<&culprit_core::error::NamedRule>) -> Result<()> {
         let capture = self.journal.capture(id)?;
         if capture.source_work != SourceWorkState::Quiescent {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
-        self.journal.fail(
-            &capture,
-            OutboxCaptureState::Quarantined,
-            Some(OutboxProblem::Integrity),
-            capture.charged_bytes,
-        )
+        if capture.state == OutboxCaptureState::Quarantined {
+            return Ok(());
+        }
+        self.journal.quarantine(&capture, capture.charged_bytes, rule)
     }
 }

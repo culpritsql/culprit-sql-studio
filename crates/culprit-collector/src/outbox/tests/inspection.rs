@@ -17,7 +17,7 @@ async fn metadata_inspection_keeps_the_active_owner_and_unfinished_or_unconfirme
     assert!(recorded.description.is_none());
     assert!(recorded.read_metrics.is_none());
     assert_eq!(kind(&Outbox::open(&path).err().unwrap()), OutboxProblem::Locked);
-    files.invalidate(CollectionStop::CancellationUnconfirmed);
+    files.invalidate(CollectionStop::CancellationUnconfirmed, None);
     files.finish(0).unwrap();
     lease.source_closed(SourceShutdown::Unconfirmed).await.unwrap();
     lease.finish().await.unwrap();

@@ -250,6 +250,7 @@ impl Workspace {
         if let Err(error) = admitted.window.check_start() {
             return FleetCaptureOutcome {
                 result: Err(error),
+                diagnostic: None,
                 source_work: culprit_core::telemetry::SourceWorkState::NotStarted,
                 attempt: None,
             };
@@ -267,6 +268,7 @@ impl Workspace {
         use culprit_core::telemetry::SourceWorkState;
         let mut source_work = SourceWorkState::NotStarted;
         let mut attempt = None;
+        let mut diagnostic = None;
         let result = async {
             request.validate()?;
             if request.collection() == culprit_core::telemetry::TelemetryCollection::CollectorConnections {
@@ -324,7 +326,7 @@ impl Workspace {
                 configured_route: observe_connection.then_some(&route),
             };
             let capture_started = std::time::Instant::now();
-            let result = capture::collect(
+            let result = capture::collect_diagnosed(
                 &self.source_gate,
                 &source,
                 request,
@@ -349,9 +351,12 @@ impl Workspace {
             attempt = Some(outbox.attempt_receipt(&identity, investigation.as_ref()).await?);
             settlement?;
             finished?;
-            result
+            result.map(|capture| {
+                diagnostic = capture.diagnostic;
+                capture.manifest
+            })
         }
         .await;
-        FleetCaptureOutcome { result, source_work, attempt }
+        FleetCaptureOutcome { result, diagnostic, source_work, attempt }
     }
 }

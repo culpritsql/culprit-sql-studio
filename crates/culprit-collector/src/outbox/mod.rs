@@ -42,6 +42,15 @@ pub use qualifications::{
 };
 mod runtime;
 pub use runtime::{CaptureLease, Outbox, OutboxDelivery};
+
+/// Bounded startup details and current rule totals for the whole Outbox.
+#[derive(Default)]
+pub(crate) struct OutboxQuarantines {
+    pub entries: Vec<RecoveredQuarantine>,
+    pub quarantine_rules: QuarantineCounts,
+    pub omitted: u32,
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -209,14 +218,22 @@ impl Files {
                         if attempts::read_manifest(&self.root, &self.journal, &capture).is_ok_and(|recorded| {
                             recorded.is_some_and(|original| original.manifest.status != CollectionStatus::Complete)
                         }) => {}
-                    Err(_) => {
-                        self.journal.fail(
+                    Err(error) => {
+                        let rule = crate::quarantine::code_rule(&error);
+                        self.journal.quarantine(
                             &capture,
-                            OutboxCaptureState::Quarantined,
-                            Some(OutboxProblem::Integrity),
                             capture.charge_artifacts(measure(&directory)?)?,
+                            rule.as_ref(),
                         )?;
                         report.quarantined += 1;
+                        crate::quarantine::count_rule(&mut report.quarantine_rules, rule.clone());
+                        if report.quarantine_details.len() < crate::quarantine::MAX_REPORTED_ENTRIES {
+                            report
+                                .quarantine_details
+                                .push(RecoveredQuarantine { observation_id: capture.identity.observation_id, rule });
+                        } else {
+                            report.omitted_quarantine_details += 1;
+                        }
                         continue;
                     }
                 }
@@ -274,11 +291,10 @@ impl Files {
             Ok(validated) => Ok(validated),
             Err(error) if observer.caller_refused(&error) => Err(error),
             Err(error) => {
-                self.journal.fail(
+                self.journal.quarantine(
                     &capture,
-                    OutboxCaptureState::Quarantined,
-                    Some(OutboxProblem::Integrity),
                     capture.charged_bytes,
+                    crate::quarantine::code_rule(&error).as_ref(),
                 )?;
                 Err(error)
             }
@@ -493,11 +509,10 @@ impl Files {
                     .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
             }
             Err(error) => {
-                self.journal.fail(
+                self.journal.quarantine(
                     &capture,
-                    OutboxCaptureState::Quarantined,
-                    Some(OutboxProblem::Integrity),
                     capture.charge_artifacts(measure(&directory)?)?,
+                    crate::quarantine::code_rule(&error).as_ref(),
                 )?;
                 Err(error)
             }

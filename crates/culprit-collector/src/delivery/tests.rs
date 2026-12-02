@@ -282,7 +282,9 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     let error = result.as_ref().unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.receipt.matches_manifest"));
-    assert_eq!(journal.status(id).await.unwrap().phase, DeliveryPhase::Quarantined);
+    let status = journal.status(id).await.unwrap();
+    assert_eq!(status.phase, DeliveryPhase::Quarantined);
+    assert_eq!(status.quarantine_rule.unwrap().as_str(), "delivery.receipt.matches_manifest");
 
     let health = crate::health::tests::health();
     health.delivery(&result).unwrap();

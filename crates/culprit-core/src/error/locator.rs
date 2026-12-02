@@ -1,4 +1,56 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
+use ts_rs::TS;
+
+/// A stable quarantine rule obtained from a code-owned locator or validated on read.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(transparent)]
+#[ts(export, type = "string")]
+pub struct NamedRule(Cow<'static, str>);
+
+impl NamedRule {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Treat malformed journal data as an absent rule.
+    pub fn read<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Self>, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Rule(NamedRule),
+            Invalid(serde::de::IgnoredAny),
+        }
+        Ok(match Saved::deserialize(deserializer)? {
+            Saved::Rule(rule) => Some(rule),
+            Saved::Invalid(_) => None,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for NamedRule {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SavedName;
+
+        impl serde::de::Visitor<'_> for SavedName {
+            type Value = NamedRule;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a named rule")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<NamedRule, E> {
+                if valid(value.as_bytes(), true) {
+                    Ok(NamedRule(Cow::Owned(value.to_owned())))
+                } else {
+                    Err(E::custom("invalid saved rule"))
+                }
+            }
+        }
+
+        deserializer.deserialize_str(SavedName)
+    }
+}
 
 const MAX_LOCATOR_BYTES: usize = 128;
 const UNKNOWN: &str = "unknown";
@@ -18,6 +70,13 @@ impl RuleLocator {
     pub const fn __new_code_rule_locator(value: &'static str, named: bool) -> Self {
         assert!(valid(value.as_bytes(), named), "invalid rule locator");
         Self(Spelling::Code(value))
+    }
+
+    pub(super) fn code_rule(&self) -> Option<NamedRule> {
+        match self.0 {
+            Spelling::Code(value) if valid(value.as_bytes(), true) => Some(NamedRule(Cow::Borrowed(value))),
+            _ => None,
+        }
     }
 
     pub(super) fn as_str(&self) -> &str {
@@ -113,4 +172,22 @@ const fn valid_line(bytes: &[u8], mut at: usize) -> bool {
         at += 1;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Error, error::ErrorDiagnostic, locate_error};
+    use serde_json::json;
+
+    #[test]
+    fn only_a_named_code_locator_yields_a_quarantine_rule() {
+        let code = locate_error!(Error::internal("fixture"), "collector.test.named_rule");
+        let named = code.diagnostic().unwrap().code_rule().unwrap();
+        assert_eq!(named.as_str(), "collector.test.named_rule");
+        let line = locate_error!(Error::internal("fixture"));
+        assert!(line.diagnostic().unwrap().code_rule().is_none());
+        let reported: ErrorDiagnostic = serde_json::from_value(json!({"locator": named.as_str()})).unwrap();
+        assert_eq!(reported.locator(), Some(named.as_str()));
+        assert!(reported.code_rule().is_none());
+    }
 }

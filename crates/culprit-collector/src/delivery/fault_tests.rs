@@ -514,3 +514,54 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         assert_eq!(file.physical_rows(&id).await.unwrap(), 1);
     }
 }
+
+#[test]
+fn quarantine_crash_child() {
+    let Some(root) = std::env::var_os("CULPRIT_QUARANTINE_CRASH_ROOT") else { return };
+    let path = PathBuf::from(root).join("delivery");
+    let id = std::env::var("CULPRIT_QUARANTINE_RANGE").unwrap();
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let journal = DeliveryJournal::open(&path, contract()).unwrap();
+        let entry = journal.load(&id).await.unwrap();
+        let error = culprit_core::locate_error!(DeliveryProblem::Integrity.error(), "delivery.test.receipt_matches");
+        let failure = super::operation::finish(&journal, &id, entry, Ok(Err(error)), 0, DeliveryPolicy::default())
+            .await
+            .unwrap_err();
+        assert_eq!(problem(failure), DeliveryProblem::Integrity);
+        std::process::exit(73);
+    });
+}
+
+#[tokio::test]
+async fn a_crash_after_quarantine_preserves_status_and_current_health_without_a_live_failure() {
+    let root = tempfile::TempDir::new().unwrap();
+    let path = root.path().join("delivery");
+    let prepared = prepared(root.path(), 1);
+    let id = prepared.manifest().range_id.clone();
+    {
+        let journal = DeliveryJournal::create(&path, contract()).unwrap();
+        journal.register(&prepared).await.unwrap();
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "delivery::fault_tests::quarantine_crash_child", "--nocapture"])
+        .env("CULPRIT_QUARANTINE_CRASH_ROOT", root.path())
+        .env("CULPRIT_QUARANTINE_RANGE", &id)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(73), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let journal = DeliveryJournal::open(&path, contract()).unwrap();
+    let entry = journal.status(&id).await.unwrap();
+    assert_eq!(entry.phase, DeliveryPhase::Quarantined);
+    assert_eq!(entry.quarantine_rule.unwrap().as_str(), "delivery.test.receipt_matches");
+    let backlog = journal.health_reader().backlog().await.unwrap();
+    assert_eq!(backlog.quarantined, 1);
+    assert_eq!(backlog.quarantine_rules.by_rule.values().copied().sum::<u32>(), 1);
+    let health = crate::health::tests::health();
+    health.backlog(backlog).unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert!(metrics.contains(
+        "culprit_collector_quarantined_current{owner=\"delivery\",rule=\"delivery.test.receipt_matches\"} 1\n"
+    ));
+    assert!(!metrics.contains("culprit_collector_failure_diagnostics_total"));
+}

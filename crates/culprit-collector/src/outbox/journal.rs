@@ -1,17 +1,17 @@
 //! SQLite owns revision allocation, artifact receipts and exact-range heads in one transaction.
 use super::{
-    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, artifacts::ValidatedCapture, problem, storage, valid_id,
-    validate_limits,
+    CAPTURE_ACCOUNTING, CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OutboxQuarantines, artifacts::ValidatedCapture, problem,
+    storage, valid_id, validate_limits,
 };
-use crate::durable_fs;
 use crate::failure::{io_failure, sqlite_failure};
+use crate::{durable_fs, quarantine};
+use culprit_core::error::NamedRule;
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
-const PRE_FILE_FEED_VERSION: i64 = 34;
-const JOURNAL_VERSION: i64 = 35;
+const JOURNAL_VERSION: i64 = 36;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 
@@ -19,6 +19,7 @@ pub(super) struct Journal {
     pub conn: Connection,
     pub id: String,
     pub limits: OutboxLimits,
+    _inspection_lock: Option<std::fs::File>,
 }
 #[derive(Clone)]
 pub(super) struct Capture {
@@ -29,6 +30,7 @@ pub(super) struct Capture {
     pub source_work: SourceWorkState,
     pub charged_bytes: u64,
     pub problem: Option<OutboxProblem>,
+    pub quarantine_rule: Option<NamedRule>,
     request_bytes: u64,
 }
 impl Capture {
@@ -67,15 +69,15 @@ impl Journal {
             .map_err(|io| io_failure(locate_error!(storage()), &io))?
             .sync_all()
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        let conn = open(path, true)?;
+        let mut conn = open_writer(path)?;
+        configure_connection(&conn)?;
         configure_owner(&conn)?;
-        conn.pragma_update(None, "user_version", JOURNAL_VERSION)
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        conn.execute_batch(&format!("PRAGMA application_id=1129663572;
+        let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.execute_batch(&format!("PRAGMA application_id={APPLICATION_ID};
           CREATE TABLE metadata(id TEXT PRIMARY KEY, limits_json TEXT NOT NULL, owner_epoch INTEGER NOT NULL, sequence INTEGER NOT NULL,diagnostic_gc_generation INTEGER NOT NULL CHECK(diagnostic_gc_generation>=0),original_history_complete INTEGER NOT NULL CHECK(original_history_complete IN(0,1)),original_history_generation INTEGER NOT NULL CHECK(original_history_generation>=0));
           CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,
             connection TEXT NOT NULL,collection TEXT NOT NULL,request_json TEXT NOT NULL CHECK(length(CAST(request_json AS BLOB))<={MAX_REQUEST_BYTES}),state TEXT NOT NULL,
-            source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,
+            source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,
             manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,
             connection_pending_json TEXT CHECK(length(CAST(connection_pending_json AS BLOB))<=69632),
             connection_empty_original INTEGER NOT NULL DEFAULT 0 CHECK(connection_empty_original IN(0,1)),
@@ -95,32 +97,44 @@ impl Journal {
           CREATE INDEX capture_state ON captures(state);
           CREATE TABLE synthesized_outputs(analysis_id TEXT PRIMARY KEY,primary_observation_id TEXT NOT NULL,observation_id TEXT NOT NULL UNIQUE,output_digest TEXT NOT NULL,result_json TEXT);
           CREATE INDEX capture_collection ON captures(connection,collection,state,epoch DESC,sequence DESC);")) .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        conn.execute_batch(super::file_feeds::SCHEMA)
+        tx.execute_batch(super::file_feeds::SCHEMA)
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        conn.execute_batch(super::automatic_synthesis::SCHEMA)
+        tx.execute_batch(super::automatic_synthesis::SCHEMA)
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        conn.execute("INSERT INTO metadata VALUES(?1,?2,0,0,0,0,0)", params![id, encode(&limits)?])
+        tx.execute("INSERT INTO metadata VALUES(?1,?2,0,0,0,0,0)", params![id, encode(&limits)?])
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.pragma_update(None, "user_version", JOURNAL_VERSION)
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         durable_fs::sync_directory(path.parent().ok_or_else(|| locate_error!(problem(OutboxProblem::Storage)))?)
             .map_err(|io| io_failure(locate_error!(storage()), &io))?;
-        Ok(Self { conn, id: id.into(), limits })
+        Ok(Self { conn, id: id.into(), limits, _inspection_lock: None })
     }
     fn release_terminal_focus(tx: &Transaction<'_>, id: &str) -> Result<()> {
         tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1 AND NOT EXISTS(SELECT 1 FROM captures WHERE observation_id=?2 AND source_work IN(?3,?4))",params![format!("focus:{id}"),id,encode(&SourceWorkState::Active)?,encode(&SourceWorkState::Unconfirmed)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         Ok(())
     }
     pub(super) fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
-        let mut conn = open(path, owner)?;
-        let version: i64 = conn
+        let inspection_lock = if owner { None } else { crate::journal_open::inspection_lock(path) };
+        let preflight = crate::journal_open::read_only(path, owner || inspection_lock.is_some(), storage)?;
+        let version: i64 = preflight
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let app: i64 = conn
+        let app: i64 = preflight
             .pragma_query_value(None, "application_id", |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let previous_version = version == PRE_FILE_FEED_VERSION;
-        if (version != JOURNAL_VERSION && !previous_version) || app != APPLICATION_ID {
-            return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat)));
+        if version != JOURNAL_VERSION || app != APPLICATION_ID {
+            let error = problem(OutboxProblem::UnsupportedFormat)
+                .with_message(culprit_core::t!("outbox.journal.unsupported_format"));
+            return Err(locate_error!(error, "outbox.journal.format_supported"));
         }
+        let conn = if owner {
+            drop(preflight);
+            open_writer(path)?
+        } else {
+            preflight
+        };
+        configure_connection(&conn)?;
         let identities: u32 = conn
             .query_row("SELECT count(*) FROM metadata", [], |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -137,16 +151,8 @@ impl Journal {
         validate_limits(&limits)?;
         if owner {
             configure_owner(&conn)?;
-            if previous_version {
-                let tx = conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-                tx.execute_batch(super::file_feeds::SCHEMA)
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-                tx.pragma_update(None, "user_version", JOURNAL_VERSION)
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-                tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-            }
         }
-        Ok(Self { conn, id: id.into(), limits })
+        Ok(Self { conn, id: id.into(), limits, _inspection_lock: inspection_lock })
     }
     pub(super) fn reserve(
         &mut self,
@@ -259,6 +265,7 @@ impl Journal {
             source_work,
             charged_bytes: charge,
             problem: None,
+            quarantine_rule: None,
             request_bytes,
         })
     }
@@ -266,7 +273,7 @@ impl Journal {
         if !valid_id(id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
-        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem FROM captures WHERE observation_id=?1").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule FROM captures WHERE observation_id=?1").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut rows = stmt.query([id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let row = rows
             .next()
@@ -284,6 +291,13 @@ impl Journal {
         if request_json.len() > MAX_REQUEST_BYTES {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
+        let state =
+            decode(&row.get::<_, String>(4).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?)?;
+        let quarantine_rule = if state == OutboxCaptureState::Quarantined {
+            quarantine::read_rule(row.get_ref(8).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?)
+        } else {
+            None
+        };
         Ok(Capture {
             identity: CaptureIdentity {
                 observation_id: id.into(),
@@ -295,9 +309,8 @@ impl Journal {
             },
             connection: row.get(2).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?,
             request: decode(&request_json)?,
-            state: decode(
-                &row.get::<_, String>(4).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?,
-            )?,
+            state,
+            quarantine_rule,
             source_work: decode(
                 &row.get::<_, String>(5).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?,
             )?,
@@ -461,14 +474,8 @@ impl Journal {
         }
         Ok(())
     }
-    pub(super) fn fail(
-        &mut self,
-        capture: &Capture,
-        state: OutboxCaptureState,
-        reason: Option<OutboxProblem>,
-        bytes: u64,
-    ) -> Result<()> {
-        self.fail_with_manifest(capture, state, reason, bytes, None)
+    pub(super) fn quarantine(&mut self, capture: &Capture, bytes: u64, rule: Option<&NamedRule>) -> Result<()> {
+        self.terminal(capture, OutboxCaptureState::Quarantined, Some(OutboxProblem::Integrity), bytes, None, rule)
     }
     pub(super) fn fail_with_manifest(
         &mut self,
@@ -477,6 +484,18 @@ impl Journal {
         reason: Option<OutboxProblem>,
         bytes: u64,
         terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+    ) -> Result<()> {
+        self.terminal(capture, state, reason, bytes, terminal_manifest, None)
+    }
+
+    fn terminal(
+        &mut self,
+        capture: &Capture,
+        state: OutboxCaptureState,
+        reason: Option<OutboxProblem>,
+        bytes: u64,
+        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+        rule: Option<&NamedRule>,
     ) -> Result<()> {
         let terminal_manifest_sha = terminal_manifest.map(|(_, sha, _)| sha);
         if let Some(sha) = terminal_manifest_sha {
@@ -505,13 +524,14 @@ impl Journal {
         tx.execute("DELETE FROM range_heads WHERE observation_id=?1", [&capture.identity.observation_id])
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         tx.execute(
-            "UPDATE captures SET state=?1,problem=?2,charged_bytes=?3,manifest_sha=coalesce(?5,manifest_sha) WHERE observation_id=?4",
+            "UPDATE captures SET state=?1,problem=?2,charged_bytes=?3,manifest_sha=coalesce(?5,manifest_sha),quarantine_rule=?6 WHERE observation_id=?4",
             params![
                 encode(&state)?,
                 reason.map(|reason| encode(&reason)).transpose()?,
                 bytes_to_sql(bytes)?,
                 capture.identity.observation_id,
-                terminal_manifest_sha
+                terminal_manifest_sha,
+                rule.map(NamedRule::as_str)
             ],
         )
         .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -590,6 +610,10 @@ impl Journal {
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         id.map(|id| self.capture(&id).map(|capture| capture.identity)).transpose()
     }
+    pub(super) fn saved_quarantines(&self) -> Result<OutboxQuarantines> {
+        read_quarantines(&self.conn, quarantine::MAX_REPORTED_ENTRIES)
+    }
+
     pub(super) fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         if !(1..=500).contains(&limit) || cursor.is_some_and(|cursor| cursor.len() > 128) {
             return Err(locate_error!(problem(OutboxProblem::InvalidLimits)));
@@ -602,11 +626,7 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let version: i64 = tx
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let diagnostic_bytes =
-            if version == PRE_FILE_FEED_VERSION { base_metadata_bytes(&tx)? } else { metadata_bytes(&tx)? };
+        let diagnostic_bytes = metadata_bytes(&tx)?;
         let charged_bytes = bytes_from_sql(charged_bytes)?
             .checked_add(diagnostic_bytes)
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
@@ -649,6 +669,7 @@ impl Journal {
                 source_work: capture.source_work,
                 charged_bytes: capture.charged_bytes,
                 problem: capture.problem,
+                quarantine_rule: capture.quarantine_rule,
             });
         }
         Ok(OutboxStatus {
@@ -656,6 +677,7 @@ impl Journal {
             limits: self.limits.clone(),
             captures,
             ready,
+            quarantine_rules: read_quarantines(&tx, 0)?.quarantine_rules,
             source_debts: self.debts()?,
             unconfirmed_sources: tx
                 .query_row(
@@ -683,11 +705,11 @@ fn reservation_charge(request: &CollectionRequest, request_bytes: u64) -> Result
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
 }
 
-fn open(path: &Path, owner: bool) -> Result<Connection> {
-    durable_fs::regular_file(path).map_err(|io| io_failure(locate_error!(storage()), &io))?;
-    let flags = if owner { OpenFlags::SQLITE_OPEN_READ_WRITE } else { OpenFlags::SQLITE_OPEN_READ_ONLY };
-    let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+fn open_writer(path: &Path) -> Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+}
+fn configure_connection(conn: &Connection) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_millis(250))
         .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     let pages: i64 = conn
@@ -697,7 +719,7 @@ fn open(path: &Path, owner: bool) -> Result<Connection> {
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
 
-    Ok(conn)
+    Ok(())
 }
 fn configure_owner(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -777,4 +799,26 @@ fn base_metadata_bytes(conn: &Connection) -> Result<u64> {
         .and_then(|bytes| bytes.checked_add(synthesis_bytes))
         .and_then(|bytes| bytes.checked_add(connection_bytes))
         .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
+}
+
+fn read_quarantines(conn: &Connection, detail_limit: usize) -> Result<OutboxQuarantines> {
+    let mut statement = conn
+        .prepare("SELECT quarantine_rule,observation_id FROM captures WHERE state=?1 ORDER BY rowid")
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let mut rows = statement
+        .query([encode(&OutboxCaptureState::Quarantined)?])
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    let mut report = OutboxQuarantines::default();
+    while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+        let rule =
+            quarantine::read_rule(row.get_ref(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
+        if report.entries.len() < detail_limit {
+            let observation_id = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            report.entries.push(RecoveredQuarantine { observation_id, rule: rule.clone() });
+        } else {
+            report.omitted += 1;
+        }
+        quarantine::count_rule(&mut report.quarantine_rules, rule);
+    }
+    Ok(report)
 }

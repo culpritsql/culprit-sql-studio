@@ -93,6 +93,7 @@ struct OutboxHealth {
     unconfirmed_sources: u32,
     updated_at: Instant,
     unfinished: u32,
+    quarantine_rules: QuarantineCounts,
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct FailureLabels {
@@ -188,6 +189,12 @@ impl CollectorHealth {
     pub fn source_paused(&self) -> Result<()> {
         self.with(|state| state.source_fenced = true)
     }
+    pub fn source_refused(&self, error: &culprit_core::Error) -> Result<()> {
+        self.with(|state| {
+            state.source_fenced = true;
+            state.record_failure("collection", error.diagnostic());
+        })
+    }
     pub fn source_disabled(&self) -> Result<()> {
         self.with(|state| state.source_enabled = false)
     }
@@ -232,6 +239,7 @@ impl CollectorHealth {
                 unconfirmed_sources: status.unconfirmed_sources,
                 updated_at: Instant::now(),
                 unfinished: status.unfinished,
+                quarantine_rules: status.quarantine_rules.clone(),
             })
         })
     }
@@ -331,6 +339,7 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_{owner}_quarantined_ranges {}", backlog.quarantined)
                 .map_err(|_| locate_error!(metric_error()))?;
+            write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
             if let Some(oldest) = backlog.oldest_pending_collection_ms {
                 let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
                 let age = elapsed.max(0) / 1000;
@@ -341,6 +350,7 @@ impl CollectorHealth {
             }
         }
         if let Some(outbox) = &state.outbox {
+            write_quarantines(&mut body, "outbox", &outbox.quarantine_rules)?;
             for (name, count) in [
                 ("charged_bytes", outbox.bytes),
                 ("limit_bytes", outbox.limit),
@@ -393,6 +403,19 @@ impl State {
                 || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))
     }
 }
+fn write_quarantines(body: &mut impl std::io::Write, owner: &str, counts: &QuarantineCounts) -> Result<()> {
+    for (rule, count) in counts
+        .by_rule
+        .iter()
+        .map(|(rule, count)| (rule.as_str(), *count))
+        .chain([("unknown", counts.unknown), ("overflow", counts.overflow)])
+    {
+        writeln!(body, "culprit_collector_quarantined_current{{owner=\"{owner}\",rule=\"{rule}\"}} {count}")
+            .map_err(|_| locate_error!(metric_error()))?;
+    }
+    Ok(())
+}
+
 fn metric_error() -> culprit_core::Error {
     DeliveryProblem::Capacity.error()
 }

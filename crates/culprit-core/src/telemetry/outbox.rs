@@ -82,6 +82,9 @@ pub struct OutboxEntry {
     #[ts(type = "number")]
     pub charged_bytes: u64,
     pub problem: Option<OutboxProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quarantine_rule: Option<crate::error::NamedRule>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -91,6 +94,7 @@ pub struct OutboxStatus {
     pub limits: OutboxLimits,
     pub captures: u32,
     pub ready: u32,
+    pub quarantine_rules: super::QuarantineCounts,
     pub source_debts: u32,
     /// Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
     pub unconfirmed_sources: u32,
@@ -109,7 +113,19 @@ pub struct OutboxRecovery {
     pub committed: u32,
     pub interrupted: u32,
     pub quarantined: u32,
+    pub quarantine_details: Vec<RecoveredQuarantine>,
+    pub quarantine_rules: super::QuarantineCounts,
+    pub omitted_quarantine_details: u32,
     pub source_debts: u32,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(export)]
+pub struct RecoveredQuarantine {
+    pub observation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rule: Option<crate::error::NamedRule>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

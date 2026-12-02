@@ -9,6 +9,7 @@ use std::sync::{
     atomic::{AtomicU32, Ordering},
 };
 mod admission;
+mod fleet_diagnostic;
 mod shared;
 
 #[derive(Clone)]

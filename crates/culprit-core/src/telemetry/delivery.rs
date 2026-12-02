@@ -55,13 +55,26 @@ pub struct DeliveryEntry {
     pub attempt: u32,
     pub retry_at_ms: String,
     pub problem: Option<DeliveryProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quarantine_rule: Option<crate::error::NamedRule>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
 pub struct DeliveryBacklog {
     pub pending: u32,
     pub quarantined: u32,
+    pub quarantine_rules: QuarantineCounts,
     /// Collector time, not native measurement time or destination arrival time.
     #[ts(type = "number | null")]
     pub oldest_pending_collection_ms: Option<i64>,
+}
+
+/// Counts of current quarantines across all pages.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[ts(export)]
+pub struct QuarantineCounts {
+    pub by_rule: std::collections::BTreeMap<crate::error::NamedRule, u32>,
+    pub unknown: u32,
+    pub overflow: u32,
 }

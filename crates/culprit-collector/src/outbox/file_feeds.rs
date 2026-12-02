@@ -104,7 +104,7 @@ impl Files {
         reservation: Reservation,
         source: CollectionDescription,
         records: Vec<TelemetryRecord>,
-    ) -> Result<CollectionManifest> {
+    ) -> Result<crate::capture::CaptureResult> {
         let written = self.write_reserved_file_page(&reservation, source, &records);
         self.finish(reservation)?;
         written
@@ -115,7 +115,7 @@ impl Files {
         reservation: &Reservation,
         source: CollectionDescription,
         records: &[TelemetryRecord],
-    ) -> Result<CollectionManifest> {
+    ) -> Result<crate::capture::CaptureResult> {
         let capture = &reservation.entry;
         let range =
             source.observation.file_feed_range().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
@@ -158,7 +158,7 @@ impl Files {
         files.describe(source)?;
         files.write_stream(0, records)?;
         files.confirm_source(SourceCompletion::Verified)?;
-        files.finish(0)
+        files.finish_diagnosed(0)
     }
 }
 
@@ -253,20 +253,61 @@ mod tests {
     }
 
     #[test]
-    fn pre_feed_outbox_can_be_inspected_read_only_and_upgrades_on_the_first_owner_open() {
+    fn older_outbox_is_refused_without_changing_the_journal() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("outbox");
         let files = Files::create(&path, OutboxLimits::default()).unwrap();
         let id = files.journal.id.clone();
         let journal_path = path.join("journal.sqlite3");
-        files.journal.conn.execute_batch("DROP TABLE file_feed_heads; PRAGMA user_version=34;").unwrap();
+        files.journal.conn.execute_batch("ALTER TABLE captures DROP COLUMN quarantine_rule;").unwrap();
+        for version in [35, 34] {
+            if version == 34 {
+                files.journal.conn.execute_batch("DROP TABLE file_feed_heads;").unwrap();
+            }
+            files.journal.conn.pragma_update(None, "user_version", version).unwrap();
+            files.journal.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+            let before = std::fs::read(&journal_path).unwrap();
+            for owner in [false, true] {
+                let error = journal::Journal::open(&journal_path, &id, owner).err().unwrap();
+                assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+                assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+            }
+            assert_eq!(std::fs::read(&journal_path).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn old_outbox_format_in_abandoned_wal_preserves_the_main_and_log_on_both_paths() {
+        use crate::journal_open::tests::{assert_wal_preserved, leave_abandoned_wal, sidecars};
+        for inspect in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("outbox");
+            drop(Files::create(&path, OutboxLimits::default()).unwrap());
+            let database = path.join("journal.sqlite3");
+            leave_abandoned_wal(&database, 35);
+            let before = sidecars(&database);
+            let error =
+                if inspect { Files::inspect(&path, 1, None).err().unwrap() } else { Files::open(&path).err().unwrap() };
+            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Outbox(OutboxProblem::UnsupportedFormat)));
+            assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+            assert_eq!(error.message, "This Outbox journal uses an unsupported format.");
+            assert_wal_preserved(&before, &sidecars(&database));
+        }
+    }
+
+    #[test]
+    fn inspecting_a_clean_outbox_does_not_create_sqlite_sidecars() {
+        use crate::journal_open::tests::sidecars;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("outbox with # and %");
+        let files = Files::create(&path, OutboxLimits::default()).unwrap();
+        let id = files.journal.id.clone();
         drop(files);
-        let reader = journal::Journal::open(&journal_path, &id, false).unwrap();
-        assert_eq!(reader.status(1, None).unwrap().outbox_id, id);
-        drop(reader);
-        let files = Files::open(&path).unwrap();
-        assert!(position(&files.journal.conn, &digest(b"stream")).unwrap().is_none());
-        assert_eq!(files.journal.status(1, None).unwrap().outbox_id, id);
+        let database = path.join("journal.sqlite3");
+        let before = sidecars(&database);
+        assert!(before[1..].iter().all(Option::is_none));
+        assert_eq!(Files::inspect(&path, 1, None).unwrap().outbox_id, id);
+        assert_eq!(sidecars(&database), before);
     }
 
     #[test]
@@ -277,7 +318,7 @@ mod tests {
         let mut files = Files::create(&path, OutboxLimits::default()).unwrap();
         files.recover().unwrap();
         let reservation = files.reserve("route", &request).unwrap();
-        let manifest = files.write_reserved_file_page(&reservation, source.clone(), &[]).unwrap();
+        let manifest = files.write_reserved_file_page(&reservation, source.clone(), &[]).unwrap().manifest;
         assert_eq!(manifest.status, CollectionStatus::Complete);
         let mut detached = manifest.clone();
         let SourceObservation::Snapshot { header, .. } = &mut detached.description.as_mut().unwrap().observation else {

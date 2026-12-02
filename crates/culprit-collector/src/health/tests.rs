@@ -26,6 +26,7 @@ pub(super) fn status(debts: u32) -> OutboxStatus {
         outbox_id: "fixture".into(),
         limits: OutboxLimits::default(),
         captures: 0,
+        quarantine_rules: Default::default(),
         ready: 0,
         source_debts: debts,
         unconfirmed_sources: debts,

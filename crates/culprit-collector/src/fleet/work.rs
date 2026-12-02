@@ -6,6 +6,7 @@ use super::{
     storage::CaptureStorage,
     windows,
 };
+use crate::capture::CaptureResult;
 use chrono::{DateTime, Utc};
 use culprit_core::locate_error;
 use culprit_core::{Error, ErrorCode, ErrorDetail, Result, telemetry::*};
@@ -78,10 +79,11 @@ pub(super) async fn execute(
     checkpoint.pending = Some(request.clone());
     checkpoint.pending_gap = gap.clone();
     journal.save(&job.key, &checkpoint).await?;
-    let manifest = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
-        Ok(manifest) => manifest,
+    let capture = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
+        Ok(capture) => capture,
         Err(error) => return capture_failure(job, error, gap, backend.source_work()),
     };
+    let manifest = &capture.manifest;
     if let Some(source) = &manifest.description {
         checkpoint.pin_target(&source.target)?;
     }
@@ -158,7 +160,7 @@ pub(super) async fn execute(
         .transpose()?;
     journal.save_progress(&job.key, &checkpoint, recorded_gap).await?;
     let complete_artifact = manifest.status == CollectionStatus::Complete;
-    let mut result = completed(job, manifest, gap, false)?;
+    let mut result = completed(job, capture, gap, false)?;
     if complete_artifact && !completed_window {
         result.outcome = Outcome::Failed;
     }
@@ -179,18 +181,19 @@ impl Checkpoint {
 
 pub(super) fn completed(
     job: &Job,
-    manifest: CollectionManifest,
+    capture: CaptureResult,
     gap: Option<TelemetryRange>,
     more: bool,
 ) -> Result<WorkResult> {
-    completed_for(job.into(), manifest, gap, more)
+    completed_for(job.into(), capture, gap, more)
 }
 pub(super) fn completed_for(
     identity: WorkIdentity<'_>,
-    manifest: CollectionManifest,
+    capture: CaptureResult,
     gap: Option<TelemetryRange>,
     more: bool,
 ) -> Result<WorkResult> {
+    let CaptureResult { manifest, diagnostic } = capture;
     if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
         return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
@@ -219,6 +222,7 @@ pub(super) fn completed_for(
                 coverage
             }
         });
+    let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
     let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
     Ok(WorkResult {
         source: manifest.description,
@@ -231,7 +235,7 @@ pub(super) fn completed_for(
             native_coverage,
             capture: Some(manifest.capture),
             error_code,
-            diagnostic: None,
+            diagnostic,
             gap,
         },
         outcome,
@@ -256,6 +260,11 @@ pub(super) fn failure_for(
     gap: Option<TelemetryRange>,
     source_work: Option<SourceWorkState>,
 ) -> Result<WorkResult> {
+    if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+        && error.diagnostic().is_some()
+    {
+        return Err(CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&error));
+    }
     if matches!(source_work, Some(SourceWorkState::Active | SourceWorkState::Unconfirmed))
         || matches!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)))
         || error.code == ErrorCode::Timeout
@@ -329,6 +338,27 @@ mod tests {
                 assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::CancellationUnconfirmed);
             }
         }
+    }
+
+    #[test]
+    fn fencing_keeps_the_native_shutdown_rule_without_emitting_a_capture_event() {
+        let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.test.shutdown_unconfirmed");
+        let failure = failure_for(
+            WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
+            FleetWork::Capture,
+            error,
+            None,
+            Some(SourceWorkState::Unconfirmed),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(CollectionStop::from_error(&failure), CollectionStop::CancellationUnconfirmed);
+        assert_eq!(failure.diagnostic().unwrap().locator(), Some("capture.test.shutdown_unconfirmed"));
+        let health = crate::health::tests::health();
+        health.source_refused(&failure).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.contains("culprit_collector_source_fenced 1\n"));
+        assert!(metrics.contains("culprit_collector_failure_diagnostics_total{operation=\"collection\",locator=\"capture.test.shutdown_unconfirmed\",class=\"\"} 1\n"));
     }
 
     fn pool(namespace: &str) -> CollectionTarget {

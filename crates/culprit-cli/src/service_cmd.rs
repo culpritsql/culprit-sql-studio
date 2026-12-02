@@ -1,6 +1,7 @@
+use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quarantine_counts_lines, rule_text};
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_collector::service::ServiceReporter;
+use culprit_collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_core::{Result, telemetry::*};
 use culprit_engine::collector_service;
 use culprit_engine::collector_service::SourceMode;
@@ -101,7 +102,10 @@ impl DeliveryChanges {
                     self.diagnosed.remove(&key);
                 }
                 previous.is_none_or(|before| {
-                    before.phase != now.phase || before.attempt != now.attempt || before.problem != now.problem
+                    before.phase != now.phase
+                        || before.attempt != now.attempt
+                        || before.problem != now.problem
+                        || before.quarantine_rule != now.quarantine_rule
                 })
             }
             Err(error) => {
@@ -133,6 +137,59 @@ impl DeliveryChanges {
 }
 
 impl ServiceReporter for Reporter<'_> {
+    fn saved_outbox_quarantines(
+        &self,
+        entries: &[RecoveredQuarantine],
+        rules: &QuarantineCounts,
+        omitted: u32,
+    ) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return (self.write_event)(&serde_json::json!({
+                "kind":"outbox-quarantine-status", "entries":entries,
+                "quarantine_rules":rules, "omitted":omitted, "totals_include_omitted":true,
+            }));
+        }
+        self.out.warning(&culprit_core::t!("collector.quarantine.outbox"));
+        for line in entries
+            .iter()
+            .map(|entry| capture_quarantine_line(&entry.observation_id, entry.rule.as_ref()))
+            .chain(quarantine_counts_lines(rules))
+            .chain(omitted_quarantine_line(omitted))
+        {
+            self.out.warning(&line);
+        }
+        Ok(())
+    }
+
+    fn saved_quarantines(
+        &self,
+        journal: DeliveryJournalRole,
+        entries: &[DeliveryEntry],
+        backlog: &DeliveryBacklog,
+    ) -> Result<()> {
+        let omitted = backlog.quarantined.saturating_sub(entries.len() as u32);
+        if self.out.format() == Format::Json {
+            return (self.write_event)(&serde_json::json!({
+                "kind":"delivery-quarantine-status", "journal":journal, "entries":entries,
+                "quarantine_rules":backlog.quarantine_rules, "omitted":omitted, "totals_include_omitted":true,
+            }));
+        }
+        let title = match journal {
+            DeliveryJournalRole::Archive => culprit_core::t!("collector.quarantine.archive"),
+            DeliveryJournalRole::Delivery => culprit_core::t!("collector.quarantine.delivery"),
+        };
+        self.out.warning(&title);
+        for line in entries
+            .iter()
+            .map(range_quarantine_line)
+            .chain(quarantine_counts_lines(&backlog.quarantine_rules))
+            .chain(omitted_quarantine_line(omitted))
+        {
+            self.out.warning(&line);
+        }
+        Ok(())
+    }
+
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         if self.out.format() == Format::Json {
             (self.write_event)(&serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
@@ -190,6 +247,9 @@ impl ServiceReporter for Reporter<'_> {
                 if self.out.format() == Format::Json {
                     (self.write_event)(&serde_json::json!({"kind":"delivery","event":entry}))
                 } else {
+                    if entry.phase == DeliveryPhase::Quarantined {
+                        self.out.warning(&range_quarantine_line(&entry));
+                    }
                     Ok(())
                 }
             }
@@ -207,6 +267,14 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
 }
+fn range_quarantine_line(entry: &DeliveryEntry) -> String {
+    culprit_core::t!(
+        "collector.quarantine.range",
+        range = entry.range_id.as_str(),
+        rule = rule_text(entry.quarantine_rule.as_ref())
+    )
+}
+
 const MAX_ENROLLMENT_GAPS_SHOWN: usize = 8;
 fn print_enrollment(summary: &MonitoringEnrollmentSummary) {
     eprintln!(
@@ -314,6 +382,7 @@ mod tests {
             attempt: 1,
             retry_at_ms: "0".into(),
             problem: None,
+            quarantine_rule: None,
         };
         let mut deferred = previous.clone();
         deferred.retry_at_ms = "5000".into();
@@ -389,7 +458,76 @@ mod tests {
         let records = output.into_inner().unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["kind"], "collection");
-        assert_eq!(records[0]["event"]["diagnostic"]["locator"], "telemetry.request.match_target_accepted");
+        let rule = event.diagnostic.unwrap().code_rule().expect("a stable source refusal rule");
+        assert_eq!(rule.as_str(), "telemetry.request.match_target_accepted");
+        assert_eq!(records[0]["event"]["diagnostic"]["locator"], rule.as_str());
+    }
+
+    #[test]
+    fn startup_reports_omitted_details_and_inclusive_rule_totals() {
+        use super::*;
+        let output = Mutex::new(Vec::new());
+        let write_event = |value: &serde_json::Value| {
+            output.lock().unwrap().push(value.clone());
+            Ok(())
+        };
+        let out = Out::new(Format::Json);
+        let mut reporter = Reporter::new(&out);
+        reporter.write_event = &write_event;
+        let counts = QuarantineCounts { unknown: 130, ..Default::default() };
+        let captures = (0..128)
+            .map(|index| RecoveredQuarantine { observation_id: format!("{index:032x}"), rule: None })
+            .collect::<Vec<_>>();
+        let range = DeliveryEntry {
+            range_id: "range".into(),
+            phase: DeliveryPhase::Quarantined,
+            attempt: 1,
+            retry_at_ms: "0".into(),
+            problem: Some(DeliveryProblem::Integrity),
+            quarantine_rule: None,
+        };
+        reporter.saved_outbox_quarantines(&captures, &counts, 2).unwrap();
+        reporter
+            .saved_quarantines(
+                DeliveryJournalRole::Delivery,
+                &vec![range; 128],
+                &DeliveryBacklog { quarantined: 130, quarantine_rules: counts, ..Default::default() },
+            )
+            .unwrap();
+        let records = output.into_inner().unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["kind"], "outbox-quarantine-status");
+        assert_eq!(records[1]["kind"], "delivery-quarantine-status");
+        for record in records {
+            assert_eq!(record["omitted"], 2);
+            assert_eq!(record["totals_include_omitted"], true);
+            assert_eq!(record["quarantine_rules"]["unknown"], 130);
+            assert_eq!(record["entries"].as_array().unwrap().len(), 128);
+        }
+        assert_eq!(omitted_quarantine_line(2).unwrap(), "Quarantine details omitted: 2. Totals by rule include them.");
+    }
+
+    #[tokio::test]
+    async fn incomplete_artifacts_keep_their_originating_rules_in_cli_events() {
+        use super::*;
+        let output = Mutex::new(Vec::new());
+        let write_event = |value: &serde_json::Value| {
+            output.lock().unwrap().push(value.clone());
+            Ok(())
+        };
+        let out = Out::new(Format::Json);
+        let mut reporter = Reporter::new(&out);
+        reporter.write_event = &write_event;
+        let events = culprit_collector::fleet::test_support::incomplete_capture_events().await;
+        for (event, _) in &events {
+            reporter.collection(event).unwrap();
+        }
+        let records = output.into_inner().unwrap();
+        assert_eq!(records.len(), 3);
+        for (record, (_, rule)) in records.iter().zip(events) {
+            assert_eq!(record["kind"], "collection");
+            assert_eq!(record["event"]["diagnostic"]["locator"], rule);
+        }
     }
 
     #[test]

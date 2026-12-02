@@ -98,10 +98,11 @@ pub(super) async fn step(
         selection: CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() },
         budget: job.schedule.budget.clone(),
     };
-    let manifest = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
-        Ok(manifest) => manifest,
+    let capture = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
+        Ok(capture) => capture,
         Err(error) => return work::capture_failure(job, error, None, backend.source_work()),
     };
+    let manifest = &capture.manifest;
     if let Some(description) = &manifest.description {
         checkpoint.pin_target(&description.target)?;
         if description.source != source || description.partition != partition {
@@ -120,7 +121,7 @@ pub(super) async fn step(
     }
     let more = if manifest.status == CollectionStatus::Complete { advance(checkpoint)? } else { true };
     journal.save(&job.key, checkpoint).await?;
-    work::completed(job, manifest, None, more)
+    work::completed(job, capture, None, more)
 }
 impl Scan {
     fn validate(&self, job: &Job, database: Option<&culprit_core::DatabaseIdentity>, policy: &Policy) -> Result<()> {

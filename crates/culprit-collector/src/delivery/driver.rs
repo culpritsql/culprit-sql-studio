@@ -266,8 +266,10 @@ impl<'a> DeliveryDriver<'a> {
         }
         let ordinal = entry.state.attempt.as_ref().map_or(1, |attempt| attempt.ordinal.saturating_add(1));
         if ordinal > self.policy.max_attempts {
+            let error = locate_error!(DeliveryProblem::Capacity.error(), "delivery.attempt.limit");
             entry.state.phase = DeliveryPhase::Quarantined;
-            return Err(locate_error!(DeliveryProblem::Capacity.error(), "delivery.attempt.limit"));
+            entry.state.quarantine_rule = crate::quarantine::code_rule(&error);
+            return Err(error);
         }
         entry.state.attempt = Some(DeliveryAttempt::new(ordinal)?);
         self.transition(entry, phase, now).await

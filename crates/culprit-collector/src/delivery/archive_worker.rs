@@ -52,6 +52,11 @@ impl ArchiveWorker<'_> {
         report: &Report<'_>,
     ) -> Result<()> {
         let before = self.journal.status(id).await?;
+        // The archive transaction may have survived a crash before its nonfatal quarantine reached the Outbox.
+        if before.phase == DeliveryPhase::Quarantined && before.problem == Some(DeliveryProblem::Integrity) {
+            self.quarantine_capture(&before).await?;
+            return report(None, Ok(before));
+        }
         let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(id, &self.fence, now).await;
         match result {
             Ok(entry) => {
@@ -68,13 +73,17 @@ impl ArchiveWorker<'_> {
                 if fatal(&error) {
                     return Err(error);
                 }
-                if self.journal.status(id).await?.phase == DeliveryPhase::Quarantined {
-                    let entry = self.journal.load(id).await?;
-                    self.outbox.quarantine_archive(&entry.manifest.capture.observation_id).await?;
+                let entry = self.journal.status(id).await?;
+                if entry.phase == DeliveryPhase::Quarantined {
+                    self.quarantine_capture(&entry).await?;
                 }
                 Ok(())
             }
         }
+    }
+    async fn quarantine_capture(&self, entry: &DeliveryEntry) -> Result<()> {
+        let range = self.journal.load(&entry.range_id).await?;
+        self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
     async fn maintain(&mut self, cancellation: &CollectionCancellation) -> Result<()> {
         let page = self.outbox.status(32, self.maintenance_cursor.as_deref()).await?;

@@ -5,6 +5,7 @@ mod writer;
 use crate::outbox::CaptureLease;
 use culprit_core::{
     Error, Result,
+    error::ErrorDiagnostic,
     telemetry::{
         CaptureIdentity, CollectionBudget, CollectionManifest, CollectionRead, CollectionRequest, CollectionStatus,
         CollectionStop, DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, SourceShutdown, TelemetrySource,
@@ -18,6 +19,42 @@ use writer::ObservationWriter;
 
 pub(crate) const SOURCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SOURCE_ADMISSION_START_WINDOW: Duration = Duration::from_secs(5);
+
+/// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
+#[derive(Debug)]
+pub struct CaptureResult {
+    pub manifest: CollectionManifest,
+    pub diagnostic: Option<Box<ErrorDiagnostic>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CaptureStop {
+    pub reason: CollectionStop,
+    error: Box<Error>,
+}
+
+impl CaptureStop {
+    pub fn from_error(error: Error) -> Self {
+        Self::with_reason(CollectionStop::from_error(&error), error)
+    }
+
+    pub fn with_reason(reason: CollectionStop, error: Error) -> Self {
+        let error = if error.diagnostic().and_then(ErrorDiagnostic::locator).is_some() {
+            error
+        } else {
+            locate_error!(error, "capture.stream.source_error")
+        };
+        Self { reason, error: Box::new(error) }
+    }
+
+    pub fn diagnostic(&self) -> Option<&ErrorDiagnostic> {
+        self.error.diagnostic()
+    }
+
+    pub fn into_error(self) -> Error {
+        self.reason.error().with_diagnostic_from(&self.error)
+    }
+}
 
 /// An already persisted fleet reservation. Slow storage/authentication cannot move its native work window.
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +129,20 @@ pub async fn collect(
     cancellation: &CollectionCancellation,
     lease: Option<&mut CaptureLease<'_>>,
 ) -> Result<CollectionManifest> {
+    collect_diagnosed(admission, factory, request, output, capture, cancellation, lease)
+        .await
+        .map(|result| result.manifest)
+}
+
+pub async fn collect_diagnosed(
+    admission: &SourceGate,
+    factory: &dyn SourceFactory,
+    request: CollectionRequest,
+    output: &Path,
+    capture: CaptureIdentity,
+    cancellation: &CollectionCancellation,
+    lease: Option<&mut CaptureLease<'_>>,
+) -> Result<CaptureResult> {
     request.validate()?;
     let investigation = factory.investigation_intent().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
     if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
@@ -110,30 +161,34 @@ async fn collect_prepared(
     cancellation: &CollectionCancellation,
     mut lease: Option<&mut CaptureLease<'_>>,
     window: Option<CollectionAdmissionWindow>,
-) -> Result<CollectionManifest> {
+) -> Result<CaptureResult> {
     let relative_deadline = Instant::now() + Duration::from_millis(request.budget.total_timeout_ms.into());
     let deadline = window.map_or(relative_deadline, |window| relative_deadline.min(window.finish_before()));
     let opening_deadline = window.map_or(deadline, |window| deadline.min(window.start_before()));
     let permit = tokio::select! {
         biased;
-        _=cancellation.cancelled()=>return files.finish(0,None,Some(CollectionStop::Cancelled)).await,
-        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0,None,Some(CollectionStop::TimedOut)).await,
+        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.admission.cancelled")))).await,
+        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.admission.deadline")))).await,
         permit=admission.acquire()=>match permit {
             Ok(permit)=>permit,
-            Err(_)=>{ files.finish(0,None,Some(CollectionStop::CancellationUnconfirmed)).await?; return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error())); }
+            Err(_)=>{
+                let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.admission.gate_closed");
+                files.finish(0, None, Some(CaptureStop::from_error(error.clone()))).await?;
+                return Err(error);
+            }
         },
     };
     let mut admission = permit;
     let provider = tokio::select! {
         biased;
-        _=cancellation.cancelled()=>return files.finish(0,None,Some(CollectionStop::Cancelled)).await,
-        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0,None,Some(CollectionStop::TimedOut)).await,
+        _=cancellation.cancelled()=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::Cancelled.error(), "capture.open.cancelled")))).await,
+        _=tokio::time::sleep_until(opening_deadline)=>return files.finish(0, None, Some(CaptureStop::from_error(locate_error!(CollectionStop::TimedOut.error(), "capture.open.deadline")))).await,
         provider=factory.open(&request)=>provider,
     };
     let mut source = match provider {
         Ok(source) => source,
         Err(error) => {
-            files.finish(0, None, Some(CollectionStop::from_error(&error))).await?;
+            files.finish(0, None, Some(CaptureStop::from_error(error.clone()))).await?;
             return Err(error);
         }
     };
@@ -145,8 +200,8 @@ async fn collect_prepared(
         Err(error) => Err(error),
         Ok(_) => tokio::select! {
             biased;
-            _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error())),
-            _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error())),
+            _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error(), "capture.observe.cancelled")),
+            _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline")),
             result=observe(source.as_mut(),&files,&request)=>result,
         },
     };
@@ -163,7 +218,8 @@ async fn collect_prepared(
     let queries = source.query_count();
     // Native shutdown precedes waiting for any outstanding storage operation. A slow disk must not delay Attention.
     if shutdown == SourceShutdown::Unconfirmed {
-        return files.finish(queries, metrics, Some(CollectionStop::CancellationUnconfirmed)).await;
+        let error = locate_error!(CollectionStop::CancellationUnconfirmed.error(), "capture.shutdown.unconfirmed");
+        return files.finish(queries, metrics, Some(CaptureStop::from_error(error))).await;
     }
     match result {
         Ok(failure) => {
@@ -171,7 +227,7 @@ async fn collect_prepared(
             if let Some(error) = failure { Err(error) } else { Ok(manifest) }
         }
         Err(error) => {
-            let manifest = files.finish(queries, metrics, Some(CollectionStop::from_error(&error))).await?;
+            let manifest = files.finish(queries, metrics, Some(CaptureStop::from_error(error.clone()))).await?;
             if matches!(error.code, culprit_core::ErrorCode::Timeout | culprit_core::ErrorCode::QueryFailed)
                 && matches!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(_)))
             {
@@ -193,10 +249,10 @@ async fn observe(
     let mut failure = None;
     for (index, stream) in request.collection().source_streams().iter().copied().enumerate() {
         match collect_stream(source, files, index, stream).await {
-            Ok(Some(reason)) => {
+            Ok(Some(stop)) => {
                 files
                     .apply(move |files| {
-                        files.stop(index, reason);
+                        files.stop(index, stop.reason, stop.diagnostic());
                         Ok(())
                     })
                     .await?
@@ -238,7 +294,9 @@ async fn observe(
         } else {
             files
                 .apply(|files| {
-                    files.invalidate(CollectionStop::SourceChanged);
+                    let error =
+                        locate_error!(CollectionStop::SourceChanged.error(), "capture.source.completion_verified");
+                    files.invalidate(CollectionStop::SourceChanged, error.diagnostic());
                     Ok(())
                 })
                 .await?;
@@ -252,7 +310,7 @@ async fn collect_stream(
     files: &ObservationWriter,
     index: usize,
     stream: TelemetryStream,
-) -> Result<Option<CollectionStop>> {
+) -> Result<Option<CaptureStop>> {
     let mut cursor: Option<String> = None;
     let mut visited = HashSet::new();
     loop {
@@ -260,7 +318,12 @@ async fn collect_stream(
             return Ok(Some(reason));
         }
         match source.read_page(stream, cursor.as_deref()).await? {
-            CollectionRead::Stopped(reason) => return Ok(Some(reason)),
+            CollectionRead::Stopped(reason) => {
+                return Ok(Some(CaptureStop::with_reason(
+                    reason,
+                    locate_error!(reason.error(), "capture.stream.source_stopped"),
+                )));
+            }
             CollectionRead::Page { records, next_cursor } => {
                 if let Some(reason) = files.apply(move |files| files.write_page(index, &records)).await? {
                     return Ok(Some(reason));
@@ -268,11 +331,18 @@ async fn collect_stream(
                 let Some(next) = next_cursor else {
                     return Ok(None);
                 };
-                if next.is_empty()
-                    || next.len() > culprit_core::telemetry::MAX_CURSOR_BYTES
-                    || !visited.insert(next.clone())
-                {
-                    return Ok(Some(CollectionStop::InvalidPage));
+                let invalid = CollectionStop::InvalidPage;
+                let error = if next.is_empty() {
+                    Some(locate_error!(invalid.error(), "capture.stream.cursor_present"))
+                } else if next.len() > culprit_core::telemetry::MAX_CURSOR_BYTES {
+                    Some(locate_error!(invalid.error(), "capture.stream.cursor_bounded"))
+                } else if !visited.insert(next.clone()) {
+                    Some(locate_error!(invalid.error(), "capture.stream.cursor_advances"))
+                } else {
+                    None
+                };
+                if let Some(error) = error {
+                    return Ok(Some(CaptureStop::with_reason(invalid, error)));
                 }
                 cursor = Some(next);
             }

@@ -37,6 +37,9 @@ pub(super) async fn finish(
                 | DeliveryProblem::DestinationChanged
                 | DeliveryProblem::UnsupportedSchema
         ) {
+            if entry.state.phase != DeliveryPhase::Quarantined {
+                entry.state.quarantine_rule = crate::quarantine::code_rule(&error);
+            }
             entry.state.phase = DeliveryPhase::Quarantined;
         }
         if problem == DeliveryProblem::Conflict {

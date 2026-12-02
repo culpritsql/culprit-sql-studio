@@ -210,7 +210,7 @@ async fn run_configured(
     } else {
         Outbox::create_remote(&outbox_path, config.limits.clone(), adapters.recovery.id())?
     };
-    let recovered = outbox.recover().await?;
+    let recovered = culprit_collector::service::recover_outbox(&mut outbox, reporter).await?;
     if outbox.status(1, None).await?.limits != config.limits {
         return Err(DeliveryProblem::InvalidContract.error());
     }
@@ -226,6 +226,9 @@ async fn run_configured(
             || adapters.workspace.collection_admission_status().await?.source_quiescence_required);
     let mut journal = open_journal(&config.state.join("delivery"), &adapters.contract)?;
     let mut archive = open_journal(&config.state.join("archive"), &adapters.contract)?;
+    use culprit_collector::service::{DeliveryJournalRole, report_saved_quarantines};
+    report_saved_quarantines(&archive, DeliveryJournalRole::Archive, reporter).await?;
+    report_saved_quarantines(&journal, DeliveryJournalRole::Delivery, reporter).await?;
     archive.bind_store(adapters.recovery.id()).await?;
     journal.bind_store(adapters.recovery.id()).await?;
     let fence = adapters.recovery.acquire().await?;
@@ -277,10 +280,11 @@ async fn run_configured(
         adapters.contract,
         delivery_policy,
     )?;
-    let reporter = ObservedReporter { health, delegate: reporter };
     if source_paused {
+        health.source_paused()?;
         reporter.source_paused(&CollectionStop::CancellationUnconfirmed.error())?;
     }
+    let reporter = ObservedReporter { health, delegate: reporter };
     health.initialized()?;
     let synthesis_delivery = outbox.delivery();
     let work = async {
@@ -333,7 +337,7 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.delegate.synthesis(turn)
     }
     fn source_paused(&self, error: &culprit_core::Error) -> Result<()> {
-        self.health.source_paused()?;
+        self.health.source_refused(error)?;
         self.delegate.source_paused(error)
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {

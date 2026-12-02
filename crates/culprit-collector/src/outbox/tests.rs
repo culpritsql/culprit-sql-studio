@@ -658,3 +658,116 @@ async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() 
         assert_eq!(next.capture.revision.unwrap().owner_epoch, "2");
     }
 }
+
+#[tokio::test]
+async fn recovery_reports_the_rule_that_it_committed_and_inspect_preserves_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (path, mut outbox) = box_at(&root);
+    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    let manifest = sealed(&mut lease).await;
+    fs::write(lease.directory().join(TelemetryStream::QueryRuntime.file_name()), b"changed").unwrap();
+    drop(lease);
+    let report = outbox.recover().await.unwrap();
+    assert_eq!(report.quarantined, 1);
+    let detail = &report.quarantine_details[0];
+    assert_eq!(detail.observation_id, manifest.capture.observation_id);
+    assert_eq!(detail.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+    assert_eq!(report.quarantine_rules.by_rule.get(detail.rule.as_ref().unwrap()), Some(&1));
+    drop(outbox);
+    let status = Outbox::inspect(&path, 1, None).await.unwrap();
+    assert_eq!(status.entries[0].state, OutboxCaptureState::Quarantined);
+    assert_eq!(status.entries[0].quarantine_rule, detail.rule);
+    assert_eq!(status.quarantine_rules, report.quarantine_rules);
+}
+
+#[tokio::test]
+async fn startup_reports_existing_and_new_outbox_quarantines_once() {
+    struct Reporter(std::sync::Mutex<Vec<String>>);
+
+    impl crate::service::ServiceReporter for Reporter {
+        fn saved_outbox_quarantines(
+            &self,
+            entries: &[RecoveredQuarantine],
+            rules: &QuarantineCounts,
+            omitted: u32,
+        ) -> Result<()> {
+            let mut ids = self.0.lock().unwrap();
+            assert!(ids.is_empty(), "one persisted report at startup");
+            assert_eq!(omitted, 0);
+            assert_eq!(rules.by_rule.values().copied().collect::<Vec<_>>(), [2]);
+            for entry in entries {
+                assert_eq!(entry.rule.as_ref().unwrap().as_str(), "outbox.record_file.size_matches");
+                ids.push(entry.observation_id.clone());
+            }
+            Ok(())
+        }
+
+        fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+            unreachable!("saved status is not a live collection event")
+        }
+        fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
+            unreachable!("saved status is not a live delivery event")
+        }
+        fn source_paused(&self, _: &culprit_core::Error) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let (path, mut outbox) = box_at(&root);
+    let old = complete(&mut outbox).await.capture.observation_id;
+    fs::write(path.join("captures").join(&old).join("runtime.ndjson"), b"changed").unwrap();
+    assert!(outbox.verify(&old).await.is_err());
+    let mut lease = outbox.reserve("fixture", &request()).await.unwrap();
+    let new = sealed(&mut lease).await.capture.observation_id;
+    fs::write(lease.directory().join("runtime.ndjson"), b"changed").unwrap();
+    drop(lease);
+    drop(outbox);
+
+    let reporter = Reporter(std::sync::Mutex::default());
+    let mut outbox = Outbox::open(&path).unwrap();
+    let recovery = crate::service::recover_outbox(&mut outbox, &reporter).await.unwrap();
+    assert_eq!(recovery.quarantined, 1);
+    assert_eq!(recovery.quarantine_details[0].observation_id, new);
+    assert_eq!(reporter.0.into_inner().unwrap(), [old, new]);
+}
+
+#[tokio::test]
+async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bounded() {
+    let root = tempfile::tempdir().unwrap();
+    let (path, outbox) = box_at(&root);
+    let mut request = request();
+    request.budget.total_bytes = 1024;
+    request.budget.page_bytes = 1024;
+    outbox.files.run(|| move |files| {
+        let capture = files.reserve("fixture", &request).unwrap().entry;
+        let conn = &files.journal.conn;
+        let original = &capture.identity.observation_id;
+        let state = journal::encode(&OutboxCaptureState::Quarantined)?;
+        conn.execute("UPDATE captures SET state=?1,quarantine_rule=?2 WHERE observation_id=?3",
+            rusqlite::params![state,"collector::file:12",original]).unwrap();
+        for index in 0..133 {
+            conn.execute(
+                "INSERT INTO captures(observation_id,epoch,sequence,connection,collection,request_json,state,source_work,charged_bytes,quarantine_rule)
+                 SELECT ?1,epoch,?2,connection,collection,request_json,state,source_work,charged_bytes,?3 FROM captures WHERE observation_id=?4",
+                rusqlite::params![format!("{:032x}", 1000 + index), 1000 + index, format!("forged.rule_{index}"), original],
+            ).unwrap();
+        }
+        Ok(())
+    }).await.unwrap();
+    let status = Outbox::inspect(&path, 500, None).await.unwrap();
+    assert_eq!(status.quarantine_rules.by_rule.len(), 128);
+    assert_eq!(status.quarantine_rules.overflow, 5);
+    assert_eq!(status.quarantine_rules.unknown, 1);
+    assert!(status.entries.last().unwrap().quarantine_rule.is_none());
+    let saved = outbox.saved_quarantines().await.unwrap();
+    assert_eq!(saved.entries.len(), 128);
+    assert_eq!(saved.omitted, 6);
+    assert_eq!(saved.quarantine_rules, status.quarantine_rules);
+    let health = crate::health::tests::health();
+    health.outbox(&status).unwrap();
+    let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert_eq!(body.lines().filter(|line| line.starts_with("culprit_collector_quarantined_current")).count(), 130);
+    assert!(body.contains("culprit_collector_quarantined_current{owner=\"outbox\",rule=\"overflow\"} 5\n"));
+    assert!(!body.contains("collector::file:12"));
+}

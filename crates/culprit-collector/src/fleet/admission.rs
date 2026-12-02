@@ -1,6 +1,6 @@
 //! A durable reservation grants a bounded start window; waiting on disk cannot authorize a late native start.
 use super::{FleetBackend, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW};
-use crate::capture::CollectionAdmissionWindow;
+use crate::capture::{CaptureResult, CollectionAdmissionWindow};
 use crate::outbox::Outbox;
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
@@ -90,7 +90,7 @@ impl<'a> AdmittedBackend<'a> {
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
-    ) -> Result<CollectionManifest> {
+    ) -> Result<CaptureResult> {
         let admission = self.context(connection, &request.budget, None)?;
         self.capture_admitted(connection, request, outbox, cancellation, admission).await
     }
@@ -102,7 +102,7 @@ impl<'a> AdmittedBackend<'a> {
         cancellation: &CollectionCancellation,
         expected_route: &str,
         intent: &DiagnosticInvestigationIntent,
-    ) -> Result<CollectionManifest> {
+    ) -> Result<CaptureResult> {
         let mut admission = self.context(connection, &request.budget, Some(expected_route))?;
         if !intent.is_valid()
             || request.budget != intent.budget
@@ -121,7 +121,7 @@ impl<'a> AdmittedBackend<'a> {
         outbox: &mut Outbox,
         cancellation: &CollectionCancellation,
         admission: FleetSourceAdmission,
-    ) -> Result<CollectionManifest> {
+    ) -> Result<CaptureResult> {
         let expected = admission.investigation.as_ref().map(DiagnosticInvestigationIntent::key).transpose()?;
         self.record_capture(SourceWorkState::Active, None)?;
         let outcome = self.backend.capture(connection, request, outbox, cancellation, admission).await;
@@ -139,7 +139,30 @@ impl<'a> AdmittedBackend<'a> {
             outcome.attempt.clone(),
         )?;
         if unconfirmed {
-            return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
+            let error = locate_error!(
+                CollectionStop::CancellationUnconfirmed.error(),
+                "fleet.capture.source_shutdown_confirmed"
+            );
+            let diagnostic = match &outcome.result {
+                Ok(manifest)
+                    if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) =>
+                {
+                    outcome.diagnostic
+                }
+                Err(error)
+                    if error.detail
+                        == Some(culprit_core::ErrorDetail::CollectionStopped(
+                            CollectionStop::CancellationUnconfirmed,
+                        )) =>
+                {
+                    error.diagnostic().cloned().map(Box::new)
+                }
+                _ => None,
+            };
+            return Err(match diagnostic {
+                Some(diagnostic) => error.with_diagnostic(diagnostic),
+                None => error,
+            });
         }
         if outcome.attempt.as_ref().is_some_and(|attempt| !attempt.is_valid()) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -159,7 +182,7 @@ impl<'a> AdmittedBackend<'a> {
         if expected.is_some() && outcome.source_work == SourceWorkState::Quiescent && outcome.attempt.is_none() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        outcome.result
+        outcome.result.map(|manifest| CaptureResult { manifest, diagnostic: outcome.diagnostic })
     }
 }
 

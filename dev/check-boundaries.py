@@ -1411,7 +1411,17 @@ def verify_unique_production_error_locators(root, rust):
             seen[name] = site
 
 
+def verify_named_rule_constructor(root):
+    source = root / LOCATOR_SOURCE
+    if not source.is_file():
+        return
+    syntax = mask_tokens(mask_tokens(source.read_text()), literals=True)
+    if not re.search(r"\bpub\s+struct\s+NamedRule\s*\(\s*Cow\s*<", syntax):
+        raise RuntimeError("NamedRule must have a private payload in the locator module")
+
+
 def verify_error_locators(root, *, rust=None):
+    verify_named_rule_constructor(root)
     for path in boundary_source_files(root):
         body = path.read_text()
         if "locate_error" not in body and "__new_code_rule_locator" not in body:

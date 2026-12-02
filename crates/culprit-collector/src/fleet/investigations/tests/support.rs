@@ -471,7 +471,7 @@ impl FleetBackend for Backend {
             captured
         }
         .await;
-        FleetCaptureOutcome { result, source_work, attempt }
+        FleetCaptureOutcome { result, diagnostic: None, source_work, attempt }
     }
 }
 

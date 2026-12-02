@@ -430,6 +430,7 @@ impl FleetBackend for EnrolledBackend<'_> {
         if self.file_feeds.file_only(connection) {
             return FleetCaptureOutcome {
                 result: Err(CollectionStop::SourceUnavailable.error()),
+                diagnostic: None,
                 source_work: SourceWorkState::NotStarted,
                 attempt: None,
             };
@@ -440,6 +441,7 @@ impl FleetBackend for EnrolledBackend<'_> {
             Err(error) => {
                 return FleetCaptureOutcome {
                     result: Err(error),
+                    diagnostic: None,
                     source_work: SourceWorkState::NotStarted,
                     attempt: None,
                 };
@@ -448,6 +450,7 @@ impl FleetBackend for EnrolledBackend<'_> {
                 if admission.route_revision.as_deref() != Some(profile.route_revision()) {
                     return FleetCaptureOutcome {
                         result: Err(CollectionStop::SourceChanged.error()),
+                        diagnostic: None,
                         source_work: SourceWorkState::NotStarted,
                         attempt: None,
                     };
@@ -457,6 +460,7 @@ impl FleetBackend for EnrolledBackend<'_> {
             Ok(Some(_)) if admission.investigation.is_none() => {
                 return FleetCaptureOutcome {
                     result: Err(CollectionStop::InvalidPage.error()),
+                    diagnostic: None,
                     source_work: SourceWorkState::NotStarted,
                     attempt: None,
                 };

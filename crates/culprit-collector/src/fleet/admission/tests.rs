@@ -52,7 +52,7 @@ impl FleetBackend for Backend {
         } else {
             Err(CollectionStop::Pressure.error())
         };
-        FleetCaptureOutcome { result, source_work: self.source_work, attempt: None }
+        FleetCaptureOutcome { result, diagnostic: None, source_work: self.source_work, attempt: None }
     }
 }
 fn request() -> CollectionRequest {

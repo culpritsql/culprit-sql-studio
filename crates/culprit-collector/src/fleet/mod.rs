@@ -38,6 +38,7 @@ pub struct FleetSourceAdmission {
 /// The capture owner returns native closure independently of success, storage failures or translated errors.
 pub struct FleetCaptureOutcome {
     pub result: Result<CollectionManifest>,
+    pub diagnostic: Option<Box<culprit_core::error::ErrorDiagnostic>>,
     pub source_work: SourceWorkState,
     /// Allocation belongs to the owner, independently of authentication, native description or capture success.
     pub attempt: Option<DiagnosticAttemptReceipt>,

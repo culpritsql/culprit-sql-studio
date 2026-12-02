@@ -3,6 +3,7 @@ mod locator;
 
 use crate::i18n::Message;
 pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure};
+pub use locator::NamedRule;
 #[doc(hidden)]
 pub use locator::RuleLocator;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,11 @@ pub struct ErrorDiagnostic {
 }
 
 impl ErrorDiagnostic {
+    /// Only a stable, code-owned locator can originate a saved quarantine rule.
+    pub fn code_rule(&self) -> Option<NamedRule> {
+        self.locator.as_ref().and_then(RuleLocator::code_rule)
+    }
+
     pub fn locator(&self) -> Option<&str> {
         self.locator.as_ref().map(RuleLocator::as_str)
     }
@@ -212,6 +218,12 @@ impl Error {
 
     fn native_detail(&self) -> Option<&str> {
         self.localization.as_ref()?.native_detail.as_ref().map(|detail| detail.0.as_str())
+    }
+
+    /// Attach the diagnostic carried by a live operation result.
+    pub fn with_diagnostic(mut self, diagnostic: Box<ErrorDiagnostic>) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
     }
 
     /// Keep a safe diagnostic when translating an error to an existing public business problem.

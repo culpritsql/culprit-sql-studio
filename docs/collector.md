@@ -2142,10 +2142,32 @@ not proof that current database telemetry is fresh: use the archived native cove
 When the collector has a rule or failure class, the CLI reports it with the event. The process counter
 `culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and `class`.
 Absent label values are empty. Each collector retains up to 2,048 labeled series. Attempts for new labels past that limit increment `culprit_collector_failure_diagnostics_overflow_total`. Recognized series keep counting.
-Outbox recovery returns a count of quarantined captures. `culprit outbox recover` displays that count.
-Service startup uses the source debt count to decide whether to pause native collection and omits the quarantine
-count from its output. A fatal Outbox finalization error goes directly to the CLI as the service exits, bypassing
-the health counter. Quarantine rules reported during delivery are visible for the lifetime of the collector process.
+An incomplete fleet capture carries its stop diagnostic in the live event. The sealed manifest retains its existing
+format and records the business status and per-stream results.
+
+The delivery and archive SQLite journals store `quarantine_rule` in the range state together with its phase and problem.
+The Outbox stores the rule in `captures.quarantine_rule` in the same transaction as the quarantine. Both save the stable
+rule name or null. A module-and-line locator cannot be saved, and a value that fails the rule-name grammar reads as
+absent. The delivery and archive journals require SQLite format marker 1. The Outbox requires marker 36 and its
+application ID. Owners check the format with a read-only connection before opening the journal for writing.
+A format refusal preserves the main database and any existing WAL byte-for-byte, including committed frames left
+by a crash. Reading those frames can create or update SQLite's `-shm` file, which indexes the WAL and holds reader
+coordination state. A clean Outbox inspection uses a sidecar-free read while it can hold a shared owner lock.
+An inspection alongside an active owner uses SQLite's coordinated WAL reader. During the owner's WAL setup
+SQLite can create empty sidecars to establish the read snapshot.
+
+After reopening, `culprit outbox status` shows the rule beside each quarantined capture on its page and counts across
+the whole Outbox. `culprit outbox recover` shows the counts and rules of captures it quarantined during recovery. Service
+startup reports the current Outbox, archive and delivery quarantines, including each capture quarantined during
+startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal and gives the
+number omitted. Totals by rule cover every quarantined record, including omitted records. Individual details
+beyond the startup limit for archive and delivery are outside the current CLI status surface.
+
+`culprit_collector_quarantined_current` is a gauge grouped by `owner` (`archive`, `delivery`, or `outbox`) and `rule`.
+Each owner tracks up to 128 distinct rule names, groups absent or invalid names under `unknown`, and counts entries
+with additional names under `overflow`. These counts reflect the saved journal after restart. Previously recorded
+quarantines do not increment the new process's live failure counter. An Outbox finalization error that ends the
+service is reported by the CLI at exit.
 Incoming fleet events validate locators before rendering them. An invalid locator reads as `unknown`.
 HTTP retry delays in CLI diagnostics are capped at one day. Notification retry policy owns its wait independently.
 

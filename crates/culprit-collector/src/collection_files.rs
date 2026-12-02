@@ -1,13 +1,18 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
-use crate::durable_fs;
 use crate::failure::io_failure;
 use crate::record_verification::NoObservation;
 use crate::record_verification::RecordFileErrors;
 use crate::record_verification::RecordVerification;
+use crate::{
+    capture::{CaptureResult, CaptureStop},
+    durable_fs,
+};
 use chrono::Utc;
 use culprit_core::locate_error;
 use culprit_core::{
-    Error, Result, t,
+    Error, Result,
+    error::ErrorDiagnostic,
+    t,
     telemetry::{
         CaptureIdentity, CollectedFile, CollectionDescription, CollectionManifest, CollectionRequest, CollectionStatus,
         CollectionStop, DiagnosticInvestigationLineage, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity,
@@ -27,6 +32,7 @@ struct OutputFile {
     handle: Option<File>,
     digest: Sha256,
     seen_rows: HashSet<NativeRecordIdentity>,
+    diagnostic: Option<ErrorDiagnostic>,
 }
 
 struct EncodedPage {
@@ -103,6 +109,7 @@ impl ObservationFiles {
                 ),
                 digest: Sha256::new(),
                 seen_rows: HashSet::new(),
+                diagnostic: None,
             });
         }
         durable_fs::sync_directory(directory).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
@@ -121,15 +128,18 @@ impl ObservationFiles {
     pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
         let mut offset = 0;
         while offset < records.len() {
-            self.begin_page(index).map_err(|stop| locate_error!(stop.error()))?;
+            self.begin_page(index).map_err(CaptureStop::into_error)?;
             let mut end = (offset + self.manifest.request.budget.page_rows as usize).min(records.len());
             loop {
                 match self.write_page(index, &records[offset..end])? {
                     None => break,
-                    Some(CollectionStop::ByteLimit | CollectionStop::RowLimit) if end - offset > 1 => {
+                    Some(stop)
+                        if matches!(stop.reason, CollectionStop::ByteLimit | CollectionStop::RowLimit)
+                            && end - offset > 1 =>
+                    {
                         end = offset + (end - offset) / 2;
                     }
-                    Some(reason) => return Err(locate_error!(reason.error())),
+                    Some(stop) => return Err(stop.into_error()),
                 }
             }
             offset = end;
@@ -137,21 +147,27 @@ impl ObservationFiles {
         self.seal(index)
     }
 
-    pub(crate) fn begin_page(&mut self, index: usize) -> std::result::Result<(), CollectionStop> {
+    pub(crate) fn begin_page(&mut self, index: usize) -> Result<(), CaptureStop> {
         let budget = &self.manifest.request.budget;
         if matches!(self.manifest.request.selection, culprit_core::telemetry::CollectionSelection::Snapshot { .. })
             && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>()
                 >= u64::from(budget.max_snapshot_rows)
         {
-            return Err(CollectionStop::RowLimit);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::RowLimit.error(),
+                "capture.page.snapshot_row_limit"
+            )));
         }
         if self.manifest.files.iter().map(|file| file.pages).sum::<u32>() >= budget.max_pages {
-            return Err(CollectionStop::PageLimit);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::PageLimit.error(),
+                "capture.page.count_limit"
+            )));
         }
         self.manifest.files[index].pages += 1;
         Ok(())
     }
-    pub(crate) fn write_page(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<Option<CollectionStop>> {
+    pub(crate) fn write_page(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<Option<CaptureStop>> {
         let page = match self.encode_page(index, records) {
             Ok(page) => page,
             Err(reason) => return Ok(Some(reason)),
@@ -160,44 +176,66 @@ impl ObservationFiles {
         Ok(None)
     }
 
-    fn encode_page(&self, index: usize, records: &[TelemetryRecord]) -> Result<EncodedPage, CollectionStop> {
+    fn encode_page(&self, index: usize, records: &[TelemetryRecord]) -> Result<EncodedPage, CaptureStop> {
         let budget = &self.manifest.request.budget;
         if matches!(self.manifest.request.selection, culprit_core::telemetry::CollectionSelection::Snapshot { .. })
             && self.manifest.files.iter().map(|file| u64::from(file.rows)).sum::<u64>() + records.len() as u64
                 > u64::from(budget.max_snapshot_rows)
         {
-            return Err(CollectionStop::RowLimit);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::RowLimit.error(),
+                "capture.encode.snapshot_row_limit"
+            )));
         }
         if records.len() > budget.page_rows as usize {
-            return Err(CollectionStop::RowLimit);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::RowLimit.error(),
+                "capture.encode.page_row_limit"
+            )));
         }
         if !self.references.accepts_page(records) {
-            return Err(CollectionStop::SourceChanged);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::SourceChanged.error(),
+                "capture.encode.references_compatible"
+            )));
         }
         let mut buffer = durable_fs::LimitedBuffer::new(budget.page_bytes as usize);
         let stream = self.manifest.files[index].stream;
         let mut page_ids = HashSet::new();
-        let source = self.manifest.description.as_ref().ok_or(CollectionStop::InvalidPage)?;
+        let source = self.manifest.description.as_ref().ok_or_else(|| {
+            CaptureStop::from_error(locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.source_present"))
+        })?;
         let mut prepared = Vec::with_capacity(records.len());
         for record in records {
             let exported = ExportedRecord::new(source, &self.manifest.capture, record.clone())
-                .map_err(|_| CollectionStop::InvalidPage)?;
+                .map_err(|error| CaptureStop::with_reason(CollectionStop::InvalidPage, error))?;
             let record = &exported.record;
             if record.stream() != stream
                 || !record.is_valid()
                 || !page_ids.insert(record.native_identity())
                 || self.outputs[index].seen_rows.contains(&record.native_identity())
             {
-                return Err(CollectionStop::InvalidPage);
+                return Err(CaptureStop::from_error(locate_error!(
+                    CollectionStop::InvalidPage.error(),
+                    "capture.encode.record_valid_for_stream"
+                )));
             }
             if serde_json::to_writer(&mut buffer, &exported).is_err() || buffer.write_all(b"\n").is_err() {
-                return Err(if buffer.exceeded() { CollectionStop::ByteLimit } else { CollectionStop::InvalidPage });
+                let error = if buffer.exceeded() {
+                    locate_error!(CollectionStop::ByteLimit.error(), "capture.encode.page_byte_limit")
+                } else {
+                    locate_error!(CollectionStop::InvalidPage.error(), "capture.encode.record_serializes")
+                };
+                return Err(CaptureStop::from_error(error));
             }
             prepared.push(exported.record);
         }
         let previous = self.manifest.files.iter().map(|file| u64::from(file.bytes)).sum::<u64>();
         if previous + buffer.len() as u64 > u64::from(budget.total_bytes) {
-            return Err(CollectionStop::ByteLimit);
+            return Err(CaptureStop::from_error(locate_error!(
+                CollectionStop::ByteLimit.error(),
+                "capture.encode.total_byte_limit"
+            )));
         }
         Ok(EncodedPage { bytes: buffer.into_bytes(), records: prepared })
     }
@@ -234,14 +272,16 @@ impl ObservationFiles {
         file.file = name.into();
         file.sha256 = Some(output.digest.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect());
         file.status = CollectionStatus::Complete;
+        output.diagnostic = None;
         self.persist()
     }
-    pub(crate) fn stop(&mut self, index: usize, reason: CollectionStop) {
+    pub(crate) fn stop(&mut self, index: usize, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
         self.manifest.files[index].status = CollectionStatus::Incomplete(reason);
+        self.outputs[index].diagnostic = diagnostic.cloned();
     }
 
     pub(crate) fn fail_stream(&mut self, index: usize, error: &Error) {
-        self.stop(index, CollectionStop::from_error(error));
+        self.stop(index, CollectionStop::from_error(error), error.diagnostic());
         self.manifest.files[index].error_code = Some(error.code);
     }
 
@@ -252,7 +292,8 @@ impl ObservationFiles {
             .as_ref()
             .ok_or_else(|| locate_error!(Error::internal(t!("collection.invalid_source"))))?;
         let Some(description) = initial.completed(completion)? else {
-            self.invalidate(CollectionStop::SourceChanged);
+            let error = locate_error!(CollectionStop::SourceChanged.error(), "capture.final_header.completion_present");
+            self.invalidate(CollectionStop::SourceChanged, error.diagnostic());
             return Ok(());
         };
         description.matches_request(&self.manifest.request)?;
@@ -264,7 +305,8 @@ impl ObservationFiles {
             .as_ref()
             .is_some_and(|source| source.observation.matches_file_counts(&self.manifest.files))
         {
-            self.invalidate(CollectionStop::SourceChanged);
+            let error = locate_error!(CollectionStop::SourceChanged.error(), "capture.final_header.file_counts_match");
+            self.invalidate(CollectionStop::SourceChanged, error.diagnostic());
             return Ok(());
         }
         if let Some(source) = &self.manifest.description
@@ -278,21 +320,29 @@ impl ObservationFiles {
                     _ => CollectionStop::RetentionGap,
                 }
             };
-            self.invalidate(reason);
+            let error = locate_error!(reason.error(), "capture.final_header.covers_request");
+            self.invalidate(reason, error.diagnostic());
         }
         Ok(())
     }
-    pub(crate) fn invalidate(&mut self, reason: CollectionStop) {
-        for file in &mut self.manifest.files {
+    pub(crate) fn invalidate(&mut self, reason: CollectionStop, diagnostic: Option<&ErrorDiagnostic>) {
+        for (file, output) in self.manifest.files.iter_mut().zip(&mut self.outputs) {
             file.status = CollectionStatus::Incomplete(reason);
+            output.diagnostic = diagnostic.cloned();
         }
     }
-    pub(crate) fn finish(mut self, queries: u32) -> Result<CollectionManifest> {
+    pub(crate) fn finish(self, queries: u32) -> Result<CollectionManifest> {
+        self.finish_diagnosed(queries).map(|result| result.manifest)
+    }
+
+    pub(crate) fn finish_diagnosed(mut self, queries: u32) -> Result<CaptureResult> {
         if self.manifest.read_metrics.as_ref().is_some_and(|metrics| !metrics.is_valid()) {
             self.manifest.read_metrics = None;
-            for file in &mut self.manifest.files {
+            let error = locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.read_metrics_valid");
+            for (file, output) in self.manifest.files.iter_mut().zip(&mut self.outputs) {
                 if file.status == CollectionStatus::Complete {
                     file.status = CollectionStatus::Incomplete(CollectionStop::InvalidPage);
+                    output.diagnostic = error.diagnostic().cloned();
                 }
             }
         }
@@ -312,22 +362,22 @@ impl ObservationFiles {
                 return Err(error);
             }
             self.source_rechecked = false;
-            self.invalidate(CollectionStop::InvalidPage);
+            self.invalidate(CollectionStop::InvalidPage, error.diagnostic());
         }
         self.manifest.source_queries = queries;
         self.manifest.finished_at = Some(Utc::now().to_rfc3339());
         self.manifest.references = self.references.coverage(self.source_rechecked, self.manifest.description.as_ref());
-        self.manifest.status = self
-            .manifest
-            .files
-            .iter()
-            .find_map(|file| match file.status {
-                CollectionStatus::Incomplete(reason) => Some(CollectionStatus::Incomplete(reason)),
-                _ => None,
-            })
-            .unwrap_or(CollectionStatus::Complete);
+        let mut diagnostic = None;
+        self.manifest.status = CollectionStatus::Complete;
+        for (file, output) in self.manifest.files.iter().zip(&mut self.outputs) {
+            if matches!(file.status, CollectionStatus::Incomplete(_)) {
+                self.manifest.status = file.status.clone();
+                diagnostic = output.diagnostic.take();
+                break;
+            }
+        }
         if matches!(self.manifest.status, CollectionStatus::Complete) && !self.manifest.references.integrity_complete {
-            self.manifest.status = CollectionStatus::Incomplete(if !self.source_rechecked {
+            let reason = if !self.source_rechecked {
                 CollectionStop::SourceChanged
             } else if matches!(
                 self.manifest.request.collection(),
@@ -338,15 +388,18 @@ impl ObservationFiles {
                 CollectionStop::InvalidPage
             } else {
                 CollectionStop::MissingDefinitions
-            });
+            };
+            self.manifest.status = CollectionStatus::Incomplete(reason);
+            diagnostic =
+                locate_error!(reason.error(), "capture.finalize.reference_coverage_complete").diagnostic().cloned();
         }
         self.persist()?;
-        Ok(self.manifest)
+        Ok(CaptureResult { manifest: self.manifest, diagnostic: diagnostic.map(Box::new) })
     }
     fn verify_source_records(&self) -> Result<()> {
         let bytes = self.manifest.files.iter().map(|file| u64::from(file.bytes)).sum::<u64>();
         if bytes > u64::from(self.manifest.request.budget.total_bytes) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.artifact_bytes_bounded"));
         }
         let errors = RecordFileErrors { integrity: || CollectionStop::InvalidPage.error(), storage: file_error };
         let mut verification = RecordVerification::default();
@@ -363,7 +416,7 @@ impl ObservationFiles {
         }
         let source = self.manifest.description.as_ref();
         if verification.references().coverage(true, source) != self.references.coverage(true, source) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.finalize.references_match"));
         }
         Ok(())
     }
@@ -398,6 +451,22 @@ mod tests {
             },
             budget: CollectionBudget::default(),
         }
+    }
+
+    #[test]
+    fn the_first_incomplete_stream_supplies_the_capture_rule_even_when_reasons_match() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("capture");
+        let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
+        let mut files = ObservationFiles::create(&path, request(), capture, None).unwrap();
+        let first = locate_error!(CollectionStop::InvalidPage.error(), "capture.test.first_stream");
+        let later = locate_error!(CollectionStop::InvalidPage.error(), "capture.test.later_stream");
+        for (index, error) in [first, later].iter().enumerate() {
+            files.stop(index, CollectionStop::InvalidPage, error.diagnostic());
+        }
+        let result = files.finish_diagnosed(0).unwrap();
+        assert_eq!(result.manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
+        assert_eq!(result.diagnostic.unwrap().locator(), Some("capture.test.first_stream"));
     }
 
     #[test]
@@ -445,7 +514,7 @@ mod tests {
             let mut files = ObservationFiles::create(&directory, request, capture.clone(), None).unwrap();
             files.describe(provisional).unwrap();
             files.begin_page(0).unwrap();
-            assert_eq!(files.write_page(0, &records).unwrap(), None);
+            assert!(files.write_page(0, &records).unwrap().is_none());
             files.seal(0).unwrap();
             files.confirm_source(SourceCompletion::plain_snapshot(snapshot)).unwrap();
             let path = directory.join(&files.manifest.files[0].file);
@@ -543,8 +612,8 @@ mod tests {
             files.begin_page(0).unwrap();
             assert!(files.write_page(0, &[record("one")]).unwrap().is_none());
             if limit == 1 {
-                assert_eq!(files.begin_page(0), Err(CollectionStop::RowLimit));
-                assert_eq!(files.write_page(0, &[record("two")]).unwrap(), Some(CollectionStop::RowLimit));
+                assert_eq!(files.begin_page(0).unwrap_err().reason, CollectionStop::RowLimit);
+                assert_eq!(files.write_page(0, &[record("two")]).unwrap().unwrap().reason, CollectionStop::RowLimit);
             }
             assert_eq!(files.manifest.files[0].rows, 1);
             files.seal(0).unwrap();

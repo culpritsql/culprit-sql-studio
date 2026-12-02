@@ -96,7 +96,7 @@ impl Investigations {
             selection: ready.intent.selection()?,
             budget: ready.intent.budget.clone(),
         };
-        let manifest = match admitted
+        let capture = match admitted
             .capture_routed(
                 &job.connection,
                 request.clone(),
@@ -107,7 +107,7 @@ impl Investigations {
             )
             .await
         {
-            Ok(manifest) => manifest,
+            Ok(capture) => capture,
             Err(error) => {
                 let source_work = admitted.source_work();
                 let attempt = admitted.attempt()?;
@@ -128,6 +128,7 @@ impl Investigations {
                 return failed(job, error, attempt.map(|attempt| attempt.capture), source_work);
             }
         };
+        let manifest = &capture.manifest;
         if manifest.request != request {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
@@ -168,7 +169,7 @@ impl Investigations {
         } else {
             None
         };
-        let mut completed = work::completed_for(job.into(), manifest, None, false)?;
+        let mut completed = work::completed_for(job.into(), capture, None, false)?;
         completed.outcome = match result {
             Some(result) => {
                 if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
