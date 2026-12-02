@@ -43,6 +43,7 @@ jobs:
           python3 -B -m unittest discover -s dev -p test_check_boundaries.py
           python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
           python3 dev/catalog.py stale --check
+          python3 -B dev/catalog.py ownership --check
 
   check:
     permissions:

@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import catalog_ownership
+
 spec = importlib.util.spec_from_file_location("catalog", Path(__file__).with_name("catalog.py"))
 catalog = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalog)
@@ -95,6 +97,127 @@ class CatalogMerges(unittest.TestCase):
             {"_meta": {"source_hashes": {"first": "two"}}})
         self.assertEqual(conflicts, ["_meta.source_hashes.first"])
         self.assertEqual(merged["_meta"]["source_hashes"]["first"], "one")
+
+
+class CatalogOwnership(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.map_path = root / "catalog-owners.toml"
+        self.browser = root / "browser-catalog.keys"
+        self.english_path = root / "en.json"
+        self.english = {
+            "_meta": {"name": "English", "source_hashes": {"common.read": "fingerprint", "removed.key": "old"}},
+            "common.read": "Read {name}.",
+            "model.explicit": "Done.",
+            "provider.example.denied": "Échec de la lecture.",
+        }
+        self.rules = """
+[owners.model]
+fragment = "model/locales"
+prefixes = ["common."]
+keys = ["model.explicit"]
+
+[owners."engine.example.provider"]
+fragment = "engines/example/locales/provider"
+browser_limit = 1
+prefixes = ["provider.example."]
+"""
+        self.map_path.write_text(self.rules, encoding="utf-8")
+        self.browser.write_text("common.read\n", encoding="utf-8")
+        self.write_english()
+
+    def write_english(self):
+        self.english_path.write_bytes(catalog_ownership.catalog_text(self.english).encode("utf-8"))
+
+    def check(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            catalog_ownership.check(self.english_path.parent, self.map_path, self.browser)
+        return output.getvalue()
+
+    def test_namespace_owns_new_keys_without_map_edits(self):
+        self.english["common.write"] = "Write {name}."
+        self.write_english()
+        self.assertIn("4 keys, 2 owners. Byte-for-byte round trip verified for 1 locale", self.check())
+
+    def test_unowned_key_reports_where_to_add_its_rule(self):
+        self.english["other.new"] = "New."
+        self.write_english()
+        with self.assertRaisesRegex(ValueError, r"unowned English keys: other\.new\nAdd .*catalog-owners\.toml"):
+            self.check()
+
+    def test_doubly_owned_exact_key_is_rejected(self):
+        self.map_path.write_text(self.rules + 'keys = ["model.explicit"]\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"model\.explicit.*two ownership rules"):
+            self.check()
+
+    def test_prefix_and_exact_rule_cannot_overlap(self):
+        self.map_path.write_text(self.rules + 'keys = ["common.read"]\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"common\.read.*exact rule.*prefix rule"):
+            self.check()
+
+    def test_nested_prefix_cannot_shadow_even_without_current_keys(self):
+        self.map_path.write_text(self.rules + """
+[owners."feature.example"]
+fragment = "feature/locales"
+prefixes = ["common.future."]
+""", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"overlapping ownership prefixes .*common\.future"):
+            self.check()
+
+    def test_projection_preserves_locale_metadata_and_historical_fingerprints(self):
+        ownership = catalog_ownership.Ownership.read(self.map_path)
+        owners = ownership.resolve(self.english, self.map_path)
+        metadata, fragments = catalog_ownership.project(self.english, owners, ownership.fragments)
+        self.assertEqual(metadata["source_hashes"], {"removed.key": "old"})
+        self.assertEqual(fragments["model/locales"].fingerprints, {"common.read": "fingerprint"})
+        self.assertEqual(fragments["engines/example/locales/provider"].messages,
+                         {"provider.example.denied": "Échec de la lecture."})
+        catalog_ownership.verify_round_trip(self.english_path, self.english_path.read_bytes(), metadata, fragments)
+
+    def test_fragment_that_does_not_round_trip_is_rejected(self):
+        ownership = catalog_ownership.Ownership.read(self.map_path)
+        owners = ownership.resolve(self.english, self.map_path)
+        metadata, fragments = catalog_ownership.project(self.english, owners, ownership.fragments)
+        fragments["model/locales"].fingerprints.clear()
+        with self.assertRaisesRegex(ValueError, r"en\.json: catalog fragments do not round-trip byte for byte"):
+            catalog_ownership.verify_round_trip(self.english_path, self.english_path.read_bytes(), metadata, fragments)
+
+    def test_round_trip_compares_bytes_even_when_json_is_equal(self):
+        self.english_path.write_text(json.dumps(self.english), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"en\.json: catalog fragments do not round-trip byte for byte"):
+            self.check()
+
+    def test_provider_owned_browser_key_is_reported(self):
+        self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
+        output = self.check()
+        self.assertIn("2 keys checked, 1 outside portable ownership", output)
+        self.assertIn("provider.example.denied -> engine.example.provider (engines/example/locales/provider)", output)
+        self.browser.write_text("common.read\n", encoding="utf-8")
+        self.assertIn("1 keys checked, 0 outside portable ownership", self.check())
+
+    def test_browser_owner_growth_fails_even_when_total_does_not_grow(self):
+        self.map_path.write_text(self.rules + """
+[owners."feature.example"]
+fragment = "feature/locales"
+browser_limit = 1
+prefixes = ["feature.example."]
+""", encoding="utf-8")
+        self.english.update({"feature.example.about": "About", "provider.example.unavailable": "Unavailable"})
+        self.write_english()
+        self.browser.write_text("common.read\nfeature.example.about\nprovider.example.denied\n", encoding="utf-8")
+        self.assertIn("2 outside portable ownership", self.check())
+        self.browser.write_text("common.read\nprovider.example.denied\nprovider.example.unavailable\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 2 \(limit 1\)"):
+            self.check()
+
+    def test_browser_owner_without_a_recorded_limit_cannot_add_a_key(self):
+        self.map_path.write_text(self.rules.replace("browser_limit = 1\n", ""), encoding="utf-8")
+        self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
+            self.check()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
     python3 dev/catalog.py status                   how much of English each language says
     python3 dev/catalog.py prune <code>             drop messages English no longer has, or whose arguments it changed
     python3 dev/catalog.py stale [<code>] [--check]   report changed English and translations without a source fingerprint
+    python3 dev/catalog.py ownership --check        check key ownership, lossless fragments and browser ownership
     python3 dev/catalog.py review <code>            record that this catalog was reviewed against today's English
     python3 dev/catalog.py track <code>             recover source fingerprints from translation history, once
 
@@ -19,7 +20,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-LOCALES = Path(__file__).resolve().parent.parent / "locales"
+import catalog_ownership
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCALES = ROOT / "locales"
+OWNERSHIP = ROOT / "dev/catalog-owners.toml"
+BROWSER_MANIFEST = ROOT / "crates/culprit-model/browser-catalog.keys"
 
 
 def load(code):
@@ -27,7 +33,7 @@ def load(code):
 
 
 def save(code, catalog):
-    text = json.dumps(catalog, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    text = catalog_ownership.catalog_text(catalog)
     (LOCALES / f"{code}.json").write_text(text, encoding="utf-8")
 
 
@@ -200,6 +206,11 @@ if __name__ == "__main__":
         prune(args[1])
     elif args == ["status"]:
         status()
+    elif args == ["ownership", "--check"]:
+        try:
+            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST)
+        except (OSError, ValueError) as error:
+            sys.exit(f"catalog ownership: {error}")
     elif args[:1] == ["stale"] and len(args) <= 3:
         rest = [arg for arg in args[1:] if arg != "--check"]
         if len(rest) > 1:
