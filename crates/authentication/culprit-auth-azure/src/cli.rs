@@ -40,12 +40,23 @@ impl BearerTokenProvider for AzureCliCredential {
         }
         let output = self.runner.output(&arguments, &[]).await?;
         if !output.status.success() || output.stdout.is_empty() {
-            return Err(if self.resource == "https://management.azure.com/" {
-                Error::new(ErrorCode::AuthFailed, t!("engine.discover.no_arm_token"))
+            let error = if self.resource == "https://management.azure.com/" {
+                Error::new(ErrorCode::AuthFailed, culprit_core::message!("engine.discover.no_arm_token"))
                     .with_hint(t!("engine.discover.no_arm_token_hint"))
             } else {
-                Error::new(ErrorCode::AuthFailed, t!("engine.credentials.archive_token_failed"))
+                Error::new(ErrorCode::AuthFailed, culprit_core::message!("engine.credentials.archive_token_failed"))
                     .with_hint(t!("engine.credentials.archive_token_hint"))
+            };
+            return Err(if output.status.success() {
+                error
+            } else {
+                let status = culprit_auth::command_failure_status(output.status);
+                let message = error.message_source();
+                error.with_message(culprit_core::message!(
+                    "engine.credentials.command_failure",
+                    message = message,
+                    status = status
+                ))
             });
         }
         let token = Zeroizing::new(
@@ -166,6 +177,43 @@ mod tests {
             } else {
                 assert!(!format!("{:?}", result.err().unwrap()).contains("private-canary"));
             }
+        }
+    }
+
+    struct FailedRunner;
+
+    #[async_trait::async_trait]
+    impl CommandRunner for FailedRunner {
+        async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            let status = std::process::ExitStatus::from_raw(if cfg!(unix) { 7 << 8 } else { 7 });
+            Ok(std::process::Output {
+                status,
+                stdout: b"azure-private-stdout-canary".to_vec(),
+                stderr: b"azure-private-stderr-canary".to_vec(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn all_azure_cli_credentials_report_exit_status_without_process_output() {
+        let runner = Arc::new(FailedRunner);
+        let arm = AzureCliCredential::new(runner.clone());
+        let archive =
+            AzureCliCredential::for_audience(runner.clone(), "https://storage.azure.com/".into(), None).unwrap();
+        let interactive = crate::entra::azure_cli_token(runner.as_ref(), culprit_core::Engine::Mssql).await;
+        for result in [
+            arm.bearer_token("https://management.azure.com/").await,
+            archive.bearer_token("https://storage.azure.com/").await,
+            interactive,
+        ] {
+            let error = result.err().expect("credential refused");
+            assert!(error.message.contains("exit code 7"));
+            assert!(!format!("{error:?}").contains("canary"));
+            assert!(!serde_json::to_string(&error).unwrap().contains("canary"));
         }
     }
 }

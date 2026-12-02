@@ -53,22 +53,41 @@ fn sqlite_errors() {
     };
     assert_eq!(
         said(&failure(ffi::SQLITE_INTERRUPT, "interrupted")),
-        "The SQLite statement was cancelled or reached its execution deadline | Add a more selective filter or \
-         simplify the query."
+        "Database operation failed: Cancelled (code 9) | Add a more selective filter or simplify the query."
     );
     assert_eq!(
         said(&failure(ffi::SQLITE_BUSY, "database is locked")),
-        "database is locked | SQLite reported a busy or locked file. Another connection or a conflicting transaction \
+        "Database operation failed: Resource contention (code 5) | SQLite reported a busy or locked file. Another connection or a conflicting transaction \
          can cause this; the error does not measure how long it held the lock. Culprit's read waits at most two \
          seconds where SQLite permits waiting."
     );
     assert_eq!(
         said(&failure(ffi::SQLITE_READONLY, "attempt to write a readonly database")),
-        "attempt to write a readonly database | Culprit opens SQLite files read-only and never writes to them."
+        "Database operation failed: Permission denied (code 8) | Culprit opens SQLite files read-only and never writes to them."
     );
-    assert_eq!(said(&failure(ffi::SQLITE_ERROR, "no such table: x")), "no such table: x");
-    assert_eq!(said(&crate::task_stopped(&"task 7 panicked")), "The SQLite task stopped: task 7 panicked");
+    assert_eq!(
+        said(&failure(ffi::SQLITE_ERROR, "no such table: x")),
+        "Database operation failed: Other failure (code 1)"
+    );
+    assert_eq!(said(&crate::task_stopped()), "The SQLite task stopped");
     assert_eq!(said(&crate::execution_unavailable()), "SQLite execution is unavailable");
+}
+
+#[test]
+fn generic_sqlite_errors_keep_the_result_code_without_guessing_from_the_message() {
+    let error = crate::map_error(&rusqlite::Error::SqliteFailure(
+        ffi::Error::new(ffi::SQLITE_ERROR),
+        Some("no such column: private-sqlite-value".into()),
+    ));
+    assert!(matches!(
+        error.diagnostic().unwrap().class,
+        Some(culprit_core::error::FailureClass::Database {
+            kind: culprit_core::error::DatabaseFailure::Other,
+            code: Some(culprit_core::error::DatabaseCode::Number(1)),
+        })
+    ));
+    assert!(!format!("{error:?}").contains("private-sqlite-value"));
+    assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains("private-sqlite-value"));
 }
 
 #[test]

@@ -101,7 +101,7 @@ fn query_store_read_error(error: Error) -> Error {
         }
         _ => message!("provider.mssql.capability.query_store_options"),
     };
-    let mut safe = Error::new(error.code, reason);
+    let mut safe = Error::new(error.code, reason).with_diagnostic_from(&error);
     safe.detail = error.detail;
     safe
 }

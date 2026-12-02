@@ -134,9 +134,9 @@ impl PendingActivityFrame {
     pub(crate) fn native_authority(&self) -> Result<&Context> {
         self.before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())
     }
-    pub(crate) fn require_complete(&self) -> Result<()> {
-        if let Some(error) = &self.baseline.restriction {
-            return Err(error.clone());
+    pub(crate) fn require_complete(&mut self) -> Result<()> {
+        if let Some(error) = self.baseline.restriction.take() {
+            return Err(error);
         }
         if let Some(stop) = self.baseline.coverage.stopped {
             return Err(stop.error());

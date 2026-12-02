@@ -1,7 +1,9 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_core::Secret;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Error, ErrorCode, ProviderReadContext, Result, limits, message,
+    AuthKind, ConnectionSpec, Engine, Error, ErrorCode, ProviderReadContext, Result,
+    error::{DatabaseCode, DatabaseFailure},
+    limits, message,
     telemetry::{CollectionStop, SourceShutdown},
 };
 use ring::rand::{SecureRandom, SystemRandom};
@@ -329,9 +331,19 @@ impl Client {
                     error,
                     ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Tls(_)
                 ) || matches!(error, ureq::Error::Io(ref io) if io.kind() == std::io::ErrorKind::ConnectionRefused);
+                let class = match error {
+                    ureq::Error::Timeout(_) => DatabaseFailure::Timeout,
+                    ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => DatabaseFailure::Timeout,
+                    ureq::Error::HostNotFound
+                    | ureq::Error::ConnectionFailed
+                    | ureq::Error::Tls(_)
+                    | ureq::Error::Io(_) => DatabaseFailure::Unavailable,
+                    _ => DatabaseFailure::Other,
+                };
                 return (
                     before_dispatch,
-                    Err(Error::new(ErrorCode::ConnectionFailed, message!("provider.clickhouse.connect"))),
+                    Err(Error::database(ErrorCode::ConnectionFailed, class, None)
+                        .with_message(message!("provider.clickhouse.connect"))),
                 );
             }
         };
@@ -340,22 +352,10 @@ impl Client {
             .headers()
             .get("X-ClickHouse-Exception-Code")
             .and_then(|v| v.to_str().ok())
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|v| v.parse::<u32>().ok());
         if !status.is_success() || code.is_some() {
-            let failure = match code {
-                Some(516) => Error::new(ErrorCode::AuthFailed, message!("provider.clickhouse.credentials")),
-                Some(164 | 452) => Error::new(ErrorCode::PermissionDenied, message!("provider.clickhouse.profile")),
-                Some(497) => Error::new(ErrorCode::PermissionDenied, message!("provider.clickhouse.permission")),
-                Some(159) => Error::new(ErrorCode::Timeout, message!("provider.clickhouse.timeout")),
-                Some(code) => Error::new(
-                    ErrorCode::QueryFailed,
-                    message!("provider.clickhouse.native", status = status.as_u16(), code = code),
-                ),
-                None => Error::new(
-                    ErrorCode::ConnectionFailed,
-                    message!("provider.clickhouse.gateway", status = status.as_u16()),
-                ),
-            };
+            let failure = clickhouse_failure(status.as_u16(), code);
             let consistent = reply.headers().get("X-ClickHouse-Query-Id").is_none_or(|v| v.as_bytes() == id.as_bytes());
             return (code.is_some() && consistent, Err(failure));
         }
@@ -369,5 +369,64 @@ impl Client {
             session.established.store(true, Ordering::Release);
         }
         (matching_id && bytes.is_ok(), if matching_id { bytes } else { Err(invalid_response()) })
+    }
+}
+
+fn clickhouse_failure(status: u16, code: Option<u32>) -> Error {
+    use culprit_core::error::DatabaseFailure as Class;
+
+    let (business_code, class, hint) = match code {
+        Some(516) => (ErrorCode::AuthFailed, Class::Permission, Some(message!("provider.clickhouse.credentials"))),
+        Some(164) => (ErrorCode::PermissionDenied, Class::Permission, Some(message!("provider.clickhouse.profile"))),
+        Some(452) => (ErrorCode::PermissionDenied, Class::Other, Some(message!("provider.clickhouse.profile"))),
+        Some(497) => (ErrorCode::PermissionDenied, Class::Permission, Some(message!("provider.clickhouse.permission"))),
+        Some(159) => (ErrorCode::Timeout, Class::Timeout, Some(message!("provider.clickhouse.timeout"))),
+        Some(394) => (ErrorCode::QueryFailed, Class::Cancelled, None),
+        Some(47 | 60 | 81) => (ErrorCode::QueryFailed, Class::MissingObject, None),
+        Some(62) => (ErrorCode::QueryFailed, Class::Syntax, None),
+        Some(_) => (ErrorCode::QueryFailed, Class::Other, None),
+        None if matches!(status, 401 | 403) => (ErrorCode::ConnectionFailed, Class::Permission, None),
+        None => (ErrorCode::ConnectionFailed, Class::Other, None),
+    };
+    let failure = Error::database(business_code, class, code.map(DatabaseCode::Number));
+    let message = match code {
+        Some(_) => message!("provider.clickhouse.native", status = status, failure = failure.message_source()),
+        None => message!("provider.clickhouse.gateway", status = status),
+    };
+    let failure = failure.with_message(message);
+    match hint {
+        Some(hint) => failure.with_hint(hint),
+        None => failure,
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn settings_constraints_and_unclassified_http_failures_are_neutral() {
+        for (status, code) in [(500, Some(452)), (500, None), (400, None), (429, None)] {
+            let error = clickhouse_failure(status, code);
+            assert_eq!(
+                error.diagnostic().unwrap().class,
+                Some(culprit_core::error::FailureClass::Database {
+                    kind: DatabaseFailure::Other,
+                    code: code.map(DatabaseCode::Number),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn exception_codes_survive_classification_and_there_is_no_native_body_detail() {
+        let error = clickhouse_failure(403, Some(497));
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(497)));
+        assert_eq!(
+            error.message,
+            "ClickHouse returned HTTP 403. Database operation failed: Permission denied (code 497)"
+        );
+        assert!(culprit_core::error::local_operation_error_detail(&error).is_none());
     }
 }

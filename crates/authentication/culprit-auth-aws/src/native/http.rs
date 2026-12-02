@@ -1,7 +1,11 @@
 use super::{TemporaryKeys, auth_error, role_name_is_valid};
 use crate::access_keys::valid_secret;
 use culprit_auth::AccessKeyCredential;
-use culprit_core::{Error, Result, Secret, t};
+use culprit_core::{
+    Error, Result, Secret,
+    error::{FailureClass, HttpFailure},
+    t,
+};
 use serde::Deserialize;
 use std::{
     fs::OpenOptions,
@@ -187,7 +191,9 @@ fn reply(
 ) -> Result<Zeroizing<Vec<u8>>> {
     let mut response = response.map_err(|_| unavailable())?;
     if response.status() != StatusCode::OK {
-        return Err(unavailable());
+        let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+        let failure = HttpFailure::from_headers(response.status().as_u16(), retry_after);
+        return Err(unavailable().with_class(FailureClass::Http(failure)));
     }
     read_bounded(response.body_mut().as_reader(), limit).ok_or_else(unavailable)
 }
@@ -221,6 +227,23 @@ fn metadata_credentials_invalid() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_token_replies_keep_typed_status_without_the_body() {
+        for unavailable in [sts_unavailable, metadata_unavailable] {
+            let response = Response::builder()
+                .status(429)
+                .header("Retry-After", "23")
+                .body(ureq::Body::builder().data(b"private-metadata-canary".to_vec()))
+                .unwrap();
+            let error = reply(Ok(response), MAX_REPLY_BYTES, unavailable).unwrap_err();
+            assert_eq!(
+                error.diagnostic().unwrap().class,
+                Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) }))
+            );
+            assert!(!format!("{error:?}").contains("canary"));
+        }
+    }
 
     #[test]
     fn metadata_header_redacts_the_session_token_in_debug_output() {

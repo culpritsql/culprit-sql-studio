@@ -12,24 +12,6 @@ use culprit_plans::mssql;
 /// Column name SQL Server gives the XML plan returned by SET SHOWPLAN_XML / SET STATISTICS XML.
 const SHOWPLAN_COLUMN_MARKER: &str = "Showplan";
 
-/// SHOWPLAN compiles the text as it is: an application's parameters (`@P1`) aren't declared there, and SQL Server
-/// can't plan a statement whose values it can't see the type of.
-pub(crate) fn parameter_error(e: culprit_core::Error) -> culprit_core::Error {
-    // Query Store keeps an application's text with its parameter list in front: `(@P1 int)SELECT …`.
-    if e.message.contains("only allowed for parameterized queries") {
-        return culprit_core::Error::invalid(t!("provider.mssql.statement.parameter_list"))
-            .with_hint(t!("provider.mssql.statement.parameter_list.hint"));
-    }
-    if !e.message.contains("Must declare the scalar variable") {
-        return e;
-    }
-    let message = match e.message.split('"').nth(1) {
-        Some(name) => t!("provider.mssql.statement.undeclared", name = name),
-        None => t!("provider.mssql.statement.undeclared_unnamed"),
-    };
-    culprit_core::Error::invalid(message).with_hint(t!("provider.mssql.statement.undeclared.hint"))
-}
-
 /// The person's SQL as sent to run: marked as Culprit's own after each statement keyword, so what Query Store records of
 /// it stays out of the application's workload. What they wrote, and what they get back, stays theirs. SHOWPLAN
 /// (estimated plans, statement types) compiles without running, and Query Store records none of it: that text goes
@@ -54,8 +36,13 @@ pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<P
 }
 
 /// The server's own reading of a batch, without running it: SHOWPLAN compiles every statement and executes none.
-pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<Vec<String>> {
-    execute(client, "SET SHOWPLAN_XML ON").await.map_err(map_error)?;
+pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<Option<Vec<String>>> {
+    const SHOWPLAN_DENIED: u32 = 262;
+    match execute(client, "SET SHOWPLAN_XML ON").await {
+        Ok(_) => {}
+        Err(tiberius::error::Error::Server(token)) if token.code() == SHOWPLAN_DENIED => return Ok(None),
+        Err(error) => return Err(map_error(error)),
+    }
     let documents = collect_plans(client, sql).await;
     let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
     let documents = documents?;
@@ -64,7 +51,7 @@ pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<
     for xml in &documents {
         types.extend(mssql::statement_types(xml)?);
     }
-    Ok(types)
+    Ok(Some(types))
 }
 
 /// Runs the statement to measure it. SQL Server has no read-only transactions, so it always runs inside one that is
@@ -120,11 +107,30 @@ fn is_wrapper_plan(xml: &str) -> bool {
         })
 }
 
+/// Advice for application statements copied with their parameter declarations or without their parameter values.
+fn statement_error(native: tiberius::error::Error) -> Error {
+    let code = native.code();
+    let mut error = map_error(native);
+    let (message, hint) = match code {
+        Some(1050) => (
+            culprit_core::message!("provider.mssql.statement.parameter_list"),
+            culprit_core::message!("provider.mssql.statement.parameter_list.hint"),
+        ),
+        Some(137) => (
+            culprit_core::message!("provider.mssql.statement.undeclared_unnamed"),
+            culprit_core::message!("provider.mssql.statement.undeclared.hint"),
+        ),
+        _ => return error,
+    };
+    error.code = ErrorCode::InvalidInput;
+    error.with_message(message).with_hint(hint)
+}
+
 /// Every plan document the batch produced; SHOWPLAN returns one per batch, STATISTICS XML one per statement.
 async fn collect_plans(client: &mut MsClient, sql: &str) -> Result<Vec<String>> {
-    let mut stream = client.simple_query(sql).await.map_err(map_error)?.into_row_stream();
+    let mut stream = client.simple_query(sql).await.map_err(statement_error)?.into_row_stream();
     let mut documents = Vec::new();
-    while let Some(row) = stream.try_next().await.map_err(map_error)? {
+    while let Some(row) = stream.try_next().await.map_err(statement_error)? {
         let is_plan = row.columns().first().is_some_and(|c| c.name().contains(SHOWPLAN_COLUMN_MARKER));
         if !is_plan {
             continue;
@@ -152,13 +158,13 @@ pub(crate) fn best_plan(documents: &[String]) -> Result<Plan> {
 /// Retain bounded display rows and drain the batch, including late errors and write completion.
 pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize) -> Result<ResultSet> {
     let started = Instant::now();
-    let mut stream = client.simple_query(marked(sql)).await.map_err(map_error)?;
+    let mut stream = client.simple_query(marked(sql)).await.map_err(statement_error)?;
     let mut columns: Vec<String> = Vec::new();
     let mut rows = Vec::new();
     let mut budget = culprit_core::limits::ResultBudget::new(limit);
     let mut result_sets = 0usize;
     let mut first_index: Option<usize> = None;
-    while let Some(item) = stream.try_next().await.map_err(map_error)? {
+    while let Some(item) = stream.try_next().await.map_err(statement_error)? {
         match item {
             QueryItem::Metadata(meta) => {
                 result_sets += 1;
@@ -230,7 +236,7 @@ pub(crate) fn committed() -> String {
 /// the RPC path, which reports how many rows each statement touched. It runs in autocommit, so it is committed.
 pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Result<ResultSet> {
     let started = Instant::now();
-    let done = client.execute(marked(sql), &[]).await.map_err(map_error)?;
+    let done = client.execute(marked(sql), &[]).await.map_err(statement_error)?;
     let affected: u64 = done.rows_affected().iter().sum();
     Ok(ResultSet {
         columns: Vec::new(),
@@ -357,26 +363,5 @@ mod tests {
         assert!(is_wrapper_plan(wrapper));
         assert!(!is_wrapper_plan(users));
         assert!(!is_wrapper_plan("<ShowPlanXML/>"), "no statement text: keep it and let parsing decide");
-    }
-}
-
-#[cfg(test)]
-mod parameter_tests {
-    use super::parameter_error;
-    use culprit_core::{Error, ErrorCode};
-
-    #[test]
-    fn undeclared_parameters_get_a_plain_hint() {
-        let raw = Error::new(ErrorCode::QueryFailed, "Must declare the scalar variable \"@P1\".");
-        let mapped = parameter_error(raw);
-        assert_eq!(mapped.message, "This statement uses @P1, which SQL Server needs a value for");
-        assert!(mapped.hint.as_deref().is_some_and(|h| h.contains("sample value")));
-        let prefixed = parameter_error(Error::new(
-            ErrorCode::QueryFailed,
-            "The batch could not be analyzed because of compile errors. This syntax is only allowed for parameterized queries.",
-        ));
-        assert!(prefixed.message.starts_with("This text starts with a parameter list"), "{}", prefixed.message);
-        let other = parameter_error(Error::new(ErrorCode::QueryFailed, "Invalid object name 'x'."));
-        assert_eq!(other.message, "Invalid object name 'x'.");
     }
 }

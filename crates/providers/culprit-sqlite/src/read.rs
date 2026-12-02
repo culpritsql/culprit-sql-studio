@@ -133,7 +133,7 @@ impl FileReader {
             result
         });
         let result = match tokio::time::timeout(remaining, &mut task).await {
-            Ok(result) => result.map_err(|error| task_stopped(&error)),
+            Ok(result) => result.map_err(|_| task_stopped()),
             Err(_) => {
                 cancellation.0.interrupt();
                 drop(guard);
@@ -164,7 +164,12 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
             .with_hint(culprit_core::t!("provider.sqlite.open.no_file.hint")));
         }
         Err(error) => {
-            return Err(culprit_core::Error::new(culprit_core::ErrorCode::ConnectionFailed, error.to_string()));
+            return Err(culprit_core::Error::database(
+                culprit_core::ErrorCode::ConnectionFailed,
+                culprit_core::error::DatabaseFailure::Unavailable,
+                None,
+            )
+            .attach_native_detail(error.to_string()));
         }
     }
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)

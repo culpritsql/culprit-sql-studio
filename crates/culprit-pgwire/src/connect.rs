@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
-    aws_iam_host_allowed, entra_host_allowed, t, transport_error,
+    aws_iam_host_allowed, entra_host_allowed, message, t, transport_error,
 };
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -325,19 +326,25 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
                 .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint")));
         }
     };
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::internal(t!("provider.postgres.connect.tls_setup_failed", error = e.to_string())))?;
+    let builder =
+        ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| {
+            Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
+                .with_message(message!("provider.postgres.connect.tls_setup_failed"))
+                .attach_native_detail(e.to_string())
+        })?;
     let config = match verification {
         Verification::None => builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate(provider)))
             .with_no_client_auth(),
         Verification::Chain => {
-            let inner =
-                WebPkiServerVerifier::builder_with_provider(Arc::new(roots(root_cert)?), provider).build().map_err(
-                    |e| Error::internal(t!("provider.postgres.connect.tls_setup_failed", error = e.to_string())),
-                )?;
+            let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots(root_cert)?), provider)
+                .build()
+                .map_err(|e| {
+                    Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
+                        .with_message(message!("provider.postgres.connect.tls_setup_failed"))
+                        .attach_native_detail(e.to_string())
+                })?;
             builder.dangerous().with_custom_certificate_verifier(Arc::new(IgnoreHostname(inner))).with_no_client_auth()
         }
         Verification::Full => builder.with_root_certificates(roots(root_cert)?).with_no_client_auth(),
@@ -355,10 +362,15 @@ fn roots(extra_pem: Option<&str>) -> Result<RootCertStore> {
     let mut store = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let Some(path) = extra_pem else { return Ok(store) };
     let certs = CertificateDer::pem_file_iter(path).map_err(|e| {
-        Error::invalid(t!("provider.postgres.connect.unreadable_root_cert", path = path, error = e.to_string()))
+        Error::database(ErrorCode::InvalidInput, DatabaseFailure::Other, None)
+            .with_message(message!("provider.postgres.connect.unreadable_root_cert", path = path))
+            .attach_native_detail(e.to_string())
     })?;
-    let invalid =
-        |e: String| Error::invalid(t!("provider.postgres.connect.invalid_certificate", path = path, error = e));
+    let invalid = |text: String| {
+        Error::database(ErrorCode::InvalidInput, DatabaseFailure::Other, None)
+            .with_message(message!("provider.postgres.connect.invalid_certificate", path = path))
+            .attach_native_detail(text)
+    };
     for cert in certs {
         let cert = cert.map_err(|e| invalid(e.to_string()))?;
         store.add(cert).map_err(|e| invalid(e.to_string()))?;
@@ -475,20 +487,30 @@ fn map_connect_error(error: tokio_postgres::Error, host: &str, port: u16) -> Err
     if error.as_db_error().is_some() {
         return map_error(error);
     }
-    let message = full_message(&error);
-    let lower = message.to_ascii_lowercase();
+    let native_detail = full_message(&error);
+    let public_error = connection_failure(&error, &native_detail, host, port);
+    let class = match io_kind(&error) {
+        Some(std::io::ErrorKind::TimedOut) => DatabaseFailure::Timeout,
+        Some(_) => DatabaseFailure::Unavailable,
+        None => DatabaseFailure::Other,
+    };
+    public_error.with_class(FailureClass::Database { kind: class, code: None }).attach_native_detail(native_detail)
+}
+
+fn connection_failure(error: &tokio_postgres::Error, detail: &str, host: &str, port: u16) -> Error {
+    let lower = detail.to_ascii_lowercase();
     let port = port.to_string();
     let timed_out = || {
-        Error::new(ErrorCode::Timeout, t!("provider.postgres.connect.timed_out", host = host, port = &port))
-            .with_hint(t!("provider.postgres.connect.timed_out_hint"))
+        Error::new(ErrorCode::Timeout, message!("provider.postgres.connect.timed_out", host = host, port = &port))
+            .with_hint(message!("provider.postgres.connect.timed_out_hint"))
     };
-    match io_kind(&error) {
+    match io_kind(error) {
         Some(std::io::ErrorKind::ConnectionRefused) => {
             return Error::new(
                 ErrorCode::ConnectionFailed,
-                t!("provider.postgres.connect.refused", host = host, port = &port),
+                message!("provider.postgres.connect.refused", host = host, port = &port),
             )
-            .with_hint(t!("provider.postgres.connect.refused_hint"));
+            .with_hint(message!("provider.postgres.connect.refused_hint"));
         }
         Some(std::io::ErrorKind::TimedOut) => return timed_out(),
         _ => {}
@@ -496,79 +518,81 @@ fn map_connect_error(error: tokio_postgres::Error, host: &str, port: u16) -> Err
     if lower.contains("timeout") {
         return timed_out();
     }
-    if lower.contains("invalid peer certificate") {
-        return Error::new(ErrorCode::ConnectionFailed, message)
-            .with_hint(t!("provider.postgres.connect.untrusted_certificate_hint"))
-            .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
-    }
     if lower.contains("tls") || lower.contains("certificate") || lower.contains("ssl") {
-        return Error::new(ErrorCode::ConnectionFailed, message)
-            .with_hint(t!("provider.postgres.connect.tls_failed_hint"))
+        let hint = if lower.contains("invalid peer certificate") {
+            message!("provider.postgres.connect.untrusted_certificate_hint")
+        } else {
+            message!("provider.postgres.connect.tls_failed_hint")
+        };
+        return Error::new(ErrorCode::ConnectionFailed, message!("provider.postgres.connect.tls_failed"))
+            .with_hint(hint)
             .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
     }
     if lower.contains("failed to lookup")
         || lower.contains("nodename nor servname")
         || lower.contains("name or service not known")
     {
-        return Error::new(ErrorCode::ConnectionFailed, t!("provider.postgres.connect.unresolved_host", host = host))
-            .with_hint(t!("provider.postgres.connect.unresolved_host_hint"));
+        return Error::new(
+            ErrorCode::ConnectionFailed,
+            message!("provider.postgres.connect.unresolved_host", host = host),
+        )
+        .with_hint(message!("provider.postgres.connect.unresolved_host_hint"));
     }
     if lower.contains("password missing") {
-        return Error::new(ErrorCode::AuthFailed, t!("provider.postgres.connect.no_password"))
-            .with_hint(t!("provider.postgres.connect.no_password_hint"));
+        return Error::new(ErrorCode::AuthFailed, message!("provider.postgres.connect.no_password"))
+            .with_hint(message!("provider.postgres.connect.no_password_hint"));
     }
     if lower.contains("authentication") {
-        return Error::new(ErrorCode::AuthFailed, message)
-            .with_hint(t!("provider.postgres.connect.rejected_password_hint"));
+        return Error::new(ErrorCode::AuthFailed, message!("provider.postgres.connect.auth_failed"))
+            .with_hint(message!("provider.postgres.connect.rejected_password_hint"));
     }
-    Error::new(ErrorCode::ConnectionFailed, message)
+    Error::new(ErrorCode::ConnectionFailed, message!("provider.postgres.connect.failed"))
 }
 
 pub fn map_error(error: tokio_postgres::Error) -> Error {
     let Some(db) = error.as_db_error() else {
-        let message = full_message(&error);
-        if error.is_closed() {
-            return Error::new(ErrorCode::ConnectionFailed, t!("provider.postgres.connect.closed"));
-        }
-        return Error::new(ErrorCode::QueryFailed, message);
+        let safe = if error.is_closed() {
+            Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None)
+                .with_message(message!("provider.postgres.connect.closed"))
+        } else {
+            let class = match io_kind(&error) {
+                Some(std::io::ErrorKind::TimedOut) => DatabaseFailure::Timeout,
+                Some(_) => DatabaseFailure::Unavailable,
+                None => DatabaseFailure::Other,
+            };
+            Error::database(ErrorCode::QueryFailed, class, None)
+        };
+        return safe.attach_native_detail(full_message(&error));
     };
-    let mut message = db.message().to_string();
-    if let Some(detail) = db.detail() {
-        message.push_str(&format!(" ({detail})"));
-    }
     let code = db.code().code();
+    let (business_code, hint) = match code {
+        "28P01" | "28000" => (ErrorCode::AuthFailed, Some(message!("provider.postgres.error.auth_hint"))),
+        "42501" => (ErrorCode::PermissionDenied, Some(message!("provider.postgres.error.permission_hint"))),
+        "57014" => (ErrorCode::Timeout, Some(message!("provider.postgres.error.timeout_hint"))),
+        "55P03" => (ErrorCode::Timeout, Some(message!("provider.postgres.error.lock_timeout_hint"))),
+        "3D000" => (ErrorCode::NotFound, Some(message!("provider.postgres.error.database_hint"))),
+        "53300" => (ErrorCode::ConnectionFailed, Some(message!("provider.postgres.error.no_slots_hint"))),
+        "25006" => (ErrorCode::PermissionDenied, Some(message!("provider.postgres.error.read_only_hint"))),
+        "42601" | "42P01" | "42703" | "42883" | "42P02" => (ErrorCode::InvalidInput, None),
+        _ => (ErrorCode::QueryFailed, None),
+    };
+    let native_code = DatabaseCode::sql_state(code);
+    let class = native_code.map_or(DatabaseFailure::Other, |_| sqlstate_class(code));
+    let safe = Error::database(business_code, class, native_code).attach_native_detail(db.to_string());
+    match hint {
+        Some(hint) => safe.with_hint(hint),
+        None => safe,
+    }
+}
+
+fn sqlstate_class(code: &str) -> DatabaseFailure {
     match code {
-        "28P01" | "28000" => {
-            Error::new(ErrorCode::AuthFailed, message).with_hint(t!("provider.postgres.error.auth_hint"))
-        }
-        "42501" => {
-            Error::new(ErrorCode::PermissionDenied, message).with_hint(t!("provider.postgres.error.permission_hint"))
-        }
-        "57014" => Error::new(ErrorCode::Timeout, message).with_hint(t!("provider.postgres.error.timeout_hint")),
-        "55P03" => Error::new(ErrorCode::Timeout, message).with_hint(t!("provider.postgres.error.lock_timeout_hint")),
-        "3D000" => Error::new(ErrorCode::NotFound, message).with_hint(t!("provider.postgres.error.database_hint")),
-        "53300" => {
-            Error::new(ErrorCode::ConnectionFailed, message).with_hint(t!("provider.postgres.error.no_slots_hint"))
-        }
-        "25006" => {
-            Error::new(ErrorCode::PermissionDenied, message).with_hint(t!("provider.postgres.error.read_only_hint"))
-        }
-        "42601" | "42P01" | "42703" | "42883" | "42P02" => {
-            let hint = db.hint().map(str::to_string);
-            let e = Error::new(ErrorCode::InvalidInput, message);
-            match hint {
-                Some(h) => e.with_hint(h),
-                None => e,
-            }
-        }
-        _ => {
-            let hint = db.hint().map(str::to_string);
-            let e = Error::new(ErrorCode::QueryFailed, format!("{message} [{code}]"));
-            match hint {
-                Some(h) => e.with_hint(h),
-                None => e,
-            }
-        }
+        "42501" | "25006" => DatabaseFailure::Permission,
+        "3D000" | "3F000" | "42P01" | "42703" | "42883" | "42704" => DatabaseFailure::MissingObject,
+        "42601" => DatabaseFailure::Syntax,
+        "08001" | "08003" | "08006" | "53300" | "57P01" | "57P02" | "57P03" => DatabaseFailure::Unavailable,
+        _ if code.starts_with("28") => DatabaseFailure::Permission,
+        _ => DatabaseFailure::Other,
     }
 }
 
@@ -579,6 +603,14 @@ pub fn sql_state(error: &tokio_postgres::Error) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_sqlstates_keep_the_neutral_class() {
+        for code in ["57014", "55P03", "42P02", "08004", "08007", "08P01"] {
+            assert_eq!(sqlstate_class(code), DatabaseFailure::Other, "{code}");
+        }
+        assert_eq!(sqlstate_class("08006"), DatabaseFailure::Unavailable);
+    }
 
     struct Route;
     #[async_trait::async_trait]
@@ -706,7 +738,7 @@ mod tests {
         let mut s = spec(Some("verify-full"));
         s.options.insert("sslrootcert".into(), "/nonexistent/culprit-ca.pem".into());
         let (message, hint) = refused(&s);
-        assert!(message.starts_with("Cannot read sslrootcert `/nonexistent/culprit-ca.pem`: "), "{message}");
+        assert_eq!(message, "Cannot read sslrootcert `/nonexistent/culprit-ca.pem`");
         assert_eq!(hint, None);
     }
 }

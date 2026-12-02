@@ -64,7 +64,7 @@ impl QueryRead for Conn {
                 let mut rows = self.read(sql, vec![], 1).await?;
                 Ok(rows.pop())
             }
-            Err(error) => Err(crate::connect::map_error(error)),
+            Err(error) => Err(crate::connect::map_explain_error(error)),
         }
     }
     async fn read(&mut self, sql: &str, parameters: Vec<Value>, row_limit: usize) -> Result<Vec<Rec>> {

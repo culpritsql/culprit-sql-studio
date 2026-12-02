@@ -20,3 +20,19 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     StarvationBurstStart, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
     run_worker_starvation_case, save_worker_starvation_receipt,
 };
+
+/// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
+pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {
+    let host = std::net::Ipv4Addr::LOCALHOST.to_string();
+    let mut config = tiberius::Config::new();
+    config.host(&host);
+    config.port(port);
+    config.encryption(tiberius::EncryptionLevel::NotSupported);
+    config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
+    crate::MssqlProvider {
+        endpoint_host: host,
+        endpoint_port: port,
+        environment: culprit_core::Environment::Development,
+        pool: std::sync::Arc::new(crate::Pool::new(config, None)),
+    }
+}

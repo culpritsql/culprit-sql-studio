@@ -23,6 +23,9 @@ struct Replay {
     report: Arc<Report>,
 }
 
+#[path = "tools/native_failures.rs"]
+mod native_failures;
+
 #[async_trait]
 impl Provider for Replay {
     fn engine(&self) -> Engine {

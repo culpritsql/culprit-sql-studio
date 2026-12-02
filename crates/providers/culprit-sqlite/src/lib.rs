@@ -71,30 +71,42 @@ fn open(path: &std::path::Path) -> Result<Connection> {
     Ok(conn)
 }
 
-pub(crate) fn map_error(e: &rusqlite::Error) -> Error {
-    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
-        return Error::new(ErrorCode::Timeout, culprit_core::message!("provider.sqlite.error.interrupted"))
-            .with_hint(culprit_core::message!("provider.sqlite.error.interrupted.hint"));
-    }
-    let message = e.to_string();
-    let code = match e.sqlite_error_code() {
-        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => ErrorCode::Timeout,
-        Some(rusqlite::ErrorCode::ReadOnly) => ErrorCode::PermissionDenied,
-        Some(rusqlite::ErrorCode::NotADatabase) => ErrorCode::InvalidInput,
-        Some(rusqlite::ErrorCode::CannotOpen) => ErrorCode::ConnectionFailed,
-        _ => ErrorCode::QueryFailed,
+pub(crate) fn map_error(error: &rusqlite::Error) -> Error {
+    use culprit_core::error::DatabaseFailure as Class;
+    use rusqlite::ErrorCode as Native;
+    let (business_code, class) = match error.sqlite_error_code() {
+        Some(Native::OperationInterrupted) => (ErrorCode::Timeout, Class::Cancelled),
+        Some(Native::DatabaseBusy)
+            if error.sqlite_error().is_some_and(|error| error.extended_code == rusqlite::ffi::SQLITE_BUSY_TIMEOUT) =>
+        {
+            (ErrorCode::Timeout, Class::Timeout)
+        }
+        Some(Native::DatabaseBusy | Native::DatabaseLocked) => (ErrorCode::Timeout, Class::Contention),
+        Some(Native::ReadOnly | Native::PermissionDenied | Native::AuthorizationForStatementDenied) => {
+            (ErrorCode::PermissionDenied, Class::Permission)
+        }
+        Some(Native::NotADatabase) => (ErrorCode::InvalidInput, Class::Other),
+        Some(Native::CannotOpen) => (ErrorCode::ConnectionFailed, Class::Unavailable),
+        _ => (ErrorCode::QueryFailed, Class::Other),
     };
-    let error = Error::new(code, message);
-    match code {
-        ErrorCode::Timeout => error.with_hint(culprit_core::message!("provider.sqlite.error.busy.hint")),
-        ErrorCode::PermissionDenied => error.with_hint(culprit_core::message!("provider.sqlite.error.read_only.hint")),
-        _ => error,
+    let code = error
+        .sqlite_error()
+        .and_then(|code| u32::try_from(code.extended_code).ok())
+        .map(culprit_core::error::DatabaseCode::Number);
+    let classified = Error::database(business_code, class, code).attach_native_detail(error.to_string());
+    match class {
+        Class::Cancelled => classified.with_hint(culprit_core::message!("provider.sqlite.error.interrupted.hint")),
+        Class::Timeout | Class::Contention => {
+            classified.with_hint(culprit_core::message!("provider.sqlite.error.busy.hint"))
+        }
+        Class::Permission => classified.with_hint(culprit_core::message!("provider.sqlite.error.read_only.hint")),
+        _ => classified,
     }
 }
 
-/// The blocking task running SQLite's calls ended without an answer (`error`).
-pub(crate) fn task_stopped(error: &dyn std::fmt::Display) -> Error {
-    Error::internal(t!("provider.sqlite.error.task_stopped", error = error.to_string()))
+/// The blocking task running SQLite's calls ended without an answer.
+pub(crate) fn task_stopped() -> Error {
+    Error::internal(culprit_core::message!("provider.sqlite.error.task_stopped"))
 }
 
 /// The pool of statement workers is closed.
@@ -192,6 +204,28 @@ impl Provider for SqliteProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_extended_busy_timeout_establishes_a_lock_deadline() {
+        use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
+        use rusqlite::ffi::{
+            Error as NativeError, SQLITE_BUSY, SQLITE_BUSY_TIMEOUT, SQLITE_LOCKED, SQLITE_LOCKED_SHAREDCACHE,
+        };
+
+        for (code, kind) in [
+            (SQLITE_BUSY, DatabaseFailure::Contention),
+            (SQLITE_LOCKED, DatabaseFailure::Contention),
+            (SQLITE_LOCKED_SHAREDCACHE, DatabaseFailure::Contention),
+            (SQLITE_BUSY_TIMEOUT, DatabaseFailure::Timeout),
+        ] {
+            let error = map_error(&rusqlite::Error::SqliteFailure(NativeError::new(code), None));
+            assert_eq!(
+                error.diagnostic().unwrap().class,
+                Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code.try_into().unwrap())) })
+            );
+        }
+    }
+
     use culprit_core::{NewIndex, Online};
 
     // Expensive before its first row, but finite: a broken interrupt must fail the test without hanging runtime shutdown.
@@ -282,7 +316,11 @@ mod tests {
         for result in [provider.run(&sql, 1).await, provider.preview(&sql, 1).await] {
             let error = result.unwrap_err();
             assert_eq!(error.code, ErrorCode::QueryFailed);
-            assert!(error.message.contains("statement too long"), "{error}");
+            assert!(
+                culprit_core::error::local_operation_error_detail(&error)
+                    .is_some_and(|text| text.contains("statement too long")),
+                "{error}"
+            );
         }
         std::fs::remove_file(path).unwrap();
     }

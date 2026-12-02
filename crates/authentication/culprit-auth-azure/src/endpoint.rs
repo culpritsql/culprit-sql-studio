@@ -1,6 +1,9 @@
 //! Only these fixed identity endpoints receive assertions. Response/error bodies never become diagnostics.
 use super::*;
-use culprit_core::Secret;
+use culprit_core::{
+    Secret,
+    error::{FailureClass, HttpFailure},
+};
 use std::{io::Read, sync::OnceLock};
 const IDENTITY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 64 * 1024;
@@ -12,6 +15,7 @@ pub(super) struct IdentityRequest {
 }
 pub(super) struct IdentityReply {
     pub status: u16,
+    pub failure: HttpFailure,
     pub access_token: Option<Secret>,
     pub token_type: Option<String>,
     pub resource: Option<String>,
@@ -22,17 +26,29 @@ pub(super) struct IdentityReply {
 impl IdentityReply {
     fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Self> {
         let status = response.status().as_u16();
-        let bytes =
-            response.body_mut().with_config().limit(MAX_REPLY_BYTES).read_to_vec().map_err(|_| transport_error())?;
+        let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+        let failure = HttpFailure::from_headers(status, retry_after);
+        let classify = |error: Error| {
+            if status == 200 { error } else { error.with_class(FailureClass::Http(failure)) }
+        };
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_REPLY_BYTES)
+            .read_to_vec()
+            .map_err(|_| classify(transport_error()))?;
         let bytes = Zeroizing::new(bytes);
-        let json = serde_json::from_slice(&bytes).map_err(|_| authentication_error())?;
-        Ok(IdentityReply::from_json(status, json))
+        let json = serde_json::from_slice(&bytes).map_err(|_| classify(authentication_error()))?;
+        let mut reply = IdentityReply::from_json(status, json);
+        reply.failure = failure;
+        Ok(reply)
     }
 
     pub(super) fn from_json(status: u16, mut json: serde_json::Value) -> Self {
         use crate::interactive_http::{seconds, take_text};
         Self {
             status,
+            failure: HttpFailure::from_status(status),
             access_token: take_text(&mut json, "access_token").map(Secret::from),
             token_type: take_text(&mut json, "token_type"),
             resource: take_text(&mut json, "resource"),
@@ -126,6 +142,23 @@ fn transport_error() -> Error {
 #[cfg(test)]
 mod reply_tests {
     use super::*;
+
+    #[test]
+    fn rejected_identity_replies_keep_header_class_even_when_the_body_cannot_be_read_as_json() {
+        let response = ureq::http::Response::builder()
+            .status(429)
+            .header("Retry-After", "17")
+            .body(ureq::Body::builder().data(b"private-identity-canary".to_vec()))
+            .unwrap();
+        let error = IdentityReply::read(response).err().expect("identity rejected");
+        assert_eq!(error.code, ErrorCode::AuthFailed);
+        assert_eq!(
+            error.diagnostic().unwrap().class,
+            Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(17) }))
+        );
+        assert!(!format!("{error:?}").contains("private-identity-canary"));
+        assert!(!serde_json::to_string(&error).unwrap().contains("private-identity-canary"));
+    }
 
     #[test]
     fn blocking_reader_preserves_the_identity_bound_and_distinguishes_invalid_json() {

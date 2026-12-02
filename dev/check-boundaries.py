@@ -1387,12 +1387,148 @@ def verify_error_locators(root):
                     site = location(rel, body, left, "locate_error!")
                     raise RuntimeError(f"nonliteral error locator forbidden at {site}; use a string literal")
 
+
+NATIVE_ERROR_SINK = re.compile(
+    r"\bError\s*::\s*(?:new|invalid|internal|not_found)|"
+    r"\.\s*(?:with_message|with_hint|note|partial|partial_table|recorded_message)\b|"
+    r"\b(?:CollectorNote|SourceOutcome|SignInEvent\s*::\s*Failed)\s*\{"
+)
+NATIVE_TEXT_EXPRESSION = re.compile(
+    r"\b(?:\w+\s*\.\s*)?(?:stdout|stderr|error_description)\b|"
+    r"\b(?:db|server|token|native_error)\s*\.\s*(?:message|detail|hint)\b|"
+    r"\b(?:reply|response)\s*\.\s*(?:body|body_mut|message|error)\b(?!\s*\.\s*label\s*\()|"
+    r"\b(?:err|error|e|cause|driver_error|native_error|native)\s*\.\s*(?:to_string|as_db_error|into_source)\s*\(|"
+    r"\bfull_message\s*\("
+)
+NATIVE_ERROR_FIELD = re.compile(r"""\b(?:take_text|get)\s*\([^;]*?"(?:error_description|error|message)"|\[\s*"(?:error_description|error|message)"\s*\]""", re.S)
+NATIVE_INTERPOLATION = re.compile(r"\{\s*(?:error|err|e|cause|native_error|stderr|stdout)\s*(?:[:}])")
+NATIVE_FORMAT_ARGUMENT = re.compile(r"""\bformat\s*!\s*\(\s*"[^"\n]*\{[^"\n]*"\s*,\s*&?\s*(?:err|error|e|cause|native_error)\s*[,)]""")
+NATIVE_TEXT_ALIAS = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*([^;]+);")
+NATIVE_FIELD_WRITE = re.compile(r"\.\s*(?:message|hint)\s*=(?!=|>)")
+NATIVE_DIRECT_STRINGIFICATION = re.compile(r"\s*\w+\s*\.\s*to_string\s*\(\s*\)\s*")
+NATIVE_ERROR_MODULE = "crates/culprit-core/src/error.rs"
+NATIVE_AGENT_ADMISSION = "crates/culprit-engine/src/agent.rs"
+# A declaration is included in each Core count. Other entries count call sites only.
+NATIVE_DETAIL_SITES = {
+    "attach_native_detail": {
+        NATIVE_ERROR_MODULE: 1,
+        "crates/culprit-pgwire/src/connect.rs": 7,
+        "crates/providers/culprit-mssql/src/conn.rs": 7,
+        "crates/providers/culprit-mysql/src/connect.rs": 4,
+        "crates/providers/culprit-sqlite/src/lib.rs": 1,
+        "crates/providers/culprit-sqlite/src/read.rs": 1,
+    },
+    "native_detail_for_response": {},
+    "with_native_detail": {},
+    "local_operation_error_detail": {NATIVE_ERROR_MODULE: 1, "crates/culprit-cli/src/output/mod.rs": 1},
+    "mcp_operation_error": {NATIVE_ERROR_MODULE: 1, "crates/culprit-mcp/src/lib.rs": 1},
+    "bind_agent_error_route": {NATIVE_ERROR_MODULE: 1, NATIVE_AGENT_ADMISSION: 1},
+    "run_agent_error_route": {NATIVE_ERROR_MODULE: 1, NATIVE_AGENT_ADMISSION: 3},
+}
+NATIVE_DETAIL_API = re.compile(r"\b(?:" + "|".join(NATIVE_DETAIL_SITES) + r")\b")
+
+
+def verify_native_detail_sites(rel, body, syntax):
+    sites = {}
+    for reference in NATIVE_DETAIL_API.finditer(syntax):
+        name = reference[0]
+        if not re.match(r"\s*(?:<[^\n(]+>)?\s*\(", syntax[reference.end():]):
+            raise RuntimeError(location(rel, body, reference.start(), f"native detail function reference: {name}"))
+        count = sites[name] = sites.get(name, 0) + 1
+        if count > NATIVE_DETAIL_SITES[name].get(rel.as_posix(), 0):
+            raise RuntimeError(location(rel, body, reference.start(), f"unexpected native detail call: {name}"))
+    for name, allowed in NATIVE_DETAIL_SITES.items():
+        expected = allowed.get(rel.as_posix(), 0)
+        if sites.get(name, 0) != expected:
+            raise RuntimeError(f"{rel}: expected {expected} native detail site(s) for {name}")
+
+
+def native_sink_expression(syntax, sink):
+    if sink.re is NATIVE_FIELD_WRITE:
+        end = syntax.find(";", sink.end())
+        return sink.end(), len(syntax) if end < 0 else end
+    opening = re.match(r"\s*([({])", syntax[sink.end():]) if not sink[0].endswith("{") else None
+    if not opening and not sink[0].endswith("{"):
+        return None
+    start = sink.end() + (opening.end() if opening else 0)
+    delimiter = opening[1] if opening else "{"
+    return start, after_balanced(syntax, start, TOKEN_GROUP_END[delimiter], delimiter) - 1
+
+
+def has_native_error_text(body, syntax, aliases):
+    if NATIVE_TEXT_EXPRESSION.search(syntax) or NATIVE_ERROR_FIELD.search(body):
+        return True
+    format_uses = ("format!" in body or "t!(" in body or "message!(" in body)
+    literals = tuple(token[0] for token in RUST_TOKENS.finditer(body) if token[0].startswith(('"', 'r')))
+    if format_uses and (any(NATIVE_INTERPOLATION.search(literal) for literal in literals)
+                        or NATIVE_FORMAT_ARGUMENT.search(body)):
+        return True
+    return any(
+        re.search(rf"\b{re.escape(alias)}\b", syntax)
+        or format_uses and any(re.search(rf"\{{\s*{re.escape(alias)}\s*[:}}]", literal) for literal in literals)
+        for alias in aliases
+    )
+
+
+def verify_native_failure_text(root, rust):
+    """Ratchet explicit native-detail API identifiers and selected public diagnostic writes.
+
+    In production provider, pgwire, and auth Rust this checks Error::{new,invalid,internal,not_found},
+    .with_message/.with_hint, .note/.partial/.partial_table/.recorded_message, .message/.hint assignments,
+    and CollectorNote/SourceOutcome/SignInEvent::Failed literals. It sees direct receiver.to_string()
+    arguments to those constructors (any receiver name) and simple let aliases in the enclosing block.
+    It recognizes stdout/stderr/error_description, db/server/token/native_error message/detail/hint,
+    reply/response body/message/error, known formatting names (err/error/e/cause/native_error),
+    driver_error/native stringification, full_message, literal JSON field accesses and simple aliases.
+    It does not resolve types, flow across functions, destructuring, macro expansion, or dependency logging.
+    The rest of the guarantee rests on the error and admission types and review.
+    """
+    sources = tuple(path.relative_to(root).as_posix() + "/" for path in (root / "crates/providers").glob("*/src"))
+    authentication = tuple(path.relative_to(root).as_posix() + "/"
+                           for path in (root / "crates/authentication").glob("*/src"))
+    adapters = (*sources, *authentication, "crates/culprit-pgwire/src/")
+    for path in boundary_source_files(root):
+        rel = path.relative_to(root)
+        adapter = rel.as_posix().startswith(adapters)
+        if "tests" in rel.parts or "examples" in rel.parts:
+            continue
+        if not adapter and not any(rel.as_posix() in sites for sites in NATIVE_DETAIL_SITES.values()):
+            if not NATIVE_DETAIL_API.search(path.read_text()):
+                continue
+        body = rust.read(path).code
+        syntax = mask_tokens(body, literals=True)
+        verify_native_detail_sites(rel, body, syntax)
+        if not adapter:
+            continue
+        for sink in (*NATIVE_ERROR_SINK.finditer(syntax), *NATIVE_FIELD_WRITE.finditer(syntax)):
+            expression = native_sink_expression(syntax, sink)
+            if expression is None:
+                continue
+            start, end = expression
+            block, _ = containing_block(syntax, sink.start())
+            aliases = set()
+            direct_constructor = sink[0].startswith("Error")
+            for binding in NATIVE_TEXT_ALIAS.finditer(syntax, block, sink.start()):
+                left, right = binding.span(2)
+                if (has_native_error_text(body[left:right], syntax[left:right], aliases)
+                        or direct_constructor and NATIVE_DIRECT_STRINGIFICATION.fullmatch(syntax[left:right])):
+                    aliases.add(binding[1])
+            arguments = syntax[start:end]
+            direct_string = direct_constructor and any(
+                NATIVE_DIRECT_STRINGIFICATION.fullmatch(syntax[left:right])
+                for left, right in locator_arguments(syntax, start, end)
+            )
+            if direct_string or has_native_error_text(body[start:end], arguments, aliases):
+                raise RuntimeError(location(rel, body, sink.start(), "native failure text reaches a public diagnostic"))
+
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
     verify_error_locators(root)
+    verify_native_failure_text(root, rust)
     verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.

@@ -1,0 +1,501 @@
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use culprit_core::{ConnectionSpec, Coverage, Secret, Source};
+use culprit_engine::secrets::{Memory, SecretStore};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::*;
+
+#[path = "../../../../tests/support/http.rs"]
+mod http;
+#[path = "../../../../tests/support/tds.rs"]
+mod tds;
+
+const IDENTIFIER: &str = "private\"native_value_canary";
+const FAILED_SQL: &str = "SELECT * FROM \"private\"\"native_value_canary\"";
+
+fn identifier_from_wire(sql: &str) -> String {
+    let (_, quoted) = sql.split_once('"').expect("request contains the quoted identifier");
+    quoted.rsplit_once('"').expect("closing identifier quote").0.replace("\"\"", "\"")
+}
+
+// Use the real built-in provider for the read. The snapshot stops after that source so the test
+// needs no catalog fixtures and can inspect the resulting note and persisted source outcome.
+struct NativeFailure {
+    native: Box<dyn Provider>,
+}
+
+#[async_trait]
+impl Provider for NativeFailure {
+    fn engine(&self) -> Engine {
+        self.native.engine()
+    }
+
+    async fn probe(&self) -> Result<ServerInfo> {
+        Ok(report().snapshot.server)
+    }
+
+    async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
+        self.native.explain(sql, mode).await
+    }
+
+    async fn live(&self) -> Result<LiveState> {
+        Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
+    }
+
+    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+        let mut snapshot = report().snapshot;
+        let mut coverage = Coverage::default();
+        let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
+        coverage.read::<()>(&Source::QUERY_LOG, Err(failure));
+        coverage.append_to(&mut snapshot);
+        Ok(snapshot)
+    }
+
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+        self.native.statement_types(sql).await
+    }
+
+    async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
+        self.native.run(sql, limit).await
+    }
+
+    fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
+        self.native.source_shutdown()
+    }
+}
+
+fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
+    let native: Box<dyn Provider> = if spec.engine == Some(Engine::Mssql) {
+        assert_eq!(spec.host, "127.0.0.1");
+        Box::new(culprit_mssql::native_test_support::loopback_statement_provider(spec.port.unwrap()))
+    } else {
+        culprit_engine::registry::provider(spec)?
+    };
+    Ok(Box::new(NativeFailure { native }))
+}
+
+fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std::path::Path) -> String) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ws = Workspace::open_in(&dir).with_provider(
+        engine,
+        culprit_engine::ProviderRegistration::new(
+            Arc::new(|spec, _| provider(spec)),
+            culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    ws.add_connection(NewConnection {
+        name: "native-demo".into(),
+        input: input(&dir).into(),
+        engine: Some(engine),
+        environment: culprit_core::Environment::Development,
+        password: (engine != Engine::Sqlite).then(|| "fixture-password".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    Fixture { ws: Arc::new(ws), dir }
+}
+
+fn sqlite_source(tag: &str) -> Fixture {
+    fixture_with_native_source(tag, Engine::Sqlite, |dir| {
+        let path = dir.join("empty.sqlite");
+        std::fs::File::create(&path).unwrap();
+        path.to_string_lossy().into()
+    })
+}
+
+fn assert_no_reflected_identifier(value: &impl serde::Serialize) {
+    let escaped = serde_json::to_string(IDENTIFIER).unwrap();
+    let marker = &escaped[1..escaped.len() - 1];
+    let body = serde_json::to_string(value).unwrap();
+    assert!(!body.contains(marker), "{body}");
+}
+
+fn assert_audit_clean(ws: &Workspace, expected: usize) {
+    let rows = ws.audit_log(20).unwrap();
+    assert_eq!(rows.len(), expected);
+    for row in rows {
+        if let Some(sql) = &row.sql {
+            assert_eq!(sql, FAILED_SQL, "the submitted SQL is still audited");
+        }
+        assert_no_reflected_identifier(&row);
+        assert!(!row.message.as_deref().unwrap_or("").contains(IDENTIFIER), "{row:?}");
+    }
+}
+
+async fn assert_disclosure(fixture: &Fixture, code: Value, class: &str, releases: bool) {
+    let s = server(fixture, Options::default());
+    for (access, expected) in [(AgentAccess::Stats, false), (AgentAccess::Query, releases)] {
+        fixture.ws.set_agent_access("native-demo", access).unwrap();
+        for (tool, args) in [
+            ("explain", json!({"connection":"native-demo","sql":FAILED_SQL})),
+            ("plan_insights", json!({"connection":"native-demo","sql":FAILED_SQL})),
+            ("live", json!({"connection":"native-demo"})),
+            ("blocking", json!({"connection":"native-demo"})),
+        ] {
+            let (failed, mut body) = call(&s, tool, args).await;
+            assert!(failed, "{tool}: {body}");
+            assert_eq!(body["error"]["native_code"], code, "{tool}: {body}");
+            assert_eq!(body["error"]["class"], class, "{tool}: {body}");
+            assert_eq!(
+                body["error"]["native_detail"].as_str().is_some_and(|s| s.contains(IDENTIFIER)),
+                expected,
+                "{tool}: {body}"
+            );
+            if expected {
+                body["error"].as_object_mut().unwrap().remove("native_detail");
+            } else {
+                assert!(body["error"].get("native_detail").is_none(), "{tool}: {body}");
+            }
+            assert_no_reflected_identifier(&body);
+        }
+    }
+
+    fixture.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
+    let (failed, body) = call(&s, "scan", json!({"connection":"native-demo"})).await;
+    assert!(!failed, "{body}");
+    assert_no_reflected_identifier(&body);
+    let saved = fixture.ws.latest_report("native-demo", None).unwrap().unwrap();
+    let text = saved.snapshot.source_outcome("query log").unwrap().reason_text().unwrap();
+    assert!(text.contains(&code.as_str().map_or_else(|| code.to_string(), str::to_owned)), "{text}");
+    assert_no_reflected_identifier(&saved);
+    assert_audit_clean(&fixture.ws, FAILING_READS);
+}
+
+#[tokio::test]
+async fn sqlite_rejection_uses_the_identifier_parsed_from_the_submitted_sql() {
+    assert_disclosure(&sqlite_source("sqlite"), json!(1), "database.other", true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
+    let f = sqlite_source("approval");
+    f.ws.add_connection(NewConnection {
+        name: "replacement".into(),
+        input: f.dir.join("empty.sqlite").to_string_lossy().into_owned().into(),
+        engine: Some(Engine::Sqlite),
+        ..Default::default()
+    })
+    .unwrap();
+    f.ws.set_agent_access("native-demo", AgentAccess::Query).unwrap();
+    assert!(f.ws.pending_approvals().unwrap().is_empty());
+    let s = server(&f, Options::default());
+    for move_alias in [false, true] {
+        let approve = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(request) = f.ws.pending_approvals().unwrap().pop() {
+                    if move_alias {
+                        f.ws.rename_connection("native-demo", "original").unwrap();
+                        f.ws.rename_connection("replacement", "native-demo").unwrap();
+                    }
+                    f.ws.decide_approval(&request.id, &request.hash, true).unwrap();
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let ((failed, body), approval) =
+            tokio::join!(call(&s, "run_query", json!({"connection":"native-demo","sql":FAILED_SQL})), approve);
+        approval.expect("the request reached the approval seam");
+        assert!(failed, "{body}");
+        assert_eq!(
+            body["error"]["native_detail"].as_str().is_some_and(|s| s.contains(IDENTIFIER)),
+            !move_alias,
+            "{body}"
+        );
+        if move_alias {
+            assert_eq!(body["error"]["code"], "not_found");
+        }
+    }
+    assert_audit_clean(&f.ws, 2);
+}
+
+#[tokio::test]
+async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
+    for (tag, tool, args) in [
+        ("blocking", "blocking", json!({"connection":"replay-demo"})),
+        ("estimated", "explain", json!({"connection":"replay-demo","sql":"SELECT 1"})),
+        (
+            "hypothetical",
+            "explain",
+            json!({"connection":"replay-demo","sql":"SELECT 1","with_indexes":["CREATE INDEX ON orders (id)"]}),
+        ),
+        ("insights", "plan_insights", json!({"connection":"replay-demo","sql":"SELECT 1"})),
+    ] {
+        let dir = std::env::temp_dir().join(format!("culprit-mcp-race-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let secrets =
+            Arc::new(ReassignOnGet { dir: dir.clone(), memory: Memory::default(), observed: AtomicBool::new(false) });
+        let never_open = Arc::new(|_: &ConnectionSpec, _| -> Result<Box<dyn Provider>> {
+            panic!("a provider opened after the admitted route moved")
+        });
+        let ws = Arc::new(
+            Workspace::open_in(&dir).with_secrets(secrets.clone()).with_provider(
+                Engine::Postgres,
+                culprit_engine::ProviderRegistration::new(
+                    never_open,
+                    culprit_engine::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        );
+        for name in ["replay-demo", "replacement"] {
+            ws.add_connection(NewConnection {
+                name: name.into(),
+                input: "postgres://fixture@127.0.0.1/db?sslmode=disable".into(),
+                password: Some("fixture".into()),
+                ..Default::default()
+            })
+            .unwrap();
+            ws.set_agent_access(name, AgentAccess::Query).unwrap();
+        }
+        let fixture = Fixture { dir, ws };
+        let (failed, body) = call(&server(&fixture, Options::default()), tool, args).await;
+        assert!(secrets.observed.load(Ordering::SeqCst), "{tag}: {body}");
+        assert!(failed, "{tag}: {body}");
+        assert_eq!(body["error"]["code"], "not_found", "{tag}: {body}");
+        assert!(body["error"].get("native_detail").is_none(), "{tag}: {body}");
+    }
+}
+
+struct ReassignOnGet {
+    dir: PathBuf,
+    memory: Memory,
+    observed: AtomicBool,
+}
+
+impl SecretStore for ReassignOnGet {
+    fn get(&self, account: &str) -> Result<Option<Secret>> {
+        assert!(!self.observed.swap(true, Ordering::SeqCst));
+        let ws = Workspace::open_in(&self.dir);
+        ws.rename_connection("replay-demo", "original")?;
+        ws.rename_connection("replacement", "replay-demo")?;
+        self.memory.get(account)
+    }
+
+    fn set(&self, account: &str, secret: &Secret) -> Result<()> {
+        self.memory.set(account, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<()> {
+        self.memory.delete(account)
+    }
+}
+
+const FAILING_READS: usize = 9;
+
+async fn postgres_reply(socket: &mut TcpStream, tag: u8, payload: &[u8]) {
+    socket.write_u8(tag).await.unwrap();
+    socket.write_u32(u32::try_from(payload.len() + 4).unwrap()).await.unwrap();
+    socket.write_all(payload).await.unwrap();
+}
+
+async fn postgres_read(listener: &TcpListener) {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let size = socket.read_u32().await.unwrap() as usize;
+    socket.read_exact(&mut vec![0; size - 4]).await.unwrap();
+    postgres_reply(&mut socket, b'R', &0u32.to_be_bytes()).await;
+    postgres_reply(&mut socket, b'Z', b"I").await;
+    let mut echoed = false;
+    while let Ok(tag) = socket.read_u8().await {
+        let size = socket.read_u32().await.unwrap() as usize;
+        let mut payload = vec![0; size - 4];
+        socket.read_exact(&mut payload).await.unwrap();
+        match tag {
+            b'Q' => {
+                let setup = std::str::from_utf8(&payload).unwrap();
+                assert!(setup.contains("SET statement_timeout") || setup.contains("ROLLBACK"), "{setup}");
+                postgres_reply(&mut socket, b'C', b"SET\0").await;
+                postgres_reply(&mut socket, b'Z', b"I").await;
+            }
+            b'P' => {
+                let mut fields = payload.split(|b| *b == 0);
+                let sql = std::str::from_utf8(fields.nth(1).unwrap()).unwrap();
+                let marker = identifier_from_wire(sql);
+                let failure =
+                    format!("SERROR\0C42P01\0Mrelation gone: {marker}\0Dresolved name: {marker}\0Hcheck: {marker}\0\0");
+                postgres_reply(&mut socket, b'E', failure.as_bytes()).await;
+                echoed = true;
+            }
+            // Describe is ignored after the parse error until the driver synchronizes.
+            b'D' if echoed => (),
+            b'S' => postgres_reply(&mut socket, b'Z', b"I").await,
+            b'X' => break,
+            _ => panic!("unexpected PostgreSQL message {tag:?}"),
+        }
+    }
+    assert!(echoed, "the submitted statement must reach the native peer");
+}
+
+#[tokio::test]
+async fn postgres_and_yugabyte_rejections_use_sql_received_by_the_wire_peer() {
+    for (tag, engine, scheme) in
+        [("postgres", Engine::Postgres, "postgres"), ("yugabyte", Engine::Yugabyte, "yugabyte")]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let f = fixture_with_native_source(tag, engine, |_| {
+            format!("{scheme}://fixture@127.0.0.1:{port}/db?sslmode=disable")
+        });
+        let peer = tokio::spawn(async move {
+            for _ in 0..FAILING_READS {
+                postgres_read(&listener).await;
+            }
+        });
+        assert_disclosure(&f, json!("42P01"), "database.missing-object", true).await;
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn sql_server_rejection_uses_sql_received_by_the_tds_peer() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let f = fixture_with_native_source("mssql", Engine::Mssql, |_| {
+        format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
+    });
+    let peer = tokio::spawn(async move {
+        for _ in 0..FAILING_READS {
+            let mut socket = tds::login(&listener).await;
+            tds::reply(&mut socket, &tds::DONE).await;
+            assert!(tds::batch(&mut socket).await.contains("SET LOCK_TIMEOUT"));
+            tds::reply(&mut socket, &tds::DONE).await;
+            assert!(tds::batch(&mut socket).await.contains("SET SHOWPLAN_XML ON"));
+            tds::reply(&mut socket, &tds::DONE).await;
+            let sql = tds::batch(&mut socket).await;
+            let marker = identifier_from_wire(&sql);
+            tds::reply(&mut socket, &tds::rejection(208, &format!("Invalid object name '{marker}'."))).await;
+            assert!(tds::batch(&mut socket).await.contains("SET SHOWPLAN_XML OFF"));
+            tds::reply(&mut socket, &tds::DONE).await;
+        }
+    });
+    assert_disclosure(&f, json!(208), "database.missing-object", true).await;
+    peer.await.unwrap();
+}
+
+mod mysql_wire {
+    use super::*;
+
+    const PROTOCOL_41: u32 = 1 << 9;
+    const TRANSACTIONS: u32 = 1 << 13;
+    const SECURE_CONNECTION: u32 = 1 << 15;
+    const PLUGIN_AUTH: u32 = 1 << 19;
+    const OK: &[u8] = &[0, 0, 0, 2, 0, 0, 0];
+
+    async fn reply(socket: &mut TcpStream, sequence: u8, payload: &[u8]) {
+        let mut header = u32::try_from(payload.len()).unwrap().to_le_bytes();
+        header[3] = sequence;
+        socket.write_all(&header).await.unwrap();
+        socket.write_all(payload).await.unwrap();
+    }
+
+    async fn packet(socket: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+        let mut header = [0; 4];
+        socket.read_exact(&mut header).await?;
+        let sequence = header[3];
+        header[3] = 0;
+        let mut payload = vec![0; u32::from_le_bytes(header) as usize];
+        socket.read_exact(&mut payload).await?;
+        Ok((sequence, payload))
+    }
+
+    async fn login(socket: &mut TcpStream) {
+        let mut greeting = b"\x0a8.0.40\0\x01\0\0\0abcdefgh\0".to_vec();
+        let flags = (PROTOCOL_41 | TRANSACTIONS | SECURE_CONNECTION | PLUGIN_AUTH).to_le_bytes();
+        greeting.extend_from_slice(&flags[..2]);
+        greeting.extend([45, 2, 0]);
+        greeting.extend_from_slice(&flags[2..]);
+        greeting.push(21);
+        greeting.extend([0; 10]);
+        greeting.extend_from_slice(b"ijklmnopqrst\0mysql_native_password\0");
+        reply(socket, 0, &greeting).await;
+        assert_eq!(packet(socket).await.unwrap().0, 1);
+        reply(socket, 2, OK).await;
+    }
+
+    pub(super) async fn serve(listener: &TcpListener) {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        login(&mut socket).await;
+        while let Ok((sequence, payload)) = packet(&mut socket).await {
+            assert_eq!(sequence, 0);
+            let (&command, args) = payload.split_first().unwrap();
+            let sql = std::str::from_utf8(args).unwrap();
+            match command {
+                // Initial connection variables are queried using COM_QUERY. The settings probe is
+                // allowed to report no rows, then each SET/USE succeeds.
+                0x03 if !sql.contains("EXPLAIN FORMAT=JSON SELECT") => reply(&mut socket, 1, OK).await,
+                // COM_STMT_PREPARE is where the real engine compiles the explanation.
+                0x16 | 0x03 => {
+                    assert!(sql.contains("EXPLAIN FORMAT=JSON"), "{sql}");
+                    let marker = identifier_from_wire(sql);
+                    let mut failure = vec![0xff];
+                    failure.extend(1146u16.to_le_bytes());
+                    failure.extend(b"#42S02");
+                    failure.extend(format!("Table '{marker}' doesn't exist").as_bytes());
+                    reply(&mut socket, 1, &failure).await;
+                    return;
+                }
+                _ => panic!("unexpected MySQL command {command:#x}: {sql}"),
+            }
+        }
+        panic!("no native MySQL read arrived");
+    }
+}
+
+#[tokio::test]
+async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let f = fixture_with_native_source("mysql", Engine::Mysql, |_| {
+        format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
+    });
+    let peer = tokio::spawn(async move {
+        for _ in 0..FAILING_READS {
+            mysql_wire::serve(&listener).await;
+        }
+    });
+    assert_disclosure(&f, json!(1146), "database.missing-object", true).await;
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn clickhouse_discards_the_statement_derived_body_at_both_grants() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let f = fixture_with_native_source("clickhouse", Engine::Clickhouse, |_| {
+        format!("clickhouse://fixture@127.0.0.1:{port}/db?sslmode=disable")
+    });
+    let peer = std::thread::spawn(move || {
+        let mut count = 0;
+        while count < FAILING_READS {
+            let (mut socket, _) = listener.accept().unwrap();
+            let bytes = http::request(&mut socket).unwrap();
+            let request = std::str::from_utf8(&bytes).unwrap();
+            let (head, sql) = request.split_once("\r\n\r\n").unwrap();
+            let id = head.split_once("query_id=").unwrap().1.split('&').next().unwrap();
+            if sql.contains("SELECT version() AS version") {
+                let body = r#"{"data":[{"version":"24.8.1"}]}"#;
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nX-ClickHouse-Query-Id: {id}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            } else {
+                assert!(sql.contains("EXPLAIN PLAN"), "{sql}");
+                let marker = identifier_from_wire(sql);
+                let body = format!("Unknown identifier {marker}");
+                write!(socket, "HTTP/1.1 404 Not Found\r\nX-ClickHouse-Query-Id: {id}\r\nX-ClickHouse-Exception-Code: 47\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                count += 1;
+            }
+        }
+    });
+    assert_disclosure(&f, json!(47), "database.missing-object", false).await;
+    peer.join().unwrap();
+}

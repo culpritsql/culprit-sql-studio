@@ -183,7 +183,7 @@ async fn observe_application_request(fixture: &Fixture, actor: &Actor) -> Result
         }
         let mut reader = reader(fixture, Some(remaining))?;
         let observed = async {
-            let pending =
+            let mut pending =
                 PendingActivityFrame::begin(&mut reader, ActivityAuthorityPolicy::AdministrativeCandidates).await?;
             pending.require_complete()?;
             let completed = pending.finish(&mut reader).await?;

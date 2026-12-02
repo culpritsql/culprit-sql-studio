@@ -1254,6 +1254,7 @@ dependencies = [
  "culprit-core",
  "culprit-engine",
  "culprit-evidence",
+ "culprit-mssql",
  "culprit-plans",
  "culprit-read",
  "rmcp",

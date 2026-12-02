@@ -1,6 +1,10 @@
 //! SQL Server provider: reads Query Store, the plan cache and catalog/DMV statistics into a Culprit snapshot.
 //! Every statistics query is read-only and runs with a short lock timeout and low deadlock priority.
 
+// Plaintext fixture construction is available only in debug/test builds. Shipping features never enable this feature.
+#[cfg(all(feature = "native-test-support", not(debug_assertions)))]
+compile_error!("culprit-mssql native-test-support requires debug assertions and is unavailable in release builds");
+
 mod activity;
 mod actual;
 mod ado;
@@ -57,7 +61,7 @@ mod partitions;
 mod performance;
 mod periods;
 use culprit_plans::mssql;
-#[cfg(feature = "native-test-support")]
+#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;
 #[cfg(test)]
 mod plan_tests;
@@ -255,7 +259,6 @@ impl Provider for MssqlProvider {
             ExplainMode::Estimated => statement::estimated_plan(&mut client, sql).await,
             ExplainMode::Analyze => statement::actual_plan(&mut client, sql).await,
         }
-        .map_err(statement::parameter_error)
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -371,7 +374,7 @@ impl Provider for MssqlProvider {
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
         let mut client = self.user_session().await?;
-        statement::run_read_only(&mut client, statement, limit).await.map_err(statement::parameter_error)
+        statement::run_read_only(&mut client, statement, limit).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -391,7 +394,7 @@ impl Provider for MssqlProvider {
                 result = tokio::time::timeout(culprit_core::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
             };
             match result {
-                Some(Ok(result)) => result.map_err(statement::parameter_error),
+                Some(Ok(result)) => result,
                 _ => {
                     if !matches!(
                         tokio::time::timeout(std::time::Duration::from_secs(1), client.cancel_query()).await,
@@ -414,17 +417,10 @@ impl Provider for MssqlProvider {
 
     async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
         let mut client = self.user_session().await?;
-        match statement::statement_types(&mut client, sql).await {
-            Ok(types) => Ok(Some(
-                types
-                    .into_iter()
-                    .map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label))
-                    .collect(),
-            )),
-            // A login without SHOWPLAN permission can't ask; Culprit's own classifier has already passed the text.
-            Err(e) if e.message.to_ascii_lowercase().contains("showplan permission") => Ok(None),
-            Err(e) => Err(statement::parameter_error(e)),
-        }
+        let types = statement::statement_types(&mut client, sql).await?;
+        Ok(types.map(|types| {
+            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label)).collect()
+        }))
     }
 
     /// SQL Server has no read-only transactions, so reads and writes share one path (autocommit); the Workspace only
@@ -433,9 +429,9 @@ impl Provider for MssqlProvider {
         let mut client = self.user_session().await?;
         if !statement::returns_rows(sql) {
             // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
-            return statement::run_changes(&mut client, sql).await.map_err(statement::parameter_error);
+            return statement::run_changes(&mut client, sql).await;
         }
-        let mut result = statement::run(&mut client, sql, limit).await.map_err(statement::parameter_error)?;
+        let mut result = statement::run(&mut client, sql, limit).await?;
         result.messages.push(statement::committed());
         Ok(result)
     }

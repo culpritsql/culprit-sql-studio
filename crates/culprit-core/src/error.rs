@@ -2,7 +2,7 @@ mod classification;
 mod locator;
 
 use crate::i18n::Message;
-pub use classification::{FailureClass, HttpFailure, IoFailure};
+pub use classification::{DatabaseCode, DatabaseFailure, FailureClass, HttpFailure, IoFailure};
 #[doc(hidden)]
 pub use locator::RuleLocator;
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,13 @@ impl ErrorDiagnostic {
     pub fn locator(&self) -> Option<&str> {
         self.locator.as_ref().map(RuleLocator::as_str)
     }
+
+    pub fn native_code(&self) -> Option<DatabaseCode> {
+        match self.class? {
+            FailureClass::Database { code, .. } => code,
+            _ => None,
+        }
+    }
 }
 
 /// Attach a rule locator at the failure site, with an optional code-owned rule name.
@@ -101,11 +108,26 @@ pub struct Error {
 // Futures and Results carry Error inline, so keep its size at 72 bytes on native 64-bit targets and 36 on wasm32.
 const _: () = assert!(size_of::<Error>() == 9 * size_of::<usize>());
 
-// Keep the optional diagnostic and both message sources within Error's two-pointer inline budget.
-#[derive(Clone, Debug, Default)]
+// Keep diagnostics and presentation data behind Error's two existing pointers.
+#[derive(Debug, Default)]
 struct ErrorLocalization {
     message: Option<Message>,
     hint: Option<Message>,
+    native_detail: Option<NativeErrorDetail>,
+}
+
+impl Clone for ErrorLocalization {
+    fn clone(&self) -> Self {
+        Self { message: self.message.clone(), hint: self.hint.clone(), native_detail: None }
+    }
+}
+
+struct NativeErrorDetail(String);
+
+impl std::fmt::Debug for NativeErrorDetail {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("NativeErrorDetail")
+    }
 }
 
 impl Error {
@@ -170,6 +192,28 @@ impl Error {
         self.diagnostic.as_deref()
     }
 
+    /// Word a native failure from code-owned facts. A driver-supplied code must have a known code shape.
+    pub fn database(code: ErrorCode, kind: DatabaseFailure, native_code: Option<DatabaseCode>) -> Self {
+        let class = kind.message();
+        let message = match native_code {
+            Some(code) => crate::message!("common.error.database.with_code", class = class, code = code.to_string()),
+            None => crate::message!("common.error.database.without_code", class = class),
+        };
+        Self::new(code, message).with_class(FailureClass::Database { kind, code: native_code })
+    }
+
+    /// Retain a database driver's text for an authorized, immediate operation response.
+    pub fn attach_native_detail(mut self, text: String) -> Self {
+        if matches!(self.diagnostic().and_then(|diagnostic| diagnostic.class), Some(FailureClass::Database { .. })) {
+            self.localization.get_or_insert_with(Default::default).native_detail = Some(NativeErrorDetail(text));
+        }
+        self
+    }
+
+    fn native_detail(&self) -> Option<&str> {
+        self.localization.as_ref()?.native_detail.as_ref().map(|detail| detail.0.as_str())
+    }
+
     /// Keep a safe diagnostic when translating an error to an existing public business problem.
     pub fn with_diagnostic_from(mut self, cause: &Error) -> Self {
         self.diagnostic = cause.diagnostic.clone();
@@ -190,6 +234,96 @@ impl Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Present private diagnostics to the person who just ran a local operation.
+pub fn local_operation_error_detail(error: &Error) -> Option<String> {
+    error.native_detail().map(|detail| crate::t!("common.error.native_detail", detail = detail))
+}
+
+/// A query-granted route's failed operation. The evidence owns that exact error.
+#[derive(Debug)]
+pub struct AdmittedQueryFailure(Error);
+
+/// The route and query grant read together by the engine before dispatch.
+pub struct AdmittedAgentRoute<Route> {
+    route: Route,
+    query_granted: bool,
+}
+
+/// Only engine admission may call this cross-crate bridge, which binds the grant to the exact saved route.
+/// The boundary check pins the product call site because Rust lacks inter-crate privacy and deliberate in-process embedder calls are outside this guarantee.
+#[doc(hidden)]
+pub fn bind_agent_error_route<Route>(route: Route, query_granted: bool) -> AdmittedAgentRoute<Route> {
+    AdmittedAgentRoute { route, query_granted }
+}
+
+impl<Route> AdmittedAgentRoute<Route> {
+    pub fn route(&self) -> &Route {
+        &self.route
+    }
+
+    /// Only the engine's admitted operations may call this cross-crate bridge, which binds a failure to the original grant.
+    /// The boundary check pins the product call sites because Rust lacks inter-crate privacy and deliberate in-process embedder calls are outside this guarantee.
+    #[doc(hidden)]
+    pub async fn run_agent_error_route<T>(
+        &self,
+        operation: impl AsyncFnOnce(&Route) -> Result<T>,
+    ) -> Result<T, AgentReadFailure> {
+        operation(&self.route).await.map_err(|error| {
+            if self.query_granted {
+                AgentReadFailure::AdmittedQuery(AdmittedQueryFailure(error))
+            } else {
+                AgentReadFailure::Ordinary(error)
+            }
+        })
+    }
+}
+
+/// A failed route-bound operation and the grant that governed its dispatch.
+#[derive(Debug)]
+pub enum AgentReadFailure {
+    Ordinary(Error),
+    AdmittedQuery(AdmittedQueryFailure),
+}
+
+impl AgentReadFailure {
+    pub fn error(&self) -> &Error {
+        match self {
+            Self::Ordinary(error) => error,
+            Self::AdmittedQuery(failure) => &failure.0,
+        }
+    }
+
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Ordinary(error) => error,
+            Self::AdmittedQuery(failure) => failure.0,
+        }
+    }
+}
+
+/// Render the MCP error body. Private detail is available only on the admitted failure itself.
+pub fn mcp_operation_error(failure: Result<&AdmittedQueryFailure, &Error>) -> serde_json::Value {
+    use serde_json::json;
+
+    let error = match failure {
+        Ok(admitted) => &admitted.0,
+        Err(error) => error,
+    };
+    let mut response = json!(error);
+    if let Some(class @ FailureClass::Database { code, .. }) = error.diagnostic().and_then(|d| d.class) {
+        response["class"] = json!(class.label());
+        if let Some(code) = code {
+            response["native_code"] = json!(code);
+        }
+    }
+    if let Ok(admitted) = failure
+        && let Some(detail) = admitted.0.native_detail()
+    {
+        response["native_detail"] = json!(detail);
+    }
+    response
+}
 
 #[cfg(test)]
 mod tests {
@@ -230,5 +364,43 @@ mod tests {
         assert_eq!(named.diagnostic().unwrap().locator(), Some("snapshot.selection.shape"));
         assert_eq!(CollectionStop::from_error(&named), CollectionStop::InvalidPage);
         assert_eq!(serde_json::to_value(named).unwrap(), serde_json::to_value(original).unwrap());
+    }
+
+    #[test]
+    fn attaching_native_detail_requires_a_native_diagnostic() {
+        let error = Error::internal("ordinary failure").attach_native_detail("private-driver-canary".into());
+        assert!(local_operation_error_detail(&error).is_none());
+    }
+
+    #[test]
+    fn mcp_projects_integer_codes_and_refuses_native_detail_without_evidence() {
+        let error = || {
+            Error::database(ErrorCode::QueryFailed, DatabaseFailure::Other, Some(DatabaseCode::Number(245)))
+                .attach_native_detail("private-driver-canary".into())
+        };
+        let ordinary = error();
+        let body = mcp_operation_error(Err(&ordinary));
+        assert_eq!(body["native_code"], 245);
+        assert!(body.get("native_detail").is_none());
+        let admitted = AdmittedQueryFailure(error());
+        assert_eq!(mcp_operation_error(Ok(&admitted))["native_detail"], "private-driver-canary");
+    }
+
+    #[test]
+    fn database_detail_is_absent_from_shared_shapes_and_dropped_on_clone() {
+        const MARKER: &str = "private-driver-canary";
+        let error = Error::database(ErrorCode::QueryFailed, DatabaseFailure::Syntax, DatabaseCode::sql_state("42601"))
+            .attach_native_detail(MARKER.into());
+        assert!(local_operation_error_detail(&error).unwrap().contains(MARKER));
+        assert!(local_operation_error_detail(&error.clone()).is_none());
+        assert!(!format!("{error:?}").contains(MARKER));
+        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+        let mut coverage = crate::Coverage::default();
+        assert!(coverage.read::<()>(&crate::Source::QUERY_LOG, Err(error)).is_none());
+        let outcomes = coverage.outcomes();
+        let (_, missing, notes) = coverage.finish();
+        let saved = serde_json::to_string(&(outcomes, missing, notes)).unwrap();
+        assert!(saved.contains("42601"));
+        assert!(!saved.contains(MARKER));
     }
 }

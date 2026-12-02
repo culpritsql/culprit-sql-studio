@@ -548,7 +548,7 @@ fn entrypoint(cli: Cli) -> ExitCode {
     match runtime.block_on(run(cli.command, &out)) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            out.error(&e);
+            out.operation_error(&e);
             ExitCode::FAILURE
         }
     }

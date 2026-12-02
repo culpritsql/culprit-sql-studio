@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
-use culprit_core::{Category, Error, ErrorCode, ExplainMode, Report, Result, Severity, SnapshotOptions, sql};
-use culprit_engine::{AgentAccess, ApprovalOutcome, ConnectionInfo, agent::AgentRead};
+use culprit_core::{Category, Error, ErrorCode, Report, Result, Severity, SnapshotOptions, sql};
+use culprit_engine::{
+    AgentAccess, ApprovalOutcome, ConnectionInfo,
+    agent::{AgentRead, AgentReadFailure},
+};
 use rmcp::handler::server::common::schema_for_type;
 use rmcp::model::{Tool, ToolAnnotations};
 use schemars::JsonSchema;
@@ -807,12 +810,15 @@ impl CulpritMcp {
                     Ok((a.connection, selector))
                 })?;
                 let admitted = receipt.admit()?;
-                let info = self.allowed(&connection)?;
                 let plan = match selector {
-                    PlanSelector::Saved { id, plan } => self.ws.query_plan(&connection, &id, plan.as_deref()).await?,
+                    PlanSelector::Saved { id, plan } => {
+                        self.allowed(&connection)?;
+                        self.ws.query_plan(&connection, &id, plan.as_deref()).await?
+                    }
                     PlanSelector::Sql(text) => {
-                        let (statement, ()) = admitted.statement(&info, &text, &[], |_, _| ())?;
-                        self.ws.explain(&connection, statement, ExplainMode::Estimated, false).await?
+                        let source = self.start_agent_read(&connection)?;
+                        let (statement, ()) = admitted.statement(source.engine(), &text, &[], |_, _| ())?;
+                        source.explain_admitted(statement, &[]).await?
                     }
                 };
                 Ok(view::plan_insights(&plan))
@@ -878,14 +884,10 @@ impl CulpritMcp {
             "explain" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
-                let info = self.allowed(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
                 let indexes = a.with_indexes.unwrap_or_default();
-                let (statement, ()) = admitted.statement(&info, &a.sql, &indexes, |_, _| ())?;
-                let plan = if !indexes.is_empty() {
-                    self.ws.explain_hypothetical(&a.connection, statement, &indexes).await?
-                } else {
-                    self.ws.explain(&a.connection, statement, ExplainMode::Estimated, false).await?
-                };
+                let (statement, ()) = admitted.statement(source.engine(), &a.sql, &indexes, |_, _| ())?;
+                let plan = source.explain_admitted(statement, &indexes).await?;
                 Ok(view::plan(&plan))
             }),
             "live" => tool_task(move || async move {
@@ -1120,11 +1122,10 @@ impl CulpritMcp {
             .ok_or_else(|| hidden_connection(requested_name))
     }
 
-    async fn agent_live(&self, name: &str) -> Result<culprit_core::LiveState> {
+    async fn agent_live(&self, name: &str) -> ToolResult<culprit_core::LiveState> {
         let source = self.start_agent_read(name)?;
-        let result = source.live().await;
+        let mut live = source.live_admitted().await?;
         let current = self.publication_connection(&source, name)?;
-        let mut live = result?;
         if current.agent_access != AgentAccess::Query {
             view::redact_live_statements(&mut live, source.engine());
         }
@@ -1154,14 +1155,15 @@ impl CulpritMcp {
         text: &str,
         admitted: arguments::EngineAdmission,
     ) -> ToolResult<Value> {
-        let info = self.allowed(name)?;
-        let (statement, read_only) = admitted.statement(&info, text, &[], sql::reads_only)?;
-        if info.agent_access != AgentAccess::Query {
+        let source = self.start_agent_read(name)?;
+        let access = source.access();
+        let (statement, read_only) = admitted.statement(source.engine(), text, &[], sql::reads_only)?;
+        if access != AgentAccess::Query {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
                 culprit_core::t!("mcp.error.agent_access_denied", name = name),
             )
-            .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = info.agent_access.label(), name = name))
+            .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name))
             .into());
         }
         if !read_only {
@@ -1174,11 +1176,12 @@ impl CulpritMcp {
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
         }
-        let result =
-            tokio::time::timeout(RUN_TIMEOUT, self.ws.run_read(name, statement, RUN_ROWS)).await.map_err(|_| {
+        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_read_admitted(statement, RUN_ROWS)).await.map_err(
+            |_| {
                 Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
                     .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
-            })??;
+            },
+        )??;
         Ok(view::result_set(&result))
     }
 }

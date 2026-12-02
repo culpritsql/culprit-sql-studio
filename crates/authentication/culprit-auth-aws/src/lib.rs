@@ -51,7 +51,7 @@ impl AwsCli {
         }
         Ok(Self { profile, ..Self::new(runner) })
     }
-    /// Run the AWS CLI and return stdout, turning "not installed" and "not signed in" into actionable errors.
+    /// Run the AWS CLI and return stdout, distinguishing a missing executable from a failed command.
     pub async fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
         let mut arguments = args.to_vec();
         if let Some(profile) = &self.profile {
@@ -70,41 +70,9 @@ impl AwsCli {
         if output.status.success() {
             return Ok(output.stdout);
         }
-        Err(cli_error(&String::from_utf8_lossy(&output.stderr)))
+        let status = culprit_auth::command_failure_status(output.status);
+        Err(Error::new(ErrorCode::QueryFailed, culprit_core::message!("engine.aws.cli_failed", status = status)))
     }
-}
-
-fn cli_error(stderr: &str) -> Error {
-    let message = stderr.trim().trim_start_matches("aws: [ERROR]:").trim().to_string();
-    if is_sign_in_problem(&message) {
-        return Error::new(ErrorCode::AuthFailed, t!("engine.aws.not_signed_in", message = message))
-            .with_hint(sign_in_hint());
-    }
-    if message.contains("AccessDenied")
-        || message.contains("UnauthorizedOperation")
-        || message.contains("not authorized")
-    {
-        return Error::new(ErrorCode::PermissionDenied, t!("engine.aws.refused", message = message))
-            .with_hint(t!("engine.aws.refused_hint"));
-    }
-    Error::new(ErrorCode::QueryFailed, t!("engine.aws.cli_failed", message = message))
-}
-
-fn is_sign_in_problem(message: &str) -> bool {
-    [
-        "NoCredentials",
-        "Unable to locate credentials",
-        "ExpiredToken",
-        "Token has expired",
-        "token has expired",
-        "SSO session",
-        "sso session",
-        "InvalidClientTokenId",
-        "could not be found",
-        "aws login",
-    ]
-    .iter()
-    .any(|marker| message.contains(marker))
 }
 
 pub use culprit_core::cloud::aws::{region_from_host, region_short, valid_region};
@@ -228,6 +196,18 @@ impl culprit_auth::CommandClient for AwsCli {
 
 #[cfg(test)]
 mod tests {
+    fn exit_status(code: i32) -> std::process::ExitStatus {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        #[cfg(unix)]
+        let code = code << 8;
+        #[cfg(windows)]
+        let code = code.try_into().unwrap();
+        std::process::ExitStatus::from_raw(code)
+    }
+
     use super::*;
     struct NoCommands;
     #[async_trait::async_trait]
@@ -238,6 +218,34 @@ mod tests {
     }
     fn cli() -> AwsCli {
         AwsCli::new(Arc::new(NoCommands))
+    }
+
+    struct FailedCommand(i32, &'static str);
+
+    #[async_trait::async_trait]
+    impl CommandRunner for FailedCommand {
+        async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+            Ok(std::process::Output {
+                status: exit_status(self.0),
+                stdout: b"private-stdout-canary".to_vec(),
+                stderr: format!("{} private-stderr-canary", self.1).into_bytes(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn subprocess_failure_retains_the_exit_code_and_discards_both_streams() {
+        for code in [1, 253, 254, 255] {
+            for stderr in ["NoCredentials", "AccessDenied", ""] {
+                let error =
+                    AwsCli::new(Arc::new(FailedCommand(code, stderr))).run(&["fake-command"]).await.unwrap_err();
+                assert_eq!(error.code, ErrorCode::QueryFailed);
+                assert_eq!(error.message, format!("AWS CLI call failed (exit code {code})"));
+                assert!(error.hint.is_none());
+                assert!(!format!("{error:?}").contains("canary"));
+                assert!(!serde_json::to_string(&error).unwrap().contains("canary"));
+            }
+        }
     }
 
     #[derive(Default)]
@@ -304,17 +312,6 @@ mod tests {
         assert_eq!(region_short("us-gov-west-1"), "usgw1");
     }
 
-    #[test]
-    fn sign_in_errors_are_actionable() {
-        let e = cli_error(
-            "aws: [ERROR]: An error occurred (NoCredentials): Unable to locate credentials. You can configure credentials by running \"aws login\".",
-        );
-        assert_eq!(e.code, ErrorCode::AuthFailed);
-        assert_eq!(e.hint, Some(sign_in_hint()));
-        let e = cli_error("An error occurred (AccessDenied) when calling the DescribeDBInstances operation");
-        assert_eq!(e.code, ErrorCode::PermissionDenied);
-    }
-
     #[tokio::test]
     async fn iam_tokens_are_refused_before_calling_aws() {
         let e = cli()
@@ -341,29 +338,6 @@ mod tests {
     fn bundled_rds_authorities_are_pem() {
         let text = String::from_utf8_lossy(RDS_CA_BUNDLE);
         assert!(text.matches("BEGIN CERTIFICATE").count() > 10);
-    }
-
-    // What a person reads, word for word: its messages come from locales/en.json.
-    #[test]
-    fn aws_cli_failures_say_what_to_do_in_english() {
-        let e = cli_error("aws: [ERROR]: Unable to locate credentials");
-        assert_eq!(e.code, ErrorCode::AuthFailed);
-        assert_eq!(e.message, "The AWS CLI is not signed in: Unable to locate credentials");
-        assert_eq!(
-            e.hint.as_deref(),
-            Some("Sign in with `aws login` (or `aws configure sso` / `aws configure`), then search again")
-        );
-        let e = cli_error("An error occurred (AccessDenied) when calling DescribeDBInstances");
-        assert_eq!(
-            e.message,
-            "AWS refused the request: An error occurred (AccessDenied) when calling DescribeDBInstances"
-        );
-        assert_eq!(
-            e.hint.as_deref(),
-            Some("The signed-in AWS identity needs rds:Describe* (and rds-db:connect for IAM database authentication)")
-        );
-        let e = cli_error("boom");
-        assert_eq!((e.message.as_str(), e.hint), ("AWS CLI call failed: boom", None));
     }
 
     #[tokio::test]

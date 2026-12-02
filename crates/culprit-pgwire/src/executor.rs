@@ -256,7 +256,8 @@ pub fn single_statement_error(error: tokio_postgres::Error) -> Error {
     if sql_state(&error) == Some("42601")
         && error.as_db_error().is_some_and(|d| d.message().contains("multiple commands"))
     {
-        return Error::invalid(t!("provider.postgres.error.one_statement"))
+        return map_error(error)
+            .with_message(culprit_core::message!("provider.postgres.error.one_statement"))
             .with_hint(t!("provider.postgres.error.one_statement_hint"));
     }
     map_error(error)

@@ -62,7 +62,7 @@ pub(crate) fn too_large(bytes: f64, wal: bool) -> Message {
     }
 }
 
-/// A typed interruption has its own message; native error details retain their spelling.
+/// A typed interruption has its own message. Other failures use the classified message.
 pub(crate) fn reading_stopped(error: &rusqlite::Error) -> Message {
     if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
         culprit_core::message!("provider.sqlite.sizes.reading_interrupted")
@@ -76,7 +76,7 @@ mod recorded_reason_tests {
     use super::*;
 
     #[test]
-    fn interrupted_reads_are_typed_and_native_error_details_keep_their_case() {
+    fn interrupted_reads_are_typed_and_other_details_are_private() {
         let interrupted =
             rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT), None);
         let native = rusqlite::Error::SqliteFailure(
@@ -87,8 +87,8 @@ mod recorded_reason_tests {
         let stopped = reading_stopped(&native);
         for language in ["en", "fr", "de", "es"] {
             culprit_core::i18n::scope(language, || {
-                assert_eq!(recorded.render(), culprit_core::t!("provider.sqlite.error.interrupted"));
-                assert!(stopped.render().contains("MixedCaseObject"));
+                assert!(recorded.render().contains("9"));
+                assert!(!stopped.render().contains("MixedCaseObject"));
             });
         }
     }
@@ -941,7 +941,8 @@ mod tests {
         let s = snapshot(&mut conn, Path::new("demo.db"), "demo", Environment::Local, Instant::now()).unwrap();
         assert!(s.tables.iter().any(|t| t.name == "ordinary" && t.rows == Some(0.0)));
         assert!(s.tables.iter().any(|t| t.name == "vectors" && t.is_virtual() && t.definition.is_some()));
-        assert!(s.notes.iter().any(|n| n.collector == "catalog" && n.message.text().contains("module_not_installed")));
+        assert!(s.notes.iter().any(|note| note.collector == "catalog" && note.message.text().contains("code 1")));
+        assert!(s.notes.iter().all(|note| !note.message.text().contains("module_not_installed")));
         // The note names the table it is about, so its view finds it whatever language it is said in.
         let vectors = s.tables.iter().find(|t| t.name == "vectors").unwrap();
         let about = format!("{}.{}", vectors.schema, vectors.name);

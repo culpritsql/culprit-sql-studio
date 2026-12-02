@@ -116,7 +116,8 @@ mod tests {
         let server = tokio::spawn(async move {
             assert_eq!(socket.read_u8().await.unwrap(), b'Q');
             let length = socket.read_u32().await.unwrap() as usize;
-            socket.read_exact(&mut vec![0; length - 4]).await.unwrap();
+            let mut query = vec![0; length - 4];
+            socket.read_exact(&mut query).await.unwrap();
             let mut description = vec![0, 1, b'v', 0];
             description.extend_from_slice(&[0; 6]); // table and attribute
             description.extend_from_slice(&25u32.to_be_bytes()); // text
@@ -131,7 +132,10 @@ mod tests {
                 message(&mut socket, b'D', &body).await;
             }
             if late_error {
-                message(&mut socket, b'E', b"SERROR\0CXX000\0Mlate failure\0\0").await;
+                let query = std::str::from_utf8(query.strip_suffix(&[0]).unwrap()).unwrap();
+                let marker = query.split_once('\'').unwrap().1.split_once('\'').unwrap().0;
+                let error = format!("SERROR\0CXX000\0Mlate failure: {marker}\0Dvalue: {marker}\0Hcheck: {marker}\0\0");
+                message(&mut socket, b'E', error.as_bytes()).await;
             } else {
                 message(&mut socket, b'C', format!("SELECT {count}\0").as_bytes()).await;
             }
@@ -174,11 +178,23 @@ mod tests {
 
     #[tokio::test]
     async fn display_limits_do_not_skip_command_completion_or_late_errors() {
+        const MARKER: &str = "private_value_canary";
         for late_error in [false, true] {
             let (client, server) = peer((0..100).map(|i| i.to_string()).collect(), late_error).await;
-            let result = collect(&client, "SELECT v", vec!["v".into()], &[Type::INT8], 1).await;
+            let sql = format!("SELECT v WHERE v::text = '{MARKER}'");
+            let result = collect(&client, &sql, vec!["v".into()], &[Type::INT8], 1).await;
             if late_error {
-                assert!(result.unwrap_err().message.contains("late failure"));
+                let error = result.unwrap_err();
+                assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+                assert!(!error.to_string().contains(MARKER));
+                assert!(!format!("{error:?}").contains(MARKER));
+                assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+                assert!(error.hint.is_none());
+                assert_eq!(
+                    culprit_core::error::local_operation_error_detail(&error).unwrap().matches(MARKER).count(),
+                    3
+                );
+                assert!(culprit_core::error::local_operation_error_detail(&error.clone()).is_none());
             } else {
                 let result = result.unwrap();
                 assert_eq!(result.rows, vec![vec![Value::from(0)]]);

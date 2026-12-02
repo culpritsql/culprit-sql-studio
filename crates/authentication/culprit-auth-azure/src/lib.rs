@@ -158,7 +158,10 @@ impl AzureCredential {
 }
 
 fn parse_token(reply: endpoint::IdentityReply, audience: &Audience, started: Instant) -> Result<AccessToken> {
-    if reply.status != 200 || !reply.token_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("Bearer")) {
+    if reply.status != 200 {
+        return Err(authentication_error().with_class(culprit_core::error::FailureClass::Http(reply.failure)));
+    }
+    if !reply.token_type.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("Bearer")) {
         return Err(authentication_error());
     }
     if reply.resource.as_deref().is_some_and(|resource| resource != audience.resource()) {

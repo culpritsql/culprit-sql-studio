@@ -1,52 +1,12 @@
 use super::super::*;
 use culprit_core::telemetry::{CollectionStop, SourceShutdown};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+#[path = "../../../../../../tests/support/tds.rs"]
+mod tds;
+use tds::{DONE, batch, login, rejection, reply};
+
 const REJECTION: &str = "Client IP denied by the SQL firewall";
-const PRELOGIN: u8 = 0x12;
-const LOGIN7: u8 = 0x10;
-const SQL_BATCH: u8 = 0x01;
-const DONE: [u8; 13] = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-async fn read_packet(client: &mut TcpStream, expected: u8) {
-    let mut header = [0; 8];
-    client.read_exact(&mut header).await.unwrap();
-    assert_eq!(header[0], expected);
-    let size = u16::from_be_bytes([header[2], header[3]]) as usize;
-    client.read_exact(&mut vec![0; size - header.len()]).await.unwrap();
-}
-
-async fn reply(client: &mut TcpStream, body: &[u8]) {
-    let size = u16::try_from(8 + body.len()).unwrap().to_be_bytes();
-    client.write_all(&[0x04, 1, size[0], size[1], 0, 0, 1, 0]).await.unwrap();
-    client.write_all(body).await.unwrap();
-}
-
-fn rejection(code: u32) -> Vec<u8> {
-    let mut body = code.to_le_bytes().to_vec();
-    body.extend([1, 14]); // Error state and severity.
-    let message: Vec<u16> = REJECTION.encode_utf16().collect();
-    body.extend(u16::try_from(message.len()).unwrap().to_le_bytes());
-    body.extend(message.into_iter().flat_map(u16::to_le_bytes));
-    body.extend([0; 6]); // Empty server/procedure names and line number.
-    let mut tokens = vec![0xaa]; // TDS ERROR, followed by DONE with the error flag.
-    tokens.extend(u16::try_from(body.len()).unwrap().to_le_bytes());
-    tokens.extend(body);
-    let mut done = DONE;
-    done[1] = 2;
-    tokens.extend(done);
-    tokens
-}
-
-async fn login(listener: &TcpListener) -> TcpStream {
-    let (mut client, _) = listener.accept().await.unwrap();
-    read_packet(&mut client, PRELOGIN).await;
-    // The loopback fixture explicitly negotiates no encryption.
-    reply(&mut client, &[1, 0, 6, 0, 1, 0xff, 2]).await;
-    read_packet(&mut client, LOGIN7).await;
-    client
-}
 
 fn pool(listener: &TcpListener) -> Arc<Pool> {
     let mut config = Config::new();
@@ -67,13 +27,15 @@ async fn firewall_rejections_preserve_the_server_error_and_admit_the_next_read()
     let pool = pool(&listener);
     let server = tokio::spawn(async move {
         for code in [40615, 40914] {
-            reply(&mut login(&listener).await, &rejection(code)).await;
+            reply(&mut login(&listener).await, &rejection(code, REJECTION)).await;
         }
     });
-    for _ in 0..2 {
+    for code in [40615, 40914] {
         let error = read_error(&pool).await;
         assert_eq!(error.code, ErrorCode::ConnectionFailed);
-        assert_eq!(error.message, REJECTION);
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(code)));
+        assert!(!error.message.contains(REJECTION));
+        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(REJECTION));
         assert_eq!(error.hint, Some(t!("provider.mssql.error.firewall.hint")));
         assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
     }
@@ -87,11 +49,125 @@ async fn the_same_server_error_during_session_setup_keeps_unconfirmed_work_fence
     let server = tokio::spawn(async move {
         let mut client = login(&listener).await;
         reply(&mut client, &DONE).await;
-        read_packet(&mut client, SQL_BATCH).await;
-        reply(&mut client, &rejection(40615)).await;
+        assert!(batch(&mut client).await.contains("SET LOCK_TIMEOUT"));
+        reply(&mut client, &rejection(40615, REJECTION)).await;
     });
     let error = read_error(&pool).await;
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed);
     server.await.unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShowplanPhase {
+    Enable,
+    Statement,
+    Disable,
+}
+
+async fn showplan_with_denial_at(denied_phase: ShowplanPhase) -> Result<Option<Vec<String>>> {
+    use ShowplanPhase::*;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connection = pool(&listener);
+    let peer = tokio::spawn(async move {
+        let mut socket = login(&listener).await;
+        reply(&mut socket, &DONE).await;
+        assert!(batch(&mut socket).await.contains("SET LOCK_TIMEOUT"));
+        reply(&mut socket, &DONE).await;
+        for (phase, sql) in
+            [(Enable, "SET SHOWPLAN_XML ON"), (Statement, "SELECT 1"), (Disable, "SET SHOWPLAN_XML OFF")]
+        {
+            assert!(batch(&mut socket).await.contains(sql));
+            if phase == denied_phase {
+                reply(&mut socket, &rejection(262, sql)).await;
+                if phase == Enable {
+                    break;
+                }
+            } else {
+                reply(&mut socket, &DONE).await;
+            }
+        }
+    });
+    let mut client = connection.connect(SessionKind::User).await.unwrap();
+    let verdict = crate::statement::statement_types(&mut client, "SELECT 1").await;
+    peer.await.unwrap();
+    verdict
+}
+
+fn assert_permission_denied(error: Error) {
+    assert_eq!(error.code, culprit_core::ErrorCode::PermissionDenied);
+    assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(262)));
+}
+
+#[tokio::test]
+async fn showplan_enable_denial_makes_the_statement_verdict_unavailable() {
+    assert!(showplan_with_denial_at(ShowplanPhase::Enable).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn showplan_statement_denial_is_returned_after_reset() {
+    assert_permission_denied(showplan_with_denial_at(ShowplanPhase::Statement).await.unwrap_err());
+}
+
+#[tokio::test]
+async fn showplan_disable_denial_is_returned() {
+    assert_permission_denied(showplan_with_denial_at(ShowplanPhase::Disable).await.unwrap_err());
+}
+
+#[tokio::test]
+async fn parameter_advice_depends_on_the_native_code_and_only_applies_to_the_statement() {
+    for (code, text, business_code, message, hint) in [
+        (
+            1050,
+            "localized sentence",
+            ErrorCode::InvalidInput,
+            "This text starts with a parameter list ((@P1 int)…), which SQL Server only accepts from an application",
+            Some(
+                "Delete the leading parameter list and replace each parameter with a sample value of its type. Queries \
+                Culprit captured open from Queries with the plan SQL Server actually used.",
+            ),
+        ),
+        (
+            137,
+            "localized sentence",
+            ErrorCode::InvalidInput,
+            "This statement uses parameters, which SQL Server needs a value for",
+            Some(
+                "Replace each parameter with a sample value of its type (a quoted string for text, a number for an id) \
+                and try again. Queries Culprit captured open from Queries with the plan SQL Server actually used.",
+            ),
+        ),
+        (
+            245,
+            "only allowed for parameterized queries",
+            ErrorCode::QueryFailed,
+            "Database operation failed: Other failure (code 245)",
+            None,
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connection = pool(&listener);
+        let peer = tokio::spawn(async move {
+            let mut socket = login(&listener).await;
+            reply(&mut socket, &DONE).await;
+            assert!(batch(&mut socket).await.contains("SET LOCK_TIMEOUT"));
+            reply(&mut socket, &DONE).await;
+            assert!(batch(&mut socket).await.contains("SELECT"));
+            reply(&mut socket, &rejection(code, text)).await;
+        });
+        let mut client = connection.connect(SessionKind::User).await.unwrap();
+        let error = crate::statement::run(&mut client, "SELECT 1", 1).await.unwrap_err();
+        assert_eq!(error.code, business_code);
+        assert_eq!(error.message, message);
+        assert_eq!(error.hint.as_deref(), hint);
+        assert!(error.diagnostic().is_some_and(|d| d.class
+            == Some(culprit_core::error::FailureClass::Database {
+                kind: culprit_core::error::DatabaseFailure::Other,
+                code: Some(culprit_core::error::DatabaseCode::Number(code)),
+            })));
+        peer.await.unwrap();
+        let shared = server_error(code, text.into());
+        assert_eq!(shared.code, culprit_core::ErrorCode::QueryFailed);
+    }
 }

@@ -1720,5 +1720,72 @@ class SemanticBoundaryTests(unittest.TestCase):
             src_obs.unlink()
 
 
+class NativeFailureTextTests(unittest.TestCase):
+    def test_native_formats_cannot_feed_public_diagnostics(self):
+        examples = [
+            'Error::new(code, err.to_string());',
+            'Error::internal(raw.to_string());',
+            'let text = raw.to_string(); Error::internal(text);',
+            'error.message = String::from_utf8_lossy(&output.stderr).into_owned();',
+            'let reason = reply.error_description; error.hint = Some(reason);',
+            'Error::invalid(format!("{err:?}"));',
+            'Error::invalid(format!(r#"{err:?}"#));',
+            'Error::invalid(format!("{:?}", err));',
+            'Error::internal(t!("fail", text = server.message));',
+            'error.with_hint(db.hint());',
+            'coverage.note("source", format!("{stderr}"));',
+            'coverage.partial(&SOURCE, t!("fail", value = output.stdout));',
+            'SourceOutcome { reason: Some(reply.error_description.into()) };',
+            'Error::internal(t!("fail", value = reply.error));',
+            'let message = native_error.to_string(); Error::invalid(format!("{message}"));',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "crates/providers/culprit-fixture/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            for example in examples:
+                with self.subTest(example=example):
+                    path.write_text(f"fn example() {{ {example} }}")
+                    with self.assertRaisesRegex(RuntimeError, "native failure text reaches a public diagnostic"):
+                        BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+    def test_attachment_is_limited_to_the_exact_adapter_and_site_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "crates/providers/culprit-sqlite/src/read.rs"
+            path.parent.mkdir(parents=True)
+            attachment = 'error.attach_native_detail(raw.to_string());'
+            path.write_text(f"fn example() {{ {attachment} }}")
+            BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.write_text(f"fn example() {{ {attachment} {attachment} }}")
+            with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: attach_native_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.write_text("fn example() { let attach = Error::attach_native_detail; attach(error, text); }")
+            with self.assertRaisesRegex(RuntimeError, "native detail function reference: attach_native_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.unlink()
+            path = path.with_name("other.rs")
+            path.write_text(f"fn example() {{ {attachment} }}")
+            with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: attach_native_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+
+    def test_mcp_presenter_rejects_function_items_and_duplicate_releases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "crates/culprit-mcp/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            release = "mcp_operation_error(failure);"
+            path.write_text(f"fn example() {{ {release} }}")
+            BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.write_text(f"fn example() {{ {release} {release} }}")
+            with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: mcp_operation_error"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.write_text("fn example() { let render = mcp_operation_error; render(failure); }")
+            with self.assertRaisesRegex(RuntimeError, "native detail function reference: mcp_operation_error"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+            path.write_text(f"fn example() {{ {release} error.attach_native_detail(text); }}")
+            with self.assertRaisesRegex(RuntimeError, "unexpected native detail call: attach_native_detail"):
+                BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -128,6 +128,17 @@ pub trait CommandRunner: Send + Sync {
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use ts_rs::TS;
+/// A process outcome safe to present without exposing either output stream.
+pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_core::i18n::Message {
+    match status.code() {
+        Some(code) => culprit_core::message!(
+            "engine.credentials.command_exit",
+            code = culprit_core::format::digits(code.to_string())
+        ),
+        None => culprit_core::message!("engine.credentials.command_terminated"),
+    }
+}
+
 /// What the person needs to finish a device-code sign-in.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]

@@ -163,14 +163,14 @@ fn the_final_cap_includes_failure_details_and_scan_metadata_and_preserves_inner_
     let render = |completed: CompletedTool| completed.publish().0;
     for result in [Ok(json!({})), Err(Error::internal("replay error"))] {
         assert_capacity(&render(CompletedTool {
-            result,
+            result: result.map_err(AgentReadFailure::Ordinary),
             acquisition: Some(culprit_core::ProviderAcquisitionReport::Unavailable { reason: large.clone() }),
             original_failure: None,
         }));
     }
     assert_capacity(&render(CompletedTool::plain(Err(Error::internal(large.clone())))));
     assert_capacity(&render(CompletedTool {
-        result: Err(Error::internal("replay error")),
+        result: Err(AgentReadFailure::Ordinary(Error::internal("replay error"))),
         acquisition: None,
         original_failure: Some(Error::internal(large)),
     }));

@@ -35,6 +35,7 @@ const MAX_CACHED_PROVIDERS: usize = 256;
 
 #[cfg_attr(not(any(feature = "collector", test)), allow(dead_code))]
 pub(crate) struct CachedProvider {
+    route_revision: String,
     spec_digest: String,
     provider: std::sync::Arc<dyn Provider>,
 }
@@ -200,6 +201,10 @@ impl Connections<'_> {
 
     pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
         Ok(unique_owner(&self.store.list()?, id).map(|(name, stored)| self.info(name, stored)))
+    }
+
+    pub(crate) fn connection_at_route(&self, route: &SavedRoute) -> ConnectionInfo {
+        self.info(&route.name, &route.stored)
     }
 
     fn info(&self, name: &str, stored: &StoredConnection) -> ConnectionInfo {
@@ -623,7 +628,14 @@ impl Connections<'_> {
             {
                 pool.remove(&evict);
             }
-            pool.insert(name.to_owned(), CachedProvider { spec_digest: digest, provider: provider.clone() });
+            pool.insert(
+                name.to_owned(),
+                CachedProvider {
+                    route_revision: route_revision.into(),
+                    spec_digest: digest,
+                    provider: provider.clone(),
+                },
+            );
         }
         Ok(provider)
     }
@@ -831,6 +843,19 @@ impl Connections<'_> {
                 _ => self.secrets.forget(name),
             }
             self.evict_cached_provider(name);
+        }
+        result
+    }
+
+    pub(crate) fn forget_rejected_on<T>(&self, name: &str, route: Option<&SavedRoute>, result: Result<T>) -> Result<T> {
+        let Some(route) = route else { return self.forget_rejected(name, result) };
+        if matches!(&result, Err(error) if error.code == ErrorCode::AuthFailed) {
+            self.secrets.forget(&route.stored.id);
+            if let Ok(mut pool) = self.provider_pool.lock()
+                && pool.get(name).is_some_and(|entry| entry.route_revision == route.revision)
+            {
+                pool.remove(name);
+            }
         }
         result
     }
@@ -1214,6 +1239,27 @@ mod tests {
             }
         }
 
+        #[derive(Default)]
+        struct RecordingSecrets {
+            memory: crate::secrets::Memory,
+            forgotten: std::sync::Mutex<Vec<String>>,
+        }
+
+        impl crate::secrets::SecretStore for RecordingSecrets {
+            fn get(&self, account: &str) -> Result<Option<culprit_core::Secret>> {
+                self.memory.get(account)
+            }
+            fn set(&self, account: &str, secret: &culprit_core::Secret) -> Result<()> {
+                self.memory.set(account, secret)
+            }
+            fn delete(&self, account: &str) -> Result<()> {
+                self.memory.delete(account)
+            }
+            fn forget(&self, account: &str) {
+                self.forgotten.lock().unwrap().push(account.to_owned());
+            }
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let opened = Arc::new(AtomicUsize::new(0));
         let uncertain = Arc::new(AtomicBool::new(false));
@@ -1228,7 +1274,9 @@ mod tests {
             vec![],
         )
         .unwrap();
-        let ws = Workspace::open_in(dir.path()).with_provider(Engine::Mssql, registration);
+        let secrets = Arc::new(RecordingSecrets::default());
+        let ws =
+            Workspace::open_in(dir.path()).with_secrets(secrets.clone()).with_provider(Engine::Mssql, registration);
         ws.add_connection(NewConnection {
             name: "eus-db".into(),
             input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),
@@ -1251,5 +1299,24 @@ mod tests {
         let p4 = ws.connection_service().cached_provider("eus-db").await.unwrap();
         assert_eq!(opened.load(Ordering::SeqCst), 3, "unconfirmed shutdown must never be reused");
         assert!(!Arc::ptr_eq(&p3, &p4));
+
+        uncertain.store(false, Ordering::SeqCst);
+        let connection = ws.connection_service();
+        let admitted = connection.agent_route("eus-db").unwrap();
+        ws.rename_connection("eus-db", "previous-owner").unwrap();
+        ws.add_connection(NewConnection {
+            name: "eus-db".into(),
+            input: "Server=replacement,1433;Database=rcs;User ID=reader;Password=third".into(),
+            engine: Some(Engine::Mssql),
+            ..Default::default()
+        })
+        .unwrap();
+        let replacement = connection.cached_provider("eus-db").await.unwrap();
+        secrets.forgotten.lock().unwrap().clear();
+        let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
+        let error = connection.forget_rejected_on("eus-db", Some(&admitted), refusal).unwrap_err();
+        assert_eq!(error.code, ErrorCode::AuthFailed);
+        assert_eq!(secrets.forgotten.lock().unwrap().as_slice(), [admitted.stored.id]);
+        assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("eus-db").await.unwrap()));
     }
 }

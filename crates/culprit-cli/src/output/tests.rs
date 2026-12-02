@@ -266,7 +266,7 @@ fn cli_error_documents_add_only_the_rule_to_a_located_error() {
         let out = Out { format, color: false };
         let render = |error| {
             let mut bytes = vec![];
-            out.write_error(&mut bytes, error);
+            out.write_error(&mut bytes, error, false);
             String::from_utf8(bytes).unwrap()
         };
         let without = render(&plain);
@@ -278,6 +278,30 @@ fn cli_error_documents_add_only_the_rule_to_a_located_error() {
         } else {
             assert_eq!(with, format!("{without}Rule: delivery.operation.deadline\n"));
         }
+    }
+}
+
+#[test]
+fn native_detail_is_only_in_immediate_text_error_output() {
+    use culprit_core::error::{DatabaseCode, DatabaseFailure};
+    let error = Error::database(
+        culprit_core::ErrorCode::QueryFailed,
+        DatabaseFailure::Syntax,
+        DatabaseCode::sql_state("42601"),
+    )
+    .attach_native_detail("private-driver-canary \u{1b}[3m".into());
+    for (format, immediate_operation, expected_detail) in [
+        (Format::Json, false, false),
+        (Format::Json, true, false),
+        (Format::Text, false, false),
+        (Format::Text, true, true),
+    ] {
+        let out = Out { format, color: false };
+        let mut bytes = vec![];
+        out.write_error(&mut bytes, &error, immediate_operation);
+        let output = String::from_utf8(bytes).unwrap();
+        assert_eq!(output.contains("private-driver-canary"), expected_detail);
+        assert!(!output.contains('\u{1b}'));
     }
 }
 

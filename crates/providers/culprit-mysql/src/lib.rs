@@ -132,7 +132,12 @@ impl MysqlProvider {
                 let row = match explain_one(&mut conn, &format!("EXPLAIN FORMAT=JSON {statement}")).await {
                     // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
                     // to plan a write inside one. Nothing would have been written: say what happened instead.
-                    Err(e) if WRITES.contains(&verb.as_str()) && e.message.contains("READ ONLY") => {
+                    Err(e)
+                        if WRITES.contains(&verb.as_str())
+                            && e.diagnostic().and_then(|d| d.native_code()).is_some_and(|code| {
+                                code == culprit_core::error::DatabaseCode::Number(connect::READ_ONLY_TRANSACTION.into())
+                            }) =>
+                    {
                         return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
                     }
                     result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
@@ -176,14 +181,6 @@ impl MysqlProvider {
             }
         }
     }
-}
-
-/// EXPLAIN goes through a prepared statement, where a `?` is a parameter MySQL wants a value for before it plans.
-fn parameter_error(e: Error) -> Error {
-    if !e.message.contains("parameters but") {
-        return e;
-    }
-    Error::invalid(t!("provider.mysql.explain.parameters")).with_hint(t!("provider.mysql.explain.parameters_hint"))
 }
 
 #[async_trait]
@@ -260,7 +257,7 @@ impl Provider for MysqlProvider {
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
-        let mut plan = self.explain_statement(sql, mode).await.map_err(parameter_error)?;
+        let mut plan = self.explain_statement(sql, mode).await?;
         if self.connector.flavor() == Flavor::Mariadb {
             plan.facts_mut().flavor = Some("MariaDB".into());
             plan.props.insert("flavor".into(), "MariaDB".into());
@@ -735,17 +732,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn placeholders_in_explain_get_a_plain_hint() {
-        let raw = Error::new(
-            culprit_core::ErrorCode::QueryFailed,
-            "Driver error: `Statement takes 1 parameters but 0 was supplied.'",
-        );
-        let mapped = parameter_error(raw);
-        assert!(mapped.message.contains("`?` parameters"), "{}", mapped.message);
-        assert!(mapped.hint.as_deref().is_some_and(|h| h.contains("sample value")));
-        assert_eq!(parameter_error(Error::invalid("other")).message, "other");
-    }
     use culprit_core::ErrorCode;
 
     #[test]
@@ -845,10 +831,13 @@ mod tests {
                 Some("Use Explain (estimated) for statements that change data.".into())
             )
         );
-        let raw =
-            Error::new(ErrorCode::QueryFailed, "Driver error: `Statement takes 1 parameters but 0 was supplied.'");
+        let error =
+            connect::map_explain_error(mysql_async::Error::Driver(mysql_async::DriverError::StmtParamsMismatch {
+                required: 1,
+                supplied: 0,
+            }));
         assert_eq!(
-            said(parameter_error(raw)),
+            said(error),
             (
                 "This statement has `?` parameters, which MySQL needs values for to plan it".into(),
                 Some(

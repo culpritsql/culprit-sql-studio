@@ -10,6 +10,9 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use culprit_core::error::AdmittedAgentRoute;
+#[doc(hidden)]
+pub use culprit_core::error::AgentReadFailure;
 use culprit_core::{Engine, Environment, Error, ErrorCode, LiveState, Report, Result, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -293,39 +296,84 @@ impl Queue {
 /// The saved source shared by an agent read and its publication check, even if its alias is reassigned.
 pub struct AgentRead<'a> {
     workspace: &'a Workspace,
-    route: crate::connection::SavedRoute,
+    admission: AdmittedAgentRoute<crate::connection::SavedRoute>,
 }
 
 impl AgentRead<'_> {
     pub fn engine(&self) -> Engine {
-        self.route.stored.engine
+        self.admission.route().stored.engine
     }
 
     pub fn access(&self) -> AgentAccess {
-        self.route.stored.agent.unwrap_or_default()
+        self.admission.route().stored.agent.unwrap_or_default()
     }
 
     /// The current owner metadata and grant come from the same store snapshot, even after a rename.
     pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
-        self.workspace.connection_service().connection_by_id(&self.route.stored.id)
+        self.workspace.connection_service().connection_by_id(&self.admission.route().stored.id)
     }
 
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
-        let directory = self.workspace.paths.reports_dir(&self.route.stored.id);
+        let route = self.admission.route();
+        let directory = self.workspace.paths.reports_dir(&route.stored.id);
         let reports = self.workspace.report_service();
         match report_id {
-            Some(id) => reports.report_at_in(&directory, &self.route.name, id).map(Some),
+            Some(id) => reports.report_at_in(&directory, &route.name, id).map(Some),
             None => reports.latest_in(&directory, window_minutes, None),
         }
     }
 
-    pub async fn live(&self) -> Result<LiveState> {
+    /// Compile on the same saved connection that supplied the admitted agent access.
+    #[doc(hidden)]
+    pub async fn explain_admitted(
+        &self,
+        sql: &str,
+        indexes: &[String],
+    ) -> Result<culprit_core::Plan, AgentReadFailure> {
         let execution = self.workspace.execution_service();
-        execution.connections.require_current_route(&self.route)?;
-        let result = execution.live_at_route(&self.route).await;
+        self.admission
+            .run_agent_error_route(async |route| {
+                if indexes.is_empty() {
+                    execution
+                        .explain_on(&route.name, Some(route), sql, culprit_core::ExplainMode::Estimated, false)
+                        .await
+                } else {
+                    execution.explain_hypothetical_on(&route.name, Some(route), sql, indexes).await
+                }
+            })
+            .await
+    }
+
+    /// Execute an approved read only on the originally admitted route.
+    #[doc(hidden)]
+    pub async fn run_read_admitted(
+        &self,
+        sql: &str,
+        limit: usize,
+    ) -> Result<culprit_core::ResultSet, AgentReadFailure> {
+        let execution = self.workspace.execution_service();
+        self.admission
+            .run_agent_error_route(async |route| execution.read_on(&route.name, Some(route), sql, limit, false).await)
+            .await
+    }
+
+    pub async fn live(&self) -> Result<LiveState> {
+        self.live_on_route(self.admission.route()).await
+    }
+
+    /// Keep the admitted grant with an MCP operation failure.
+    #[doc(hidden)]
+    pub async fn live_admitted(&self) -> Result<LiveState, AgentReadFailure> {
+        self.admission.run_agent_error_route(async |route| self.live_on_route(route).await).await
+    }
+
+    async fn live_on_route(&self, route: &crate::connection::SavedRoute) -> Result<LiveState> {
+        let execution = self.workspace.execution_service();
+        execution.connections.require_current_route(route)?;
+        let result = execution.live_at_agent_route(route).await;
         // An admission or provider error can arrive before the native read's final route check.
         if result.is_err() {
-            execution.connections.require_current_route(&self.route)?;
+            execution.connections.require_current_route(route)?;
         }
         result
     }
@@ -333,7 +381,9 @@ impl AgentRead<'_> {
 
 impl Workspace {
     pub fn agent_read(&self, alias: &str) -> Result<AgentRead<'_>> {
-        Ok(AgentRead { workspace: self, route: self.connection_service().agent_route(alias)? })
+        let route = self.connection_service().agent_route(alias)?;
+        let query_granted = route.stored.agent == Some(AgentAccess::Query);
+        Ok(AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) })
     }
 
     fn queue(&self) -> Queue {
@@ -528,12 +578,13 @@ mod tests {
     #[tokio::test]
     async fn a_moved_agent_route_has_one_refusal_before_native_work() {
         let (ws, dir) = workspace("moved-route");
+        ws.set_agent_access("pg-demo", AgentAccess::Query).unwrap();
         let read = ws.agent_read("pg-demo").unwrap();
         let connections = ws.connection_service();
         let native = connections.saved_route("pg-demo").unwrap();
         ws.rename_connection("pg-demo", "original").unwrap();
 
-        let vacant = read.live().await.unwrap_err();
+        let vacant: Error = read.live().await.unwrap_err();
         assert_eq!(vacant.code, ErrorCode::NotFound);
         assert!(vacant.detail.is_none());
         assert_eq!(connections.require_current_route(&native).unwrap_err().code, ErrorCode::NotFound);
@@ -546,8 +597,16 @@ mod tests {
         .unwrap();
         ws.set_agent_access("pg-demo", AgentAccess::Off).unwrap();
         assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
-        let occupied = read.live().await.unwrap_err();
-        assert_eq!(serde_json::to_value(vacant).unwrap(), serde_json::to_value(occupied).unwrap());
+        let occupied: Error = read.live().await.unwrap_err();
+        assert_eq!(serde_json::to_value(&vacant).unwrap(), serde_json::to_value(occupied).unwrap());
+        for error in [
+            read.explain_admitted("SELECT 1", &[]).await.unwrap_err(),
+            read.explain_admitted("SELECT 1", &["CREATE INDEX ON shop.orders (id)".into()]).await.unwrap_err(),
+            read.run_read_admitted("SELECT 1", 1).await.unwrap_err(),
+        ] {
+            assert_eq!(error.error().code, ErrorCode::NotFound);
+            assert_eq!(error.error().message, vacant.message);
+        }
         assert_eq!(
             connections.require_current_route(&native).unwrap_err().detail,
             Some(culprit_core::ErrorDetail::SessionActionChanged)

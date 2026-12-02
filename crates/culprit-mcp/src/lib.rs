@@ -15,6 +15,7 @@ mod view;
 mod waits_view;
 
 use audit::RequestAudit;
+use culprit_engine::agent::AgentReadFailure;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -251,7 +252,7 @@ impl CulpritMcp {
                     let override_result = self
                         .completed_result
                         .filter(|_| !matches!(result, Err(tools::ToolFailure::InvalidArguments(_))));
-                    let completed = complete_tool(observation, result.map_err(tools::ToolFailure::into_error));
+                    let completed = complete_tool(observation, result.map_err(tools::ToolFailure::into_failure));
                     #[cfg(test)]
                     let completed = match override_result {
                         Some(output) => CompletedTool::plain(output()),
@@ -260,7 +261,7 @@ impl CulpritMcp {
                     completed
                 }
             };
-            audit.completed(completed.result.as_ref().err());
+            audit.completed(completed.result.as_ref().err().map(AgentReadFailure::error));
             completed.publish()
         })
         .await
@@ -323,7 +324,7 @@ impl CulpritMcp {
 }
 
 struct CompletedTool {
-    result: culprit_core::Result<Value>,
+    result: culprit_core::Result<Value, AgentReadFailure>,
     acquisition: Option<culprit_core::ProviderAcquisitionReport>,
     original_failure: Option<culprit_core::Error>,
 }
@@ -344,7 +345,11 @@ impl CompletedTool {
         let mut body = match self.result {
             Ok(value) => value,
             Err(error) => {
-                let mut value = json!({"error": &error});
+                let failure = match &error {
+                    AgentReadFailure::Ordinary(error) => Err(error),
+                    AgentReadFailure::AdmittedQuery(admitted) => Ok(admitted),
+                };
+                let mut value = json!({"error": culprit_core::error::mcp_operation_error(failure)});
                 if let Some(original) = self.original_failure {
                     value["original_error"] = tools::response::wire_value(original)?;
                 }
@@ -358,27 +363,38 @@ impl CompletedTool {
     }
 
     fn plain(result: culprit_core::Result<Value>) -> Self {
+        Self::operation(result.map_err(AgentReadFailure::Ordinary))
+    }
+
+    fn operation(result: culprit_core::Result<Value, AgentReadFailure>) -> Self {
         Self { result, acquisition: None, original_failure: None }
     }
 }
+
 fn complete_tool(
     observation: Option<culprit_core::ProviderReadObservation>,
-    result: culprit_core::Result<tools::ToolOutput>,
+    result: culprit_core::Result<tools::ToolOutput, AgentReadFailure>,
 ) -> CompletedTool {
     match observation {
-        None => CompletedTool::plain(result.and_then(|value| match value {
+        None => CompletedTool::operation(result.and_then(|value| match value {
             tools::ToolOutput::Value(value) => Ok(value),
-            tools::ToolOutput::ProviderScan(_) => Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()),
+            tools::ToolOutput::ProviderScan(_) => {
+                Err(AgentReadFailure::Ordinary(culprit_core::telemetry::DeliveryProblem::Integrity.error()))
+            }
         })),
         Some(observation) => {
-            let call = result.and_then(|value| match value {
+            let call = result.map_err(AgentReadFailure::into_error).and_then(|value| match value {
                 tools::ToolOutput::ProviderScan(call) => Ok(call),
                 tools::ToolOutput::Value(_) => Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()),
             });
             let attempt = observation.finish_call(call);
             let acquisition = Some(culprit_engine::explain_provider_acquisition(attempt.acquisition()));
             let original_failure = attempt.original_failure().cloned();
-            CompletedTool { result: attempt.into_result(), acquisition, original_failure }
+            CompletedTool {
+                result: attempt.into_result().map_err(AgentReadFailure::Ordinary),
+                acquisition,
+                original_failure,
+            }
         }
     }
 }

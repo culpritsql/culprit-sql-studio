@@ -261,7 +261,9 @@ pub(crate) fn connect_timed_out(addr: &str) -> String {
 
 /// A gateway redirected the login outside Azure SQL, where it would carry the password or token to someone else.
 pub(crate) fn redirect_refused(host: &str) -> Error {
-    Error::new(ErrorCode::ConnectionFailed, t!("provider.mssql.connect.redirect_refused", host = host))
+    Error::database(ErrorCode::ConnectionFailed, culprit_core::error::DatabaseFailure::Other, None)
+        .with_message(culprit_core::message!("provider.mssql.connect.redirect_refused"))
+        .attach_native_detail(host.to_owned())
 }
 
 /// Connect, following one Azure SQL gateway redirect, and prepare the session.
@@ -448,55 +450,76 @@ fn is_firewall_denial(code: u32) -> bool {
     matches!(code, 40615 | 40914)
 }
 
-/// An error the server returned (`code`, its `message`), with what to do about it where Culprit knows.
-pub(crate) fn server_error(code: u32, message: String) -> Error {
-    if code == 51000 && message == crate::statistics::CATALOG_CHANGED {
-        return culprit_core::telemetry::CollectionStop::SourceChanged.error();
+/// Classify a server rejection while keeping its text local to the operation.
+pub(crate) fn server_error(code: u32, text: String) -> Error {
+    use culprit_core::error::DatabaseFailure as Class;
+
+    if code == 51000 && text == crate::statistics::CATALOG_CHANGED {
+        return culprit_core::telemetry::CollectionStop::SourceChanged.error().with_class(
+            culprit_core::error::FailureClass::Database {
+                kind: Class::Other,
+                code: Some(culprit_core::error::DatabaseCode::Number(code)),
+            },
+        );
     }
-    match code {
+    let (business_code, class, hint) = match code {
         18456 | 18452 | 18470 | 18486 | 18487 | 18488 => {
-            let hint = if message.contains("token-identified principal") {
+            let hint = if text.contains("token-identified principal") {
                 t!("provider.mssql.error.entra_user.hint")
             } else {
                 t!("provider.mssql.error.login.hint")
             };
-            Error::new(ErrorCode::AuthFailed, message).with_hint(hint)
+            (ErrorCode::AuthFailed, Class::Permission, Some(hint))
         }
-        4060 => Error::new(ErrorCode::NotFound, message).with_hint(t!("provider.mssql.error.database.hint")),
+        4060 => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
         code if is_firewall_denial(code) => {
-            Error::new(ErrorCode::ConnectionFailed, message).with_hint(t!("provider.mssql.error.firewall.hint"))
+            (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
-        40613 | 40501 | 40197 | 49918 | 49919 | 49920 => {
-            Error::new(ErrorCode::ConnectionFailed, message).with_hint(t!("provider.mssql.error.unavailable.hint"))
+        40197 => (ErrorCode::ConnectionFailed, Class::Other, Some(t!("provider.mssql.error.unavailable.hint"))),
+        40613 | 40501 | 49918 | 49919 | 49920 => {
+            (ErrorCode::ConnectionFailed, Class::Unavailable, Some(t!("provider.mssql.error.unavailable.hint")))
         }
-        1222 => Error::new(ErrorCode::Timeout, message).with_hint(t!("provider.mssql.error.lock_timeout.hint")),
-        229 | 230 | 262 | 297 | 300 | 15151 | 15247 => {
-            Error::new(ErrorCode::PermissionDenied, message).with_hint(permission_hint())
+        1222 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mssql.error.lock_timeout.hint"))),
+        229 | 230 | 262 | 297 | 300 | 15247 => {
+            (ErrorCode::PermissionDenied, Class::Permission, Some(permission_hint()))
         }
-        _ => Error::new(ErrorCode::QueryFailed, message),
+        15151 => (ErrorCode::PermissionDenied, Class::Other, Some(t!("provider.mssql.error.object_reference.hint"))),
+        207 | 208 | 2812 => (ErrorCode::QueryFailed, Class::MissingObject, None),
+        102 | 105 | 156 | 170 => (ErrorCode::QueryFailed, Class::Syntax, None),
+        _ => (ErrorCode::QueryFailed, Class::Other, None),
+    };
+    let native_code = Some(culprit_core::error::DatabaseCode::Number(code));
+    let error = Error::database(business_code, class, native_code).attach_native_detail(text);
+    match hint {
+        Some(hint) => error.with_hint(hint),
+        None => error,
     }
 }
 
 pub(crate) fn map_error(err: tiberius::error::Error) -> Error {
+    use culprit_core::error::DatabaseFailure as Class;
     use tiberius::error::Error as T;
-    match &err {
-        T::Server(token) => server_error(token.code(), token.message().to_string()),
-        T::Io { kind, message } if *kind == std::io::ErrorKind::TimedOut => {
-            Error::new(ErrorCode::Timeout, t!("provider.mssql.error.timeout", error = message))
+    match err {
+        T::Server(token) => server_error(token.code(), token.message().to_owned()),
+        T::Io { kind: std::io::ErrorKind::TimedOut, message } => {
+            Error::database(ErrorCode::Timeout, Class::Timeout, None)
+                .with_message(culprit_core::message!("provider.mssql.error.timeout"))
                 .with_hint(t!("provider.mssql.error.timeout.hint"))
+                .attach_native_detail(message)
         }
-        T::Io { message, .. } => {
-            Error::new(ErrorCode::ConnectionFailed, t!("provider.mssql.error.unreachable", error = message))
-                .with_hint(t!("provider.mssql.error.unreachable.hint"))
-        }
-        T::Tls(message) => Error::new(ErrorCode::ConnectionFailed, t!("provider.mssql.error.tls", error = message))
+        T::Io { message, .. } => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+            .with_message(culprit_core::message!("provider.mssql.error.unreachable"))
+            .with_hint(t!("provider.mssql.error.unreachable.hint"))
+            .attach_native_detail(message),
+        T::Tls(message) => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+            .with_message(culprit_core::message!("provider.mssql.error.tls"))
             .with_hint(t!("provider.mssql.error.tls.hint"))
-            .with_detail(culprit_core::ErrorDetail::ConnectionSecurity),
-        T::Routing { host, port } => Error::new(
-            ErrorCode::ConnectionFailed,
-            t!("provider.mssql.error.redirected_twice", host = host, port = port.to_string()),
-        ),
-        _ => Error::new(ErrorCode::Internal, err.to_string()),
+            .with_detail(culprit_core::ErrorDetail::ConnectionSecurity)
+            .attach_native_detail(message),
+        error @ T::Routing { .. } => Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+            .with_message(culprit_core::message!("provider.mssql.error.redirected_twice"))
+            .attach_native_detail(error.to_string()),
+        error => Error::database(ErrorCode::Internal, Class::Other, None).attach_native_detail(error.to_string()),
     }
 }
 
@@ -662,5 +685,14 @@ mod tests {
         server_two.write_all(b"x").await.unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!matches!(monitor_two.peek(&mut probe), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    }
+    #[test]
+    fn a_server_value_is_present_only_in_the_native_detail() {
+        const MARKER: &str = "private-sql-server-value";
+        let error = server_error(245, format!("Conversion failed for value '{MARKER}'"));
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(culprit_core::error::DatabaseCode::Number(245)));
+        assert!(!format!("{error:?}").contains(MARKER));
+        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
     }
 }

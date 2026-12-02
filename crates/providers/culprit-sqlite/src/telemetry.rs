@@ -64,7 +64,7 @@ impl SnapshotReader for Reader {
         let path = self.path.clone();
         let identity = tokio::task::spawn_blocking(move || FileIdentity::read(&path))
             .await
-            .map_err(|error| crate::task_stopped(&error))??;
+            .map_err(|_| crate::task_stopped())??;
         let duration = METADATA_BUDGET
             .min(Duration::from_millis(budget.total_timeout_ms.into()))
             .min(Duration::from_millis(budget.statement_timeout_ms.into()));

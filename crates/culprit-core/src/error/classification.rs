@@ -46,6 +46,11 @@ impl HttpFailure {
     /// Maximum retained HTTP retry delay. Retry policy applies its own limits.
     pub const MAX_RETRY_AFTER_SECONDS: u32 = 24 * 60 * 60;
 
+    /// Capture Retry-After at the point where the transport observes the reply headers.
+    pub fn from_headers(status: u16, retry_after: Option<&str>) -> Self {
+        Self::classify(status, retry_after, Utc::now())
+    }
+
     /// Classify a status when the transport has no header information.
     pub fn from_status(status: u16) -> Self {
         match status {
@@ -100,6 +105,94 @@ fn retry_delay(value: &str, received_at: DateTime<Utc>) -> Option<u32> {
     Some(HttpFailure::retry_delay_until(deadline.and_utc(), received_at))
 }
 
+/// The class a database provider can establish from its native code or typed driver failure.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum DatabaseFailure {
+    Permission,
+    MissingObject,
+    Timeout,
+    Cancelled,
+    Contention,
+    Syntax,
+    Unavailable,
+    Other,
+}
+
+impl DatabaseFailure {
+    pub(super) fn message(self) -> crate::i18n::Message {
+        match self {
+            Self::Permission => crate::message!("common.error.database.permission"),
+            Self::MissingObject => crate::message!("common.error.database.missing_object"),
+            Self::Timeout => crate::message!("common.error.database.timeout"),
+            Self::Cancelled => crate::message!("common.error.database.cancelled"),
+            Self::Contention => crate::message!("common.error.database.contention"),
+            Self::Syntax => crate::message!("common.error.database.syntax"),
+            Self::Unavailable => crate::message!("common.error.database.unavailable"),
+            Self::Other => crate::message!("common.error.database.other"),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Permission => "database.permission",
+            Self::MissingObject => "database.missing-object",
+            Self::Timeout => "database.timeout",
+            Self::Cancelled => "database.cancelled",
+            Self::Contention => "database.contention",
+            Self::Syntax => "database.syntax",
+            Self::Unavailable => "database.unavailable",
+            Self::Other => "database.other",
+        }
+    }
+}
+
+/// A validated server code. SQLSTATE and numeric codes stay distinct even when a SQLSTATE uses only digits.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum DatabaseCode {
+    #[non_exhaustive]
+    SqlState(#[serde(with = "sql_state")] [u8; 5]),
+    Number(u32),
+}
+
+impl DatabaseCode {
+    pub fn sql_state(code: &str) -> Option<Self> {
+        sql_state::validate(code).map(Self::SqlState)
+    }
+}
+
+impl std::fmt::Display for DatabaseCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SqlState(bytes) => formatter.write_str(sql_state::as_text(bytes)),
+            Self::Number(number) => std::fmt::Display::fmt(number, formatter),
+        }
+    }
+}
+
+mod sql_state {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn validate(code: &str) -> Option<[u8; 5]> {
+        let bytes = <[u8; 5]>::try_from(code.as_bytes()).ok()?;
+        bytes.iter().all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase()).then_some(bytes)
+    }
+
+    pub(super) fn as_text(bytes: &[u8; 5]) -> &str {
+        std::str::from_utf8(bytes).expect("SQLSTATE contains only ASCII digits and capital letters")
+    }
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8; 5], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(as_text(bytes))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 5], D::Error> {
+        validate(&String::deserialize(deserializer)?).ok_or_else(|| D::Error::custom("invalid SQLSTATE"))
+    }
+}
+
 /// A machine-readable cause independent of the error's business detail and prose.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -107,6 +200,12 @@ fn retry_delay(value: &str, received_at: DateTime<Utc>) -> Option<u32> {
 pub enum FailureClass {
     Io(IoFailure),
     Http(HttpFailure),
+    Database {
+        kind: DatabaseFailure,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(type = "string | number", optional)]
+        code: Option<DatabaseCode>,
+    },
 }
 
 impl FailureClass {
@@ -122,6 +221,7 @@ impl FailureClass {
             Self::Http(HttpFailure::Throttled { .. }) => "http.throttled",
             Self::Http(HttpFailure::Server) => "http.server",
             Self::Http(HttpFailure::Other) => "http.other",
+            Self::Database { kind, .. } => kind.label(),
         }
     }
 }
@@ -129,6 +229,20 @@ impl FailureClass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_codes_distinguish_numeric_codes_from_sqlstates_and_validate_sqlstate_shape() {
+        let state = DatabaseCode::sql_state("57014").unwrap();
+        let number = DatabaseCode::Number(57_014);
+        for (code, wire) in [(state, serde_json::json!("57014")), (number, serde_json::json!(57_014))] {
+            assert_eq!(serde_json::to_value(code).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<DatabaseCode>(wire).unwrap(), code);
+        }
+        for invalid in ["short!", "a2345", "1234", "A2 45", "PRIVATE"] {
+            assert!(DatabaseCode::sql_state(invalid).is_none());
+            assert!(serde_json::from_value::<DatabaseCode>(serde_json::json!(invalid)).is_err());
+        }
+    }
 
     #[test]
     fn io_classification_keeps_only_the_kind() {

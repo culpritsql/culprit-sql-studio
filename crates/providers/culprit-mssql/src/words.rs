@@ -63,7 +63,7 @@ fn connection_errors() {
     );
     assert_eq!(
         said(&crate::conn::redirect_refused("collector.example")),
-        "Refusing a redirect from an Azure SQL gateway to 'collector.example', outside Azure SQL"
+        "Refusing a redirect from an Azure SQL gateway to a host outside Azure SQL"
     );
     assert_eq!(said(&crate::ado::parse_ado("Server=db,abc").err().expect("ADO input refused")), "Invalid port `abc`");
     assert_eq!(
@@ -81,76 +81,72 @@ fn driver_and_server_errors() {
             kind: std::io::ErrorKind::TimedOut,
             message: crate::conn::connect_timed_out("db.example.com:1433")
         }),
-        "SQL Server did not respond in time: timed out connecting to db.example.com:1433 | Check the host, port and \
+        "SQL Server did not respond in time | Check the host, port and \
          firewall, or whether the server is under heavy load."
     );
     assert_eq!(
         mapped(T::Io { kind: std::io::ErrorKind::ConnectionRefused, message: "connection refused".into() }),
-        "Could not reach SQL Server: connection refused | Check the host and port, and that the server accepts TCP \
+        "Could not reach SQL Server | Check the host and port, and that the server accepts TCP \
          connections from this machine."
     );
     assert_eq!(
         mapped(T::Tls("unknown issuer".into())),
-        "TLS handshake failed: unknown issuer | If this is a development server with a self-signed certificate, set \
+        "TLS handshake failed | If this is a development server with a self-signed certificate, set \
          TrustServerCertificate=true."
     );
-    assert_eq!(
-        mapped(T::Routing { host: "worker.example".into(), port: 11000 }),
-        "SQL Server redirected twice (last to worker.example:11000)"
-    );
+    assert_eq!(mapped(T::Routing { host: "worker.example".into(), port: 11000 }), "SQL Server redirected twice");
     let server = |code: u32, message: &str| said(&crate::conn::server_error(code, message.into()));
     assert_eq!(
         server(18456, "Login failed for user 'reader'."),
-        "Login failed for user 'reader'. | Check the user name and password, and that SQL authentication is enabled \
+        "Database operation failed: Permission denied (code 18456) | Check the user name and password, and that SQL authentication is enabled \
          on the server."
     );
     assert_eq!(
         server(18456, "Login failed for user '<token-identified principal>'."),
-        "Login failed for user '<token-identified principal>'. | This Microsoft Entra identity has no user in the \
+        "Database operation failed: Permission denied (code 18456) | This Microsoft Entra identity has no user in the \
          database. Ask an admin to run CREATE USER [you@company.com] FROM EXTERNAL PROVIDER;"
     );
     assert_eq!(
         server(4060, "Cannot open database"),
-        "Cannot open database | Check the database name and that this login has a user in it."
+        "Database operation failed: Other failure (code 4060) | Check the database name and that this login has a user in it."
     );
     assert_eq!(
         server(40615, "Cannot open server"),
-        "Cannot open server | Your IP address is not allowed by the server firewall. Add it under the server's \
+        "Database operation failed: Permission denied (code 40615) | Your IP address is not allowed by the server firewall. Add it under the server's \
          networking settings."
     );
     assert_eq!(
         server(40613, "Database is not currently available"),
-        "Database is not currently available | The database is temporarily unavailable or throttled. Try again in a \
+        "Database operation failed: Unavailable (code 40613) | The database is temporarily unavailable or throttled. Try again in a \
          few seconds."
     );
     assert_eq!(
         server(1222, "Lock request time out period exceeded."),
-        "Lock request time out period exceeded. | A lock wait exceeded Culprit's 2 second limit; the server is busy \
+        "Database operation failed: Timed out (code 1222) | A lock wait exceeded Culprit's 2 second limit; the server is busy \
          or something is blocking."
     );
     assert_eq!(
         server(300, "VIEW SERVER STATE permission was denied"),
-        "VIEW SERVER STATE permission was denied | Grant the monitoring permission: GRANT VIEW DATABASE STATE TO \
+        "Database operation failed: Permission denied (code 300) | Grant the monitoring permission: GRANT VIEW DATABASE STATE TO \
          [<user>]; on Azure SQL Database, or GRANT VIEW SERVER STATE TO [<login>]; on SQL Server."
     );
-    assert_eq!(server(208, "Invalid object name 'x'."), "Invalid object name 'x'.");
+    assert_eq!(
+        server(15151, "The object does not exist or you do not have permission."),
+        "Database operation failed: Other failure (code 15151) | Check the referenced object's name and database."
+    );
+    assert_eq!(server(208, "Invalid object name 'x'."), "Database operation failed: Object missing (code 208)");
 }
 
 #[test]
 fn statement_and_plan_errors() {
     use crate::statement::*;
-    let raw = |m: &str| Error::new(culprit_core::ErrorCode::QueryFailed, m);
     assert_eq!(
-        said(&parameter_error(raw("Must declare the scalar variable \"@P1\"."))),
-        "This statement uses @P1, which SQL Server needs a value for | Replace each parameter with a sample value of \
-         its type (a quoted string for text, a number for an id) and try again. Queries Culprit captured open from \
-         Queries with the plan SQL Server actually used."
+        said(&crate::conn::server_error(137, "Must declare the scalar variable \"@P1\".".into())),
+        "Database operation failed: Other failure (code 137)"
     );
     assert_eq!(
-        said(&parameter_error(raw("This syntax is only allowed for parameterized queries."))),
-        "This text starts with a parameter list ((@P1 int)…), which SQL Server only accepts from an application | \
-         Delete the leading parameter list and replace each parameter with a sample value of its type. Queries \
-         Culprit captured open from Queries with the plan SQL Server actually used."
+        said(&crate::conn::server_error(102, "This syntax is only allowed for parameterized queries.".into())),
+        "Database operation failed: Syntax error (code 102)"
     );
     assert_eq!(
         said(&best_plan(&[]).unwrap_err()),

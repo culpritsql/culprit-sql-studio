@@ -398,11 +398,8 @@ impl Connector {
 
     fn database_connect_error(&self, error: mysql_async::Error) -> Error {
         let (host, port) = (&self.host, self.port.to_string());
-        // What the network, the TLS layer or the server said, in its own words: Culprit's messages (in the reader's
-        // language) are never what decides.
         let said = match &error {
             mysql_async::Error::Io(io) => Some(io.to_string().to_ascii_lowercase()),
-            mysql_async::Error::Server(server) => Some(server.message.to_ascii_lowercase()),
             _ => None,
         };
         let mapped = map_error(error);
@@ -411,24 +408,28 @@ impl Connector {
         }
         let Some(lower) = said else { return mapped };
         if lower.contains("timed out") {
-            return Error::new(ErrorCode::Timeout, t!("provider.mysql.connect.timed_out", host = host, port = &port))
+            return mapped
+                .with_message(culprit_core::message!("provider.mysql.connect.timed_out", host = host, port = &port))
                 .with_hint(t!("provider.mysql.connect.timed_out_hint"));
         }
         if lower.contains("refused") {
-            return Error::new(
-                ErrorCode::ConnectionFailed,
-                t!("provider.mysql.connect.nothing_listening", host = host, port = &port),
-            )
-            .with_hint(t!("provider.mysql.connect.nothing_listening_hint"));
+            return mapped
+                .with_message(culprit_core::message!(
+                    "provider.mysql.connect.nothing_listening",
+                    host = host,
+                    port = &port
+                ))
+                .with_hint(t!("provider.mysql.connect.nothing_listening_hint"));
         }
         if lower.contains("failed to lookup") || lower.contains("nodename nor servname") || lower.contains("not known")
         {
-            return Error::new(ErrorCode::ConnectionFailed, t!("provider.mysql.connect.unresolved_host", host = host))
+            return mapped
+                .with_message(culprit_core::message!("provider.mysql.connect.unresolved_host", host = host))
                 .with_hint(t!("provider.mysql.connect.unresolved_host_hint"));
         }
         // A specific TLS diagnosis (certificate, cipher suites) already carries its own advice.
         if mapped.hint.is_none() && (lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl")) {
-            return Error::new(ErrorCode::ConnectionFailed, mapped.message)
+            return mapped
                 .with_hint(t!("provider.mysql.connect.tls_failed_hint"))
                 .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
         }
@@ -466,64 +467,111 @@ fn install_crypto_provider() {
 }
 
 pub fn map_error(error: mysql_async::Error) -> Error {
+    use culprit_core::error::DatabaseFailure as Class;
     match error {
         mysql_async::Error::Server(server) => {
-            let message = server.message.clone();
-            match server.code {
-                1045 => Error::new(ErrorCode::AuthFailed, message).with_hint(t!("provider.mysql.error.auth_hint")),
-                1044 | 1142 | 1143 | 1227 | 1370 => Error::new(ErrorCode::PermissionDenied, message).with_hint(t!(
-                    "provider.mysql.error.grant_hint",
-                    sql = "GRANT PROCESS ON *.* TO <user>; GRANT SELECT ON performance_schema.* TO <user>;"
-                )),
-                1049 => Error::new(ErrorCode::NotFound, message).with_hint(t!("provider.mysql.error.database_hint")),
-                1792 => Error::new(ErrorCode::PermissionDenied, message)
-                    .with_hint(t!("provider.mysql.error.read_only_hint")),
-                1205 | 3024 | 1969 => {
-                    Error::new(ErrorCode::Timeout, message).with_hint(t!("provider.mysql.error.timeout_hint"))
-                }
-                1064 => Error::new(ErrorCode::QueryFailed, message).with_hint(t!("provider.mysql.error.syntax_hint")),
-                code => Error::new(
-                    ErrorCode::QueryFailed,
-                    t!("provider.mysql.error.server", message = message, code = code.to_string()),
+            let (business_code, class, hint) = match server.code {
+                1045 => (ErrorCode::AuthFailed, Class::Permission, Some(t!("provider.mysql.error.auth_hint"))),
+                1044 | 1142 | 1143 | 1227 | 1370 => (
+                    ErrorCode::PermissionDenied,
+                    Class::Permission,
+                    Some(t!(
+                        "provider.mysql.error.grant_hint",
+                        sql = "GRANT PROCESS ON *.* TO <user>; GRANT SELECT ON performance_schema.* TO <user>;"
+                    )),
                 ),
+                1049 => (ErrorCode::NotFound, Class::MissingObject, Some(t!("provider.mysql.error.database_hint"))),
+                1792 => {
+                    (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mysql.error.read_only_hint")))
+                }
+                1205 | 3024 | 1969 => {
+                    (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mysql.error.timeout_hint")))
+                }
+                1064 => (ErrorCode::QueryFailed, Class::Syntax, Some(t!("provider.mysql.error.syntax_hint"))),
+                1054 | 1146 | 1305 => (ErrorCode::QueryFailed, Class::MissingObject, None),
+                1317 => (ErrorCode::QueryFailed, Class::Cancelled, None),
+                1040 | 1053 => (ErrorCode::QueryFailed, Class::Unavailable, None),
+                _ => (ErrorCode::QueryFailed, Class::Other, None),
+            };
+            let error = Error::database(
+                business_code,
+                class,
+                Some(culprit_core::error::DatabaseCode::Number(server.code.into())),
+            )
+            .attach_native_detail(server.message);
+            match hint {
+                Some(hint) => error.with_hint(hint),
+                None => error,
             }
         }
         mysql_async::Error::Io(io) => {
-            let message = io.to_string();
-            let lower = message.to_ascii_lowercase();
-            if lower.contains("timed out") {
-                return Error::new(ErrorCode::Timeout, message);
-            }
+            let text = io.to_string();
+            let lower = text.to_ascii_lowercase();
+            let timed_out = matches!(&io, IoError::Io(error) if error.kind() == std::io::ErrorKind::TimedOut);
+            let error = if timed_out {
+                Error::database(ErrorCode::Timeout, Class::Timeout, None)
+            } else {
+                Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+            };
+            let error = error.attach_native_detail(text);
             if lower.contains("certificate") {
-                return Error::new(
-                    ErrorCode::ConnectionFailed,
-                    t!("provider.mysql.error.certificate", error = message),
-                )
-                .with_hint(t!("provider.mysql.error.certificate_hint"))
-                .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
+                return error
+                    .with_message(culprit_core::message!("provider.mysql.error.certificate"))
+                    .with_hint(t!("provider.mysql.error.certificate_hint"))
+                    .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
             }
             if lower.contains("handshakefailure") || lower.contains("handshake_failure") {
-                return Error::new(ErrorCode::ConnectionFailed, t!("provider.mysql.error.no_shared_cipher"))
+                return error
+                    .with_message(culprit_core::message!("provider.mysql.error.no_shared_cipher"))
                     .with_hint(t!("provider.mysql.error.no_shared_cipher_hint"))
                     .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
             }
-            Error::new(ErrorCode::ConnectionFailed, message)
+            error
         }
         mysql_async::Error::Driver(DriverError::ConnectionClosed) => {
-            Error::new(ErrorCode::ConnectionFailed, t!("provider.mysql.error.connection_closed"))
+            Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+                .with_message(culprit_core::message!("provider.mysql.error.connection_closed"))
         }
         mysql_async::Error::Driver(DriverError::NoClientSslFlagFromServer) => {
-            Error::new(ErrorCode::ConnectionFailed, t!("provider.mysql.error.no_server_tls"))
+            Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
+                .with_message(culprit_core::message!("provider.mysql.error.no_server_tls"))
                 .with_hint(t!("provider.mysql.error.no_server_tls_hint"))
                 .with_detail(culprit_core::ErrorDetail::ConnectionSecurity)
         }
-        other => Error::new(ErrorCode::QueryFailed, other.to_string()),
+        other => Error::database(ErrorCode::QueryFailed, Class::Other, None).attach_native_detail(other.to_string()),
     }
 }
+
+/// A prepared explain can ask for parameters before the driver dispatches it.
+pub(crate) fn map_explain_error(error: mysql_async::Error) -> Error {
+    if matches!(error, mysql_async::Error::Driver(DriverError::StmtParamsMismatch { .. })) {
+        return Error::database(ErrorCode::InvalidInput, culprit_core::error::DatabaseFailure::Other, None)
+            .with_message(culprit_core::message!("provider.mysql.explain.parameters"))
+            .with_hint(culprit_core::message!("provider.mysql.explain.parameters_hint"))
+            .attach_native_detail(error.to_string());
+    }
+    map_error(error)
+}
+
+pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_error_fields_cannot_copy_a_statement_value_into_public_diagnostics() {
+        const MARKER: &str = "private-mysql-value";
+        let error = map_error(mysql_async::Error::Server(mysql_async::ServerError {
+            code: 1064,
+            message: format!("Syntax error near '{MARKER}'"),
+            state: MARKER.into(),
+        }));
+        assert!(error.message.contains("1064"));
+        assert!(!format!("{error:?}").contains(MARKER));
+        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+        assert!(culprit_core::error::local_operation_error_detail(&error).unwrap().contains(MARKER));
+    }
 
     struct Route;
     #[async_trait::async_trait]
@@ -795,7 +843,7 @@ mod tests {
             said(connector.database_connect_error(io(std::io::ErrorKind::Other, "tls: unexpected message"))),
             (
                 ErrorCode::ConnectionFailed,
-                "Input/output error: tls: unexpected message".into(),
+                "Database operation failed: Unavailable".into(),
                 Some(
                     "TLS failed. Check `ssl-mode` (DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY) and \
                      `ssl-ca`."
@@ -803,13 +851,16 @@ mod tests {
                 )
             )
         );
-        // An error of the server's own passes through as it said it.
+        // Server text is reserved for immediate authorized presentation.
         let denied = mysql_async::Error::Server(mysql_async::ServerError {
             code: 1045,
             message: "Access denied for user 'reader'".into(),
             state: "28000".into(),
         });
-        assert_eq!(connector.database_connect_error(denied).message, "Access denied for user 'reader'");
+        assert_eq!(
+            connector.database_connect_error(denied).message,
+            "Database operation failed: Permission denied (code 1045)"
+        );
     }
 
     #[test]
@@ -837,20 +888,21 @@ mod tests {
         for code in [1205, 3024, 1969] {
             assert_eq!(
                 hint(code).as_deref(),
-                Some("The statement hit Culprit's lock or execution timeout and was stopped.")
+                Some("The server stopped the statement after a lock wait or execution time limit was reached.")
             );
         }
         assert_eq!(hint(1064).as_deref(), Some("Check the statement's syntax."));
-        assert_eq!(server(1045).message, "m");
-        assert_eq!(said(server(1146)), (ErrorCode::QueryFailed, "m (error 1146)".into(), None));
+        assert_eq!(server(1045).message, "Database operation failed: Permission denied (code 1045)");
+        assert_eq!(
+            said(server(1146)),
+            (ErrorCode::QueryFailed, "Database operation failed: Object missing (code 1146)".into(), None)
+        );
 
         assert_eq!(
             said(map_error(io(std::io::ErrorKind::InvalidData, "invalid peer certificate: UnknownIssuer"))),
             (
                 ErrorCode::ConnectionFailed,
-                "The server's TLS certificate didn't verify: Input/output error: invalid peer certificate: \
-                 UnknownIssuer"
-                    .into(),
+                "The server's TLS certificate didn't verify".into(),
                 Some(
                     "Point ssl-ca at the server's CA bundle (ssl-ca=rds for Amazon RDS), or add ssl-mode=REQUIRED to \
                      encrypt without verifying the certificate."
@@ -883,10 +935,10 @@ mod tests {
                 Some("Use ssl-mode=PREFERRED or DISABLED for this server, or enable TLS on it.".into())
             )
         );
-        // Whatever the driver says with no advice of Culprit's stays the driver's.
+        // A typed timeout remains visible even without a native server code.
         assert_eq!(
             said(map_error(io(std::io::ErrorKind::TimedOut, "connection timed out"))),
-            (ErrorCode::Timeout, "Input/output error: connection timed out".into(), None)
+            (ErrorCode::Timeout, "Database operation failed: Timed out".into(), None)
         );
     }
 

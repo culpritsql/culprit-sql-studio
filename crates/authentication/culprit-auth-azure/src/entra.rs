@@ -12,7 +12,8 @@ use base64::Engine as _;
 use culprit_core::{ConnectionSpec, Engine, Error, ErrorCode, Result, entra_host_allowed, t};
 use serde_json::Value;
 
-use crate::interactive_http::{self as http, Reply};
+use crate::interactive_http::{self as http, OAuthStatus, Reply};
+use culprit_core::error::FailureClass;
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 use culprit_auth::{CommandRunner, DeviceCodePrompt, SecretStore, SignInEvent, SignInHandler};
@@ -236,7 +237,13 @@ impl EntraAuth {
         let authority = Authority::for_spec(spec)?;
         match self.device_token(engine, &authority, secrets).await {
             Ok(token) => Ok(token),
-            Err(e) if e.code == ErrorCode::Unsupported => Err(cli_error.unwrap_or(e)),
+            Err(e) if e.code == ErrorCode::Unsupported => Err(match cli_error {
+                Some(earlier) => match e.diagnostic().and_then(|d| d.class) {
+                    Some(class @ FailureClass::Http(_)) => earlier.with_class(class),
+                    _ => earlier,
+                },
+                None => e,
+            }),
             Err(e) => Err(e),
         }
     }
@@ -285,6 +292,7 @@ impl EntraAuth {
         secrets: &dyn SecretStore,
     ) -> Result<Secret> {
         let account = authority.refresh_account();
+        let mut refresh_class = None;
         if let Some(refresh) = secrets.get(&account)? {
             let fields = vec![
                 ("client_id", authority.client_id.as_str().into()),
@@ -293,16 +301,22 @@ impl EntraAuth {
                 ("scope", scope(engine).into()),
             ];
             let reply = self.endpoint.post_form(authority.url("token"), fields).await?;
+            let observed_class = FailureClass::Http(reply.failure);
             match parse_token(reply) {
                 Ok(tokens) => return self.keep(key, tokens, &account, secrets),
                 // Revoked, expired or used elsewhere: forget it and sign in again.
                 Err(Poll::Failed(_)) => secrets.delete(&account)?,
                 Err(Poll::Pending | Poll::SlowDown) => {}
             }
+            refresh_class = Some(observed_class);
         }
         if !self.has_handler() {
-            return Err(Error::new(ErrorCode::Unsupported, t!("engine.entra.needs_person"))
-                .with_hint(t!("engine.entra.needs_person_hint")));
+            let error = Error::new(ErrorCode::Unsupported, t!("engine.entra.needs_person"))
+                .with_hint(t!("engine.entra.needs_person_hint"));
+            return Err(match refresh_class {
+                Some(class) => error.with_class(class),
+                None => error,
+            });
         }
         self.sign_in(engine, authority, key, &account, secrets).await
     }
@@ -321,17 +335,17 @@ impl EntraAuth {
         let (prompt, device_code, mut interval) = parse_device_code(reply)?;
         let deadline = Instant::now() + Duration::from_secs(prompt.expires_in_secs);
         self.emit(SignInEvent::Code { prompt });
-        let fail = |message: String| {
-            self.emit(SignInEvent::Failed { message: message.clone() });
-            Err(Error::new(ErrorCode::AuthFailed, message))
+        let fail = |error: Error| {
+            self.emit(SignInEvent::Failed { message: error.message.clone() });
+            Err(error)
         };
         loop {
             tokio::time::sleep(Duration::from_secs(interval)).await;
             if self.generation.load(Ordering::SeqCst) != generation {
-                return fail(t!("engine.entra.cancelled"));
+                return fail(Error::new(ErrorCode::AuthFailed, t!("engine.entra.cancelled")));
             }
             if Instant::now() >= deadline {
-                return fail(t!("engine.entra.code_expired"));
+                return fail(Error::new(ErrorCode::AuthFailed, t!("engine.entra.code_expired")));
             }
             let fields = vec![
                 ("client_id", authority.client_id.as_str().into()),
@@ -347,7 +361,7 @@ impl EntraAuth {
                 }
                 Err(Poll::Pending) => {}
                 Err(Poll::SlowDown) => interval = (interval + 5).min(MAX_INTERVAL_SECS),
-                Err(Poll::Failed(message)) => return fail(message),
+                Err(Poll::Failed(error)) => return fail(error),
             }
         }
     }
@@ -387,18 +401,7 @@ struct Tokens {
 enum Poll {
     Pending,
     SlowDown,
-    Failed(String),
-}
-
-/// Keep the first diagnostic line, as supplied by the sign-in endpoint.
-fn description(reply: &Reply) -> String {
-    let text = reply.error_description.as_deref().unwrap_or("");
-    let first = text.lines().next().unwrap_or("").trim();
-    if first.is_empty() {
-        reply.error.clone().unwrap_or_else(|| t!("engine.entra.unknown_error"))
-    } else {
-        first.to_string()
-    }
+    Failed(Error),
 }
 
 fn parse_token(mut reply: Reply) -> std::result::Result<Tokens, Poll> {
@@ -411,33 +414,38 @@ fn parse_token(mut reply: Reply) -> std::result::Result<Tokens, Poll> {
             expires_in: Duration::from_secs(reply.expires_in.unwrap_or(3600)),
         });
     }
-    match reply.error.as_deref() {
-        Some("authorization_pending") => Err(Poll::Pending),
-        Some("slow_down") => Err(Poll::SlowDown),
-        Some("authorization_declined") => Err(Poll::Failed(t!("engine.entra.declined"))),
-        Some("expired_token") => Err(Poll::Failed(t!("engine.entra.code_expired"))),
-        _ => Err(Poll::Failed(t!("engine.entra.refused", reason = description(&reply)))),
-    }
+    let message = match reply.oauth_status {
+        OAuthStatus::Pending => return Err(Poll::Pending),
+        OAuthStatus::SlowDown => return Err(Poll::SlowDown),
+        OAuthStatus::Declined => t!("engine.entra.declined"),
+        OAuthStatus::Expired => t!("engine.entra.code_expired"),
+        status => t!("engine.entra.refused", reason = status.label()),
+    };
+    Err(Poll::Failed(Error::new(ErrorCode::AuthFailed, message).with_class(FailureClass::Http(reply.failure))))
 }
 
 fn parse_device_code(mut reply: Reply) -> Result<(DeviceCodePrompt, Secret, u64)> {
+    let rejected = || {
+        Error::new(ErrorCode::AuthFailed, t!("engine.entra.not_started", reason = reply.oauth_status.label()))
+            .with_hint(t!("engine.entra.not_started_hint"))
+            .with_class(FailureClass::Http(reply.failure))
+    };
+    if reply.status != 200 {
+        return Err(rejected());
+    }
     let (Some(device_code), Some(user_code), Some(uri)) = (
         reply.device_code.take().filter(|value| !value.expose_secret().is_empty()),
         reply.user_code.take().filter(|value| !value.is_empty()),
         reply.verification_uri.take().filter(|value| !value.is_empty()),
     ) else {
-        return Err(Error::new(ErrorCode::AuthFailed, t!("engine.entra.not_started", reason = description(&reply)))
-            .with_hint(t!("engine.entra.not_started_hint")));
+        return Err(rejected());
     };
     if !uri.starts_with("https://") {
         return Err(Error::new(ErrorCode::AuthFailed, t!("engine.entra.unexpected_page")));
     }
     let expires = reply.expires_in.unwrap_or(900);
     let interval = reply.interval.unwrap_or(5).min(MAX_INTERVAL_SECS);
-    let message = reply
-        .message
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| t!("engine.entra.prompt", uri = &uri, code = &user_code));
+    let message = t!("engine.entra.prompt", uri = &uri, code = &user_code);
     Ok((
         DeviceCodePrompt { user_code, verification_uri: uri, message, expires_in_secs: expires },
         device_code,
@@ -482,9 +490,12 @@ pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: Engine) -> Resu
             }
         })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::new(ErrorCode::AuthFailed, t!("engine.entra.cli_token_failed", error = stderr.trim()))
-            .with_hint(t!("engine.entra.cli_token_failed_hint")));
+        let status = culprit_auth::command_failure_status(output.status);
+        return Err(Error::new(
+            ErrorCode::AuthFailed,
+            culprit_core::message!("engine.entra.cli_token_failed", status = status),
+        )
+        .with_hint(t!("engine.entra.cli_token_failed_hint")));
     }
     let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if token.is_empty() {
@@ -537,6 +548,82 @@ mod tests {
     impl CommandRunner for NoCommands {
         async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
             panic!("unexpected native command")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reply_failure_and_sign_in_event_keep_only_known_oauth_status() {
+        const MARKER: &str = "private-reply-canary";
+        for (status, safe_status) in [("invalid_grant", "invalid_grant"), (MARKER, "unknown error")] {
+            let mut start = device_code();
+            start.1["message"] = serde_json::json!(MARKER);
+            let script =
+                Script::new(vec![start, (429, serde_json::json!({ "error": status, "error_description": MARKER }))]);
+            let auth = EntraAuth::with_endpoint(script, Arc::new(NoCommands));
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let observed = events.clone();
+            auth.set_handler(Some(Arc::new(move |event| observed.lock().unwrap().push(event))));
+            let error = auth
+                .device_token(Engine::Mssql, &authority(), &Memory::default())
+                .await
+                .err()
+                .expect("credential refused");
+            assert!(error.message.contains(safe_status));
+            assert!(matches!(
+                error.diagnostic().unwrap().class,
+                Some(FailureClass::Http(culprit_core::error::HttpFailure::Throttled { .. }))
+            ));
+            assert!(!format!("{error:?}").contains(MARKER));
+            let events = events.lock().unwrap();
+            assert!(matches!(events.last(), Some(SignInEvent::Failed { message }) if message == &error.message));
+            assert!(!serde_json::to_string(&*events).unwrap().contains(MARKER));
+        }
+        let error =
+            parse_device_code(Reply::from_json(401, serde_json::json!({"error": MARKER, "error_description": MARKER})))
+                .err()
+                .expect("credential refused");
+        assert!(error.message.contains("unknown error"));
+        assert!(!serde_json::to_string(&error).unwrap().contains(MARKER));
+    }
+
+    #[tokio::test]
+    async fn automatic_fallback_keeps_the_refresh_http_class_on_the_earlier_cli_error() {
+        struct MissingCli;
+
+        #[async_trait::async_trait]
+        impl CommandRunner for MissingCli {
+            async fn output(&self, _: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+                Err(Error::not_found("fixture command missing"))
+            }
+        }
+
+        use culprit_core::error::HttpFailure;
+        let spec = ConnectionSpec {
+            host: "db.database.windows.net".into(),
+            options: [("entra-login".into(), "auto".into())].into(),
+            ..Default::default()
+        };
+        let cli_error = azure_cli_token(&MissingCli, Engine::Mssql).await.err().unwrap();
+        let throttled = HttpFailure::Throttled { retry_after_seconds: None };
+        for (status, oauth_status, expected, forget_refresh) in [
+            (429, "invalid_grant", throttled, true),
+            (429, "slow_down", throttled, false),
+            (401, "authorization_pending", HttpFailure::Authentication, false),
+        ] {
+            let script = Script::new(vec![(
+                status,
+                serde_json::json!({ "error": oauth_status, "error_description": "private-refresh-canary" }),
+            )]);
+            let auth = EntraAuth::with_endpoint(script, Arc::new(MissingCli));
+            let secrets = Memory::default();
+            let account = authority().refresh_account();
+            secrets.set(&account, &"fixture-refresh".into()).unwrap();
+            let error = auth.token(Engine::Mssql, &spec, &secrets).await.err().unwrap();
+            assert_eq!(error.message, cli_error.message);
+            assert_eq!(error.code, cli_error.code);
+            assert_eq!(error.diagnostic().and_then(|d| d.class), Some(FailureClass::Http(expected)));
+            assert!(!format!("{error:?}").contains("private-refresh-canary"));
+            assert_eq!(secrets.get(&account).unwrap().is_none(), forget_refresh);
         }
     }
 
@@ -788,7 +875,7 @@ mod tests {
         assert_eq!(e.hint.as_deref(), Some("Use auto, azure-cli or device-code"));
 
         let failed = |json: Value| match parse_token(Reply::from_json(400, json)) {
-            Err(Poll::Failed(message)) => message,
+            Err(Poll::Failed(error)) => error.message,
             _ => panic!("a failed sign-in"),
         };
         assert_eq!(failed(serde_json::json!({ "error": "authorization_declined" })), "Sign-in was declined");
@@ -800,7 +887,7 @@ mod tests {
             failed(
                 serde_json::json!({ "error": "invalid_grant", "error_description": "AADSTS70000: bad grant\nTrace ID: 1" })
             ),
-            "Microsoft Entra ID refused the sign-in: AADSTS70000: bad grant"
+            "Microsoft Entra ID refused the sign-in: invalid_grant"
         );
         assert_eq!(failed(serde_json::json!({})), "Microsoft Entra ID refused the sign-in: unknown error");
 

@@ -8,13 +8,25 @@ use tokio::sync::mpsc;
 pub(crate) enum ToolFailure {
     InvalidArguments(Error),
     Operation(Error),
+    RouteOperation(AgentReadFailure),
 }
 
 impl ToolFailure {
-    pub(crate) fn into_error(self) -> Error {
+    pub(super) fn into_error(self) -> Error {
+        self.into_failure().into_error()
+    }
+
+    pub(crate) fn into_failure(self) -> AgentReadFailure {
         match self {
-            Self::Operation(error) | Self::InvalidArguments(error) => error,
+            Self::Operation(error) | Self::InvalidArguments(error) => AgentReadFailure::Ordinary(error),
+            Self::RouteOperation(failure) => failure,
         }
+    }
+}
+
+impl From<AgentReadFailure> for ToolFailure {
+    fn from(failure: AgentReadFailure) -> Self {
+        Self::RouteOperation(failure)
     }
 }
 
@@ -172,21 +184,21 @@ impl EngineAdmission {
     /// Stage two uses only the actual visible connection's dialect. Publish SQL and indexes together after checking both.
     pub(super) fn statement<'a, T>(
         self,
-        info: &ConnectionInfo,
+        engine: culprit_core::Engine,
         text: &'a str,
         indexes: &[String],
         classify: impl FnOnce(&str, culprit_core::Engine) -> T,
     ) -> ToolResult<(&'a str, T)> {
-        let statement = validate_argument(sql::single_statement(text, info.engine))?;
+        let statement = validate_argument(sql::single_statement(text, engine))?;
         for index in indexes {
-            validate_argument(sql::single_statement(index, info.engine))?;
-            if !sql::creates_index(index, info.engine) {
+            validate_argument(sql::single_statement(index, engine))?;
+            if !sql::creates_index(index, engine) {
                 return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
                     "engine.execution.not_an_index"
                 ))));
             }
         }
-        let classification = classify(statement, info.engine);
+        let classification = classify(statement, engine);
         if let Some(audit) = self.0 {
             audit
                 .send(AuditFields::Statement {

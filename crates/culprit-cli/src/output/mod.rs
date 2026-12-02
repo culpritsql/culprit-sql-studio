@@ -42,7 +42,7 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
     [
         locator.map(|locator| t!("cli.error.locator", locator = locator)),
         class.map(|class| t!("cli.error.class", class = class.label())),
-        retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(seconds as f64 * 1_000.0))),
+        retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
     ]
     .into_iter()
     .flatten()
@@ -218,10 +218,14 @@ impl Out {
     }
 
     pub fn error(&self, error: &Error) {
-        self.write_error(&mut std::io::stderr().lock(), error);
+        self.write_error(&mut std::io::stderr().lock(), error, false);
     }
 
-    fn write_error(&self, stderr: &mut impl Write, error: &Error) {
+    pub fn operation_error(&self, error: &Error) {
+        self.write_error(&mut std::io::stderr().lock(), error, true);
+    }
+
+    fn write_error(&self, stderr: &mut impl Write, error: &Error, immediate_operation: bool) {
         if self.format == Format::Json {
             let body = json!({ "error": error_fields(json!(error), error) });
             if serde_json::to_writer_pretty(&mut *stderr, &body).is_ok() {
@@ -235,6 +239,10 @@ impl Out {
         }
         for line in diagnostic_lines(error.diagnostic()) {
             let _ = writeln!(stderr, "{line}");
+        }
+        if immediate_operation && let Some(detail) = culprit_core::error::local_operation_error_detail(error) {
+            let detail: String = detail.chars().filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')).collect();
+            let _ = writeln!(stderr, "{detail}");
         }
     }
 
