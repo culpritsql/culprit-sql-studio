@@ -195,6 +195,10 @@ pub struct FleetCollectionEvent {
     pub native_coverage: Option<crate::SourceState>,
     pub capture: Option<CaptureIdentity>,
     pub error_code: Option<ErrorCode>,
+    /// Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostic: Option<crate::error::ErrorDiagnostic>,
     /// Failed or missed work remains visible even when no rows arrived at a destination.
     pub gap: Option<TelemetryRange>,
 }

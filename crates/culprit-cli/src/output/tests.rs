@@ -255,3 +255,40 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
     assert!(!output.contains('\u{1b}'));
     assert_eq!(serde_json::to_value(scan.suspect_pages.as_ref().unwrap()).unwrap(), original);
 }
+
+#[test]
+fn cli_error_documents_add_only_the_rule_to_a_located_error() {
+    use culprit_core::telemetry::DeliveryProblem;
+
+    let plain = DeliveryProblem::Transport.error();
+    let located = culprit_core::locate_error!(plain.clone(), "delivery.operation.deadline");
+    for format in [Format::Json, Format::Text] {
+        let out = Out { format, color: false };
+        let render = |error| {
+            let mut bytes = vec![];
+            out.write_error(&mut bytes, error);
+            String::from_utf8(bytes).unwrap()
+        };
+        let without = render(&plain);
+        let with = render(&located);
+        if format == Format::Json {
+            assert_eq!(with.replace("    \"locator\": \"delivery.operation.deadline\",\n", ""), without);
+            let document: Value = serde_json::from_str(&with).unwrap();
+            assert_eq!(document["error"]["locator"], "delivery.operation.deadline");
+        } else {
+            assert_eq!(with, format!("{without}Rule: delivery.operation.deadline\n"));
+        }
+    }
+}
+
+#[test]
+fn cli_error_diagnostics_render_a_typed_retry_delay() {
+    let error = Error::internal("unchanged")
+        .with_class(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(23) }));
+    assert_eq!(
+        error_fields(json!(error), &error)["class"],
+        json!({"http":{"kind":"throttled","retry_after_seconds":23}})
+    );
+    let lines: Vec<_> = diagnostic_lines(error.diagnostic()).collect();
+    assert_eq!(lines, ["Failure class: http.throttled", "Retry after 23.0 s."]);
+}

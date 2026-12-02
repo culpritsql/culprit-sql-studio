@@ -1373,6 +1373,77 @@ class SecretBoundaryTests(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_error_locator_rejects_runtime_values_outside_core(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "crates/culprit-cli/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            valid = (
+                '// locate_error!(error, format!("{input}"));\n'
+                'locate_error!(make_error(a, b), "snapshot.selection.shape");\n'
+                'locate_error!(make_error::<A, B>(format!("legacy error")));\n'
+                'locate_error!(<() as Make<u8, u16>>::error(), "fixture.qualified");\n'
+                'locate_error!(<() as Make<u8, u16>>::error());\n'
+            )
+            path.write_text(valid)
+            with redirect_stdout(StringIO()):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            for invalid in (
+                'culprit_core::locate_error![make_error(a, b), (std::format!("{input}"))];',
+                'culprit_core::locate_error!(if a < b { left() } else { right() }, format!("{input}"));',
+                'culprit_core::locate_error!(<() as Make<u8, u16>>::error(), format!("{input}"));',
+                'culprit_core::locate_error!(<() as Make<u8, u16>>::error(), input);',
+                'culprit_core::locate_error!(error, String::from(input).leak());',
+                'const RULE: &str = concat!("capture", ".shape"); culprit_core::locate_error!(error, RULE);',
+            ):
+                with self.subTest(invalid=invalid):
+                    path.write_text(valid + invalid)
+                    with self.assertRaisesRegex(RuntimeError, r"nonliteral error locator forbidden.*lib.rs:6"):
+                        BOUNDARIES.verify_semantic_boundaries(root)
+            path.write_text(valid + 'RuleLocator::__new_code_rule_locator(input.leak(), true);')
+            with self.assertRaisesRegex(RuntimeError, r"locator constructor is reserved.*lib.rs:6"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+            path.write_text(valid)
+            integration = path.parent.parent / "tests" / "located.rs"
+            integration.parent.mkdir()
+            integration.write_text('#[test] fn bypass() { RuleLocator::__new_code_rule_locator(input.leak(), true); }')
+            with self.assertRaisesRegex(RuntimeError, r"locator constructor is reserved.*tests/located.rs:1"):
+                BOUNDARIES.verify_semantic_boundaries(root)
+
+    def test_rust_source_include_inventory_rejects_new_and_duplicate_sites(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core = root / "crates/culprit-core/src"
+            generated = core / "i18n/mod.rs"
+            generated.parent.mkdir(parents=True)
+            generated.write_text('include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));\n')
+            (core / "plan.rs").write_text('const STACK: usize = include!("plan/decode_stack_mib.txt");\n')
+            consumer = root / "crates/consumer/src/lib.rs"
+            consumer.parent.mkdir(parents=True)
+            consumer.write_text(
+                '// include!("masked.inc");\n'
+                'const DEMO: &str = r#"include!("masked.inc");"#;\n'
+                'const DOC: &str = include_str!("doc.md");\n'
+                'const DATA: &[u8] = include_bytes!("data.bin");\n'
+            )
+            BOUNDARIES.verify_rust_source_includes(root)
+
+            for added in (
+                'include!("escape.inc");',
+                'include!{concat!(env!("OUT_DIR"), "/generated.rs")}',
+            ):
+                with self.subTest(added=added):
+                    consumer.write_text(added)
+                    with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*consumer/src/lib.rs:1"):
+                        BOUNDARIES.verify_rust_source_includes(root)
+            consumer.write_text('use core::{include as expand};')
+            with self.assertRaisesRegex(RuntimeError, "Rust source include alias forbidden"):
+                BOUNDARIES.verify_rust_source_includes(root)
+            consumer.write_text("")
+            generated.write_text(generated.read_text() * 2)
+            with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*i18n/mod.rs:2"):
+                BOUNDARIES.verify_rust_source_includes(root)
+
     def test_real_comments_are_masked_while_literal_contents_and_line_numbers_survive(self):
         body = 'let url = "https://example.test/"; /* outer /* nested */ end */\n'
         body += 'let payload = r##"// /* raw " text */"##; // Engine::Mysql\n'

@@ -1,4 +1,4 @@
-use crate::output::{Format, Out};
+use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_collector::service::ServiceReporter;
 use culprit_core::{Result, telemetry::*};
@@ -6,7 +6,7 @@ use culprit_engine::collector_service;
 use culprit_engine::collector_service::SourceMode;
 use culprit_engine::collector_service::config::CollectorConfig;
 use culprit_read::cancellation::CollectionCancellation;
-use std::{io::Write, path::PathBuf};
+use std::{collections::BTreeMap, io::Write, path::PathBuf, sync::Mutex};
 
 #[derive(Subcommand)]
 pub(crate) enum ServiceCommand {
@@ -55,18 +55,87 @@ pub(crate) async fn run(command: ServiceCommand, out: &Out) -> Result<u8> {
             let cancellation = CollectionCancellation::default();
             let summary = crate::collection_shutdown::run(
                 &cancellation,
-                collector_service::run(&config, mode, &cancellation, max_work, &Reporter(out)),
+                collector_service::run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
             )
             .await?;
             Ok(if summary.incomplete > 0 { 2 } else { 0 })
         }
     }
 }
-struct Reporter<'a>(&'a Out);
+struct Reporter<'a> {
+    out: &'a Out,
+    write_event: &'a (dyn Fn(&serde_json::Value) -> Result<()> + Sync),
+    delivery_changes: Mutex<DeliveryChanges>,
+}
+
+impl<'a> Reporter<'a> {
+    fn new(out: &'a Out) -> Self {
+        Self { out, write_event: &write, delivery_changes: Mutex::default() }
+    }
+}
+
+// Two delivery journals can each admit 100,000 pending ranges, plus a worker-wide failure.
+const MAX_REMEMBERED_DELIVERY_FAILURES: usize = 200_001;
+
+#[derive(Default)]
+struct DeliveryChanges {
+    diagnosed: BTreeMap<(Option<String>, bool), DeliveryDiagnosis>,
+}
+
+#[derive(PartialEq, Eq)]
+struct DeliveryDiagnosis {
+    code: culprit_core::ErrorCode,
+    detail: Option<culprit_core::ErrorDetail>,
+    locator: Option<String>,
+    class: Option<&'static str>,
+}
+
+impl DeliveryChanges {
+    fn changed(&mut self, previous: Option<&DeliveryEntry>, result: &Result<DeliveryEntry>) -> bool {
+        // Different lanes can report the same range while archival is still in progress.
+        let key = previous
+            .map_or((None, false), |entry| (Some(entry.range_id.clone()), entry.phase == DeliveryPhase::Captured));
+        match result {
+            Ok(now) => {
+                if now.problem.is_none() {
+                    self.diagnosed.remove(&key);
+                }
+                previous.is_none_or(|before| {
+                    before.phase != now.phase || before.attempt != now.attempt || before.problem != now.problem
+                })
+            }
+            Err(error) => {
+                let Some(diagnostic) = error.diagnostic() else {
+                    return self.diagnosed.remove(&key).is_some()
+                        || !previous.is_some_and(|before| {
+                            matches!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem))
+                                if before.problem == Some(problem))
+                        });
+                };
+                let diagnosis = DeliveryDiagnosis {
+                    code: error.code,
+                    detail: error.detail,
+                    locator: diagnostic.locator().map(str::to_owned),
+                    class: diagnostic.class.map(|class| class.label()),
+                };
+                if self.diagnosed.get(&key) == Some(&diagnosis) {
+                    return false;
+                }
+                // A failed step can end a range without a final successful report. Bound retained history.
+                if self.diagnosed.len() == MAX_REMEMBERED_DELIVERY_FAILURES && !self.diagnosed.contains_key(&key) {
+                    self.diagnosed.pop_first();
+                }
+                self.diagnosed.insert(key, diagnosis);
+                true
+            }
+        }
+    }
+}
+
 impl ServiceReporter for Reporter<'_> {
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
-        if self.0.format() == Format::Json {
-            write(&serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
+        if self.out.format() == Format::Json {
+            (self.write_event)(&serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
         } else {
             print_enrollment(summary);
             Ok(())
@@ -75,16 +144,18 @@ impl ServiceReporter for Reporter<'_> {
     fn synthesis(&self, turn: &culprit_collector::synthesis::SynthesisTurn) -> Result<()> {
         use culprit_collector::synthesis::SynthesisTurn;
         match turn {
-            SynthesisTurn::Committed { primary, output, queue_retired } if self.0.format() == Format::Json => {
-                write(&serde_json::json!({
+            SynthesisTurn::Committed { primary, output, queue_retired } if self.out.format() == Format::Json => {
+                (self.write_event)(&serde_json::json!({
                     "kind": "synthesis", "primary": primary, "output": output, "queue_retired": queue_retired,
                 }))
             }
             SynthesisTurn::Failed { primary, code } => {
-                if self.0.format() == Format::Json {
-                    write(&serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}))
+                if self.out.format() == Format::Json {
+                    (self.write_event)(
+                        &serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}),
+                    )
                 } else {
-                    self.0.error(&culprit_core::Error::new(*code, culprit_core::t!("service.synthesis.failed")));
+                    self.out.error(&culprit_core::Error::new(*code, culprit_core::t!("service.synthesis.failed")));
                     Ok(())
                 }
             }
@@ -92,43 +163,44 @@ impl ServiceReporter for Reporter<'_> {
         }
     }
     fn source_paused(&self, error: &culprit_core::Error) -> Result<()> {
-        if self.0.format() == Format::Json {
-            write(&serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}))
+        if self.out.format() == Format::Json {
+            (self.write_event)(&error_fields(
+                serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}),
+                error,
+            ))
         } else {
-            self.0.error(error);
+            self.out.error(error);
             Ok(())
         }
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        if self.0.format() == Format::Json {
-            write(&serde_json::json!({"kind":"collection","event":event}))
+        if self.out.format() == Format::Json {
+            (self.write_event)(&serde_json::json!({"kind":"collection","event":event}))
         } else {
-            crate::fleet_cmd::print(event, self.0)
+            crate::fleet_cmd::print(event, self.out)
         }
     }
     fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
-        if !delivery_changed(previous, &result) {
+        if !self.delivery_changes.lock().map_err(|_| output_failed())?.changed(previous, &result) {
             return Ok(());
         }
         let range_id = previous.map(|entry| entry.range_id.as_str());
         match result {
             Ok(entry) => {
-                if self.0.format() == Format::Json {
-                    write(&serde_json::json!({"kind":"delivery","event":entry}))
+                if self.out.format() == Format::Json {
+                    (self.write_event)(&serde_json::json!({"kind":"delivery","event":entry}))
                 } else {
                     Ok(())
                 }
             }
             Err(error) => {
-                if self.0.format() == Format::Json {
-                    write(
-                        &serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail}),
-                    )
+                if self.out.format() == Format::Json {
+                    (self.write_event)(&delivery_error(range_id, &error))
                 } else {
                     if let Some(range) = range_id {
                         eprintln!("{}", culprit_core::t!("service.cli.failed_range", range = range));
                     }
-                    self.0.error(&error);
+                    self.out.error(&error);
                     Ok(())
                 }
             }
@@ -200,17 +272,13 @@ fn enrollment_gap(gap: &MonitoringGap) -> culprit_core::i18n::Message {
     }
 }
 
-fn delivery_changed(previous: Option<&DeliveryEntry>, result: &Result<DeliveryEntry>) -> bool {
-    let Some(before) = previous else {
-        return true;
-    };
-    match result {
-        Ok(now) => before.phase != now.phase || before.attempt != now.attempt || before.problem != now.problem,
-        Err(error) => {
-            !matches!(error.detail,Some(culprit_core::ErrorDetail::Delivery(problem)) if before.problem==Some(problem))
-        }
-    }
+fn delivery_error(range_id: Option<&str>, error: &culprit_core::Error) -> serde_json::Value {
+    error_fields(
+        serde_json::json!({"kind":"delivery-error","range_id":range_id,"code":error.code,"detail":error.detail}),
+        error,
+    )
 }
+
 fn write(value: &impl serde::Serialize) -> Result<()> {
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, value).map_err(|_| output_failed())?;
@@ -239,6 +307,7 @@ mod tests {
     #[test]
     fn daemon_logs_keep_phase_changes_errors_and_recovery_without_repeating_deferred_or_identical_retry_events() {
         use super::*;
+        let mut changes = DeliveryChanges::default();
         let mut previous = DeliveryEntry {
             range_id: "range".into(),
             phase: DeliveryPhase::AwaitingData,
@@ -248,19 +317,81 @@ mod tests {
         };
         let mut deferred = previous.clone();
         deferred.retry_at_ms = "5000".into();
-        assert!(!delivery_changed(Some(&previous), &Ok(deferred)));
-        assert!(delivery_changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
+        assert!(!changes.changed(Some(&previous), &Ok(deferred)));
+        assert!(changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
         previous.problem = Some(DeliveryProblem::Transport);
-        assert!(!delivery_changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
-        assert!(delivery_changed(Some(&previous), &Err(DeliveryProblem::Integrity.error())));
+        assert!(!changes.changed(Some(&previous), &Err(DeliveryProblem::Transport.error())));
+        let diagnosed = culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline");
+        assert!(changes.changed(Some(&previous), &Err(diagnosed.clone())));
+        assert!(!changes.changed(Some(&previous), &Err(diagnosed)));
+        let changed = culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.other");
+        assert!(changes.changed(Some(&previous), &Err(changed.clone())));
+        let class = culprit_core::error::FailureClass::Io(culprit_core::error::IoFailure::Other);
+        let classified = changed.with_class(class);
+        assert!(changes.changed(Some(&previous), &Err(classified.clone())));
+        assert!(!changes.changed(Some(&previous), &Err(classified)));
+        let throttled = |seconds| {
+            DeliveryProblem::Transport.error().with_class(culprit_core::error::FailureClass::Http(
+                culprit_core::error::HttpFailure::Throttled { retry_after_seconds: Some(seconds) },
+            ))
+        };
+        assert!(changes.changed(Some(&previous), &Err(throttled(23))));
+        assert!(!changes.changed(Some(&previous), &Err(throttled(22))));
+        assert!(changes.changed(Some(&previous), &Err(DeliveryProblem::Integrity.error())));
         let mut recovered = previous.clone();
         recovered.problem = None;
-        assert!(delivery_changed(Some(&previous), &Ok(recovered)));
+        assert!(changes.changed(Some(&previous), &Ok(recovered)));
         let mut redriven = previous.clone();
         redriven.attempt += 1;
-        assert!(delivery_changed(Some(&previous), &Ok(redriven)));
-        assert!(delivery_changed(None, &Err(DeliveryProblem::Transport.error())));
+        assert!(changes.changed(Some(&previous), &Ok(redriven)));
+        assert!(changes.changed(None, &Err(DeliveryProblem::Transport.error())));
     }
+    #[test]
+    fn delivery_error_events_add_the_quarantine_or_deadline_rule() {
+        use super::*;
+        for (error, rule) in [
+            (
+                culprit_core::locate_error!(DeliveryProblem::Integrity.error(), "delivery.receipt.matches_manifest"),
+                "delivery.receipt.matches_manifest",
+            ),
+            (
+                culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"),
+                "delivery.operation.deadline",
+            ),
+        ] {
+            let problem = match error.detail {
+                Some(culprit_core::ErrorDetail::Delivery(problem)) => problem,
+                detail => panic!("missing delivery detail: {detail:?}"),
+            };
+            let mut record = delivery_error(Some("range"), &error);
+            assert_eq!(record.as_object_mut().unwrap().remove("locator").unwrap(), rule);
+            assert_eq!(record, delivery_error(Some("range"), &problem.error()));
+            assert_eq!(
+                crate::output::diagnostic_lines(error.diagnostic()).collect::<Vec<_>>(),
+                [format!("Rule: {rule}")]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn production_reporter_forwards_the_collectors_rejected_capture() {
+        use super::*;
+        let (_, event) = culprit_collector::fleet::test_support::rejected_pool_capture().await;
+        let output = Mutex::new(Vec::new());
+        let write_event = |value: &serde_json::Value| {
+            output.lock().unwrap().push(value.clone());
+            Ok(())
+        };
+        let out = Out::new(Format::Json);
+        let mut reporter = Reporter::new(&out);
+        reporter.write_event = &write_event;
+        reporter.collection(&event).unwrap();
+        let records = output.into_inner().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["kind"], "collection");
+        assert_eq!(records[0]["event"]["diagnostic"]["locator"], "fleet.capture.manifest_matches_request");
+    }
+
     #[test]
     fn monitoring_gaps_render_the_exact_logical_route_and_typed_reason_without_native_proof_fields() {
         use super::*;

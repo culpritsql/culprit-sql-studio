@@ -88,7 +88,12 @@ pub(super) async fn execute(
         || manifest.description.as_ref().is_some_and(|source| !source.matches_request(&request))
         || manifest.status == CollectionStatus::Complete && manifest.description.is_none()
     {
-        return failure(job, FleetWork::Capture, CollectionStop::InvalidPage.error(), gap);
+        return failure(
+            job,
+            FleetWork::Capture,
+            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request"),
+            gap,
+        );
     }
     let retention_gap = manifest.status == CollectionStatus::Incomplete(CollectionStop::RetentionGap);
     if retention_gap
@@ -214,6 +219,7 @@ pub(super) fn completed_for(
             native_coverage,
             capture: Some(manifest.capture),
             error_code,
+            diagnostic: None,
             gap,
         },
         outcome,
@@ -264,6 +270,7 @@ pub(super) fn failure_for(
             native_coverage: None,
             capture: None,
             error_code: Some(error.code),
+            diagnostic: error.diagnostic().cloned(),
             gap,
         },
         outcome,

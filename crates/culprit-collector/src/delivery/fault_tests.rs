@@ -396,7 +396,17 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
             }
         }
         assert!(awaiting);
-        assert_eq!(problem(driver.step(&id, owner.fence(), now).await.err().unwrap()), DeliveryProblem::Transport);
+        let result = driver.step(&id, owner.fence(), now).await;
+        let error = result.as_ref().unwrap_err();
+        assert_eq!(problem(error.clone()), DeliveryProblem::Transport);
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.operation.deadline"));
+
+        let health = crate::health::tests::health();
+        health.delivery(&result).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        assert!(metrics.lines().any(|line| line ==
+            r#"culprit_collector_failure_diagnostics_total{operation="delivery",locator="delivery.operation.deadline",class=""} 1"#));
+        assert!(!metrics.contains(&id));
     }
     let status = journal.status(&id).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::AwaitingData);

@@ -2,6 +2,7 @@
 import type { CaptureIdentity } from "./CaptureIdentity";
 import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
+import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
 import type { SourceState } from "./SourceState";
 import type { TelemetryRange } from "./TelemetryRange";
@@ -11,6 +12,10 @@ export type FleetCollectionEvent = { target: string, connection: string, schedul
  * Qualified native snapshot population, separate from capture/publication success. None is unknown.
  */
 native_coverage?: SourceState, capture: CaptureIdentity | null, error_code: ErrorCode | null, 
+/**
+ * Observed failure diagnostics. Invalid incoming locators become unknown and retry delays are capped.
+ */
+diagnostic?: ErrorDiagnostic, 
 /**
  * Failed or missed work remains visible even when no rows arrived at a destination.
  */

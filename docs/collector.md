@@ -2139,6 +2139,11 @@ Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, 
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
 `[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
 not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
+When the collector has a rule or failure class, the CLI reports it with the event. The process counter
+`culprit_collector_failure_diagnostics_total` groups these failures by `operation`, `locator` and `class`.
+Absent label values are empty. Each collector retains up to 2,048 labeled series. Attempts for new labels past that limit increment `culprit_collector_failure_diagnostics_overflow_total`. Recognized series keep counting.
+Incoming fleet events validate locators before rendering them. An invalid locator reads as `unknown`.
+HTTP retry delays in CLI diagnostics are capped at one day. Notification retry policy owns its wait independently.
 
 Source read metrics retain bounded template references, decoded rows/values, client elapsed time, failures and
 cancellation outcomes. Client time is **not database CPU, logical reads or network bytes**. Native cost must be

@@ -20,7 +20,7 @@ pub(super) async fn finish(
         Err(_) => {
             // Loading waits behind an outstanding blocking write and obtains its durable revision.
             entry = journal.load(id).await?;
-            Err(DeliveryProblem::Transport.error())
+            Err(culprit_core::locate_error!(DeliveryProblem::Transport.error(), "delivery.operation.deadline"))
         }
     };
     if let Err(error) = result {
@@ -43,7 +43,7 @@ pub(super) async fn finish(
             entry.state.head_known = false;
         }
         journal.save(&mut entry).await?;
-        return Err(problem.error());
+        return Err(problem.error().with_diagnostic_from(&error));
     }
     Ok(entry.status())
 }

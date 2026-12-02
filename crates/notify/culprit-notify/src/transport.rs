@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use culprit_core::Secret;
-use culprit_core::{Error, Result, t, telemetry::CollectionStop};
+use culprit_core::{Error, Result, error::HttpFailure, t, telemetry::CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, io::Read, sync::Mutex};
 
@@ -36,11 +36,12 @@ pub enum ResponseBodyError {
 pub struct ObservedHttpResponse {
     pub status: u16,
     pub body: std::result::Result<Vec<u8>, ResponseBodyError>,
+    pub failure: Option<HttpFailure>,
 }
 
 impl From<OutboundHttpResponse> for ObservedHttpResponse {
     fn from(response: OutboundHttpResponse) -> Self {
-        Self { status: response.status, body: Ok(response.body) }
+        Self { status: response.status, body: Ok(response.body), failure: None }
     }
 }
 
@@ -52,7 +53,12 @@ impl ObservedHttpResponse {
             .read_to_end(&mut bytes)
             .map(|_| bytes)
             .map_err(|_| ResponseBodyError::Interrupted);
-        Self { status, body }.bounded(limit)
+        Self { status, body, failure: None }.bounded(limit)
+    }
+
+    /// The status is always known. Only a transport with header access can retain Retry-After.
+    pub fn http_failure(&self) -> HttpFailure {
+        self.failure.unwrap_or_else(|| HttpFailure::from_status(self.status))
     }
 
     /// Discard an oversized buffered body while retaining the HTTP status.
@@ -176,7 +182,7 @@ impl NotificationTransport for RecordedTransport {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pop_front()
-            .unwrap_or_else(|| Ok(ObservedHttpResponse { status: 200, body: Ok(b"{}".to_vec()) }))?;
+            .unwrap_or_else(|| Ok(ObservedHttpResponse { status: 200, body: Ok(b"{}".to_vec()), failure: None }))?;
         Ok(reply.bounded(request.max_response_bytes))
     }
 }

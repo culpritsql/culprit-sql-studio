@@ -11,12 +11,42 @@ use std::path::Path;
 use clap::ValueEnum;
 use culprit_core::{
     AuthKind, CheckInfo, Engine, Environment, Error, Finding, LockedCheck, QueryStat, Report, ServerInfo,
-    SessionActionOutcome, Severity, format, t,
+    SessionActionOutcome, Severity,
+    error::{ErrorDiagnostic, FailureClass, HttpFailure},
+    format, t,
 };
 use culprit_engine::{ConnectionInfo, DiscoveryResult, ImportCandidate};
 use serde_json::{Value, json};
 
 use crate::TopBy;
+
+pub(crate) fn error_fields(mut fields: Value, error: &Error) -> Value {
+    if let Some(diagnostic) = error.diagnostic() {
+        if let Some(locator) = diagnostic.locator() {
+            fields["locator"] = json!(locator);
+        }
+        if let Some(class) = diagnostic.class {
+            fields["class"] = json!(class);
+        }
+    }
+    fields
+}
+
+pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Iterator<Item = String> {
+    let locator = diagnostic.and_then(|diagnostic| diagnostic.locator());
+    let class = diagnostic.and_then(|diagnostic| diagnostic.class);
+    let retry = match class {
+        Some(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds })) => retry_after_seconds,
+        _ => None,
+    };
+    [
+        locator.map(|locator| t!("cli.error.locator", locator = locator)),
+        class.map(|class| t!("cli.error.class", class = class.label())),
+        retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(seconds as f64 * 1_000.0))),
+    ]
+    .into_iter()
+    .flatten()
+}
 
 pub(crate) const BRIEF_FINDING_LIMIT: usize = 3;
 pub(crate) const BRIEF_TITLE_CHARS: usize = 160;
@@ -188,10 +218,13 @@ impl Out {
     }
 
     pub fn error(&self, error: &Error) {
-        let mut stderr = std::io::stderr().lock();
+        self.write_error(&mut std::io::stderr().lock(), error);
+    }
+
+    fn write_error(&self, stderr: &mut impl Write, error: &Error) {
         if self.format == Format::Json {
-            let body = json!({ "error": error });
-            if serde_json::to_writer_pretty(&mut stderr, &body).is_ok() {
+            let body = json!({ "error": error_fields(json!(error), error) });
+            if serde_json::to_writer_pretty(&mut *stderr, &body).is_ok() {
                 let _ = writeln!(stderr);
             }
             return;
@@ -199,6 +232,9 @@ impl Out {
         let _ = writeln!(stderr, "{} {}", self.paint(RED, &t!("cli.error")), error.message);
         if let Some(hint) = &error.hint {
             let _ = writeln!(stderr, "{} {hint}", self.paint(DIM, &t!("cli.hint")));
+        }
+        for line in diagnostic_lines(error.diagnostic()) {
+            let _ = writeln!(stderr, "{line}");
         }
     }
 

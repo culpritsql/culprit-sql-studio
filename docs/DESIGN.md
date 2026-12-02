@@ -544,7 +544,9 @@ Conventions:
 
 - `--format json|md|text`; JSON is the default when stdout is not a terminal.
 - Stable IDs: `<check-id>:<subject>`, e.g. `unused-index:dbo.Orders.IX_Orders_CreatedAt`.
-- Errors are JSON on stderr in JSON mode: `{"error":{"code":"…","message":"…","hint":"…"}}`.
+- In JSON mode, errors go to stderr as `{"error":{"code":"…","message":"…","hint":"…"}}`. An error can also include
+  `locator` (a code-owned rule name or the Rust module and line) and `class` (a typed I/O or HTTP cause).
+  A throttled HTTP class can include `retry_after_seconds`.
 - In JSON mode, successful connection adds, replacements and removals include a `warnings` array on stdout when there are warnings. On failure, a password cleanup warning is included in the error hint. Text output gives the command-line password warning on stderr, including when the connection string is rejected.
 - Exit codes: `0` success, `1` error, `3` findings at or above `--fail-on <severity>`.
 - `--report <file>` on read-only commands and `culprit analyze <file>` let agents work from a saved or shared report without database access.

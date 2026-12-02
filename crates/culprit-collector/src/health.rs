@@ -2,8 +2,8 @@
 mod http;
 mod synthesis;
 #[cfg(test)]
-mod tests;
-use culprit_core::{Result, SourceState, telemetry::*};
+pub(crate) mod tests;
+use culprit_core::{Result, SourceState, error::ErrorDiagnostic, telemetry::*};
 pub use http::HealthServer;
 use std::{
     collections::BTreeMap,
@@ -13,6 +13,8 @@ use std::{
 
 // The maximum inventory has 32,768 schedules. Each can expose eight bounded, hashed-label metric lines.
 const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
+// Limit the labeled series even when a peer sends many valid-looking locators.
+const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
 const MAX_STATUS_AGE: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -26,6 +28,8 @@ struct State {
     schedules: BTreeMap<(String, String), Schedule>,
     delivery_errors: BTreeMap<String, u64>,
     deliveries: u64,
+    failure_diagnostics: BTreeMap<FailureLabels, u64>,
+    failure_diagnostics_overflow: u64,
     outbox: Option<OutboxHealth>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
@@ -89,6 +93,13 @@ struct OutboxHealth {
     updated_at: Instant,
     unfinished: u32,
 }
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct FailureLabels {
+    operation: &'static str,
+    locator: String,
+    class: &'static str,
+}
+
 pub struct HealthReply {
     pub ready: bool,
     pub metrics: Vec<u8>,
@@ -135,6 +146,8 @@ impl CollectorHealth {
                 schedules,
                 delivery_errors: BTreeMap::new(),
                 deliveries: 0,
+                failure_diagnostics: BTreeMap::new(),
+                failure_diagnostics_overflow: 0,
                 outbox: None,
                 backlog: None,
                 archive_backlog: None,
@@ -185,6 +198,9 @@ impl CollectorHealth {
                 return;
             }
             schedule.record(event, Instant::now());
+            if matches!(event.status, CollectionStatus::Incomplete(_)) {
+                state.record_failure("collection", event.diagnostic.as_ref());
+            }
         })
     }
     pub fn delivery(&self, result: &Result<DeliveryEntry>) -> Result<()> {
@@ -200,6 +216,7 @@ impl CollectorHealth {
                 };
                 let count = state.delivery_errors.entry(name).or_default();
                 *count = count.saturating_add(1);
+                state.record_failure("delivery", error.diagnostic());
             }
         })
     }
@@ -283,6 +300,22 @@ impl CollectorHealth {
             writeln!(body, "culprit_collector_delivery_errors_total{{problem=\"{problem}\"}} {count}")
                 .map_err(metric_error)?;
         }
+        for (labels, count) in &state.failure_diagnostics {
+            let FailureLabels { operation, locator, class } = labels;
+            writeln!(
+                body,
+                "culprit_collector_failure_diagnostics_total{{operation=\"{operation}\",locator=\"{locator}\",class=\"{class}\"}} {count}"
+            )
+            .map_err(metric_error)?;
+        }
+        if state.failure_diagnostics_overflow > 0 {
+            writeln!(
+                body,
+                "culprit_collector_failure_diagnostics_overflow_total {}",
+                state.failure_diagnostics_overflow
+            )
+            .map_err(metric_error)?;
+        }
         writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries).map_err(metric_error)?;
         writeln!(body, "culprit_collector_source_fenced {}", u8::from(state.source_fenced)).map_err(metric_error)?;
         writeln!(body, "culprit_collector_source_enabled {}", u8::from(state.source_enabled)).map_err(metric_error)?;
@@ -324,6 +357,23 @@ impl CollectorHealth {
     }
 }
 impl State {
+    fn record_failure(&mut self, operation: &'static str, diagnostic: Option<&ErrorDiagnostic>) {
+        if let Some(diagnostic) = diagnostic {
+            let labels = FailureLabels {
+                operation,
+                locator: diagnostic.locator().unwrap_or_default().into(),
+                class: diagnostic.class.map_or("", |class| class.label()),
+            };
+            let full = self.failure_diagnostics.len() >= MAX_FAILURE_DIAGNOSTICS;
+            let count = match self.failure_diagnostics.entry(labels) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) if !full => entry.insert(0),
+                std::collections::btree_map::Entry::Vacant(_) => &mut self.failure_diagnostics_overflow,
+            };
+            *count = count.saturating_add(1);
+        }
+    }
+
     fn ready(&self, now: Instant) -> bool {
         self.initialized
             && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))

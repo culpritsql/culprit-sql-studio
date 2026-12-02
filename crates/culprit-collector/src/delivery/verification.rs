@@ -140,7 +140,7 @@ impl VerificationProgress {
         for actual in page.rows {
             let (ordinal, wanted) = expected.get(&actual.key).copied().ok_or_else(invalid)?;
             if *wanted != actual {
-                return Err(invalid());
+                return Err(culprit_core::locate_error!(invalid(), "delivery.receipt.matches_manifest"));
             }
             let byte = &mut self.seen[ordinal / 8];
             let mask = 1u8 << (ordinal % 8);

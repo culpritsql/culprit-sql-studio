@@ -1110,6 +1110,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             native_coverage: Some(culprit_core::SourceState::Collected),
             capture: None,
             error_code: None,
+            diagnostic: None,
             gap: None,
         })
         .unwrap();

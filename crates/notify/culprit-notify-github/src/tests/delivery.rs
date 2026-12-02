@@ -488,3 +488,62 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
         assert_eq!(error.hint, (status == 403).then(|| t!("notify.github.forbidden_hint")));
     }
 }
+
+#[tokio::test]
+async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_notify::ObservedHttpResponse;
+
+    let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
+    let rejected = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
+        status: 429,
+        body: Ok(b"private response".to_vec()),
+        failure: Some(throttled),
+    })]);
+    let error = deliver(AlertTransition::Triggered, &rejected).await.unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(error.message, t!("notify.delivery.http_failed", sink = SINK_KIND, status = "429"));
+    assert_eq!(error.hint, None);
+    assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
+
+    let forbidden = RecordedTransport::with_replies([
+        reply(200, json!([])),
+        push_permission(),
+        reply(404, Value::Null),
+        reply(403, json!("private response")),
+    ]);
+    let error = deliver(AlertTransition::Triggered, &forbidden).await.unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(error.message, t!("notify.github.label_creation_failed", label = "culprit", status = "403"));
+    assert_eq!(error.hint.as_deref(), Some(t!("notify.github.forbidden_hint").as_str()));
+    assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Authentication)));
+}
+
+#[tokio::test]
+async fn throttled_issue_lookup_keeps_oversized_and_interrupted_body_errors_and_retry_delay() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_notify::{ObservedHttpResponse, ResponseBodyError};
+
+    let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
+    for (body_error, expected) in [
+        (ResponseBodyError::TooLarge, t!("notify.github.list_too_large", limit = "20971520 B")),
+        (ResponseBodyError::Interrupted, t!("notify.delivery.transport_failed")),
+    ] {
+        let baseline = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
+            status: 200,
+            body: Err(body_error),
+            failure: None,
+        })]);
+        let observed = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
+            status: 429,
+            body: Err(body_error),
+            failure: Some(throttled),
+        })]);
+        let baseline = deliver(AlertTransition::Triggered, &baseline).await.unwrap_err();
+        let error = deliver(AlertTransition::Triggered, &observed).await.unwrap_err();
+        assert_eq!(error.message, expected);
+        assert_eq!(serde_json::to_value(&error).unwrap(), serde_json::to_value(&baseline).unwrap());
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
+        assert_requests(&observed, &[(HttpMethod::Get, OPEN_ISSUES)]);
+    }
+}

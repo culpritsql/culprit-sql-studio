@@ -62,13 +62,22 @@ fn invalid_inventory() -> Error {
     Error::invalid(culprit_core::t!("fleet.invalid_inventory"))
 }
 pub(crate) fn print(event: &FleetCollectionEvent, out: &Out) -> Result<()> {
-    let line = if out.format() == Format::Json {
-        serde_json::to_string(event).map_err(|_| Error::internal(culprit_core::t!("collection.manifest_failed")))?
-    } else {
-        description(event)
-    };
+    let line = event_line(event, out.format())?;
     writeln!(std::io::stdout().lock(), "{line}")
         .map_err(|_| Error::internal(culprit_core::t!("activity.cli.output_failed")))
+}
+
+fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
+    if format == Format::Json {
+        return serde_json::to_string(event)
+            .map_err(|_| Error::internal(culprit_core::t!("collection.manifest_failed")));
+    }
+    let mut line = description(event);
+    for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
+        line.push('\n');
+        line.push_str(&diagnostic);
+    }
+    Ok(line)
 }
 
 fn description(event: &FleetCollectionEvent) -> String {
@@ -133,6 +142,36 @@ mod tests {
     }
 
     #[test]
+    fn rejected_capture_adds_its_rule_to_the_fleet_event() {
+        let failure =
+            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request");
+        let mut event = FleetCollectionEvent {
+            target: "database".into(),
+            connection: "shop".into(),
+            schedule: "health".into(),
+            work: FleetWork::Capture,
+            status: CollectionStatus::Incomplete(CollectionStop::InvalidPage),
+            native_coverage: None,
+            capture: None,
+            error_code: Some(failure.code),
+            diagnostic: None,
+            gap: None,
+        };
+        let prior = event_line(&event, Format::Text).unwrap();
+        let prior_json = event_line(&event, Format::Json).unwrap();
+        event.diagnostic = failure.diagnostic().cloned();
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            format!("{prior}\nRule: fleet.capture.manifest_matches_request")
+        );
+        let json = event_line(&event, Format::Json).unwrap();
+        assert_eq!(
+            json.replace(",\"diagnostic\":{\"locator\":\"fleet.capture.manifest_matches_request\"}", ""),
+            prior_json
+        );
+    }
+
+    #[test]
     fn a_completed_operation_reports_native_coverage_gaps_without_claiming_a_failed_transfer() {
         let mut event = FleetCollectionEvent {
             target: "database".into(),
@@ -143,6 +182,7 @@ mod tests {
             native_coverage: None,
             capture: None,
             error_code: None,
+            diagnostic: None,
             gap: None,
         };
         let complete = description(&event);

@@ -3,7 +3,7 @@
 use crate::credentials::{ConfiguredCredentials, CredentialProfile};
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, t, telemetry::CollectionStop};
+use culprit_core::{Error, ErrorCode, Result, error::HttpFailure, t, telemetry::CollectionStop};
 use culprit_notify::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, DeduplicationStore, DeliveryWarnings,
     DurableFileDeduplicationStore, HttpMethod, NotificationRoute, NotificationSink, NotificationTransport, Notifier,
@@ -107,12 +107,24 @@ impl NotificationTransport for EngineNotificationTransport {
             }
             .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;
 
-            let status = response.status().as_u16();
-            Ok(ObservedHttpResponse::read(status, response.body_mut().as_reader(), max_bytes))
+            Ok(observe_notification_response(&mut response, max_bytes))
         })
         .await
         .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?
     }
+}
+
+fn observe_notification_response(
+    response: &mut ureq::http::Response<ureq::Body>,
+    max_bytes: usize,
+) -> ObservedHttpResponse {
+    let received_at = chrono::Utc::now();
+    let status = response.status().as_u16();
+    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+    let failure = HttpFailure::classify(status, retry_after, received_at);
+    let mut observed = ObservedHttpResponse::read(status, response.body_mut().as_reader(), max_bytes);
+    observed.failure = Some(failure);
+    observed
 }
 
 /// Construct a `Notifier` pre-populated with all compiled built-in sink adapters.
@@ -292,3 +304,16 @@ fn built_in_kinds_match_catalog() {
 
 #[cfg(all(test, feature = "notify-webhook"))]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn notification_headers_retain_typed_retry_delay_even_when_the_body_is_too_large() {
+    let mut response = ureq::http::Response::builder()
+        .status(429)
+        .header("Retry-After", "23")
+        .body(ureq::Body::builder().data(b"private body".to_vec()))
+        .unwrap();
+    let observed = observe_notification_response(&mut response, 3);
+    assert_eq!(observed.http_failure(), HttpFailure::Throttled { retry_after_seconds: Some(23) });
+    assert_eq!(observed.body, Err(culprit_notify::ResponseBodyError::TooLarge));
+}

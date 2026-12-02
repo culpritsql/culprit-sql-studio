@@ -40,8 +40,8 @@ mod resource_history;
 #[tokio::test]
 async fn transports_requiring_a_complete_body_keep_their_original_error() {
     let transport = RecordedTransport::with_observed_replies([
-        Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]) }),
-        Ok(ObservedHttpResponse { status: 202, body: Err(ResponseBodyError::Interrupted) }),
+        Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]), failure: None }),
+        Ok(ObservedHttpResponse { status: 202, body: Err(ResponseBodyError::Interrupted), failure: None }),
     ]);
     for _ in 0..2 {
         let request = OutboundHttpRequest {

@@ -259,6 +259,42 @@ async fn equal_counts_with_substituted_or_conflicting_rows_cannot_authorize_publ
     assert!(sink.publication_visible(&publication, &committed).await.unwrap());
 }
 #[tokio::test]
+async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
+    use super::{committed_cache::CommittedRangeCache, driver::DeliveryDriver, journal::DeliveryJournal};
+    let temp = tempfile::tempdir().unwrap();
+    let prepared = prepared(temp.path(), 1);
+    let id = &prepared.manifest().range_id;
+    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let owner = store.acquire().await.unwrap();
+    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let mut receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
+    receipts[0].record_id = Some(digest(b"private row canary"));
+    let sink = sink(receipts);
+    let mut journal = DeliveryJournal::create(&temp.path().join("delivery"), contract()).unwrap();
+    journal.restore(&committed, super::journal::HydrationPriority::Historical).await.unwrap();
+    let mut cache = CommittedRangeCache::default();
+    let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut cache, Default::default()).unwrap();
+    assert_eq!(driver.step(id, owner.fence(), 0).await.unwrap().phase, DeliveryPhase::DispatchPending);
+    let waiting = driver.step(id, owner.fence(), 1).await.unwrap();
+    assert_eq!(waiting.phase, DeliveryPhase::AwaitingData);
+
+    let result = driver.step(id, owner.fence(), waiting.retry_at_ms.parse().unwrap()).await;
+    let error = result.as_ref().unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.receipt.matches_manifest"));
+    assert_eq!(journal.status(id).await.unwrap().phase, DeliveryPhase::Quarantined);
+
+    let health = crate::health::tests::health();
+    health.delivery(&result).unwrap();
+    health.backlog(journal.health_reader().backlog().await.unwrap()).unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert!(metrics.lines().any(|line| line ==
+        r#"culprit_collector_failure_diagnostics_total{operation="delivery",locator="delivery.receipt.matches_manifest",class=""} 1"#));
+    assert!(metrics.contains("culprit_collector_delivery_quarantined_ranges 1"));
+    assert!(!metrics.contains(id));
+}
+
+#[tokio::test]
 async fn incomplete_queries_mapping_nulls_and_repeated_cursors_withhold_publication() {
     let temp = tempfile::TempDir::new().unwrap();
     let prepared = prepared(temp.path(), 1);

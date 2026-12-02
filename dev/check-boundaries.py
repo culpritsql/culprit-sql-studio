@@ -1269,11 +1269,130 @@ def verify_declared_source_descriptors(root, rust):
                 raise RuntimeError(f"ad hoc Source descriptor in {path.relative_to(root)}; use a declared source")
 
 
+LOCATE_ERROR = re.compile(r"\blocate_error\s*!\s*([({\[])")
+LOCATOR_MACRO = re.compile(r"\bmacro_rules!\s+locate_error\s*\{")
+LOCATOR_CTOR = re.compile(r"\b__new_code_rule_locator\b")
+LOCATOR_ERROR = Path("crates/culprit-core/src/error.rs")
+LOCATOR_SOURCE = LOCATOR_ERROR.with_suffix("") / "locator.rs"
+TOKEN_GROUP_END = {"(": PARENTHESES, "{": BRACES, "[": BRACKETS}
+
+
+RUST_EXPR_DELIMITERS = re.compile(r"::\s*<|->|[<>,({\[]")
+PATH_SEPARATOR = re.compile(r"\s*::")
+RUST_INCLUDE = re.compile(r"\binclude\s*!\s*([({\[])")
+INCLUDE_ALIAS = re.compile(r"\binclude\s+as\b")
+RUST_SOURCE_INCLUDES = {
+    # Core's build script generates the embedded language catalogs.
+    ("crates/culprit-core/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
+    # The plan decoder shares a hand-maintained integer expression with the WASM builder.
+    ("crates/culprit-core/src/plan.rs", '"plan/decode_stack_mib.txt"'),
+}
+
+
+def qualified_path_end(syntax, start, end):
+    """Recognize `<T as Trait<A, B>>::member` without treating a lone comparison as a type."""
+    depth, skip = 1, start
+    for token in RUST_EXPR_DELIMITERS.finditer(syntax, start, end):
+        if token.start() < skip:
+            continue
+        kind = token[0]
+        if kind in TOKEN_GROUP_END:
+            skip = after_balanced(syntax, token.end(), TOKEN_GROUP_END[kind], kind)
+        elif kind == "<" or kind.startswith("::"):
+            depth += 1
+        elif kind == ">":
+            depth -= 1
+            if not depth:
+                return token.end() if PATH_SEPARATOR.match(syntax, token.end(), end) else start
+    return start
+
+
+def locator_arguments(syntax, start, end):
+    """Split expressions at commas outside token groups, turbofish and qualified paths."""
+    argument, generic_depth, skip = start, 0, start
+    for token in RUST_EXPR_DELIMITERS.finditer(syntax, start, end):
+        at = token.start()
+        if at < skip:
+            continue
+        kind = token[0]
+        if kind in TOKEN_GROUP_END:
+            skip = after_balanced(syntax, token.end(), TOKEN_GROUP_END[kind], kind)
+        elif kind.startswith("::") or kind == "<" and generic_depth:
+            generic_depth += 1
+        elif kind == "<":
+            skip = qualified_path_end(syntax, token.end(), end)
+        elif kind == ">" and generic_depth:
+            generic_depth -= 1
+        elif kind == "," and not generic_depth:
+            yield argument, at
+            argument = token.end()
+    yield argument, end
+
+
+def boundary_source_files(root):
+    # Test and build targets can also call the hidden constructor or include new source.
+    for directory in ("crates", "tests", "app/src-tauri"):
+        base = root / directory
+        for path in sorted(base.rglob("*.rs")):
+            if "target" not in path.relative_to(base).parts:
+                yield path
+
+
+def verify_rust_source_includes(root):
+    remaining = set(RUST_SOURCE_INCLUDES)
+    for path in boundary_source_files(root):
+        body = path.read_text()
+        if "include" not in body:
+            continue
+        body = mask_tokens(body)
+        syntax = mask_tokens(body, literals=True)
+        rel = path.relative_to(root)
+        if alias := INCLUDE_ALIAS.search(syntax):
+            site = location(rel, body, alias.start(), "include alias")
+            raise RuntimeError(f"Rust source include alias forbidden at {site}")
+        for call in RUST_INCLUDE.finditer(syntax):
+            end = after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1])
+            key = (rel.as_posix(), body[call.end():end - 1].strip())
+            if key not in remaining:
+                site = location(rel, body, call.start(), "include!")
+                raise RuntimeError(f"new Rust source include forbidden at {site}")
+            remaining.remove(key)
+
+
+def verify_error_locators(root):
+    for path in boundary_source_files(root):
+        body = path.read_text()
+        if "locate_error" not in body and "__new_code_rule_locator" not in body:
+            continue
+        body = mask_tokens(body)
+        rel = path.relative_to(root)
+        syntax = mask_tokens(body, literals=True)
+        macro = LOCATOR_MACRO.search(syntax) if rel == LOCATOR_ERROR else None
+        macro_end = after_balanced(syntax, macro.end(), BRACES, "{") if macro else 0
+        for constructor in LOCATOR_CTOR.finditer(syntax):
+            if macro and macro.end() <= constructor.start() < macro_end:
+                continue
+            if rel == LOCATOR_SOURCE and re.search(r"\bfn\s*$", syntax[:constructor.start()]):
+                continue
+            site = location(rel, body, constructor.start(), constructor[0])
+            raise RuntimeError(f"locator constructor is reserved for locate_error! at {site}")
+        for call in LOCATE_ERROR.finditer(syntax):
+            end = after_balanced(syntax, call.end(), TOKEN_GROUP_END[call[1]], call[1])
+            args = [(left, right) for left, right in locator_arguments(syntax, call.end(), end - 1)
+                    if body[left:right].strip()]
+            if len(args) > 1:
+                left, right = args[1]
+                literal = body[left:right].strip()
+                if not (literal.startswith(('"', 'r')) and RUST_TOKENS.fullmatch(literal)):
+                    site = location(rel, body, left, "locate_error!")
+                    raise RuntimeError(f"nonliteral error locator forbidden at {site}; use a string literal")
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
     verify_dataset_owners(root, rust)
     verify_declared_source_descriptors(root, rust)
+    verify_error_locators(root)
     verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
@@ -1569,6 +1688,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                                 f"{rel} [{section}.{dep}] sets workspace=true with default-features=false while "
                                 f"[workspace.dependencies.{dep}] enables default features; use an explicit path dependency"
                             )
+    verify_rust_source_includes(root)
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and EngineSpec ratchets verified")
 
 

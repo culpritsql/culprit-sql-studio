@@ -204,6 +204,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             native_coverage: None,
             capture: None,
             error_code: None,
+            diagnostic: None,
             gap: None,
         },
         outcome: if work == FleetWork::SkipCommitted {

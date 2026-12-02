@@ -1,6 +1,10 @@
 use super::{SINK_KIND, receipt};
 use culprit_core::Secret;
-use culprit_core::{Error, ErrorCode, Result, format, i18n, key, t};
+use culprit_core::{
+    Error, ErrorCode, Result,
+    error::{FailureClass, HttpFailure},
+    format, i18n, key, t,
+};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest,
     ResponseBodyError, SinkDeliveryReceipt,
@@ -45,19 +49,12 @@ impl<'a> GitHubIssues<'a> {
     pub(super) async fn find_open(&self, marker: &str) -> Result<Option<u64>> {
         let path = format!("issues?state=open&labels={ALERT_LABEL}&per_page={MAX_OPEN_ISSUES}");
         let response = self.request(HttpMethod::Get, &path, None, LIST_RESPONSE_BYTES).await?;
+        let failure = response.http_failure();
+        if let (HttpFailure::Throttled { .. }, Err(body_failure)) = (failure, &response.body) {
+            return Err(list_body_error(*body_failure).with_class(FailureClass::Http(failure)));
+        }
         expect_status(&response, 200)?;
-        let body = response.body.map_err(|failure| match failure {
-            ResponseBodyError::TooLarge => Error::new(
-                ErrorCode::QueryFailed,
-                t!(
-                    "notify.github.list_too_large",
-                    limit = t!("common.bytes.b", n = format::digits(LIST_RESPONSE_BYTES.to_string()))
-                ),
-            ),
-            ResponseBodyError::Interrupted => {
-                Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed"))
-            }
-        })?;
+        let body = response.body.map_err(list_body_error)?;
         let issues: Vec<IssueCandidate> = serde_json::from_slice(&body)
             .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("notify.github.invalid_list")))?;
         if let Some(issue) = issues.iter().find(|issue| {
@@ -183,6 +180,21 @@ impl<'a> GitHubIssues<'a> {
     }
 }
 
+fn list_body_error(failure: ResponseBodyError) -> Error {
+    match failure {
+        ResponseBodyError::TooLarge => Error::new(
+            ErrorCode::QueryFailed,
+            t!(
+                "notify.github.list_too_large",
+                limit = t!("common.bytes.b", n = format::digits(LIST_RESPONSE_BYTES.to_string()))
+            ),
+        ),
+        ResponseBodyError::Interrupted => {
+            Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed"))
+        }
+    }
+}
+
 fn active_label_name(response: ObservedHttpResponse) -> Result<String> {
     #[derive(Deserialize)]
     struct RepositoryLabel {
@@ -212,7 +224,8 @@ fn expect_operation_status(response: &ObservedHttpResponse, expected: u16, messa
     let error = Error::new(
         ErrorCode::QueryFailed,
         i18n::t(message, &[("status", status.into()), ("label", ALERT_LABEL.into())]),
-    );
+    )
+    .with_class(FailureClass::Http(response.http_failure()));
     if response.status == 403 {
         return Err(error.with_hint(t!("notify.github.forbidden_hint")));
     }
@@ -220,7 +233,11 @@ fn expect_operation_status(response: &ObservedHttpResponse, expected: u16, messa
 }
 
 fn expect_status(response: &ObservedHttpResponse, expected: u16) -> Result<()> {
-    if response.status == expected { Ok(()) } else { Err(http_error(response.status)) }
+    if response.status == expected {
+        Ok(())
+    } else {
+        Err(http_error(response.status).with_class(FailureClass::Http(response.http_failure())))
+    }
 }
 
 fn http_error(status: u16) -> Error {

@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn health() -> CollectorHealth {
+pub(crate) fn health() -> CollectorHealth {
     CollectorHealth::new(
         &FleetInventory {
             targets: vec![FleetTarget {
@@ -46,6 +46,7 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
         native_coverage: None,
         capture: None,
         error_code: None,
+        diagnostic: None,
         gap: None,
     }
 }
@@ -117,6 +118,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         native_coverage: None,
         capture: None,
         error_code: None,
+        diagnostic: None,
         gap: None,
     };
     health.collection(&event).unwrap();
@@ -430,4 +432,53 @@ fn standard_enrollment_health_keeps_the_existing_successful_schedule_and_gap_cou
             assert_eq!(state.schedules.values().next().unwrap().complete, 1);
         })
         .unwrap();
+}
+
+#[test]
+fn wire_locators_are_validated_and_failure_metrics_have_a_cardinality_cap() {
+    let health = health();
+    // Leave room for the normalized unknown, one valid wire locator and the last allowed series.
+    health
+        .with(|state| {
+            state.failure_diagnostics.extend((0..MAX_FAILURE_DIAGNOSTICS - 3).map(|i| {
+                (FailureLabels { operation: "collection", locator: format!("fixture.seed{i}"), class: "" }, 1)
+            }));
+        })
+        .unwrap();
+    let mut wire = serde_json::to_value(event(CollectionStatus::Incomplete(CollectionStop::InvalidPage))).unwrap();
+    let mut record = |locator: serde_json::Value| {
+        wire["diagnostic"] = serde_json::json!({ "locator": locator });
+        let event: FleetCollectionEvent = serde_json::from_value(wire.clone()).unwrap();
+        health.collection(&event).unwrap();
+        event
+    };
+    for bad in [
+        serde_json::json!("canary\nprivate/path"),
+        serde_json::json!("a.a".repeat(43)),
+        serde_json::json!("core::fleet:0001"),
+        serde_json::json!("core::fleet:4294967296"),
+        serde_json::json!({"private": "canary"}),
+        serde_json::Value::Null,
+    ] {
+        let event = record(bad);
+        assert_eq!(event.diagnostic.unwrap().locator(), Some("unknown"));
+    }
+    let valid = record(serde_json::json!("core::fleet:42"));
+    assert_eq!(valid.diagnostic.unwrap().locator(), Some("core::fleet:42"));
+
+    record(serde_json::json!("fixture.last"));
+    record(serde_json::json!("fixture.excess1"));
+    record(serde_json::json!("fixture.excess2"));
+    record(serde_json::json!("core::fleet:42"));
+    let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    assert_eq!(
+        body.lines().filter(|line| line.starts_with("culprit_collector_failure_diagnostics_total{")).count(),
+        MAX_FAILURE_DIAGNOSTICS
+    );
+    assert!(body.contains("culprit_collector_failure_diagnostics_overflow_total 2\n"));
+    assert!(body.contains("locator=\"fixture.last\",class=\"\"} 1\n"));
+    assert!(body.contains("locator=\"core::fleet:42\",class=\"\"} 2\n"));
+    assert!(body.contains("locator=\"unknown\",class=\"\"} 6\n"));
+    assert!(!body.contains("fixture.excess"));
+    assert!(!body.contains("canary"));
 }
