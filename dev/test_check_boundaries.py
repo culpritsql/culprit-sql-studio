@@ -1156,6 +1156,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
+    def test_ui_engine_switch_allows_typeof_result_literals(self):
+        types = ("string", "undefined", "object", "number", "boolean", "function", "symbol", "bigint")
+        self.write("app/src/lib/demo-api.ts", "\n".join(f'typeof value.engine === "{kind}";' for kind in types))
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
+    def test_ui_engine_switch_still_refuses_other_literals(self):
+        for expression in ("engine === 'postgres'", 'engine !== "mssql"', "engine === 'stringent'"):
+            with self.subTest(expression=expression):
+                self.write("app/src/lib/demo-api.ts", expression)
+                with self.assertRaisesRegex(RuntimeError, "engine === switch"):
+                    BOUNDARIES.verify_semantic_boundaries(self.root)
+
     def test_review_raw_field_identifiers(self):
         for spelling in ("mssql_sample", "r#mssql_sample"):
             with self.subTest(spelling=spelling):

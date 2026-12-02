@@ -2461,7 +2461,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 raise RuntimeError(f"serde(untagged) forbidden in {rel}; keep EngineFact catalogs explicitly tagged")
 
     # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
-    ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*['\"]")
+    ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*(['\"])(?!(?:string|undefined|object|number|boolean|function|symbol|bigint)\1)")
     native_prefixes = alternatives(ENGINE_DIRS | {"timescale", "mariadb", "hyperscale"})
     ui_engine_fact = re.compile(
         rf"\b(?:{alternatives(ENGINE_NAMES)})(?:Fact|OperationalFact|SourceObservation)\b"
