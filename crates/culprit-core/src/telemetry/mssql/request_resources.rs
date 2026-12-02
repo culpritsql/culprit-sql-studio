@@ -28,7 +28,7 @@ impl RequestMemorySnapshot {
             .snapshot()
             .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         if source.observation.source_read_header().is_some() {
             SourceReadExecutionScope::context_from_source(source)
@@ -213,7 +213,9 @@ impl ExecutionGrantObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity).map(|value| digest(&value)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(&self.identity)
+            .map(|value| digest(&value))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         let mut columns = BTreeSet::new();

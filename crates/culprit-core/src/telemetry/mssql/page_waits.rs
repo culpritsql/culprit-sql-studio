@@ -216,7 +216,9 @@ impl PageTargetScope {
     ) -> Result<(NativeIdentity, NativeIdentity)> {
         let Some(scope) = self.binding_key()? else { return Ok((database, file)) };
         let database = database.qualified("page_target_scope", &scope);
-        let database_key = digest(&serde_json::to_vec(&database).map_err(|_| CollectionStop::InvalidPage.error())?);
+        let database_key = digest(
+            &serde_json::to_vec(&database).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
+        );
         let file = file.qualified("page_target_scope", scope).qualified("page_target_database", database_key);
         Ok((database, file))
     }
@@ -226,11 +228,11 @@ impl PageTargetScope {
             Self::RequestDatabase => Ok(None),
             Self::SharedResource { context } => {
                 if !self.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 serde_json::to_vec(&(&context.target, &context.partition))
                     .map(|bytes| Some(digest(&bytes)))
-                    .map_err(|_| CollectionStop::InvalidPage.error())
+                    .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
             }
         }
     }
@@ -489,7 +491,7 @@ impl PageWaitObservation {
             }
             None => serde_json::to_vec(&(&self.request.key, &self.resource)),
         };
-        bytes.map(|value| digest(&value)).map_err(|_| CollectionStop::InvalidPage.error())
+        bytes.map(|value| digest(&value)).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {

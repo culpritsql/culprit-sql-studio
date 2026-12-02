@@ -45,11 +45,11 @@ pub(super) fn maintenance_key(
     kind: &'static str,
 ) -> Result<String> {
     if !valid {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     serde_json::to_vec(&(actor, database_oid, relation_oid, index_oid, command, kind))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| CollectionStop::InvalidPage.error())
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(super) fn maintenance_fits_source(

@@ -6,7 +6,7 @@ impl DiagnosticEpisode {
     /// Authentication and native safety admission remain separate mandatory owners.
     pub fn source_read_focus(&self, question: SourceReadQuestion) -> Result<Option<SourceReadFocus>> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if let Some(stage) = self.source_reads.latest(question) {
             return Ok(Some(stage.focus.clone()));
@@ -70,7 +70,7 @@ impl DiagnosticEpisode {
         row: &ExportedRecord,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if self.source_reads.get_focus(focus).is_some_and(|stage| !stage.needs_admission())
             || self.source_read_context_reuse(focus).is_some()
@@ -92,7 +92,7 @@ impl DiagnosticEpisode {
         execution: &SourceReadExecutionScope,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() || !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if self.source_reads.get_focus(focus).is_some_and(|stage| !stage.needs_admission())
             || self.source_read_context_reuse(focus).is_some()
@@ -111,7 +111,7 @@ impl DiagnosticEpisode {
     }
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let stage = SourceReadStage { focus, state: SourceReadStageState::Pending };
         if !stage.matches_episode(self)
@@ -120,12 +120,12 @@ impl DiagnosticEpisode {
                     || matches!(&stage.focus.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
                         && stage.focus.basis.as_ref() != &self.latest)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut next = self.clone();
         next.source_reads.enroll(stage)?;
         if !next.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(next)
     }
@@ -133,12 +133,12 @@ impl DiagnosticEpisode {
         if !self.is_valid()
             || matches!(state, SourceReadStageState::Collecting) && self.source_read_context_reuse(focus).is_some()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut next = self.clone();
         next.source_reads.transition(focus, state)?;
         if !next.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(next)
     }
@@ -149,7 +149,7 @@ impl DiagnosticEpisode {
         source: &CollectionDescription,
         capture: &DiagnosticCaptureRef,
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
@@ -163,14 +163,14 @@ impl DiagnosticEpisode {
             || source.captured_range()?.scope_id != capture.source_scope_id
             || focus.retains_result_rows()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.transition_source_read(focus, SourceReadStageState::Captured { capture: capture.clone() })
     }
     /// Only an already qualified resolved episode can retire unadmitted questions requiring a live participant.
     pub(in crate::telemetry) fn recover_source_read_stages(&self) -> Result<Self> {
         if !self.is_valid() || self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut next = self.clone();
         for stage in self

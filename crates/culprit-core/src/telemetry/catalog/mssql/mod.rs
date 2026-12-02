@@ -39,7 +39,7 @@ impl crate::facts::MssqlFact {
             Self::MssqlPartitionBoundary(boundary) => boundary.key(),
             Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
             Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
-            _ => Err(CollectionStop::InvalidPage.error()),
+            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
     pub(crate) fn is_valid_definition(&self) -> bool {
@@ -71,7 +71,7 @@ impl crate::facts::MssqlFact {
                 }
             }
             Self::MssqlForeignKey(_) | Self::MssqlObject(_) | Self::MssqlDmlTrigger(_) => {}
-            _ => return Err(CollectionStop::InvalidPage.error()),
+            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
         Ok(())
     }

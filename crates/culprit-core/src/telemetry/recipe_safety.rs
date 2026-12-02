@@ -71,11 +71,11 @@ impl BuiltinRecipeSafety {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&("builtin-recipe-safety-v1", self))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
@@ -119,7 +119,7 @@ impl RecipeExecutionAdmission {
         caller: &CollectionBudget,
     ) -> Result<Self> {
         let CollectionTarget::Shared(target) = &owner.target else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         };
         let scope = RecipeCostScope::SharedResource {
             target: target.clone(),
@@ -140,10 +140,10 @@ impl RecipeExecutionAdmission {
                     budget: policy.budget.intersection(caller),
                 }
             }
-            _ => return Err(CollectionStop::InvalidPage.error()),
+            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         };
         if !value.is_valid() || value.budget().intersection(caller) != *value.budget() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(value)
     }
@@ -229,13 +229,13 @@ impl RecipeExecutionAdmission {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match self {
             Self::Measured { receipt } => receipt.key(),
             Self::BuiltinSafety { .. } => serde_json::to_vec(&("builtin-execution-admission-v1", self))
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| CollectionStop::InvalidPage.error()),
+                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 }

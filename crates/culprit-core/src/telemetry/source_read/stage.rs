@@ -19,7 +19,7 @@ impl SourceReadFocus {
     /// One identity owner serves model transitions and durable scheduler deduplication.
     pub fn stage_key(&self, episode_id: &str) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         crate::telemetry::investigations::question_stage_key(
             episode_id,
@@ -69,7 +69,7 @@ impl SourceReadStage {
     /// Stable finite-stage identity can be checked before recovering original bodies or cost artifacts.
     pub fn key(&self, episode_id: &str) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.focus.stage_key(episode_id)
     }
@@ -125,7 +125,7 @@ impl SourceReadStage {
     }
     pub fn transition(&self, state: SourceReadStageState) -> Result<Self> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if self.state == state {
             return Ok(self.clone());
@@ -160,7 +160,7 @@ impl SourceReadStage {
         };
         let next = Self { focus: self.focus.clone(), state };
         if !permitted || !next.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(next)
     }

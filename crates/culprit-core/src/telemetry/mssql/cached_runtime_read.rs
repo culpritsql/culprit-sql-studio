@@ -87,7 +87,7 @@ impl CachedRuntimeRead {
     /// Structural matching of an original captured row. The input owner must authenticate the manifest separately.
     pub fn captured_references(&self) -> Result<Option<Vec<DiagnosticEvidenceRef>>> {
         if !Self::accepts_rows(&self.description, &self.observations, self.read_complete) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.origin.references(&self.description, &self.observations, self.read_complete)
     }
@@ -115,7 +115,7 @@ fn valid_description(description: &CollectionDescription, snapshot: &StateSnapsh
 
 /// This source-owned read key covers runtime or separately acquired definition observations. It grants no archive authority.
 pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescription) -> Result<String> {
-    let snapshot = description.observation.snapshot().ok_or_else(invalid)?;
+    let snapshot = description.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
     if !valid_digest(read_id)
         || !matches!(
             snapshot.dataset,
@@ -127,7 +127,7 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
         || !description.partition_is_consistent()
         || !snapshot.is_valid()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let from = canonical_time(&snapshot.observed_from)?;
     let until = canonical_time(&snapshot.observed_until)?;
@@ -144,7 +144,7 @@ pub fn cached_statement_read_key(read_id: &str, description: &CollectionDescript
         &snapshot.sources,
     ))
     .map(|bytes| digest(&bytes))
-    .map_err(|_| invalid())
+    .map_err(|_| crate::locate_error!(invalid()))
 }
 
 /// The completed source owner supplies its actual identity. Hashing it neither authenticates a capture nor
@@ -155,9 +155,11 @@ pub fn cached_statement_read_id(capture: &CaptureIdentity) -> Result<String> {
             ![&revision.outbox_id, &revision.owner_epoch, &revision.sequence].into_iter().all(|field| valid_key(field))
         })
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
-    serde_json::to_vec(&("cached-statement-read-owner-v1", capture)).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(&("cached-statement-read-owner-v1", capture))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| crate::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {

@@ -180,7 +180,7 @@ impl InnodbWaitReadings {
         let mut readings = BTreeMap::new();
         for (owner, point) in rows.iter().filter_map(|row| read(source, row)) {
             if readings.insert(owner, point).is_some() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
         Ok(Self { readings })

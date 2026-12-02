@@ -36,13 +36,13 @@ impl<'a> TempdbMetadataFeature<'a> {
             || sample.identity.qualifiers.get("native_property").map(String::as_str)
                 != Some("IsTempDbMetadataMemoryOptimized")
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let enabled = match sample.properties.get("metadata_enabled").map(String::as_str) {
             Some("0") if !sample.properties.contains_key("metadata_enabled_state") => Some(false),
             Some("1") if !sample.properties.contains_key("metadata_enabled_state") => Some(true),
             None if sample.properties.get("metadata_enabled_state").map(String::as_str) == Some("native-null") => None,
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
         Ok(Self { sample, observed_at, enabled })
     }
@@ -69,15 +69,16 @@ impl<'a> TempdbMetadataConsumer<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let observed_at =
             header(sample, context, MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, 4)?;
-        let consumer_id = sample.identity.id.parse::<i64>().map_err(|_| invalid())?;
-        let native_type = property(sample, "memory_consumer_type")?.parse::<i32>().map_err(|_| invalid())?;
+        let consumer_id = sample.identity.id.parse::<i64>().map_err(|_| crate::locate_error!(invalid()))?;
+        let native_type =
+            property(sample, "memory_consumer_type")?.parse::<i32>().map_err(|_| crate::locate_error!(invalid()))?;
         if consumer_id.to_string() != sample.identity.id
             || property(sample, "metadata_enabled")? != "1"
             || sample.properties.contains_key("metadata_enabled_state")
             || native_type <= 0
             || native_type.to_string() != property(sample, "memory_consumer_type")?
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let description = property(sample, "memory_consumer_type_desc")?;
         let expected = match native_type {
@@ -90,11 +91,11 @@ impl<'a> TempdbMetadataConsumer<'a> {
             || expected.is_some_and(|expected| expected != description)
             || sample.properties.get("memory_consumer_desc").is_some_and(|value| value.encode_utf16().count() > 64)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut counters = BTreeMap::new();
         for counter in &sample.counters {
-            let MeasurementValue::Integer(value) = &counter.value else { return Err(invalid()) };
+            let MeasurementValue::Integer(value) = &counter.value else { return Err(crate::locate_error!(invalid())) };
             if !matches!(counter.key.as_str(), "allocated_bytes" | "used_bytes")
                 || counter.native_name != counter.key
                 || counter.native_object != MSSQL_TEMPDB_METADATA_CONSUMERS
@@ -107,7 +108,7 @@ impl<'a> TempdbMetadataConsumer<'a> {
                 || !value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
                 || counters.insert(counter.key.as_str(), value.as_str()).is_some()
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         }
         let used = counters.get("used_bytes").copied();
@@ -123,7 +124,7 @@ impl<'a> TempdbMetadataConsumer<'a> {
                     || !value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
             })
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Self { sample, observed_at, native_type, allocated: counters.get("allocated_bytes").copied(), used })
     }
@@ -158,8 +159,8 @@ fn header<'a>(
     qualifiers: usize,
 ) -> Result<&'a str> {
     let identity = &sample.identity;
-    let major = property(sample, "native_major")?.parse::<u32>().map_err(|_| invalid())?;
-    let edition = property(sample, "native_edition")?.parse::<i64>().map_err(|_| invalid())?;
+    let major = property(sample, "native_major")?.parse::<u32>().map_err(|_| crate::locate_error!(invalid()))?;
+    let edition = property(sample, "native_edition")?.parse::<i64>().map_err(|_| crate::locate_error!(invalid()))?;
     let observed_at = property(sample, "observed_at")?;
     if !sample.is_valid()
         || !tempdb_metadata_memory_owner_is_qualified(context)
@@ -182,12 +183,12 @@ fn header<'a>(
         || !sample.ratios.is_empty()
         || !sample.ratio_gaps.is_empty()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(observed_at)
 }
 fn property<'a>(sample: &'a NativeCounterSet, name: &str) -> Result<&'a str> {
-    sample.properties.get(name).map(String::as_str).ok_or_else(invalid)
+    sample.properties.get(name).map(String::as_str).ok_or_else(|| crate::locate_error!(invalid()))
 }
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()

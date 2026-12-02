@@ -33,17 +33,18 @@ impl<'a> MssqlProcessCpuPoint<'a> {
             || !sample.ratios.is_empty()
             || !sample.ratio_gaps.is_empty()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let property = |name| sample.properties.get(name).map(String::as_str).ok_or_else(invalid);
+        let property =
+            |name| sample.properties.get(name).map(String::as_str).ok_or_else(|| crate::locate_error!(invalid()));
         if native(property("started_at_ticks")?)? > native(property("sample_ms_ticks")?)?
             || canonical_time(property("observed_at")?).is_err()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut values = std::collections::BTreeMap::new();
         for counter in &sample.counters {
-            let MeasurementValue::Integer(value) = &counter.value else { return Err(invalid()) };
+            let MeasurementValue::Integer(value) = &counter.value else { return Err(crate::locate_error!(invalid())) };
             native(value)?;
             if !MSSQL_PROCESS_CPU_COUNTERS.contains(&counter.key.as_str())
                 || counter.native_name != counter.key
@@ -55,7 +56,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
                 || counter.native_type.is_some()
                 || values.insert(counter.key.as_str(), value.as_str()).is_some()
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         }
         Ok(Self {
@@ -73,7 +74,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
             &sample.identity.qualifiers["instance_epoch"],
             point.observed_at(),
         ) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(point)
     }
@@ -105,7 +106,7 @@ fn native(value: &str) -> Result<u64> {
         .filter(|value| *value >= 0)
         .filter(|number| number.to_string() == value)
         .map(|value| value as u64)
-        .ok_or_else(invalid)
+        .ok_or_else(|| crate::locate_error!(invalid()))
 }
 
 fn invalid() -> crate::Error {

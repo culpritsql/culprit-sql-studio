@@ -18,7 +18,7 @@ pub struct MariadbThreadGroup {
 impl MariadbThreadGroup {
     pub fn into_record(self) -> Result<TelemetryRecord> {
         if self.group >= self.group_count {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let counters = [
             ("ACTIVE_THREADS", self.active),

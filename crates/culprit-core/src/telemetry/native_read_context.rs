@@ -18,9 +18,10 @@ impl NativeReadContext {
     /// and its rows independently; this does not grant native admission or a request generation.
     #[cfg(feature = "telemetry")]
     pub fn from_activity(source: &CollectionDescription) -> Result<Self> {
-        let native = source.observation.activity().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let native =
+            source.observation.activity().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         if !source.partition_is_consistent() || !native.is_valid() || native.coverage.source != source.source {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let context = Self {
             target: source.target.clone(),
@@ -30,7 +31,7 @@ impl NativeReadContext {
             database_writable: native.database_writable,
         };
         if !context.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(context)
     }
@@ -62,9 +63,10 @@ impl NativeReadContext {
 
     #[cfg(feature = "telemetry")]
     pub fn from_snapshot(source: &CollectionDescription) -> Result<Self> {
-        let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let snapshot =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         if !source.partition_is_consistent() || !snapshot.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let context = Self {
             target: source.target.clone(),
@@ -87,7 +89,7 @@ impl NativeReadContext {
             },
         };
         if !context.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(context)
     }
@@ -106,7 +108,7 @@ impl NativeReadContext {
                 ..
             } => {
                 if !source.partition_is_consistent() || !header.execution.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(header.execution.as_ref().clone())
             }

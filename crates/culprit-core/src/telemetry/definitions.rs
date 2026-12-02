@@ -33,7 +33,9 @@ pub struct NativeQueryIdentity {
 impl NativeQueryIdentity {
     #[cfg(feature = "telemetry")]
     pub(crate) fn statement_counter_key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn native(&self) -> super::NativeIdentity {
         super::NativeIdentity { id: self.query_id.clone(), qualifiers: self.qualifiers.clone() }
@@ -41,7 +43,7 @@ impl NativeQueryIdentity {
     #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("query-definition-v2", self)
     }
@@ -64,7 +66,7 @@ impl NativePlanIdentity {
     #[cfg(feature = "telemetry")]
     pub fn definition_id(&self, source: &CollectionDescription) -> Result<String> {
         if !source.is_partition_qualified() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         source.scoped_id("plan-definition-v2", self)
     }

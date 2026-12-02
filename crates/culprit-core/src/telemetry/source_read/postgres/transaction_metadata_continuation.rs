@@ -119,7 +119,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.lifecycle != DiagnosticLifecycle::Active
             || episode
@@ -172,7 +172,7 @@ impl SourceReadFocus {
             ),
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }

@@ -23,12 +23,12 @@ pub fn observe_diagnostic_page_task(
         ..
     } = &page_source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if original.source().captured_range()?.scope_id != activity.source_scope_id
         || original.capture_ref().as_ref().is_some_and(|actual| actual != activity)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let plan = plan_page_task_holder_focus(page_source, page, reference, original)?;
     let mut checkpoint = DiagnosticCheckpoint {
@@ -41,14 +41,14 @@ pub fn observe_diagnostic_page_task(
     let mut focuses = Vec::new();
     if let DiagnosticFocusPlan::Ready(question) = plan {
         let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = question.as_ref() else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let mut episode = start_task_episode(original, focus)?;
         let existing = checkpoint.episodes.iter().position(|old| old.id == episode.id);
         if let Some(position) = existing {
             episode = checkpoint.episodes[position].clone();
             if !episode.matches_focus(&question) {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         } else {
             if checkpoint.episodes.len() >= MAX_DIAGNOSTIC_EPISODES {
@@ -62,7 +62,7 @@ pub fn observe_diagnostic_page_task(
         }
     }
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticObservationUpdate { revisions, checkpoint, focuses })
 }
@@ -79,7 +79,7 @@ fn validate_previous(
                 || previous.target.telemetry_id().ok() != source.target.telemetry_id().ok()
         })
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(())
 }
@@ -91,7 +91,7 @@ fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderF
         parent: Box::new(focus.participant.parent.clone()),
         page: Box::new(focus.page.clone()),
         task: Box::new(focus.task.clone()),
-        database_writable: focus.participant.database_writable.ok_or_else(invalid)?,
+        database_writable: focus.participant.database_writable.ok_or_else(|| crate::locate_error!(invalid()))?,
     };
     let episode = DiagnosticEpisode::start(
         DiagnosticScope::from_source(frame.source())?,
@@ -100,7 +100,7 @@ fn start_task_episode(frame: &ActivityFrameEvidence<'_>, focus: &PageTaskHolderF
         focus.page.clone(),
     )?;
     if !episode.matches_page_task_holder_focus(focus) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(episode)
 }

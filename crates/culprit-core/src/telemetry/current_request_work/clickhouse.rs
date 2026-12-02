@@ -58,7 +58,11 @@ impl ClickHouseProcessInterval {
     }
 
     pub fn binding(&self, elapsed_us: i64, original: &str) -> Result<FocusedRequestBinding> {
-        let at: i64 = original.parse().ok().filter(|at| *at > 0).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let at: i64 = original
+            .parse()
+            .ok()
+            .filter(|at| *at > 0)
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         let (earliest, latest) =
             self.start_bounds(elapsed_us).ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
         if latest < at && at <= self.observed_from() {
@@ -139,7 +143,7 @@ impl ClickHouseCurrentRequestWorkObservation {
             crate::facts::EngineFact::Clickhouse(crate::facts::ClickhouseFact::CurrentRequestWork(Box::new(self))),
         );
         if !obs.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(obs)
     }

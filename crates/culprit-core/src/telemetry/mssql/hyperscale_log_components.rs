@@ -46,11 +46,11 @@ impl HyperscaleLogComponent {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(&self.database_incarnation, &self.database_id, &self.component_id.to_ascii_lowercase()))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         self.is_valid()
@@ -79,7 +79,7 @@ impl HyperscaleLogComponentRead {
         read_complete: bool,
     ) -> Result<Self> {
         let read = Self { description: Box::new(source.clone()), observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn context(&self) -> Result<NativeReadContext> {
         NativeReadContext::from_snapshot(&self.description)
@@ -90,12 +90,12 @@ impl HyperscaleLogComponentRead {
             .observation
             .snapshot()
             .filter(|header| header.dataset == SnapshotDataset::Mssql(MssqlDataset::HyperscaleLogComponents))
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         let [coverage] = header.sources.as_slice() else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if coverage.source != HYPERSCALE_LOG_COMPONENTS_SOURCE {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(coverage)
     }

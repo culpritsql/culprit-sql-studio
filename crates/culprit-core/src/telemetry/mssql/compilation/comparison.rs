@@ -28,13 +28,13 @@ pub struct CompilationCounterPoint {
 impl CompilationCounterPoint {
     pub fn from_observation(row: &crate::Observation) -> Result<Self> {
         if !row.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &row.body
         else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         };
         Ok(Self {
             observation_key: row.key.clone(),
@@ -70,7 +70,7 @@ impl CompilationBaseline {
         if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
             || observations.iter().any(|row| row.source != source)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut baseline = Self { reference, source: source.into(), context, source_state, points: Vec::new() };
         let mut retained = bounded_size(&baseline, MAX_COMPILATION_BASELINE_BYTES)?;
@@ -87,7 +87,7 @@ impl CompilationBaseline {
             baseline.points.push(point);
         }
         if !baseline.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(baseline)
     }
@@ -137,6 +137,6 @@ impl CompilationBaseline {
 fn bounded_size(value: &impl Serialize, limit: usize) -> Result<usize> {
     crate::serialization::json_size(value, limit).map_err(|error| match error {
         crate::serialization::JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        crate::serialization::JsonSizeError::Serialization => CollectionStop::InvalidPage.error(),
+        crate::serialization::JsonSizeError::Serialization => crate::locate_error!(CollectionStop::InvalidPage.error()),
     })
 }

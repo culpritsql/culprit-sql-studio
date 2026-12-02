@@ -53,7 +53,7 @@ impl CapturedSnapshotOrigin {
 }
 
 pub(super) fn source_digest(source: &CollectionDescription) -> Result<String> {
-    serde_json::to_vec(source).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(source).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 
 pub(super) fn visit_rows(
@@ -68,15 +68,15 @@ pub(super) fn visit_rows(
     let stream = valid_header(source, capture, source_sha256, positions, read_complete)?;
     let mut count = 0;
     for row in rows {
-        let position = positions.get(count).ok_or_else(invalid)?;
+        let position = positions.get(count).ok_or_else(|| crate::locate_error!(invalid()))?;
         if row.stream() != stream {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         visit(reference(source, capture, &row, position)?);
         count += 1;
     }
     if count != positions.len() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(())
 }
@@ -104,8 +104,8 @@ fn valid_header(
     let (stream, records) = match super::resources::mssql::mssql_managed_instance_snapshot_stream(source) {
         Some(pair) => pair,
         None => {
-            let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
-            let [stream] = snapshot.dataset.streams() else { return Err(invalid()) };
+            let snapshot = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
+            let [stream] = snapshot.dataset.streams() else { return Err(crate::locate_error!(invalid())) };
             (*stream, snapshot.records)
         }
     };
@@ -122,7 +122,7 @@ fn valid_header(
         })
         || read_complete && positions.len() != records as usize
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(stream)
 }
@@ -134,20 +134,20 @@ fn reference(
     position: &CapturedSnapshotPosition,
 ) -> Result<DiagnosticEvidenceRef> {
     if !record.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let exported = ExportedRecord::new(source, &capture.capture, record.clone())?;
     if record != &exported.record {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
-    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| invalid())?;
-    let record_bytes = serde_json::to_vec(record).map_err(|_| invalid())?;
+    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
+    let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
     if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let payload_sha256 = digest(&exported_bytes);
     if payload_sha256 != position.payload_sha256 {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
     }
     DiagnosticEvidenceRef::from_verified_export(
         source,

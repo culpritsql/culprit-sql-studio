@@ -212,7 +212,7 @@ impl MssqlCurrentRequestWorkObservation {
             crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(Box::new(self))),
         );
         if !obs.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(obs)
     }

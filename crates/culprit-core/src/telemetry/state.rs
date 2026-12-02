@@ -41,13 +41,19 @@ pub enum SnapshotDataset {
 impl SnapshotDataset {
     /// Stable external name derived from the same typed identity used in saved captures.
     pub fn qualified_name(self) -> Result<String> {
-        match serde_json::to_value(self).map_err(|_| CollectionStop::InvalidPage.error())? {
+        match serde_json::to_value(self).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))? {
             serde_json::Value::String(name) => Ok(name),
             serde_json::Value::Object(owner) if owner.len() == 1 => {
-                let (engine, name) = owner.into_iter().next().ok_or_else(|| CollectionStop::InvalidPage.error())?;
-                Ok(format!("{engine}.{}", name.as_str().ok_or_else(|| CollectionStop::InvalidPage.error())?))
+                let (engine, name) = owner
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
+                Ok(format!(
+                    "{engine}.{}",
+                    name.as_str().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?
+                ))
             }
-            _ => Err(CollectionStop::InvalidPage.error()),
+            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 
@@ -332,7 +338,7 @@ impl StateSnapshotDescription {
     /// Native population coverage is independent of successful capture, ingestion and warehouse readback.
     pub fn coverage_state(&self) -> Result<SourceState> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let any = |state| self.sources.iter().any(|source| source.state == state);
         let observed = any(SourceState::Collected) || any(SourceState::Empty);

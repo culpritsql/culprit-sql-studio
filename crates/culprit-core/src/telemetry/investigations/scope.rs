@@ -35,7 +35,7 @@ impl RecipeCostScope {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("recipe-cost-scope-v1", self))
     }

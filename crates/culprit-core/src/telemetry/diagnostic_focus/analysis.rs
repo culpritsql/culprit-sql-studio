@@ -22,7 +22,7 @@ impl<'a> FocusedAnalysisInput<'a> {
         self.rows
             .iter()
             .map(|row| {
-                let observation = select(row.record).ok_or_else(invalid)?;
+                let observation = select(row.record).ok_or_else(|| crate::locate_error!(invalid()))?;
                 Ok(ReferencedObservation { reference: row.reference, observation })
             })
             .collect()

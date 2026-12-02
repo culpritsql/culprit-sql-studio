@@ -19,7 +19,7 @@ impl MysqlDataset {
     pub(in crate::telemetry) fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
         match self {
             Self::Galera | Self::GroupReplication if !matches!(subject, CollectionSubject::Shared {resource} if resource.kind == SharedResourceKind::Instance) => {
-                Err(CollectionStop::InvalidPage.error())
+                Err(crate::locate_error!(CollectionStop::InvalidPage.error()))
             }
             _ => Ok(()),
         }

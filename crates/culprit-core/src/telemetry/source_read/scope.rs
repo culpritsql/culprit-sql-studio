@@ -14,14 +14,14 @@ pub struct LocalResourceReadScope {
 }
 impl LocalResourceReadScope {
     pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let CollectionTarget::Database(target) = &context.target else { return Err(invalid()) };
+        let CollectionTarget::Database(target) = &context.target else { return Err(crate::locate_error!(invalid())) };
         let value = Self {
             target: target.clone(),
             partition: context.partition.clone(),
-            database_writable: context.database_writable.ok_or_else(invalid)?,
+            database_writable: context.database_writable.ok_or_else(|| crate::locate_error!(invalid()))?,
         };
         if !context.has_qualified_local_owner() || !value.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -34,7 +34,7 @@ impl LocalResourceReadScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("local-resource-read-scope-v1", self.target.telemetry_id()?, &self.partition, self.database_writable))
     }
@@ -69,15 +69,15 @@ impl SourceReadExecutionScope {
     /// A source's acquisition owner is independent of historical query/compile execution populations.
     pub fn context_from_source(source: &CollectionDescription) -> Result<NativeReadContext> {
         if !source.partition_is_consistent() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if let Some(context) = source.observation.execution_context() {
             return Ok(context.clone());
         }
         if let Some(history) = source.query_history() {
-            let context = history.acquisition_owner.as_deref().ok_or_else(invalid)?;
+            let context = history.acquisition_owner.as_deref().ok_or_else(|| crate::locate_error!(invalid()))?;
             if !history.is_valid() || context.target != source.target {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             return Ok(context.clone());
         }
@@ -89,7 +89,9 @@ impl SourceReadExecutionScope {
             ReadAuthority::LocalOrShared if matches!(context.target, CollectionTarget::Shared(_)) => {
                 Self::Shared(SharedResourceReadScope::from_context(context)?)
             }
-            ReadAuthority::ReadableSecondary if context.database_writable != Some(false) => return Err(invalid()),
+            ReadAuthority::ReadableSecondary if context.database_writable != Some(false) => {
+                return Err(crate::locate_error!(invalid()));
+            }
             ReadAuthority::Local | ReadAuthority::LocalOrShared | ReadAuthority::ReadableSecondary => {
                 Self::Local(LocalResourceReadScope::from_context(context)?)
             }
@@ -148,7 +150,7 @@ impl SourceReadExecutionScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("source-read-execution-scope-v1", self))
     }

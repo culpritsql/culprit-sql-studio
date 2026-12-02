@@ -75,7 +75,7 @@ pub struct ParallelOperatorContext {
 impl ParallelOperatorContext {
     pub fn from_point(point: &MssqlCurrentExecutionProfilePoint) -> Result<Self> {
         if !point.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut result = Self { examined_profile_rows: 0, observations: vec![], gaps: vec![] };
         if point.binding != FocusedRequestBinding::Matched || point.membership != FocusedRequestMembership::Observed {

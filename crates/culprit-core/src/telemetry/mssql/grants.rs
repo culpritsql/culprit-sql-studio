@@ -91,9 +91,9 @@ impl StatementGrantSnapshot {
     /// Exact read reference. Display language and changing metric values do not determine this key.
     pub fn key(&self) -> Result<String> {
         if !self.valid_description() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let snapshot = self.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let snapshot = self.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         let from = canonical_time(&snapshot.observed_from)?;
         let until = canonical_time(&snapshot.observed_until)?;
         self.digest_key(&(
@@ -110,7 +110,7 @@ impl StatementGrantSnapshot {
     /// An opaque analysis namespace. Unknown members are isolated to this read; this ID itself grants no authority.
     pub fn scope_key(&self) -> Result<String> {
         if !self.valid_description() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         if !self.description.is_partition_qualified() {
             return self.key();
@@ -120,7 +120,7 @@ impl StatementGrantSnapshot {
 
     pub fn entry_key(&self, row: &StatementGrantStatistics) -> Result<String> {
         if !row.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.digest_key(&(self.scope_key()?, row.context.database_id, row.context.identity.key()?))
     }
@@ -149,7 +149,9 @@ impl StatementGrantSnapshot {
     }
 
     fn digest_key(&self, value: &impl Serialize) -> Result<String> {
-        serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(value)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 

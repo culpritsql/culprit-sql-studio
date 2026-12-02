@@ -64,7 +64,7 @@ impl CapturedReadRef {
                 .iter()
                 .any(|selected| declared_rows(source, selected.stream).is_some_and(|rows| rows != selected.rows))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(())
     }
@@ -78,7 +78,7 @@ impl CapturedReadRef {
 
     fn validate_position(&self, stream: TelemetryStream, ordinal: u32) -> Result<()> {
         if !self.is_valid() || self.captured_rows(stream).is_none_or(|rows| ordinal >= rows) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(())
     }
@@ -158,7 +158,7 @@ impl CapturedReadBinding<'_> {
         let (parent, source) = (self.parent, self.source);
         parent.validate_position(row.record.stream(), row_ordinal)?;
         if row.capture != parent.capture {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if row.record_id.is_some() {
             let reference = DiagnosticEvidenceRef::from_export(source, &parent.manifest_sha256, row, row_ordinal)?;
@@ -166,11 +166,11 @@ impl CapturedReadBinding<'_> {
             return Ok(CapturedRecordReference::Diagnostic { reference: Box::new(reference) });
         }
         if !unresolved_statement(&row.record) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let canonical = ExportedRecord::new(source, &parent.capture, row.record.clone())?;
         if row.payload_sha256()? != canonical.payload_sha256()? {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(CapturedRecordReference::Informational {
             position: CapturedPosition {
@@ -191,7 +191,7 @@ impl CapturedReadBinding<'_> {
         match reference {
             CapturedRecordReference::Diagnostic { reference } => {
                 if reference.capture != parent.capture || reference.manifest_sha256 != parent.manifest_sha256 {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 reference.validate_canonical_record(source, record)
             }
@@ -200,7 +200,7 @@ impl CapturedReadBinding<'_> {
                 if digest_value(record)? != digest_value(&canonical.record)?
                     || self.reference(&canonical, position.row_ordinal)? != *reference
                 {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 Ok(())
             }

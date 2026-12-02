@@ -13,7 +13,7 @@ impl MssqlRelationalInputProof {
         let value =
             Self { input_sha256: execution_input(&source_scope, point, inputs, &bindings)?, source_scope, bindings };
         if !value.matches_execution(point, inputs) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -47,7 +47,7 @@ fn execution_scope(point: &MssqlCurrentExecutionProfilePoint) -> Result<String> 
         || point.binding != FocusedRequestBinding::Matched
         || point.membership != FocusedRequestMembership::Observed
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     encoded_digest(&(
         "mssql-current-execution-relational-input-scope-v1",
@@ -60,8 +60,10 @@ fn execution_scope(point: &MssqlCurrentExecutionProfilePoint) -> Result<String> 
 fn execution_payloads(
     point: &MssqlCurrentExecutionProfilePoint,
 ) -> Result<(&CachedStatementContext, &DefinitionPayload)> {
-    let Some(work) = &point.work else { return Err(invalid()) };
-    let MssqlCurrentRequestPlan::Observed { context, plan, .. } = &work.current_plan else { return Err(invalid()) };
+    let Some(work) = &point.work else { return Err(crate::locate_error!(invalid())) };
+    let MssqlCurrentRequestPlan::Observed { context, plan, .. } = &work.current_plan else {
+        return Err(crate::locate_error!(invalid()));
+    };
     if !context.is_valid()
         || context.origin != StatementOrigin::Application
         || !work.current_plan.matches_statement(&point.focus.statement_identity)
@@ -71,7 +73,7 @@ fn execution_payloads(
         || !plan.is_valid()
         || !plan.is_available()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok((context, plan))
 }
@@ -83,7 +85,7 @@ fn execution_input(
 ) -> Result<String> {
     let (context, plan) = execution_payloads(point)?;
     if !inputs.is_valid_for(context) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     encoded_digest(&(
         "mssql-current-execution-relational-input-v1",

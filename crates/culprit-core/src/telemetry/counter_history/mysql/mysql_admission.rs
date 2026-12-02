@@ -154,7 +154,7 @@ impl MysqlAdmissionFrame {
             });
             let first = matches.next();
             if matches.next().is_some() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             Ok(first)
         };
@@ -168,7 +168,8 @@ impl MysqlAdmissionFrame {
         if clock_owner != member {
             return Ok(None);
         }
-        let header = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let header =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         Ok(Some(Self {
             member: member.into(),
             from: header.observed_from.clone(),

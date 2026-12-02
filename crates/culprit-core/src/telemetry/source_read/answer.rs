@@ -110,9 +110,9 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         if !intent.matches_parent_record(original_source, original) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let originals = SourceReadOriginals { intent, original_source, original, source, capture, rows };
         match focus.question {

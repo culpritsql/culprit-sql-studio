@@ -33,10 +33,10 @@ impl SharedResourceIdentity {
 
     pub fn telemetry_id(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         let encoded = serde_json::to_vec(&("shared-resource-v1", self))
-            .map_err(|_| super::CollectionStop::InvalidPage.error())?;
+            .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?;
         Ok(digest(&encoded))
     }
 }
@@ -133,7 +133,7 @@ impl CollectionTarget {
 
     pub fn telemetry_id(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         match self {
             Self::Database(database) => database.telemetry_id(),

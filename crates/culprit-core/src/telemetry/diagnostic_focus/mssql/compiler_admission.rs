@@ -18,7 +18,7 @@ pub fn analyze_diagnostic_compilation_admission(
             Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedCompilationAdmissionScope { result })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if !source.observation.covers_request()
         || !result.focus.matches_capture_scope(source)
@@ -32,11 +32,11 @@ pub fn analyze_diagnostic_compilation_admission(
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
         || matches!(source.target, CollectionTarget::Shared(_)) && intent.is_none()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
@@ -96,7 +96,7 @@ pub fn analyze_diagnostic_compilation_admission(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -113,7 +113,7 @@ pub fn analyze_diagnostic_compilation_admission(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

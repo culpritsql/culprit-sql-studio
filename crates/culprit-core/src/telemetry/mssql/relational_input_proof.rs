@@ -46,13 +46,13 @@ impl MssqlRelationalInputProof {
         mut bindings: Vec<MssqlRelationalInputBinding>,
     ) -> Result<Self> {
         if !definition.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         bindings.sort_by_key(|binding| binding.node_id);
         let source_scope = scope(source)?;
         let value = Self { input_sha256: cached_input(&source_scope, definition, &bindings)?, source_scope, bindings };
         if !value.matches_cached(source, definition) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -64,14 +64,14 @@ impl MssqlRelationalInputProof {
         mut bindings: Vec<MssqlRelationalInputBinding>,
     ) -> Result<Self> {
         if !definition.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         bindings.sort_by_key(|binding| binding.node_id);
         let source_scope = scope(source)?;
         let value =
             Self { input_sha256: retained_input(&source_scope, definition, &bindings)?, source_scope, bindings };
         if !value.matches_retained(source, definition) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -243,7 +243,7 @@ fn retained_input(
 }
 #[cfg(feature = "telemetry")]
 fn encoded_digest(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 #[cfg(feature = "telemetry")]
 fn available_native(value: &MssqlCachedPayload) -> bool {

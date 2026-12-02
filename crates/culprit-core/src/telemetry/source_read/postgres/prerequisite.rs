@@ -78,7 +78,7 @@ impl PostgresPrerequisite {
         source: &'a CollectionDescription,
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         if self.continuation().is_none() {
-            return source.observation.focus().map(Some).ok_or_else(invalid);
+            return source.observation.focus().map(Some).ok_or_else(|| crate::locate_error!(invalid()));
         }
         let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
         if source.observation.source_read_question() == Some(question)
@@ -86,7 +86,7 @@ impl PostgresPrerequisite {
         {
             Ok(None)
         } else {
-            Err(invalid())
+            Err(crate::locate_error!(invalid()))
         }
     }
 }

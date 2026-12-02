@@ -47,7 +47,7 @@ pub fn runtime_temporary_space<'a>(
 /// An observation may record both block I/O and table creation. Native names have no analytical meaning here.
 pub fn statement_temporary_work(sample: &StatementCounterSample, source: &str) -> Result<Vec<StatementTemporaryWork>> {
     if !sample.is_valid() || !valid_key(source) || source.trim().is_empty() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let mut blocks = BlockWork::default();
     let mut tables = TableWork::default();
@@ -88,7 +88,7 @@ pub fn statement_temporary_work(sample: &StatementCounterSample, source: &str) -
             sort_merge_passes: tables.passes,
         });
     }
-    if work.iter().all(StatementTemporaryWork::is_valid) { Ok(work) } else { Err(invalid()) }
+    if work.iter().all(StatementTemporaryWork::is_valid) { Ok(work) } else { Err(crate::locate_error!(invalid())) }
 }
 
 #[derive(Default)]
@@ -101,9 +101,9 @@ struct BlockWork {
 }
 impl BlockWork {
     fn set_page_size(&mut self, unit: RuntimeMetricUnit) -> Result<()> {
-        let RuntimeMetricUnit::Pages { bytes_per_page } = unit else { return Err(invalid()) };
+        let RuntimeMetricUnit::Pages { bytes_per_page } = unit else { return Err(crate::locate_error!(invalid())) };
         if self.page_bytes.is_some_and(|previous| previous != bytes_per_page) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.page_bytes = Some(bytes_per_page);
         Ok(())
@@ -118,16 +118,16 @@ struct TableWork {
 }
 
 fn count(metric: &StatementCounter) -> Result<String> {
-    let MeasurementValue::Integer(value) = &metric.total else { return Err(invalid()) };
+    let MeasurementValue::Integer(value) = &metric.total else { return Err(crate::locate_error!(invalid())) };
     Ok(value.clone())
 }
 
 fn milliseconds(metric: &StatementCounter) -> Result<f64> {
     let value = match &metric.total {
-        MeasurementValue::Integer(value) => value.parse::<u64>().map_err(|_| invalid())? as f64,
+        MeasurementValue::Integer(value) => value.parse::<u64>().map_err(|_| crate::locate_error!(invalid()))? as f64,
         MeasurementValue::Real(value) => *value,
     };
-    metric.unit.milliseconds(value).ok_or_else(invalid)
+    metric.unit.milliseconds(value).ok_or_else(|| crate::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {

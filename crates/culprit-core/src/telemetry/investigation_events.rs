@@ -65,7 +65,7 @@ impl DiagnosticInvestigationEvent {
     /// Exact immutable identity, including native accounting, outcome, attempt and the complete admitted intent.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         digest_value(&("diagnostic-investigation-event-v1", self))
     }

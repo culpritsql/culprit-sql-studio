@@ -23,8 +23,9 @@ impl super::CapturedOperationalRead {
                 && !matches!(&self.description.target, super::CollectionTarget::Shared(resource)
                 if resource.kind == super::SharedResourceKind::Instance)
         {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
-        self.source_coverage(crate::source_id::MEMORY_CLERKS).ok_or_else(|| super::CollectionStop::InvalidPage.error())
+        self.source_coverage(crate::source_id::MEMORY_CLERKS)
+            .ok_or_else(|| crate::locate_error!(super::CollectionStop::InvalidPage.error()))
     }
 }

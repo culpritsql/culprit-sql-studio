@@ -22,14 +22,16 @@ fn predecessors<'a>(
     limit: u32,
 ) -> Result<Vec<usize>> {
     let Some(family) = CounterHistorySource::for_capture(current) else { return Ok(vec![]) };
-    let header = current.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let header =
+        current.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
     let mut boundary = identity::parse_utc_instant(&header.observed_from)?;
     let mut times = Vec::new();
     for (index, source) in candidates {
         if current.target != source.target || current.source != source.source || !family.same_series(current, source) {
             continue;
         }
-        let prior = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let prior =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         times.push((
             identity::parse_utc_instant(&prior.observed_until)?,
             identity::parse_utc_instant(&prior.observed_from)?,

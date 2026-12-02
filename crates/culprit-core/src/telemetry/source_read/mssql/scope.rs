@@ -13,9 +13,9 @@ pub struct SharedResourceReadScope {
 impl SharedResourceReadScope {
     pub fn from_context(context: &NativeReadContext) -> Result<Self> {
         if !shared_worker_context(context) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let CollectionTarget::Shared(target) = &context.target else { return Err(invalid()) };
+        let CollectionTarget::Shared(target) = &context.target else { return Err(crate::locate_error!(invalid())) };
         Ok(Self { target: target.clone(), partition: context.partition.clone() })
     }
     pub fn is_valid(&self) -> bool {

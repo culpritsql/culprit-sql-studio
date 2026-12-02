@@ -126,7 +126,7 @@ impl MssqlPoolNativeScope {
         }
     }
     pub fn key(&self) -> Result<String> {
-        let bytes = serde_json::to_vec(self).map_err(|_| CollectionStop::InvalidPage.error())?;
+        let bytes = serde_json::to_vec(self).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         if bytes.len() > MAX_MSSQL_POOL_SCOPE_BYTES {
             return Err(CollectionStop::ByteLimit.error());
         }

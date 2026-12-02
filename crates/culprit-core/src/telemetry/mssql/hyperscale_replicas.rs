@@ -121,13 +121,13 @@ pub fn mssql_replication_scope(source: &CollectionDescription) -> Result<Option<
         database_writable: Some(*database_writable),
     };
     if snapshot.dataset != SnapshotDataset::Replication || !snapshot.is_valid() || !scope.is_valid_for(&context) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     if snapshot.sources.iter().any(|source| {
         matches!(source.source.as_str(), MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE)
             && source.complete_scope
     }) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(scope))
 }

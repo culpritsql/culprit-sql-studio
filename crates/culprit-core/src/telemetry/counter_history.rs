@@ -78,10 +78,11 @@ pub fn counter_history_series_key(source: &CollectionDescription, scope_id: &str
     let key = if is_mysql_digest_capture(source) {
         serde_json::to_vec(&(CounterHistorySource::MysqlDigests.namespace(), &source.target))
     } else {
-        let family = counter_history_namespace(source).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let family = counter_history_namespace(source)
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         serde_json::to_vec(&(family, scope_id))
     };
-    key.map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+    key.map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub fn counter_history_source(source: &CollectionDescription) -> bool {

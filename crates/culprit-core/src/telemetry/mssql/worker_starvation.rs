@@ -247,11 +247,11 @@ impl MssqlWorkerStarvationPoint {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&("mssql-worker-starvation-point-v1", &self.context, &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn qualified_request(&self, key: &ActivityKey) -> Option<&ActivityObservation> {
         self.requests.iter().find(|row| row.observation.key == *key && row.is_qualified()).map(|row| &row.observation)

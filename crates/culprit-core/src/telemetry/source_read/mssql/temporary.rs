@@ -94,7 +94,7 @@ impl TemporaryResourceAnswer {
         let basis_context = focus.original_context(original_source)?;
         let execution = SourceReadExecutionScope::from_context(
             focus.question,
-            source.observation.execution_context().ok_or_else(invalid)?,
+            source.observation.execution_context().ok_or_else(|| crate::locate_error!(invalid()))?,
         )?;
         let SourceObservation::Snapshot {
             snapshot,
@@ -102,12 +102,12 @@ impl TemporaryResourceAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors)
             || !focus.matches_basis(original_source, original, &execution)
@@ -122,7 +122,7 @@ impl TemporaryResourceAnswer {
             || rows.len() > MAX_TEMPORARY_ANSWER_TASKS
             || ObservationBounds::new(&basis_context.observed_until, &result_context.observed_from).is_none()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(crate::Observation {
             body:
@@ -132,7 +132,7 @@ impl TemporaryResourceAnswer {
             ..
         }) = &original.record
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         // A logged transaction alone does not establish a row-version protector. Preserve the explicit native
         // snapshot/XSN evidence separately; even that context does not attribute particular retained bytes.
@@ -196,7 +196,7 @@ impl TemporaryResourceAnswer {
             checked_task_contexts: checked_requests.into_iter().take(MAX_TEMPORARY_CHECKED_CONTEXTS).collect(),
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -299,7 +299,7 @@ fn validated_tasks<'a>(
                 ..
             }) = &row.record
             else {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             };
             if reference.capture_ref() != *capture
                 || reference.capture != row.capture
@@ -308,7 +308,7 @@ fn validated_tasks<'a>(
                 || reference.payload_sha256 != row.payload_sha256()?
                 || !keys.insert(&task.task)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             Ok((*reference, task.as_ref()))
         })
@@ -336,13 +336,13 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer = TemporaryResourceAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(

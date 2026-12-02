@@ -47,11 +47,11 @@ pub(super) fn request_work_key(
     scope: ActivityScopeBasis,
 ) -> Result<String> {
     if !valid {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     serde_json::to_vec(&(actor, statement_identity, database, scope))
         .map(|value| digest(&value))
-        .map_err(|_| CollectionStop::InvalidPage.error())
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(super) fn request_work_fits_source(

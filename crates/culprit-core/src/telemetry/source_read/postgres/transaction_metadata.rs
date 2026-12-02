@@ -30,19 +30,20 @@ impl TransactionMetadataAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let (key, _, mechanism) = focus.transaction_metadata_participant().ok_or_else(invalid)?;
+        let (key, _, mechanism) =
+            focus.transaction_metadata_participant().ok_or_else(|| crate::locate_error!(invalid()))?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { focus_key, execution: result_context })),
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let execution = SourceReadExecutionScope::from_context(focus.question, result_context)?;
         if focus.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
@@ -56,7 +57,7 @@ impl TransactionMetadataAnswer {
             || snapshot.records as usize != rows.len()
             || rows.len() > 1
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut observation = None;
         let mut request_end = None;
@@ -71,7 +72,7 @@ impl TransactionMetadataAnswer {
                 ..
             }) = &row.record
             else {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             };
             if reference.capture_ref() != *capture
                 || reference.capture != row.capture
@@ -81,7 +82,7 @@ impl TransactionMetadataAnswer {
                 || !point.fits_source_scope(source)
                 || point.focus != *key
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             observation = Some((*reference).clone());
             request_end = Some(point.request_end);
@@ -104,7 +105,7 @@ impl TransactionMetadataAnswer {
             overflowed_backends,
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -157,14 +158,14 @@ impl DiagnosticEpisode {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer =
             TransactionMetadataAnswer::from_originals(focus, original_source, original, source, capture, rows)?;

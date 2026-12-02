@@ -44,7 +44,7 @@ impl CacheEntryMemoryFocus {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut statements = self
             .statements
@@ -54,7 +54,7 @@ impl CacheEntryMemoryFocus {
         statements.sort_by(|left, right| left.0.cmp(&right.0));
         serde_json::to_vec(&(&self.context.target, &self.context.partition, self.context.database_writable, statements))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     /// The enclosing source must separately bind this focus's target/member/epoch. Within that source, only
@@ -176,12 +176,12 @@ impl MssqlCacheEntryMemory {
     /// A whole-entry point reference. Handles do not authorize cross-capture continuity or a counter delta.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let point = canonical_time(&self.observed_at)?;
         serde_json::to_vec(&(point, self.plan_handle.to_ascii_lowercase(), self.sql_handle.to_ascii_lowercase()))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub(crate) fn redact(&mut self, engine: crate::Engine) {

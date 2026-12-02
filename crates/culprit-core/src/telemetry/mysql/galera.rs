@@ -155,7 +155,7 @@ impl MariadbGaleraPoint {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(MARIADB_GALERA_SOURCE.into())
     }
@@ -194,7 +194,7 @@ pub fn galera_context(source: &CollectionDescription) -> Result<NativeReadContex
         scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GaleraScope { metadata })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -221,7 +221,7 @@ pub fn galera_context(source: &CollectionDescription) -> Result<NativeReadContex
             && metadata.enabled != Some(true)
         || snapshot.sources[0].state == crate::SourceState::NotApplicable && metadata.enabled != Some(false)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

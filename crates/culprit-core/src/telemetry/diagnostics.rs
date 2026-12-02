@@ -31,7 +31,7 @@ impl DiagnosticCaptureRef {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         digest_value(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
     }
@@ -78,7 +78,7 @@ impl DiagnosticEvidenceRef {
     ) -> Result<Self> {
         let expected = ExportedRecord::new(source, &row.capture, row.record.clone())?;
         if &expected != row {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let payload_sha256 = row.payload_sha256()?;
         Self::from_verified_export(
@@ -104,7 +104,7 @@ impl DiagnosticEvidenceRef {
             .map(|activity| activity.observations)
             .or_else(|| source.observation.snapshot().map(|snapshot| snapshot.records));
         if declared_rows.is_some_and(|count| row_ordinal >= count) || !row.record.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let value = Self {
             capture: row.capture.clone(),
@@ -113,13 +113,13 @@ impl DiagnosticEvidenceRef {
             stream: row.record.stream(),
             native_key: row.record.native_identity(),
             batch_id: row.batch_id.clone(),
-            record_id: row.record_id.clone().ok_or_else(invalid)?,
+            record_id: row.record_id.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
             payload_sha256,
             representation_version: row.representation_version,
             row_ordinal,
         };
         if !value.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -127,16 +127,16 @@ impl DiagnosticEvidenceRef {
     /// This checks structural binding only; the caller must independently authenticate the capture and manifest.
     pub fn validate_canonical_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
         if !self.is_valid() || !record.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let exported = ExportedRecord::new(source, &self.capture, record.clone())?;
         if record != &exported.record {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let exported_bytes = serde_json::to_vec(&exported).map_err(|_| invalid())?;
-        let record_bytes = serde_json::to_vec(record).map_err(|_| invalid())?;
+        let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
+        let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
         if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let payload_sha256 = digest(&exported_bytes);
         if payload_sha256 != self.payload_sha256
@@ -149,13 +149,13 @@ impl DiagnosticEvidenceRef {
                 self.row_ordinal,
             )? != *self
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(())
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         digest_value(self)
     }
@@ -186,7 +186,7 @@ impl DiagnosticScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let native =
             (self.target.telemetry_id()?, &self.source, &self.native_epoch, &self.population, self.measurement_scope);
@@ -204,7 +204,7 @@ impl DiagnosticScope {
     }
     pub fn from_source(source: &CollectionDescription) -> Result<Self> {
         if !source.partition_is_consistent() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let Some(frame) = source.observation.activity().filter(|frame| frame.is_valid()) else {
             return originals::scope(source);
@@ -218,7 +218,7 @@ impl DiagnosticScope {
             measurement_scope: frame.scope,
         };
         if !value.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -499,7 +499,7 @@ impl DiagnosticSignal {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         match self {
             Self::OriginalObservation {
@@ -691,7 +691,7 @@ impl DiagnosticEpisode {
             investigation_event: None,
         };
         if !value.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -1198,7 +1198,7 @@ impl DiagnosticCheckpoint {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         digest_value(&("diagnostic-checkpoint-v1", self.target.telemetry_id()?, self.controller_version))
     }
@@ -1234,7 +1234,7 @@ impl DiagnosticCheckpointPart {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(self.id.clone())
     }
@@ -1248,10 +1248,10 @@ impl DiagnosticCheckpointPart {
     }
     pub fn assemble(mut parts: Vec<Self>) -> Result<DiagnosticCheckpoint> {
         if parts.is_empty() || parts.len() > MAX_DIAGNOSTIC_EPISODES {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         parts.sort_by_key(|part| part.part);
-        let first = parts.first().ok_or_else(invalid)?;
+        let first = parts.first().ok_or_else(|| crate::locate_error!(invalid()))?;
         let mut checkpoint = DiagnosticCheckpoint {
             controller_version: first.controller_version,
             target: first.target.clone(),
@@ -1267,15 +1267,15 @@ impl DiagnosticCheckpointPart {
                 || part.target != checkpoint.target
                 || part.input != checkpoint.input
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             checkpoint.episodes.extend(part.episodes);
             if checkpoint.episodes.len() > MAX_DIAGNOSTIC_EPISODES {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         }
         if !checkpoint.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(checkpoint)
     }
@@ -1306,7 +1306,7 @@ pub(super) fn positive(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)
 }
 pub(super) fn digest_value(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

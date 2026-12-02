@@ -12,7 +12,7 @@ pub fn analyze_diagnostic_memory(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let Some((snapshot, result)) = source.observation.focused_request_memory_result() else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if !source.observation.covers_request()
         || !input.is_valid()
@@ -24,11 +24,11 @@ pub fn analyze_diagnostic_memory(
         || !result.matches_observations(rows.iter().map(|row| row.observation))
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(
             source,
@@ -85,7 +85,7 @@ pub fn analyze_diagnostic_memory(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -102,7 +102,7 @@ pub fn analyze_diagnostic_memory(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

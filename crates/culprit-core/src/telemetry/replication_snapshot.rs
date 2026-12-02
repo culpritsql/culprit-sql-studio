@@ -17,9 +17,9 @@ pub struct ReplicationSnapshot {
 
 impl ReplicationSnapshot {
     pub fn from_source(source: &CollectionDescription, observations: Vec<ReplicationObservation>) -> Result<Self> {
-        let native = source.observation.snapshot().ok_or_else(invalid)?;
+        let native = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         if native.dataset != SnapshotDataset::Replication || !source.partition_is_consistent() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let snapshot = Self {
             context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
@@ -27,7 +27,7 @@ impl ReplicationSnapshot {
             sources: native.sources.clone(),
             observations,
         };
-        snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(invalid)
+        snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(|| crate::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {

@@ -12,7 +12,7 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
             )
             .is_err()
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         &execution.partition
     } else {
@@ -23,7 +23,7 @@ pub(in crate::telemetry) fn definition_scope(source: &CollectionDescription, dom
         || !partition.is_qualified()
         || !matches!(partition, SourcePartition::InstanceLocal { .. })
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     source.scoped_id(domain, &())
 }

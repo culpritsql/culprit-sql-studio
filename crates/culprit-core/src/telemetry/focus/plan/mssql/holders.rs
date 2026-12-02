@@ -60,7 +60,7 @@ pub fn plan_page_task_holder_focus(
     } = &page_source.observation
         && (*activity != parent.capture_ref() || frame.source().captured_range()?.scope_id != activity.source_scope_id)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     if page.statement_identity.is_none() {
         return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
@@ -68,7 +68,7 @@ pub fn plan_page_task_holder_focus(
     if original.observation.scope != ActivityScopeBasis::RequestDatabase
         || page.statement_identity.as_ref() != Some(statement)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let focus = PageTaskHolderFocus {
         participant: ActivityRequestFocus {
@@ -83,13 +83,13 @@ pub fn plan_page_task_holder_focus(
             statement_identity: statement.clone(),
         },
         page: reference.clone(),
-        address: page.observed_address.ok_or_else(invalid)?,
+        address: page.observed_address.ok_or_else(|| crate::locate_error!(invalid()))?,
         task: task.clone(),
-        target: page.target.clone().ok_or_else(invalid)?,
+        target: page.target.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
         original_observed_until: page.observed_until.clone(),
     };
     if !focus.matches_page(page_source, page, reference) || !focus.matches_activity_frame(frame) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders {
         focus: Box::new(focus),

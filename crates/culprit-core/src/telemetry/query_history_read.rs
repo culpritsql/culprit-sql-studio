@@ -39,7 +39,7 @@ impl QueryHistoryFragment {
         match record {
             TelemetryRecord::QueryRuntime(row) => Ok(Self::Runtime(Box::new(row))),
             TelemetryRecord::QueryWaits(row) => Ok(Self::Waits(Box::new(row))),
-            _ => Err(CollectionStop::InvalidPage.error()),
+            _ => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 }
@@ -91,7 +91,7 @@ impl CapturedQueryHistoryRead {
             rows,
             read_complete,
         };
-        value.is_valid().then_some(value).ok_or_else(|| CollectionStop::InvalidPage.error())
+        value.is_valid().then_some(value).ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn stream(&self) -> Option<TelemetryStream> {
         match self.read.streams.as_slice() {

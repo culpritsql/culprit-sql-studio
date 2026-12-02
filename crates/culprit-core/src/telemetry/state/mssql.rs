@@ -98,7 +98,7 @@ impl MssqlDataset {
     pub(in crate::telemetry) fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
         match self {
             Self::ProcessCpu if !crate::telemetry::mssql::supports_process_cpu_subject(subject) => {
-                Err(CollectionStop::InvalidPage.error())
+                Err(crate::locate_error!(CollectionStop::InvalidPage.error()))
             }
             Self::HyperscaleLogComponents => {
                 subject.require_database()?;
@@ -109,7 +109,7 @@ impl MssqlDataset {
             | Self::TableMemory
             | Self::FullTextPopulations
             | Self::PageWaitWriters
-            | Self::PageTaskHolders => Err(CollectionStop::InvalidPage.error()),
+            | Self::PageTaskHolders => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
             _ => Ok(()),
         }
     }
@@ -124,33 +124,33 @@ impl MssqlDataset {
             (Self::CurrentRequestMemory, SnapshotSelectionFocus::Request(focus), None) => {
                 request.subject.require_database()?;
                 if !(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: focus.clone() })).is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::CompilerAdmission, SnapshotSelectionFocus::Request(focus), None) => {
                 request.subject.require_database()?;
                 if !focus.is_compilation_admission_focus() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::CompilerAdmission, SnapshotSelectionFocus::Request(focus), Some(partition)) => {
                 if !focus.is_compilation_admission_focus() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 request.validate_shared_participant(focus, partition)?;
             }
             (Self::PageWaitTargets, SnapshotSelectionFocus::Wait(focus), None) => {
                 if request.subject != CollectionSubject::Database || !focus.is_valid_for(&request.subject) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             (Self::PageWaitTargets, SnapshotSelectionFocus::Wait(focus), Some(partition)) => {
                 if !focus.is_valid_for(&request.subject) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 request.validate_shared_participant(focus.participant(), partition)?;
             }
-            _ => return Err(CollectionStop::InvalidPage.error()),
+            _ => return Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
         Ok(())
     }

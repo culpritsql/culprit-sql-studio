@@ -312,7 +312,7 @@ impl MssqlCurrentExecutionProfilePoint {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&(
             "mssql-current-execution-profile-v1",
@@ -323,7 +323,7 @@ impl MssqlCurrentExecutionProfilePoint {
             &self.observed_at,
         ))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| CollectionStop::InvalidPage.error())
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub(crate) fn redact(&mut self) {
         self.focus.original.redact(crate::Engine::Mssql);

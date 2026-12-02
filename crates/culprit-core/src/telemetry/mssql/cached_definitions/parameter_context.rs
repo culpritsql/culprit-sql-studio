@@ -36,7 +36,7 @@ impl MssqlParameterContextProof {
         mut context: PlanParameterContext,
     ) -> Result<Self> {
         if !Self::supports_source(source) || !definition.is_valid() || !context.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         crate::redact::redact_parameter_context(&mut context, crate::Engine::Mssql);
         if crate::serialization::json_size(&context, MAX_PARAMETER_FACT_BYTES).is_err() {
@@ -50,7 +50,7 @@ impl MssqlParameterContextProof {
         let source_scope = definition_scope(source, SCOPE_DOMAIN)?;
         let value = Self { input_sha256: input(&source_scope, definition, &context)?, source_scope, context };
         if !value.matches_retained(source, definition) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -96,7 +96,7 @@ fn input(scope: &str, value: &MssqlRetainedPlanDefinition, context: &PlanParamet
         context,
     ))
     .map(|bytes| digest(&bytes))
-    .map_err(|_| invalid())
+    .map_err(|_| crate::locate_error!(invalid()))
 }
 
 #[cfg(feature = "telemetry")]

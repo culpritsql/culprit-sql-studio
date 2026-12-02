@@ -56,30 +56,35 @@ pub(in crate::telemetry) fn validate_database_performance_sample(
         || sample.properties.get("catalog_name_matches").map(String::as_str) != Some("1")
         || sample.properties.get("catalog_visibility").map(String::as_str) != Some("complete")
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
-    let name = sample.properties.get(DATABASE_PERFORMANCE_NAME_PROPERTY).ok_or_else(invalid)?;
+    let name =
+        sample.properties.get(DATABASE_PERFORMANCE_NAME_PROPERTY).ok_or_else(|| crate::locate_error!(invalid()))?;
     if !database_performance_name_is_admissible(name)
         || profile.observed_at(sample)?.is_none()
         || profile.native_rows(sample)? != Some(sample.counters.len() as u32)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for row in &sample.counters {
         let field = profile
             .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
-            .ok_or_else(invalid)?;
-        let raw = row.native_type.as_deref().ok_or_else(invalid)?;
-        let code = raw.parse::<i32>().ok().filter(|value| value.to_string() == raw).ok_or_else(invalid)?;
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
+        let raw = row.native_type.as_deref().ok_or_else(|| crate::locate_error!(invalid()))?;
+        let code = raw
+            .parse::<i32>()
+            .ok()
+            .filter(|value| value.to_string() == raw)
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         if !fields.insert(field.id)
             || !keys.insert((&row.native_object, &row.native_name, &row.native_instance))
             || row.reset != ResetMarker::Unknown
             || row.value.integer().is_none_or(|value| i64::try_from(value).is_err())
             || (row.nature, row.unit) != field.meaning(code)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
     }
     Ok(())
@@ -103,7 +108,7 @@ pub fn database_performance_context(source: &CollectionDescription) -> Result<Na
             })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -125,7 +130,7 @@ pub fn database_performance_context(source: &CollectionDescription) -> Result<Na
             .performance_counters()
             .is_none_or(|profile| profile.database_field_ids.is_empty())
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

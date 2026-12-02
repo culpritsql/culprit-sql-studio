@@ -190,7 +190,9 @@ impl MssqlChangeFeedObservation {
         }
     }
     pub fn key(&self) -> Result<String> {
-        self.is_valid().then(|| format!("change-feed:{}:{}", self.source(), self.position)).ok_or_else(invalid)
+        self.is_valid()
+            .then(|| format!("change-feed:{}:{}", self.source(), self.position))
+            .ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         change_capture_owner_is_qualified(&self.context)

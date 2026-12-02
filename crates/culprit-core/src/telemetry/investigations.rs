@@ -63,7 +63,7 @@ impl RecipeCostReceipt {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("recipe-cost-receipt-v2", self))
     }
@@ -135,7 +135,7 @@ impl DiagnosticInvestigationLineage {
     /// Parent/cost artifact authentication and selected-source authority remain separate caller-owned checks.
     pub fn reconstruct(&self, focus: &DiagnosticFocus) -> Result<DiagnosticInvestigationIntent> {
         if !valid_digest(&self.intent_key) || *focus != self.focus {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let intent = DiagnosticInvestigationIntent {
             episode_id: self.episode_id.clone(),
@@ -148,7 +148,7 @@ impl DiagnosticInvestigationLineage {
             execution: self.execution.clone(),
         };
         if intent.key()? != self.intent_key {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -163,7 +163,7 @@ impl DiagnosticInvestigationLineage {
     pub fn intent_for_source(&self, source: &CollectionDescription) -> Result<DiagnosticInvestigationIntent> {
         let intent = self.reconstruct(&self.focus)?;
         if !intent.matches_result_source(source) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -180,7 +180,7 @@ impl DiagnosticInvestigationLineage {
             || intent.subject() != request.subject
             || intent.selection()? != request.selection
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(intent)
     }
@@ -208,7 +208,7 @@ impl DiagnosticInvestigationIntent {
             qualification,
         };
         if !value.matches_admission(episode, recipe, component, caller_budget) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -236,7 +236,7 @@ impl DiagnosticInvestigationIntent {
             qualification,
         };
         if !value.matches_admission(episode, recipe, component, caller_budget) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -264,7 +264,7 @@ impl DiagnosticInvestigationIntent {
         if !value.matches_admission(episode, recipe, component, caller_budget)
             || !value.matches_shared_owner(owner.source, owner.row)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -287,7 +287,7 @@ impl DiagnosticInvestigationIntent {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("diagnostic-investigation-intent-v1", self))
     }
@@ -295,7 +295,7 @@ impl DiagnosticInvestigationIntent {
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.
     pub fn episode_stage_key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if let Some(focus) = self.focus.population_participant() {
             // One native population belongs to this exact original capture, even if several incident rows
@@ -346,7 +346,7 @@ pub(super) fn question_stage_key(
     target: &CollectionTarget,
 ) -> Result<String> {
     if !valid_digest(episode_id) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     match question {
         QuestionStage::Native(selector) => {
@@ -396,7 +396,7 @@ fn within(budget: &CollectionBudget, ceiling: &CollectionBudget) -> bool {
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 
 fn invalid() -> Error {
@@ -414,7 +414,7 @@ impl RecipeSelector {
         execution_target: &CollectionTarget,
     ) -> Result<String> {
         if !self.requires_original_population() || !original.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("diagnostic-activity-population-stage-v1", original, self, execution_target.telemetry_id()?))
     }

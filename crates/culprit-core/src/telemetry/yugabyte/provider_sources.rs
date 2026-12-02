@@ -42,7 +42,7 @@ impl YsqlTerminationObservation {
             &self.ended_at,
             self.reason,
         ))
-        .map_err(|_| CollectionStop::InvalidPage.error())?;
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         Ok(digest(&bytes))
     }
 

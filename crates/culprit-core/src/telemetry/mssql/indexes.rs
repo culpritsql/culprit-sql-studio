@@ -76,7 +76,7 @@ impl MssqlIndexSnapshot {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.parent_kind, &self.parent_object, self.index_id))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub(crate) fn redact(&mut self, engine: crate::Engine) {
         if let Some(filter) = &mut self.filter {

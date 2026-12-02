@@ -81,11 +81,11 @@ impl CompilerWaiterObservation {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&("compiler-waiter-v1", &self.request.key))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 }
 
@@ -104,7 +104,9 @@ pub struct CompilerGatewayFacts<'a> {
 
 impl<'a> CompilerGatewayFacts<'a> {
     pub fn from_observation(row: &'a crate::Observation) -> Result<Self> {
-        let crate::ObservationBody::CounterSet(counters) = &row.body else { return Err(invalid()) };
+        let crate::ObservationBody::CounterSet(counters) = &row.body else {
+            return Err(crate::locate_error!(invalid()));
+        };
         if row.source != crate::source_id::COMPILATION_GATEWAYS
             || !counters.is_valid()
             || counters.key()? != row.key
@@ -114,22 +116,30 @@ impl<'a> CompilerGatewayFacts<'a> {
             || counters.identity.qualifiers.get("resource_pool_id").and_then(|value| integer(value)).is_none()
             || counters.properties.len() != 3
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let threshold = counters.properties.get("threshold").ok_or_else(invalid)?;
-        let threshold_bytes = if threshold == "-1" { None } else { Some(integer(threshold).ok_or_else(invalid)?) };
+        let threshold = counters.properties.get("threshold").ok_or_else(|| crate::locate_error!(invalid()))?;
+        let threshold_bytes = if threshold == "-1" {
+            None
+        } else {
+            Some(integer(threshold).ok_or_else(|| crate::locate_error!(invalid()))?)
+        };
         let required = match counters.properties.get("is_active").map(String::as_str) {
             Some("0") => false,
             Some("1") => true,
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
         let expected = 3 + usize::from(threshold_bytes.is_some());
         if counters.counters.len() != expected {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let facts = Self {
             identity: &counters.identity,
-            resource_pool_id: counters.identity.qualifiers.get("resource_pool_id").ok_or_else(invalid)?,
+            resource_pool_id: counters
+                .identity
+                .qualifiers
+                .get("resource_pool_id")
+                .ok_or_else(|| crate::locate_error!(invalid()))?,
             maximum_compilers: scalar(counters, "maximum-compilers", "max_count", CounterUnit::Count)?,
             active_compilers: scalar(counters, "active-compilers", "active_count", CounterUnit::Count)?,
             waiting_compilers: scalar(counters, "waiting-compilers", "waiter_count", CounterUnit::Count)?,
@@ -138,20 +148,21 @@ impl<'a> CompilerGatewayFacts<'a> {
                 .properties
                 .get("threshold_factor")
                 .and_then(|value| integer(value))
-                .ok_or_else(invalid)?,
+                .ok_or_else(|| crate::locate_error!(invalid()))?,
             required,
         };
         if let Some(threshold) = threshold_bytes
             && scalar(counters, "admission-threshold-bytes", "threshold", CounterUnit::Bytes)? != threshold
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(facts)
     }
 }
 
 fn scalar(counters: &NativeCounterSet, key: &str, native_name: &str, unit: CounterUnit) -> Result<u64> {
-    let sample = counters.counters.iter().find(|sample| sample.key == key).ok_or_else(invalid)?;
+    let sample =
+        counters.counters.iter().find(|sample| sample.key == key).ok_or_else(|| crate::locate_error!(invalid()))?;
     if sample.nature != CounterNature::Gauge
         || sample.unit != unit
         || sample.scope != MeasurementScope::Server
@@ -161,10 +172,10 @@ fn scalar(counters: &NativeCounterSet, key: &str, native_name: &str, unit: Count
         || sample.native_instance.is_some()
         || sample.native_type.is_some()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
-    let MeasurementValue::Integer(value) = &sample.value else { return Err(invalid()) };
-    integer(value).ok_or_else(invalid)
+    let MeasurementValue::Integer(value) = &sample.value else { return Err(crate::locate_error!(invalid())) };
+    integer(value).ok_or_else(|| crate::locate_error!(invalid()))
 }
 
 fn integer(value: &str) -> Option<u64> {

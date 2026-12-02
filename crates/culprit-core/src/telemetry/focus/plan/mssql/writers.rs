@@ -31,29 +31,29 @@ pub fn plan_page_wait_writer_focus(
         || frame.native().database_writable != participant.database_writable
         || frame.native().at != participant.original_observed_at
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let Some(waiter) = frame.row(&participant.original.key) else {
         return if frame.read_complete() {
-            Err(invalid())
+            Err(crate::locate_error!(invalid()))
         } else {
             Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable))
         };
     };
     if !waiter.reference.is_some_and(|reference| original.matches_parent(frame.source(), waiter.observation, reference))
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let candidates = original_candidates(original, frame);
     let focus = PageWaitWriterFocus {
         waiter: original.clone(),
         page: reference.clone(),
-        address: page.observed_address.ok_or_else(invalid)?,
-        target: page.target.clone().ok_or_else(invalid)?,
+        address: page.observed_address.ok_or_else(|| crate::locate_error!(invalid()))?,
+        target: page.target.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
         candidates,
     };
     if !focus.matches_page(page_source, page, reference) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters {
         focus: Box::new(focus),
@@ -72,7 +72,7 @@ impl DiagnosticEpisode {
         frame: &ActivityFrameEvidence<'_>,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
@@ -81,7 +81,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::NotRequired);
         };
         if observation != reference || !self.matches_page_wait_focus(original) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         plan_page_wait_writer_focus(page_source, page, reference, original, frame)
     }
@@ -131,10 +131,10 @@ fn verify_page(
         ..
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if !source.observation.covers_request() || result.focus != *original || !result.accepts_observation(page) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     verify_page_reference(source, page, reference)
 }

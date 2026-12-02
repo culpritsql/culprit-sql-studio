@@ -41,7 +41,7 @@ impl MssqlNumaNodeKind {
         Self::ALL
             .into_iter()
             .find(|kind| sample.identity.qualifiers.get("native_object").map(String::as_str) == Some(kind.object()))
-            .ok_or_else(invalid)
+            .ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
 use CounterUnit::{Count, Kibibytes};
@@ -94,7 +94,7 @@ impl<'a> MssqlNumaNodePoint<'a> {
     pub fn from_sample(sample: &'a NativeCounterSet) -> Result<Self> {
         let kind = MssqlNumaNodeKind::from_sample(sample)?;
         if sample.identity.id.parse::<i16>().is_err() || sample.identity.id.starts_with('-') {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let fields = MssqlNativeFieldRoster::from_sample(sample, kind.object(), kind.fields())?;
         for field in kind.fields().iter().filter(|field| {
@@ -104,7 +104,7 @@ impl<'a> MssqlNumaNodePoint<'a> {
             if let MssqlNativeFieldValue::Observed(value) = fields.field(field)?
                 && !value.parse::<i16>().is_ok_and(|value| value >= 0)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         }
 

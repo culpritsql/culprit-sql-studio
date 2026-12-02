@@ -15,7 +15,7 @@ impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
     pub fn logical_source_id(&self) -> Result<String> {
         if !self.partition.is_valid_for(&self.target) {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         match &self.partition {
             SourcePartition::Target => target_scoped_id("logical-source-v1", &self.target, &self.source, &()),
@@ -26,7 +26,7 @@ impl CollectionDescription {
     }
     pub fn scoped_id(&self, domain: &str, identity: &impl Serialize) -> Result<String> {
         if !self.partition.is_valid_for(&self.target) {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         match &self.observation {
             SourceObservation::Activity { snapshot, header: None, scope: None } => {
@@ -48,7 +48,7 @@ impl CollectionDescription {
     }
     pub fn captured_range(&self) -> Result<super::CapturedRange> {
         if !self.partition_is_consistent() {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         Ok(super::CapturedRange {
             scope_id: self.scoped_id("outbox-source-v1", &())?,
@@ -81,7 +81,7 @@ impl super::CapturedRange {
     ) -> Result<Self> {
         let target = super::CollectionTarget::Database(database.clone());
         if !partition.is_valid_for(&target) || !partition.is_qualified() {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             scope_id: partition_scoped_id("outbox-source-v1", &target, source, partition, &())?,
@@ -96,7 +96,7 @@ fn target_scoped_id(
     identity: &impl Serialize,
 ) -> Result<String> {
     let bytes = serde_json::to_vec(&(domain, target.telemetry_id()?, source, identity))
-        .map_err(|_| super::CollectionStop::InvalidPage.error())?;
+        .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?;
     Ok(digest(&bytes))
 }
 
@@ -115,7 +115,9 @@ pub struct ExportedRecord {
 impl ExportedRecord {
     /// Digest of the canonical exported record, excluding its NDJSON line terminator.
     pub fn payload_sha256(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| super::CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))
     }
 
     pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
@@ -131,7 +133,7 @@ impl ExportedRecord {
                         | TelemetryRecord::Deadlock(_)
                 )
         {
-            return Err(super::CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         let record = record.for_export(source)?;
         let interval = source
@@ -147,18 +149,29 @@ impl ExportedRecord {
         let record_id = match &record {
             TelemetryRecord::QueryDefinition(definition) => Some(definition.id.clone()),
             TelemetryRecord::PlanDefinition(definition) => Some(definition.id.clone()),
-            TelemetryRecord::QueryRuntime(row) if row.key.references.is_resolved() => Some(source.scoped_id(
-                "runtime-native-row-v2",
-                &(interval.as_ref().ok_or_else(|| super::CollectionStop::InvalidPage.error())?, &row.key.native),
-            )?),
-            TelemetryRecord::QueryWaits(row) if row.key.references.is_resolved() => Some(source.scoped_id(
-                "wait-native-row-v2",
-                &(
-                    interval.as_ref().ok_or_else(|| super::CollectionStop::InvalidPage.error())?,
-                    &row.key.native,
-                    &row.category,
-                ),
-            )?),
+            TelemetryRecord::QueryRuntime(row) if row.key.references.is_resolved() => Some(
+                source.scoped_id(
+                    "runtime-native-row-v2",
+                    &(
+                        interval
+                            .as_ref()
+                            .ok_or_else(|| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?,
+                        &row.key.native,
+                    ),
+                )?,
+            ),
+            TelemetryRecord::QueryWaits(row) if row.key.references.is_resolved() => Some(
+                source.scoped_id(
+                    "wait-native-row-v2",
+                    &(
+                        interval
+                            .as_ref()
+                            .ok_or_else(|| crate::locate_error!(super::CollectionStop::InvalidPage.error()))?,
+                        &row.key.native,
+                        &row.category,
+                    ),
+                )?,
+            ),
             // This view does not identify a historical member. A captured observation cannot collide with
             // another member's same-clock sample or masquerade as a distinct native execution/reset.
             TelemetryRecord::ResourceSample(row)

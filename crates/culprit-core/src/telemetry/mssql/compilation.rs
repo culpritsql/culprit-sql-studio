@@ -103,13 +103,13 @@ impl MssqlQueryCompilation {
             .qualifiers
             .get("initial_compile_at")
             .filter(|value| value.len() <= 64)
-            .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         canonical_time(value)
     }
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Self::identity_key(&self.identity)
     }

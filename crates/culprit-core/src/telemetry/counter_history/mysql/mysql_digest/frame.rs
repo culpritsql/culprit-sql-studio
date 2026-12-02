@@ -58,7 +58,7 @@ impl MysqlDigestFrame {
             if let Some((identity, point)) = read(source, row)
                 && frame.rows.insert(identity.statement_counter_key()?, (identity.clone(), point)).is_some()
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
         Ok(frame)

@@ -25,7 +25,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<DiagnosticFocusPlan> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if !self.owes_primary_analysis() {
             return Ok(DiagnosticFocusPlan::NotRequired);
@@ -47,7 +47,11 @@ impl DiagnosticEpisode {
         original: &ActivityObservation,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Option<ActivityRequestFocus>> {
-        let native = source.observation.activity().filter(|snapshot| snapshot.is_valid()).ok_or_else(invalid)?;
+        let native = source
+            .observation
+            .activity()
+            .filter(|snapshot| snapshot.is_valid())
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         let scope = DiagnosticScope::from_source(source)?;
         if self.signal.activity_key() != Some(&original.key)
@@ -55,7 +59,7 @@ impl DiagnosticEpisode {
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
         if !original.has_session_generation_authority()
@@ -76,7 +80,7 @@ impl DiagnosticEpisode {
             statement_identity: statement.clone(),
         };
         if !focus.matches_parent(source, original, reference) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -91,7 +95,7 @@ impl DiagnosticEpisode {
         reference: &DiagnosticEvidenceRef,
     ) -> Result<PageWaitFocusPlan> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let DiagnosticSignal::PageWait { key, statement_identity, resource } = &self.signal else {
             return Ok(PageWaitFocusPlan::NotRequired);
@@ -99,7 +103,11 @@ impl DiagnosticEpisode {
         if !self.owes_primary_analysis() {
             return Ok(PageWaitFocusPlan::NotRequired);
         }
-        let native = source.observation.activity().filter(|snapshot| snapshot.is_valid()).ok_or_else(invalid)?;
+        let native = source
+            .observation
+            .activity()
+            .filter(|snapshot| snapshot.is_valid())
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
         let scope = DiagnosticScope::from_source(source)?;
         if *key != original.key
@@ -111,7 +119,7 @@ impl DiagnosticEpisode {
             || !ObservationBounds::new(&self.first_seen_at, &self.last_seen_at)
                 .is_some_and(|bounds| bounds.contains(&native.at))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else {
             return Ok(PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
@@ -140,7 +148,7 @@ impl DiagnosticEpisode {
             resource: resource.clone(),
         };
         if !focus.matches_parent(source, original, reference) || !self.matches_page_wait_focus(&focus) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(PageWaitFocusPlan::Ready(Box::new(focus)))
     }

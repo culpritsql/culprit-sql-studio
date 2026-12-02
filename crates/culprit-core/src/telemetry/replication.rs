@@ -20,7 +20,7 @@ pub struct NativeReplicationSample {
 impl NativeReplicationSample {
     pub fn new(measurements: NativeCounterSet) -> Result<Self> {
         if !measurements.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self { key: measurements.key()?, measurements, session: None, unresolved_session_id: None, slot_name: None })
     }

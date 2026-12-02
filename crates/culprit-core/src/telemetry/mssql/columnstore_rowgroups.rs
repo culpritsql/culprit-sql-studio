@@ -28,9 +28,9 @@ impl MssqlColumnstoreTarget {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
     }
 }
 
@@ -82,11 +82,11 @@ impl MssqlColumnstoreRowgroup {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(&self.target, self.partition_number, self.row_group_id))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let SourceObservation::Snapshot {
@@ -129,7 +129,7 @@ pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<Na
             })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -145,7 +145,7 @@ pub fn columnstore_rowgroup_context(source: &CollectionDescription) -> Result<Na
         || !columnstore_rowgroup_header_is_valid(snapshot)
         || !rowgroup_owner_is_qualified(&context)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

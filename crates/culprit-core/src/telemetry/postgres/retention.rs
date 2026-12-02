@@ -122,7 +122,9 @@ impl RetentionObservation {
     }
 
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(&self.identity)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         let text = |value: &String| value.len() <= 2048 && !value.chars().any(char::is_control);
@@ -191,7 +193,9 @@ pub struct RetentionCoverage {
 impl RetentionCoverage {
     pub const SOURCE: &str = "cleanup-horizon-coverage";
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         let mut sources = BTreeSet::new();

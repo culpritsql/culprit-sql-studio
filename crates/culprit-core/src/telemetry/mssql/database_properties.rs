@@ -184,11 +184,11 @@ impl DatabasePropertiesObservation {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&("mssql-sys-databases", &self.database, &self.native_database_id, &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
@@ -319,28 +319,32 @@ impl DatabasePropertiesRead {
         rows: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(invalid)?;
+        let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         if header.dataset != SnapshotDataset::Operational {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let coverage =
-            header.sources.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE).ok_or_else(invalid)?.clone();
+        let coverage = header
+            .sources
+            .iter()
+            .find(|row| row.source == DATABASE_PROPERTIES_SOURCE)
+            .ok_or_else(|| crate::locate_error!(invalid()))?
+            .clone();
         let mut observation = None;
         for row in rows.into_iter().filter(|row| row.source == DATABASE_PROPERTIES_SOURCE) {
             if !row.is_valid() || observation.is_some() {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::DatabaseProperties(point),
             )) = row.body
             else {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             };
             observation = Some(point);
         }
         let context = ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) };
         let read = Self { target: source.target.clone(), context, source: coverage, observation, read_complete };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
 

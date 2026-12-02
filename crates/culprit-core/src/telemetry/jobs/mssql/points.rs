@@ -47,7 +47,7 @@ pub struct MssqlAgentJob {
 }
 impl MssqlAgentJob {
     pub fn key(&self) -> Result<String> {
-        self.is_valid().then(|| digest(self.job_id.as_bytes())).ok_or_else(invalid)
+        self.is_valid().then(|| digest(self.job_id.as_bytes())).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         canonical_time(&self.observed_at).is_ok()
@@ -75,7 +75,9 @@ pub struct MssqlAgentStep {
 }
 impl MssqlAgentStep {
     pub fn key(&self) -> Result<String> {
-        self.is_valid().then(|| digest(format!("{}:{}", self.job_id, self.step_id).as_bytes())).ok_or_else(invalid)
+        self.is_valid()
+            .then(|| digest(format!("{}:{}", self.job_id, self.step_id).as_bytes()))
+            .ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         canonical_time(&self.observed_at).is_ok()
@@ -108,7 +110,7 @@ pub struct MssqlAgentHistory {
 }
 impl MssqlAgentHistory {
     pub fn key(&self) -> Result<String> {
-        self.is_valid().then(|| digest(self.instance_id.as_bytes())).ok_or_else(invalid)
+        self.is_valid().then(|| digest(self.instance_id.as_bytes())).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         canonical_time(&self.observed_at).is_ok()
@@ -170,7 +172,7 @@ impl MssqlAgentContext {
                     MssqlAgentContextBound::After => b"after",
                 })
             })
-            .ok_or_else(invalid)
+            .ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         let mut names = BTreeSet::new();

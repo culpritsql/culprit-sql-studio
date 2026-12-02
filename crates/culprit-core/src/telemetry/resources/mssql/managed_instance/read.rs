@@ -12,18 +12,18 @@ pub fn validate_managed_instance_resource_rows<'a>(
             Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlManagedInstanceResourcesScope(history))),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if !history.matches_source(source)
         || rows.len() > history.coverage.records as usize
         || read_complete && rows.len() != history.coverage.records as usize
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let mut previous = None;
     for row in rows {
         if !row.is_valid() || !history.accepts(row) || previous.is_some_and(|at: &str| at >= row.at.as_str()) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         previous = Some(row.at.as_str());
     }
@@ -50,7 +50,7 @@ impl CapturedManagedInstanceResourceRead {
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
         let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         validate_managed_instance_resource_rows(&self.description, &self.observations, self.read_complete).is_ok()

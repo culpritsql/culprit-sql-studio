@@ -336,7 +336,7 @@ impl TelemetryRange {
             Self::Current => Self::Current,
             Self::Focused { key } => {
                 if !valid_digest(key) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Self::Focused { key: key.clone() }
             }
@@ -498,7 +498,7 @@ impl DiagnosticCaptureDescription {
     pub fn work_key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.parent, self.controller_version, &self.step_id))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 }
 
@@ -1097,13 +1097,13 @@ impl SourceObservation {
                 if scope.as_ref().is_some_and(|scope| !scope.is_sample_history_scope(header))
                     || (matches!(header, SampleHistoryHeader::BoundedSource { .. }) && scope.is_none())
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 TelemetryRange::TimeWindow { from: header.from().to_owned(), until: header.until().to_owned() }
             }
             Self::EventHistory { history, scope } => {
                 if scope.is_some() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 TelemetryRange::TimeWindow { from: history.from.clone(), until: history.until.clone() }
             }
@@ -1136,7 +1136,7 @@ impl SourceObservation {
                 None => TelemetryRange::Current,
             },
             Self::Snapshot { header: Some(_), scope: Some(_), .. } => {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             Self::Snapshot { .. } | Self::PagedSnapshot { .. } => TelemetryRange::Current,
         })
@@ -1185,9 +1185,9 @@ impl SourceObservation {
             Self::EventHistory { history, scope: None } if history.unavailable_error.is_some() => {
                 Ok(Some(crate::SourceState::Unavailable))
             }
-            Self::EventHistory { scope: Some(_), .. } => Err(CollectionStop::InvalidPage.error()),
+            Self::EventHistory { scope: Some(_), .. } => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
             Self::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None } => {
-                Err(CollectionStop::InvalidPage.error())
+                Err(crate::locate_error!(CollectionStop::InvalidPage.error()))
             }
             Self::SampleHistory { header, scope: Some(scope) } => scope.sample_coverage_state(header).map(Some),
             _ => self.snapshot().map(StateSnapshotDescription::coverage_state).transpose(),
@@ -1376,7 +1376,7 @@ impl CollectionDescription {
 
     pub fn completed(&self, completion: SourceCompletion) -> Result<Option<Self>> {
         if !self.partition_is_consistent() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match completion {
             SourceCompletion::Changed => Ok(None),
@@ -1388,15 +1388,15 @@ impl CollectionDescription {
             }
             SourceCompletion::QueryHistory(history) => {
                 let SourceObservation::QueryHistory(initial) = &self.observation else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !initial.accepts_completion(&history) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::QueryHistory(*history);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1410,10 +1410,12 @@ impl CollectionDescription {
                     scope: Some(_),
                 } = &self.observation
                 else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
-                let question =
-                    self.observation.source_read_question().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                let question = self
+                    .observation
+                    .source_read_question()
+                    .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
                 if !declared.accepts_completion(&snapshot)
                     || !question.accepts_dataset(snapshot.dataset)
                     || !SourceReadExecutionScope::from_context(question, &initial.execution)?
@@ -1421,13 +1423,13 @@ impl CollectionDescription {
                     || !same_time(&initial.execution.observed_from, &execution.observed_from)
                     || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation =
                     SourceObservation::source_read(snapshot, question, initial.focus_key.clone(), execution);
                 if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1442,10 +1444,10 @@ impl CollectionDescription {
                 let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
                     &self.observation
                 else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 let Some(database_writable) = execution.database_writable else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !snapshot.dataset.is_mssql_database_catalog()
                     || !super::mssql::supports_database_local_catalog_owner(self.target.engine())
@@ -1459,12 +1461,12 @@ impl CollectionDescription {
                     || !same_time(&snapshot.observed_from, &execution.observed_from)
                     || !same_time(&snapshot.observed_until, &execution.observed_until)
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::local_resource(snapshot, database_writable);
                 if !completed.partition_is_consistent() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
@@ -1472,19 +1474,19 @@ impl CollectionDescription {
                 let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
                     &self.observation
                 else {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 };
                 if !declared.accepts_completion(&snapshot) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let mut completed = self.clone();
                 completed.observation = SourceObservation::plain_snapshot(snapshot);
                 if !completed.partition_is_consistent() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(Some(completed))
             }
-            SourceCompletion::Verified => Err(CollectionStop::InvalidPage.error()),
+            SourceCompletion::Verified => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 

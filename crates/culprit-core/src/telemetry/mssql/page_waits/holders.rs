@@ -250,11 +250,11 @@ impl PageTaskHolderObservation {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&("page-task-holder-v1", &self.focus_key))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn redact(&mut self, engine: crate::Engine) {

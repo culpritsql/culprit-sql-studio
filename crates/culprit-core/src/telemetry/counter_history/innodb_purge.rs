@@ -58,7 +58,7 @@ impl InnodbPurgeReading {
         let mut readings = rows.iter().filter_map(|row| Self::from_row(source, row));
         let reading = readings.next();
         if readings.next().is_some() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(reading)
     }

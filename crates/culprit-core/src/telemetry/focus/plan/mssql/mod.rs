@@ -17,7 +17,7 @@ fn verify_page_reference(
     if !page.fits_source_scope(source)
         || !source.observation.snapshot().is_some_and(|snapshot| reference.row_ordinal < snapshot.records)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let row = crate::Observation::sample(
         page.source.clone(),
@@ -67,7 +67,7 @@ impl DiagnosticEpisode {
             DiagnosticFocus::Mssql(MssqlDiagnosticFocus::RequestMemory { focus: Box::new(focus) })
         };
         if !question.matches_parent(source, original, reference) || !self.matches_focus(&question) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(question)))
     }

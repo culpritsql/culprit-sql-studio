@@ -116,7 +116,7 @@ impl PageWaitWriterObservation {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("page-wait-writers-v1", &self.focus_key))
     }
@@ -135,7 +135,7 @@ impl MappedPageTarget {
     /// A stable catalog/file relation at checked bounds, not proof of uninterrupted physical page identity.
     /// LSNs and next-page links may change during legitimate writes and do not supply an incarnation.
     pub fn writer_target_key(&self) -> Result<String> {
-        let Some(object) = &self.object else { return Err(invalid()) };
+        let Some(object) = &self.object else { return Err(crate::locate_error!(invalid())) };
         let index_type = object.native.qualifiers.get("index_type").map(String::as_str);
         let index_id = self.header.index_id.as_deref();
         let catalog_index = object.native.qualifiers.get("index_id").map(String::as_str);
@@ -163,7 +163,7 @@ impl MappedPageTarget {
             || !qualified_index
             || catalog_index != index_id
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&(
             "mssql-page-writer-target-v1",
@@ -183,7 +183,7 @@ impl MappedPageTarget {
 }
 
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 
 fn invalid() -> crate::Error {

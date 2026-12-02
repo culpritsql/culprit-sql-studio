@@ -243,10 +243,10 @@ impl TimescaleJobsSnapshot {
             scope: Some(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::TimescaleJobsScope { metadata })),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !metadata.matches_source(source, snapshot) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let value = Self {
             context: NativeReadContext {
@@ -260,7 +260,7 @@ impl TimescaleJobsSnapshot {
             sources: snapshot.sources.clone(),
             observations,
         };
-        value.is_valid_read(false).then_some(value).ok_or_else(invalid)
+        value.is_valid_read(false).then_some(value).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         self.is_valid_read(true)

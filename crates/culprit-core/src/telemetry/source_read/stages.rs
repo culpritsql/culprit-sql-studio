@@ -19,7 +19,7 @@ impl SourceReadStages {
             result.insert(stage)?;
         }
         if !result.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(result)
     }
@@ -56,12 +56,13 @@ impl SourceReadStages {
         }
         self.insert(stage)?;
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(())
     }
     pub(super) fn transition(&mut self, focus: &SourceReadFocus, state: SourceReadStageState) -> Result<()> {
-        let index = self.0.iter().position(|stage| stage.focus == *focus).ok_or_else(invalid)?;
+        let index =
+            self.0.iter().position(|stage| stage.focus == *focus).ok_or_else(|| crate::locate_error!(invalid()))?;
         let next = self.0[index].transition(state)?;
         self.0[index] = next;
         Ok(())
@@ -105,7 +106,7 @@ impl SourceReadStages {
             || self.0.len() >= MAX_SOURCE_READ_STAGES
             || self.iter().any(|before| same_observation(&before.focus, &stage.focus))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let wanted_rank = rank(&stage.focus);
         let index = self.0.iter().position(|existing| rank(&existing.focus) > wanted_rank).unwrap_or(self.0.len());

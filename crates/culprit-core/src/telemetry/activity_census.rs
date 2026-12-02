@@ -22,7 +22,7 @@ impl ActivityCensusRead {
     }
     pub fn frame(&self) -> Result<ActivityFrameEvidence<'_>> {
         if self.observations.len() > MAX_ACTIVITY_FRAME_OBSERVATIONS {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let rows = self
             .observations

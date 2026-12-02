@@ -42,7 +42,7 @@ impl MssqlPageWritePlanProof {
         let input_sha256 = input(&target_key, &native_plan_sha256, &native_statement_sha256, candidate, &accesses)?;
         let value = Self { target_key, native_plan_sha256, native_statement_sha256, input_sha256, accesses };
         if !value.matches(target, candidate) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -79,7 +79,7 @@ fn input(
     candidate: &PageWaitWriterCandidate,
     accesses: &[MssqlPageWriteAccess],
 ) -> Result<String> {
-    let request = candidate.request.as_ref().ok_or_else(invalid)?;
+    let request = candidate.request.as_ref().ok_or_else(|| crate::locate_error!(invalid()))?;
     hash(&(
         "mssql-page-write-plan-v1",
         target,

@@ -15,10 +15,10 @@ impl MssqlAgentJobsSnapshot {
             scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJobsScope { metadata })),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !metadata.matches_source(source, snapshot) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let value = Self {
             context: NativeReadContext::from_snapshot(source)?,
@@ -26,7 +26,7 @@ impl MssqlAgentJobsSnapshot {
             sources: snapshot.sources.clone(),
             observations,
         };
-        value.is_valid_read(false).then_some(value).ok_or_else(invalid)
+        value.is_valid_read(false).then_some(value).ok_or_else(|| crate::locate_error!(invalid()))
     }
     fn context_coverage_matches_known_points(&self) -> bool {
         let complete =

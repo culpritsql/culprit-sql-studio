@@ -35,7 +35,7 @@ pub fn analyze_diagnostic_focus_with_intent(
     if !intent.matches_result_source(source)
         || previous.target.telemetry_id()? != intent.focus.target().telemetry_id()?
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     analyze_focus(source, input, rows, previous, analyzed_at, Some(intent))
 }
@@ -54,7 +54,7 @@ fn analyze_focus(
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if !source.observation.covers_request()
         || !input.is_valid()
@@ -65,11 +65,11 @@ fn analyze_focus(
         || rows.len() > 1
         || rows.len() != snapshot.records as usize
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input || !result.accepts_observation(row.observation) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(
             source,
@@ -105,7 +105,7 @@ fn analyze_focus(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -122,7 +122,7 @@ fn analyze_focus(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

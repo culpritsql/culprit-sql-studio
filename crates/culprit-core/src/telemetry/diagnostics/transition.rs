@@ -4,7 +4,7 @@ impl DiagnosticRevision {
     /// Native state transitions preserve the compact owner-event reference. Only with_investigation can change it.
     pub fn between(before: Option<&DiagnosticEpisode>, next: DiagnosticEpisode, at: &str) -> Result<Option<Self>> {
         if before.and_then(|episode| episode.investigation_event.as_ref()) != next.investigation_event.as_ref() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Self::transition(before, next, None, at)
     }
@@ -18,7 +18,7 @@ impl DiagnosticRevision {
         at: &str,
     ) -> Result<Option<Self>> {
         if !event.matches_episode(before) || !event.matches_episode(&next) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let key = event.key()?;
         let changed = before.investigation_event.as_ref() != Some(&key);
@@ -40,7 +40,7 @@ impl DiagnosticRevision {
                 || before.signal != next.signal
                 || !before.accepts_source_read_transition(&next))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if before == Some(&next) {
             return Ok(None);
@@ -48,7 +48,7 @@ impl DiagnosticRevision {
         if let Some(before) = before {
             next.revision = positive(&before.revision)
                 .and_then(|revision| revision.checked_add(1))
-                .ok_or_else(invalid)?
+                .ok_or_else(|| crate::locate_error!(invalid()))?
                 .to_string();
         }
         let mut inputs = vec![next.latest.clone()];
@@ -104,7 +104,7 @@ impl DiagnosticRevision {
         };
         revision.id = revision.expected_id()?;
         if !revision.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(revision))
     }

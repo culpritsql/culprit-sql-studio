@@ -43,11 +43,11 @@ impl MssqlSuspectPageHistory {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(&self.database, &self.native_database_id, &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
         self.is_valid()
@@ -112,14 +112,14 @@ impl SuspectPageHistoryRead {
         rows: &[&crate::Observation],
         read_complete: bool,
     ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(invalid)?;
+        let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         let context = suspect_page_context(source)?;
         if header.dataset != SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
             || !context.has_qualified_local_owner()
             || header.sources.len() != 1
             || header.sources[0].source != crate::source_id::SUSPECT_PAGES
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let observation = match rows {
             [] => None,
@@ -128,14 +128,14 @@ impl SuspectPageHistoryRead {
                     crate::facts::MssqlFact::SuspectPageHistory(point),
                 )) = &row.body
                 else {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 };
                 if !point.fits_source(source) {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 Some(point.clone())
             }
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
         let read = Self {
             target: source.target.clone(),
@@ -144,7 +144,7 @@ impl SuspectPageHistoryRead {
             observation,
             read_complete,
         };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
 /// The current selected native ID and process are acquisition provenance, not the history row's incarnation.
@@ -165,7 +165,7 @@ pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeRead
             })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -181,7 +181,7 @@ pub fn suspect_page_context(source: &CollectionDescription) -> Result<NativeRead
         || !*database_writable
         || !matches!(&context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(epoch)} if member.kind==SharedResourceKind::Instance && native_database.key().ok().as_ref()==Some(epoch))
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

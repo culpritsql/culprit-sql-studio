@@ -15,19 +15,24 @@ pub struct CachedStatementIdentity {
 impl CachedStatementIdentity {
     pub fn key(&self) -> crate::Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut canonical = self.clone();
         canonical.plan_handle.make_ascii_lowercase();
         canonical.sql_handle.make_ascii_lowercase();
         canonical.created_without_offset =
             chrono::NaiveDateTime::parse_from_str(&self.created_without_offset, "%Y-%m-%dT%H:%M:%S%.f")
-                .map_err(|_| CollectionStop::InvalidPage.error())?
+                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?
                 .format("%Y-%m-%dT%H:%M:%S%.f")
                 .to_string();
-        canonical.plan_generation =
-            self.plan_generation.parse::<u64>().map_err(|_| CollectionStop::InvalidPage.error())?.to_string();
-        serde_json::to_vec(&canonical).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        canonical.plan_generation = self
+            .plan_generation
+            .parse::<u64>()
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?
+            .to_string();
+        serde_json::to_vec(&canonical)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     /// Zero native handles do not qualify the DMV's placeholder counters as measured work.
     pub fn has_plan_handle(&self) -> bool {

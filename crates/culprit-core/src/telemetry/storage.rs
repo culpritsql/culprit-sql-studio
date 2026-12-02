@@ -60,9 +60,9 @@ impl StorageRead {
         observations: Vec<crate::Observation>,
         read_complete: bool,
     ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(storage_invalid)?;
+        let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(storage_invalid()))?;
         if header.dataset != SnapshotDataset::Operational {
-            return Err(storage_invalid());
+            return Err(crate::locate_error!(storage_invalid()));
         }
         let sources = header.sources.iter().filter(|source| Self::recognizes(&source.source)).cloned().collect();
         let observations = observations.into_iter().filter(|row| Self::recognizes(&row.source)).collect();
@@ -73,7 +73,7 @@ impl StorageRead {
             observations,
             read_complete,
         };
-        read.is_valid().then_some(read).ok_or_else(storage_invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(storage_invalid()))
     }
     pub fn recognizes(source: &str) -> bool {
         matches!(

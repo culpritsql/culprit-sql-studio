@@ -162,7 +162,7 @@ impl CurrentExecutionProfileEvidence {
     }
     pub fn from_point(point: &MssqlCurrentExecutionProfilePoint) -> Result<Self> {
         if !point.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let MssqlExecutionProfiles::Observed { rows, limited, operators, .. } = &point.profiles else {
             return Ok(Self {

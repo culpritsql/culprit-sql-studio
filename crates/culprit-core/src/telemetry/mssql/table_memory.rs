@@ -74,7 +74,7 @@ impl MssqlTableMemory {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.table.key()
     }
@@ -121,7 +121,7 @@ pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeRead
             })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -149,7 +149,7 @@ pub fn table_memory_context(source: &CollectionDescription) -> Result<NativeRead
         || matches!(snapshot.sources[0].state, crate::SourceState::Collected | crate::SourceState::Empty)
             && !metadata.available()
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

@@ -281,12 +281,15 @@ impl CollectionRequest {
         if matches!(self.subject, CollectionSubject::ConfiguredConnection { .. })
             != matches!(self.selection, CollectionSelection::CollectorConnection { .. })
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.request.subject_selection"
+            ));
         }
         match &self.selection {
             CollectionSelection::CollectorConnection { attempt } => {
                 if !attempt.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::SourceRead { focus, execution } => {
@@ -295,14 +298,17 @@ impl CollectionRequest {
                     || !execution.accepts_question(focus.question)
                     || !execution.matches_target(&focus.target)
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(
+                        CollectionStop::InvalidPage.error(),
+                        "telemetry.request.source_read_binding"
+                    ));
                 }
             }
             CollectionSelection::Activity { focus: None } => {}
             CollectionSelection::Activity { focus: Some(focus) } => {
                 self.subject.require_database()?;
                 if !focus.is_blocking_focus() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::Snapshot { dataset, source, focus, target, partition } => {
@@ -313,11 +319,11 @@ impl CollectionRequest {
                         SnapshotDataset::Jobs => {
                             if matches!(&self.subject, CollectionSubject::Shared { resource } if resource.kind != SharedResourceKind::Instance)
                             {
-                                return Err(CollectionStop::InvalidPage.error());
+                                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                             }
                         }
                         SnapshotDataset::MaintenanceProgress | SnapshotDataset::CurrentRequestWork => {
-                            return Err(CollectionStop::InvalidPage.error());
+                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                         _ => {}
                     },
@@ -325,7 +331,7 @@ impl CollectionRequest {
                         if !valid_key(source)
                             || !mssql::is_valid_source_snapshot_selection(&self.subject, *dataset, source)
                         {
-                            return Err(CollectionStop::InvalidPage.error());
+                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (
@@ -337,7 +343,7 @@ impl CollectionRequest {
                     ) => {
                         self.subject.require_database()?;
                         if !focus.is_valid() {
-                            return Err(CollectionStop::InvalidPage.error());
+                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (
@@ -349,7 +355,7 @@ impl CollectionRequest {
                     ) => {
                         self.subject.require_database()?;
                         if !focus.is_current_request_work_focus() {
-                            return Err(CollectionStop::InvalidPage.error());
+                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
                     (SnapshotDataset::Mssql(dataset), None, Some(focus), None, partition) => {
@@ -357,20 +363,25 @@ impl CollectionRequest {
                     }
                     (dataset, None, None, Some(target), None) => {
                         if !target.is_valid_snapshot_selection(&self.subject, *dataset) {
-                            return Err(CollectionStop::InvalidPage.error());
+                            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                         }
                     }
-                    _ => return Err(CollectionStop::InvalidPage.error()),
+                    _ => {
+                        return Err(crate::locate_error!(
+                            CollectionStop::InvalidPage.error(),
+                            "telemetry.request.snapshot_selection_shape"
+                        ));
+                    }
                 }
             }
             CollectionSelection::Diagnostics { parent, controller_version, step_id } => {
                 if !parent.is_valid() || *controller_version == 0 || !valid_digest(step_id) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::DerivedDiagnosis { analysis_id } => {
                 if !valid_digest(analysis_id) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
             CollectionSelection::QueryHistory { .. }
@@ -384,14 +395,14 @@ impl CollectionRequest {
 
     fn validate_shared_participant(&self, focus: &ActivityRequestFocus, partition: &SourcePartition) -> Result<()> {
         let CollectionSubject::Shared { resource } = &self.subject else {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         };
         if !focus.is_valid_for(&self.subject)
             || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
             || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
                 if member == resource)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }
@@ -643,7 +654,7 @@ impl TelemetryRecord {
         if !source.observation.collection().streams().contains(&self.stream())
             || !self.definition_payloads().all(|field| field.payload.is_valid())
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut record = self.clone();
         let valid_identity = match &mut record {
@@ -859,7 +870,7 @@ impl TelemetryRecord {
             }
         };
         if !valid_identity || !record.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(record)
     }
@@ -1127,7 +1138,7 @@ impl CollectionManifest {
             .map(|lineage| {
                 let intent = lineage.intent_for_request(&self.request)?;
                 if self.description.as_ref().is_some_and(|source| !source.matches_request(&self.request)) {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(intent)
             })

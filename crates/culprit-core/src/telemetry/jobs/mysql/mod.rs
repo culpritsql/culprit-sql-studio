@@ -133,9 +133,11 @@ impl MysqlScheduledEvent {
     /// Uniqueness inside one original catalog read only; names/coarse creation times are no incarnation.
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        serde_json::to_vec(&(&self.schema, &self.name)).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+        serde_json::to_vec(&(&self.schema, &self.name))
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn understood(&self) -> bool {
         self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
@@ -176,10 +178,10 @@ impl MysqlEventsSnapshot {
             scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlEventsScope { metadata })),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !metadata.matches_source(source, snapshot) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let read = Self {
             context: NativeReadContext::from_snapshot(source)?,
@@ -187,7 +189,7 @@ impl MysqlEventsSnapshot {
             sources: snapshot.sources.clone(),
             observations,
         };
-        read.is_valid_read(false).then_some(read).ok_or_else(invalid)
+        read.is_valid_read(false).then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
         let [coverage] = self.sources.as_slice() else { return false };

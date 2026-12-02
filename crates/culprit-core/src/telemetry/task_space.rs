@@ -107,7 +107,9 @@ pub struct TaskSpaceObservation {
 
 impl TaskSpaceObservation {
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.task).map(|value| digest(&value)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(&self.task)
+            .map(|value| digest(&value))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     /// Checked endpoints qualify the request/statement context only. They do not supply a task incarnation or

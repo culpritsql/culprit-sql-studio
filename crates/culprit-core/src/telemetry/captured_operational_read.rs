@@ -24,7 +24,7 @@ impl CapturedOperationalRead {
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
         let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -41,7 +41,7 @@ impl CapturedOperationalRead {
 
     pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
         if !self.accepts_rows() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         self.origin.references(&self.description, self.records(), self.read_complete)
     }
@@ -120,7 +120,7 @@ impl RecordedOperationalRead {
                 Self::Unavailable { .. } => Some(Ok(position)),
                 Self::Captured { read } => {
                     let Some(entry) = index.captures.get(&original_key(read)) else {
-                        return Some(Err(invalid()));
+                        return Some(Err(crate::locate_error!(invalid())));
                     };
                     (entry.position == position)
                         .then(|| if entry.conflicted { Err(DeliveryProblem::Conflict.error()) } else { Ok(position) })
@@ -135,7 +135,7 @@ pub fn append_recorded_operational_read(
     read: Box<CapturedOperationalRead>,
 ) -> Result<()> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     if !OriginalIndex::new(originals).requires_append(&read)? {
         return Ok(());

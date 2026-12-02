@@ -65,7 +65,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
             || !sample.ratios.is_empty()
             || !sample.ratio_gaps.is_empty()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let point = Self {
             sample,
@@ -94,7 +94,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                 })
             })
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         for field in fields {
             point.validate_field(field)?;
@@ -109,7 +109,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
     }
     pub fn field(&self, field: &MssqlNativeField) -> Result<MssqlNativeFieldValue<'a>> {
         if !self.fields.contains(field) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if self.unavailable.contains(field.name) {
             Ok(MssqlNativeFieldValue::ColumnUnavailable)
@@ -117,7 +117,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
             Ok(MssqlNativeFieldValue::NativeNull)
         } else {
             // from_sample established exactly one original representation for every field.
-            let value = self.observed(field).ok_or_else(invalid)?;
+            let value = self.observed(field).ok_or_else(|| crate::locate_error!(invalid()))?;
             Ok(match field.kind {
                 MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => {
                     MssqlNativeFieldValue::Unqualified { native_value: value, required_global_trace_flag }
@@ -152,19 +152,23 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                 || self.unavailable.contains(field.name) && field.required_column
                 || self.has_representation(field)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             return Ok(());
         }
-        let value = self.observed(field).ok_or_else(invalid)?;
+        let value = self.observed(field).ok_or_else(|| crate::locate_error!(invalid()))?;
         let valid = match field.kind {
             Identity | IntegerProperty => signed_native(value),
             TextProperty => !value.is_empty() && !value.chars().any(char::is_control),
             BooleanProperty => matches!(value, "0" | "1"),
             MssqlNativeFieldKind::UnqualifiedCounter { .. } => native_count(value),
             MssqlNativeFieldKind::Counter { unit, nature } => {
-                let counter =
-                    self.sample.counters.iter().find(|counter| counter.key == field.name).ok_or_else(invalid)?;
+                let counter = self
+                    .sample
+                    .counters
+                    .iter()
+                    .find(|counter| counter.key == field.name)
+                    .ok_or_else(|| crate::locate_error!(invalid()))?;
                 counter.native_object == self.object
                     && counter.native_name == field.name
                     && counter.native_instance.is_none()
@@ -175,7 +179,7 @@ impl<'a> MssqlNativeFieldRoster<'a> {
                     && native_count(value)
             }
         };
-        valid.then_some(()).ok_or_else(invalid)
+        valid.then_some(()).ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
 fn missing_columns(
@@ -184,15 +188,15 @@ fn missing_columns(
     fields: &'static [MssqlNativeField],
 ) -> Result<BTreeSet<&'static str>> {
     let Some(raw) = sample.properties.get(key) else { return Ok(BTreeSet::new()) };
-    let names: Vec<String> = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let names: Vec<String> = serde_json::from_str(raw).map_err(|_| crate::locate_error!(invalid()))?;
     if names.is_empty() || names.len() > fields.len() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let mut columns = BTreeSet::new();
     for name in names {
-        let field = fields.iter().find(|field| field.name == name).ok_or_else(invalid)?;
+        let field = fields.iter().find(|field| field.name == name).ok_or_else(|| crate::locate_error!(invalid()))?;
         if !columns.insert(field.name) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
     }
     Ok(columns)

@@ -143,9 +143,9 @@ impl CollectorConnectionObservation {
     }
     pub fn snapshot_sha256(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| invalid())?))
+        Ok(digest(&serde_json::to_vec(self).map_err(|_| crate::locate_error!(invalid()))?))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         matches!(&source.observation, SourceObservation::CollectorConnection(header)

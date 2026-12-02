@@ -154,11 +154,11 @@ impl TimescaleJobState {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&("timescale-job-state-v1", self.position, &self.job_id, &self.procedure))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 }
 
@@ -225,7 +225,7 @@ impl TimescaleJobRun {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(
             "timescale-job-run-v1",
@@ -235,7 +235,7 @@ impl TimescaleJobRun {
             &self.started_at,
         ))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| invalid())
+        .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn failure_kind(&self) -> Option<PostgresFailureKind> {
         (self.succeeded == Some(false) && self.finished_at.is_some())

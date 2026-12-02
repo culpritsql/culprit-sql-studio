@@ -25,9 +25,9 @@ impl WaitCounterSnapshot {
         observations: Vec<WaitCounterObservation>,
         read_complete: bool,
     ) -> Result<Self> {
-        let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+        let snapshot = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         if snapshot.dataset != SnapshotDataset::Mssql(MssqlDataset::WaitCounters) || !source.partition_is_consistent() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let read = Self {
             pool_current: mssql_pool_current_authority(source)?.cloned().map(Box::new),
@@ -40,7 +40,7 @@ impl WaitCounterSnapshot {
         };
         (read.is_valid_for(source.target.engine()) && read.observations.iter().all(|row| row.fits_source(source)))
             .then_some(read)
-            .ok_or_else(invalid)
+            .ok_or_else(|| crate::locate_error!(invalid()))
     }
 
     pub fn is_valid(&self) -> bool {

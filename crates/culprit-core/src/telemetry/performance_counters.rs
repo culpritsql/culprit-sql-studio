@@ -189,7 +189,7 @@ impl PerformanceCounterProfile {
             return validate_database_performance_sample(self, sample);
         }
         if !sample.is_valid() || !self.matches(sample) || sample.scope != crate::MeasurementScope::Server {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let governed = resource_governor_counter_set(sample);
         if governed {
@@ -207,7 +207,7 @@ impl PerformanceCounterProfile {
             || sample.counters.len() + sample.ratio_gaps.len() > MAX_NATIVE_COUNTERS
             || sample.counters.iter().any(|counter| counter.reset != crate::ResetMarker::Unknown)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.observed_at(sample)?;
         let mut native_rows = std::collections::BTreeSet::new();
@@ -219,14 +219,14 @@ impl PerformanceCounterProfile {
                     &counter.native_name,
                     counter.native_instance.as_deref(),
                 )
-                .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
             let meaning = match counter.native_type.as_deref() {
                 Some(raw) => {
                     let code = raw
                         .parse::<i32>()
                         .ok()
                         .filter(|code| code.to_string() == raw)
-                        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                        .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
                     field.meaning(code)
                 }
                 None => (CounterNature::Unknown, CounterUnit::Unknown),
@@ -235,7 +235,7 @@ impl PerformanceCounterProfile {
                 || !native_rows.insert((&counter.native_object, &counter.native_name, &counter.native_instance))
                 || (counter.nature, counter.unit) != meaning
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
         for gap in &sample.ratio_gaps {
@@ -244,7 +244,7 @@ impl PerformanceCounterProfile {
                     .field_in_sample(sample, &gap.native_object, &gap.native_name, gap.native_instance.as_deref())
                     .is_none_or(|field| field.ratio.is_none())
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
         for ratio in &sample.ratios {
@@ -252,15 +252,15 @@ impl PerformanceCounterProfile {
                 && ratio.observed_at.as_deref().map(canonical_time).transpose()?.as_deref()
                     != self.observed_at(sample)?
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if matches!(ratio.kind, CounterRatioKind::BufferCacheHit | CounterRatioKind::LockWaitAverageInputs)
                 && !self.common_requested(sample)
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if ratio.kind == CounterRatioKind::PlanCacheHit && ratio.numerator.is_none() && ratio.base.is_none() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             for (key, role) in
                 [(&ratio.numerator, ratio.kind.numerator_meaning().0), (&ratio.base, CounterNature::FractionBase)]
@@ -278,12 +278,12 @@ impl PerformanceCounterProfile {
                             .find(|gap| &gap.key == key)
                             .map(|gap| (&gap.native_object, &gap.native_name, gap.native_instance.as_deref()))
                     })
-                    .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                    .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
                 if self
                     .field_in_sample(sample, descriptor.0, descriptor.1, descriptor.2)
                     .is_none_or(|field| field.ratio != Some(ratio.kind) || field.nature != role)
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
         }
@@ -296,16 +296,16 @@ impl PerformanceCounterProfile {
             .parse::<u32>()
             .ok()
             .filter(|rows| rows.to_string() == *raw)
-            .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         if rows as usize != sample.counters.len() + sample.ratio_gaps.len() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Some(rows))
     }
     pub fn observed_at<'a>(&self, sample: &'a NativeCounterSet) -> Result<Option<&'a str>> {
         let Some(at) = sample.properties.get(PERFORMANCE_COUNTER_CLOCK_PROPERTY) else { return Ok(None) };
         if at.len() > 64 || canonical_time(at).ok().as_deref() != Some(at.as_str()) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Some(at))
     }

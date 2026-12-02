@@ -35,7 +35,7 @@ pub enum RecoveryConflictChange {
 impl PostgresReadableSecondaryRecoveryPoint {
     pub fn conflict_changes(&self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         match self.before.as_ref().zip(self.after.as_ref()) {
             Some((before, after)) => after.changes_since(before),
@@ -53,7 +53,7 @@ impl PostgresRecoveryEndpoint {
     /// Independent native points retain their own clocks; callers keep their original capture provenance.
     pub fn changes_since(&self, before: &Self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() || !before.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let (a, b) = (before, self);
         Ok(PostgresRecoveryConflictKind::ALL

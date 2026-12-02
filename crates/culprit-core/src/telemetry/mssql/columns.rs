@@ -28,7 +28,7 @@ impl MssqlColumnDefinition {
     pub fn key(&self) -> Result<String> {
         serde_json::to_vec(&(&self.table, self.column_id))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| CollectionStop::InvalidPage.error())
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         self.table.is_valid()

@@ -131,7 +131,7 @@ pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<
         || !membership.matches_target(&source.target)
         || !membership.matches_snapshot(snapshot)
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(membership))
 }

@@ -42,7 +42,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).is_some()
             || !matches!(&episode.signal, DiagnosticSignal::ClientResultOutput { statement_identity: Some(_), .. })
@@ -55,7 +55,7 @@ impl SourceReadFocus {
             || reference.batch_id != row.batch_id
             || reference.payload_sha256 != row.payload_sha256()?
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
         if !request.is_output_memory_focus() {
@@ -70,7 +70,7 @@ impl SourceReadFocus {
             }),
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -84,14 +84,14 @@ impl OutputGrantRetentionAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let request = focus.output_request().ok_or_else(invalid)?;
+        let request = focus.output_request().ok_or_else(|| crate::locate_error!(invalid()))?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let scope = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
         if !focus.matches_basis(original_source, original, &scope)
@@ -106,7 +106,7 @@ impl OutputGrantRetentionAnswer {
             || rows.len() != snapshot.records as usize
             || rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut subjects = vec![];
         let mut grants = vec![];
@@ -119,7 +119,7 @@ impl OutputGrantRetentionAnswer {
                 || reference.payload_sha256 != row.payload_sha256()?
                 || !references.insert(reference.key()?)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             let TelemetryRecord::Operational(crate::Observation {
                 body:
@@ -129,14 +129,16 @@ impl OutputGrantRetentionAnswer {
                 ..
             }) = &row.record
             else {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             };
             if !grant.fits_source(source)
-                || !grant.is_admission_participant(&request.target.database().ok_or_else(invalid)?.database)
+                || !grant.is_admission_participant(
+                    &request.target.database().ok_or_else(|| crate::locate_error!(invalid()))?.database,
+                )
                 || !ObservationBounds::new(&header.execution.observed_from, &header.execution.observed_until)
                     .is_some_and(|bounds| bounds.contains(&grant.observed_at))
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             if grant.request.as_ref().is_some_and(|actor| {
                 actor.key == request.original.key
@@ -147,7 +149,7 @@ impl OutputGrantRetentionAnswer {
             grants.push((*reference, grant.as_ref()));
         }
         if subjects.len() > 1 {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let subject = subjects.first().copied();
         let peers = if let Some((_, subject)) = subject {
@@ -155,17 +157,18 @@ impl OutputGrantRetentionAnswer {
                 .iter()
                 .filter(|(_, grant)| grant.identity != subject.identity)
                 .map(|(reference, grant)| {
-                    if !subject
-                        .shares_admission_resource(grant, &request.target.database().ok_or_else(invalid)?.database)
-                    {
-                        return Err(invalid());
+                    if !subject.shares_admission_resource(
+                        grant,
+                        &request.target.database().ok_or_else(|| crate::locate_error!(invalid()))?.database,
+                    ) {
+                        return Err(crate::locate_error!(invalid()));
                     }
                     Ok((*reference).clone())
                 })
                 .collect::<Result<Vec<_>>>()?
         } else {
             if !grants.is_empty() {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             vec![]
         };
@@ -183,7 +186,7 @@ impl OutputGrantRetentionAnswer {
                 .map(str::to_owned),
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -258,13 +261,13 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer =
             OutputGrantRetentionAnswer::from_originals(focus, original_source, original, source, capture, rows)?;

@@ -18,7 +18,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.lifecycle == DiagnosticLifecycle::Resolved
             || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
@@ -32,7 +32,7 @@ impl SourceReadFocus {
             || row.batch_id != reference.batch_id
             || row.payload_sha256()? != reference.payload_sha256
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let Some(request) = episode.original_request_focus(source, original, reference)? else { return Ok(None) };
         if !request.is_readable_secondary_recovery_focus() {
@@ -45,7 +45,7 @@ impl SourceReadFocus {
             prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: Box::new(request) },
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -81,14 +81,14 @@ impl ReadableSecondaryRecoveryAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let request = focus.readable_secondary_request().ok_or_else(invalid)?;
+        let request = focus.readable_secondary_request().ok_or_else(|| crate::locate_error!(invalid()))?;
         let SourceObservation::Snapshot {
             snapshot,
             header: Some(SnapshotCaptureHeader::SourceRead(header)),
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let authority = SourceReadExecutionScope::from_context(focus.question, &header.execution)?;
         if !focus.matches_basis(original_source, original, &authority)
@@ -102,7 +102,7 @@ impl ReadableSecondaryRecoveryAnswer {
             || snapshot.records as usize != rows.len()
             || rows.len() > 1
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let observation = match rows {
             [] => None,
@@ -112,7 +112,7 @@ impl ReadableSecondaryRecoveryAnswer {
                     body: crate::ObservationBody::Engine(fact), ..
                 }) = &row.record
                 else {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 };
                 if row.capture != capture.capture
                     || row.batch_id != reference.batch_id
@@ -121,11 +121,11 @@ impl ReadableSecondaryRecoveryAnswer {
                     || reference.row_ordinal != 0
                     || !fact.fits_readable_secondary_recovery_request(request, source)
                 {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 Some((*reference).clone())
             }
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -136,7 +136,7 @@ impl ReadableSecondaryRecoveryAnswer {
             observation,
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -197,13 +197,13 @@ impl DiagnosticEpisode {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer =
             ReadableSecondaryRecoveryAnswer::from_originals(focus, original_source, original, source, capture, rows)?;

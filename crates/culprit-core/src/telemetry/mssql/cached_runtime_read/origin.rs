@@ -30,7 +30,7 @@ impl CachedRuntimeReadOrigin {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(read_id.clone()),
             Self::Captured { capture, .. } if capture.is_valid() => cached_statement_read_id(&capture.capture),
-            _ => Err(invalid()),
+            _ => Err(crate::locate_error!(invalid())),
         }
     }
 
@@ -67,7 +67,7 @@ impl CachedRuntimeReadOrigin {
         match self {
             Self::NativeRead { read_id } if valid_digest(read_id) => Ok(None),
             Self::Captured { capture, source_sha256, positions } => {
-                runtime_snapshot(source).ok_or_else(invalid)?;
+                runtime_snapshot(source).ok_or_else(|| crate::locate_error!(invalid()))?;
                 crate::telemetry::captured_snapshot::references(
                     source,
                     capture,
@@ -78,7 +78,7 @@ impl CachedRuntimeReadOrigin {
                 )
                 .map(Some)
             }
-            _ => Err(invalid()),
+            _ => Err(crate::locate_error!(invalid())),
         }
     }
 }

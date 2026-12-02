@@ -49,7 +49,7 @@ pub struct WorkerStarvationEvidence {
 impl WorkerStarvationEvidence {
     pub fn from_point(point: &MssqlWorkerStarvationPoint) -> Result<Self> {
         if !point.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let index = crate::telemetry::activity::ActivityIndex::new(point.requests.iter().map(|row| &row.observation))?;
         let impacted = point

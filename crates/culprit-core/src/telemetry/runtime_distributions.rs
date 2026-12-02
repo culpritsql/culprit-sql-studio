@@ -18,7 +18,7 @@ pub struct StatementRuntimeDistribution {
 impl StatementRuntimeDistribution {
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         serde_json::to_vec(&(
             &self.identity,
@@ -28,7 +28,7 @@ impl StatementRuntimeDistribution {
             self.distribution.origin,
         ))
         .map(|bytes| digest(&bytes))
-        .map_err(|_| CollectionStop::InvalidPage.error())
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {

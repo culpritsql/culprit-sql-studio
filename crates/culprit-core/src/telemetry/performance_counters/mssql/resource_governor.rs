@@ -50,15 +50,15 @@ pub fn resource_governor_requested_rows(sample: &NativeCounterSet) -> Result<Opt
         return Ok(None);
     };
     if requested != "true" || resource_governor_counter_set(sample) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     observer(sample)?;
-    let raw = sample.properties.get("resource_governor_native_rows").ok_or_else(invalid)?;
+    let raw = sample.properties.get("resource_governor_native_rows").ok_or_else(|| crate::locate_error!(invalid()))?;
     let rows = raw
         .parse::<u32>()
         .ok()
         .filter(|rows| rows.to_string() == *raw && *rows as usize <= MAX_NATIVE_COUNTERS)
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| crate::locate_error!(invalid()))?;
     Ok(Some(rows))
 }
 
@@ -79,17 +79,17 @@ impl<'a> MssqlResourceGovernorCounterSet<'a> {
             || sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str)
                 != Some(MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         observer(sample)?;
         let kind = match sample.identity.qualifiers.get("resource_kind").map(String::as_str) {
             Some("workload-group") => MssqlResourceGovernorCounterKind::WorkloadGroup,
             Some("resource-pool") => MssqlResourceGovernorCounterKind::ResourcePool,
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
-        let name = sample.properties.get("resource_name").ok_or_else(invalid)?;
+        let name = sample.properties.get("resource_name").ok_or_else(|| crate::locate_error!(invalid()))?;
         if name.is_empty() || name.encode_utf16().count() > 128 || sample.identity.id != digest(name.as_bytes()) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let group = optional_id(sample, "group_id")?;
         let pool = optional_id(sample, "pool_id")?;
@@ -109,7 +109,7 @@ impl<'a> MssqlResourceGovernorCounterSet<'a> {
                     || counter.reset != crate::ResetMarker::Unknown
             })
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Self {
             sample,
@@ -128,9 +128,13 @@ impl<'a> MssqlResourceGovernorCounterSet<'a> {
         self.metadata.native_pool_id.is_some()
     }
     pub fn observed_at(&self) -> Result<&'a str> {
-        let raw = self.sample.properties.get(PERFORMANCE_COUNTER_CLOCK_PROPERTY).ok_or_else(invalid)?;
+        let raw = self
+            .sample
+            .properties
+            .get(PERFORMANCE_COUNTER_CLOCK_PROPERTY)
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         if canonical_time(raw)?.as_str() != raw.as_str() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(raw)
     }
@@ -181,7 +185,7 @@ fn observer(sample: &NativeCounterSet) -> Result<Observer<'_>> {
         {
             Ok(Observer::Pool)
         }
-        _ => Err(invalid()),
+        _ => Err(crate::locate_error!(invalid())),
     }
 }
 
@@ -195,7 +199,7 @@ fn optional_id(sample: &NativeCounterSet, key: &str) -> Result<Option<String>> {
                 .ok()
                 .filter(|id| *id > 0 && id.to_string() == *value)
                 .map(|_| value.clone())
-                .ok_or_else(invalid)
+                .ok_or_else(|| crate::locate_error!(invalid()))
         })
         .transpose()
 }

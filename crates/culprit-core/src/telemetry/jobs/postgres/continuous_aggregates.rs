@@ -41,10 +41,10 @@ impl TimescaleMaterialization {
         let time = |micros| {
             DateTime::from_timestamp_micros(micros)
                 .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-                .ok_or_else(invalid)
+                .ok_or_else(|| crate::locate_error!(invalid()))
         };
         let pending = match invalidation {
-            Some((from, through)) if from > through => return Err(invalid()),
+            Some((from, through)) if from > through => return Err(crate::locate_error!(invalid())),
             Some((from, through)) if through < watermark => {
                 Some(TimescaleInvalidation { from: time(from)?, through: time(through)? })
             }
@@ -97,15 +97,15 @@ impl TimescaleContinuousAggregate {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if let Some(objective) = self.objective() {
             return serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, &self.view, objective))
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| invalid());
+                .map_err(|_| crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, self.position, &self.view))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 }

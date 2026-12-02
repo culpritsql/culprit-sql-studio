@@ -31,11 +31,11 @@ impl WorkerStarvationAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question() != Some(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let scope = SourceReadExecutionScope::from_context(
             SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
@@ -51,11 +51,11 @@ impl WorkerStarvationAnswer {
             || snapshot.records != 1
             || rows.len() != 1
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let (reference, row) = rows[0];
         if reference.capture_ref() != *capture || reference.validate_canonical_record(source, &row.record).is_err() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(crate::Observation {
             body:
@@ -65,10 +65,10 @@ impl WorkerStarvationAnswer {
             ..
         }) = &row.record
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !point.fits_source(source) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -81,7 +81,7 @@ impl WorkerStarvationAnswer {
             source_state: snapshot.coverage_state()?,
             evidence: WorkerStarvationEvidence::from_point(point)?,
         };
-        answer.is_valid().then_some(answer).ok_or_else(invalid)
+        answer.is_valid().then_some(answer).ok_or_else(|| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         let Ok(execution) = SourceReadExecutionScope::from_context(
@@ -122,9 +122,9 @@ impl DiagnosticEpisode {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         let answer = WorkerStarvationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

@@ -41,7 +41,7 @@ impl SourceReadFocus {
             }),
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(focus)
     }
@@ -62,7 +62,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.source_reads.get(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)).is_some()
             || reference != &episode.first
@@ -78,7 +78,7 @@ impl SourceReadFocus {
             || reference.batch_id != row.batch_id
             || reference.payload_sha256 != row.payload_sha256()?
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let Some(request) = episode.original_request_focus(source, original, reference)? else {
             return Ok(None);
@@ -111,9 +111,9 @@ impl MetadataLockContextAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let request = focus.metadata_lock_request().ok_or_else(invalid)?;
+        let request = focus.metadata_lock_request().ok_or_else(|| crate::locate_error!(invalid()))?;
         let Some((snapshot, header, result)) = source.observation.metadata_lock_context() else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let focus_key = &header.focus_key;
         let execution = &header.execution;
@@ -129,7 +129,7 @@ impl MetadataLockContextAnswer {
             || rows.len() != snapshot.observations as usize
             || rows.len() > MAX_BLOCKING_PARTICIPANTS as usize
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut references = BTreeSet::new();
         let mut borrowed = Vec::new();
@@ -142,16 +142,16 @@ impl MetadataLockContextAnswer {
                 || reference.payload_sha256 != row.payload_sha256()?
                 || !references.insert(reference.key()?)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             let TelemetryRecord::Activity(observation) = &row.record else {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             };
             borrowed.push(ActivityFrameRow { observation, reference: Some(*reference) });
         }
         let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
         if !result.accepts_frame(&frame) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -163,7 +163,7 @@ impl MetadataLockContextAnswer {
             evidence: crate::blocking::metadata_queue(&frame)?,
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -214,14 +214,14 @@ impl DiagnosticEpisode {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if !self.is_valid()
             || !self.needs_question(&intent.focus)
             || !intent.matches_episode(self)
             || !intent.matches_result_source(source)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer =
             MetadataLockContextAnswer::from_originals(focus, original_source, original, source, capture, rows)?;

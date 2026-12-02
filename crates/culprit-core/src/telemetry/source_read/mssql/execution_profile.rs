@@ -67,7 +67,7 @@ impl CurrentExecutionProfileAnswer {
             CurrentExecutionPrerequisite { observation: work, request, observed_until, .. },
         )) = &focus.prerequisite
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let SourceObservation::Snapshot {
             snapshot,
@@ -75,15 +75,15 @@ impl CurrentExecutionProfileAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
-        let [(reference, row)] = rows else { return Err(invalid()) };
+        let [(reference, row)] = rows else { return Err(crate::locate_error!(invalid())) };
         let TelemetryRecord::Operational(crate::Observation {
             body:
                 crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -92,7 +92,7 @@ impl CurrentExecutionProfileAnswer {
             ..
         }) = &row.record
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)
             || !focus.matches_basis(original_source, original, &authority)
@@ -112,7 +112,7 @@ impl CurrentExecutionProfileAnswer {
             || reference.validate_canonical_record(source, &row.record).is_err()
             || ObservationBounds::new(observed_until, &execution.observed_from).is_none()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -131,7 +131,7 @@ impl CurrentExecutionProfileAnswer {
             profiles: point.profiles.availability(),
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -214,7 +214,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.lifecycle == DiagnosticLifecycle::Resolved
             || episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile)).is_some()
@@ -240,9 +240,10 @@ impl SourceReadFocus {
             || row.payload_sha256()? != reference.payload_sha256
             || !current_request_origin_is_eligible(point.context.origin)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let observed_until = source.observation.snapshot().ok_or_else(invalid)?.observed_until.clone();
+        let observed_until =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?.observed_until.clone();
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
             target: episode.scope.target.clone(),
@@ -257,7 +258,7 @@ impl SourceReadFocus {
             )),
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -300,9 +301,9 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         let answer =
             CurrentExecutionProfileAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(

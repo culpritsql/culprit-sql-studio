@@ -294,9 +294,11 @@ impl MssqlBackupHistoryObservation {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        serde_json::to_vec(&(&self.scope, self.record.native_id())).map(|raw| digest(&raw)).map_err(|_| invalid())
+        serde_json::to_vec(&(&self.scope, self.record.native_id()))
+            .map(|raw| digest(&raw))
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
         let SourceObservation::Snapshot {
@@ -331,7 +333,7 @@ pub fn backup_history_context(source: &CollectionDescription) -> Result<NativeRe
             Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::BackupHistoryScope { scope, database_writable })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -345,16 +347,16 @@ pub fn backup_history_context(source: &CollectionDescription) -> Result<NativeRe
         || !backup_history_header_is_valid(snapshot)
         || !scope.matches_context(&context)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let [coverage] = snapshot.sources.as_slice() else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     if scope.profile == MssqlBackupHistoryProfile::AzureSqlDatabase
         && scope.hyperscale != Some(false)
         && (coverage.state != crate::SourceState::Unavailable || coverage.records != 0)
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

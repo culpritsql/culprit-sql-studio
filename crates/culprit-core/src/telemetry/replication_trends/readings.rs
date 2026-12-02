@@ -29,7 +29,7 @@ impl ReplicationReadings {
         for (row, record) in records.into_iter().enumerate() {
             for sample in ReplicationGaugeSample::from_record(source, record) {
                 if !sample.binding.is_valid() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 let key = ReplicationGaugeKey {
                     binding_digest: sample.binding.key()?,
@@ -38,7 +38,7 @@ impl ReplicationReadings {
                 };
                 let reading = ReplicationGaugeReading { row, value: sample.value, subject: sample.subject };
                 if readings.insert(key, reading).is_some() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
         }

@@ -10,7 +10,9 @@ pub fn analyze_diagnostic_blocking(
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
-    let Some((_, result)) = source.observation.focused_blocking_result() else { return Err(invalid()) };
+    let Some((_, result)) = source.observation.focused_blocking_result() else {
+        return Err(crate::locate_error!(invalid()));
+    };
     if !input.is_valid()
         || !previous.is_valid()
         || previous.controller_version != DIAGNOSTIC_CONTROLLER_VERSION
@@ -18,7 +20,7 @@ pub fn analyze_diagnostic_blocking(
         || input.source_scope_id != source.captured_range()?.scope_id
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let borrowed = rows
         .iter()
@@ -29,7 +31,7 @@ pub fn analyze_diagnostic_blocking(
         .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
     if !result.accepts_frame(&frame) {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     let mut revisions = Vec::new();
     let mut episodes = Vec::new();
@@ -76,7 +78,7 @@ pub fn analyze_diagnostic_blocking(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -93,7 +95,7 @@ pub fn analyze_diagnostic_blocking(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

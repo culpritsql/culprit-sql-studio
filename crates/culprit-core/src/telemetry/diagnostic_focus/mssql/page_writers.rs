@@ -20,7 +20,7 @@ pub fn analyze_diagnostic_page_writers(
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext::from_snapshot(source)?;
     if !source.observation.covers_request()
@@ -36,11 +36,11 @@ pub fn analyze_diagnostic_page_writers(
         })
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     for row in rows {
         if row.reference.capture_ref() != *input {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
     }
@@ -64,7 +64,7 @@ pub fn analyze_diagnostic_page_writers(
                 }
                 revision.id = revision.expected_id()?;
                 if !revision.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 next = revision.episode.clone();
                 revisions.push(revision);
@@ -81,7 +81,7 @@ pub fn analyze_diagnostic_page_writers(
         episodes,
     };
     if !checkpoint.is_valid() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(DiagnosticFocusUpdate { revisions, checkpoint })
 }

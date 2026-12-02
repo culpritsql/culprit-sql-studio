@@ -77,23 +77,25 @@ impl QueryCompilationAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let execution = SourceReadExecutionScope::from_context(focus.question, result_context)?;
         let Some(DiagnosticOriginalCondition::MssqlQueryHistory { execution_type, query, plan, cohort }) =
             DiagnosticOriginalCondition::from_record(original_source, &original.record)
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
-        let TelemetryRecord::QueryRuntime(original_runtime) = &original.record else { return Err(invalid()) };
+        let TelemetryRecord::QueryRuntime(original_runtime) = &original.record else {
+            return Err(crate::locate_error!(invalid()));
+        };
         let query = NativeQueryIdentity { query_id: query.id, qualifiers: query.qualifiers };
         let plan = NativePlanIdentity { plan_id: plan.id, query: query.clone(), qualifiers: plan.qualifiers };
-        let history = original_source.query_history().ok_or_else(invalid)?;
+        let history = original_source.query_history().ok_or_else(|| crate::locate_error!(invalid()))?;
         if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)
             || !matches!(
                 focus.prerequisite,
@@ -115,7 +117,7 @@ impl QueryCompilationAnswer {
                 != query_store_database_namespace(&source.target, &source.partition)
             || ObservationBounds::new(&basis_context.observed_until, &result_context.observed_from).is_none()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let selection = select_original_query(source, capture, rows, &query)?;
         let answer = Self {
@@ -134,7 +136,7 @@ impl QueryCompilationAnswer {
             unresolved: QueryCompilationGap::ALL.to_vec(),
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -204,19 +206,19 @@ fn select_original_query(
             || reference.capture_ref() != *capture
             || previous.is_some_and(|ordinal| reference.row_ordinal <= ordinal)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         previous = Some(reference.row_ordinal);
         reference.validate_canonical_record(source, &row.record)?;
-        let TelemetryRecord::Operational(native) = &row.record else { return Err(invalid()) };
+        let TelemetryRecord::Operational(native) = &row.record else { return Err(crate::locate_error!(invalid())) };
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(point),
         )) = &native.body
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if native.source != crate::source_id::QUERY_COMPILATION || !keys.insert(point.identity.query_id.clone()) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         query_number_seen |= point.identity.query_id == original.query_id;
         if MssqlQueryCompilation::identity_key(&point.identity)? == expected {
@@ -245,9 +247,9 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         let answer = QueryCompilationAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

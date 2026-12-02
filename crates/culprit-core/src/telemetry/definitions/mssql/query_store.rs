@@ -30,12 +30,17 @@ pub fn query_store_query_identity_is_complete(identity: &NativeQueryIdentity) ->
 /// Canonical comparison of the complete native query incarnation; this supplies no source authentication.
 pub fn query_store_query_incarnation_key(identity: &NativeQueryIdentity) -> Result<String> {
     if !query_store_query_identity_is_complete(identity) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut canonical = identity.clone();
     let initial = canonical_time(
-        canonical.qualifiers.get("initial_compile_at").ok_or_else(|| CollectionStop::InvalidPage.error())?,
+        canonical
+            .qualifiers
+            .get("initial_compile_at")
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
     )?;
     canonical.qualifiers.insert("initial_compile_at".into(), initial);
-    serde_json::to_vec(&canonical).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+    serde_json::to_vec(&canonical)
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }

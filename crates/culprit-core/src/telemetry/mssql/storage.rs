@@ -93,7 +93,7 @@ impl MssqlDatabaseFile {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(storage_invalid());
+            return Err(crate::locate_error!(storage_invalid()));
         }
         Ok(format!("file:{}", self.file_id))
     }

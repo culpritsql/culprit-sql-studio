@@ -22,7 +22,7 @@ impl ReplicationHistoryFrame {
         if source.captured_range()?.scope_id != parent.source_scope_id
             || !source.observation.snapshot().is_some_and(|header| header.records as usize == rows.len())
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         for row in rows {
             row.verify(source, parent)?;
@@ -111,7 +111,7 @@ impl ReplicationHistoryFrame {
                     increase: increase.point(change.increase),
                     confirmation: self.point(change.current),
                 };
-                trigger.is_valid().then_some(trigger).ok_or_else(invalid)
+                trigger.is_valid().then_some(trigger).ok_or_else(|| crate::locate_error!(invalid()))
             })
             .collect()
     }

@@ -14,7 +14,9 @@ pub struct MssqlIndexIdentity {
 }
 impl MssqlIndexIdentity {
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     fn is_valid(&self) -> bool {
         self.database_id > 0

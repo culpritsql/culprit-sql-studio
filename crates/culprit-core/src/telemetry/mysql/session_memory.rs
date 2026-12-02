@@ -44,7 +44,9 @@ pub struct SessionMemoryObservation {
 
 impl SessionMemoryObservation {
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity).map(|value| digest(&value)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(&self.identity)
+            .map(|value| digest(&value))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {

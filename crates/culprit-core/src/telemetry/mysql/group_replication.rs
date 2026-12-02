@@ -156,7 +156,7 @@ impl MysqlGroupReplicationPoint {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         mysql_group_point_key(self.source(), self.group_id(), self.channel(), self.member_id())
     }
@@ -185,7 +185,7 @@ pub(in crate::telemetry) fn mysql_group_point_key(
     channel: &str,
     member: &str,
 ) -> Result<String> {
-    Ok(digest(&serde_json::to_vec(&(source, group, channel, member)).map_err(|_| invalid())?))
+    Ok(digest(&serde_json::to_vec(&(source, group, channel, member)).map_err(|_| crate::locate_error!(invalid()))?))
 }
 
 pub fn group_replication_header_is_valid(snapshot: &StateSnapshotDescription) -> bool {
@@ -206,7 +206,7 @@ pub fn group_replication_context(source: &CollectionDescription) -> Result<Nativ
         scope: Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::GroupReplicationScope { metadata })),
     } = &source.observation
     else {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     };
     let context = NativeReadContext {
         target: source.target.clone(),
@@ -230,7 +230,7 @@ pub fn group_replication_context(source: &CollectionDescription) -> Result<Nativ
                 && !metadata.available(&row.source)
         })
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(context)
 }

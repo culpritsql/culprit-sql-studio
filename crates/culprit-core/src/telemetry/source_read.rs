@@ -40,14 +40,14 @@ pub struct NativeSourceReadScope {
 }
 impl NativeSourceReadScope {
     pub fn from_context(context: &NativeReadContext) -> Result<Self> {
-        let CollectionTarget::Database(target) = &context.target else { return Err(invalid()) };
+        let CollectionTarget::Database(target) = &context.target else { return Err(crate::locate_error!(invalid())) };
         let value = Self {
             target: target.clone(),
             partition: context.partition.clone(),
-            database_writable: context.database_writable.ok_or_else(invalid)?,
+            database_writable: context.database_writable.ok_or_else(|| crate::locate_error!(invalid()))?,
         };
         if !context.is_valid() || !value.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(value)
     }
@@ -61,7 +61,7 @@ impl NativeSourceReadScope {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("native-source-read-scope-v1", self.target.telemetry_id()?, &self.partition, self.database_writable))
     }
@@ -113,7 +113,7 @@ impl SourceReadPrerequisite {
     ) -> Result<Option<&'a ActivityRequestFocus>> {
         match self {
             Self::Postgres(proof) => proof.activity_participant(source),
-            _ => source.observation.focus().map(Some).ok_or_else(invalid),
+            _ => source.observation.focus().map(Some).ok_or_else(|| crate::locate_error!(invalid())),
         }
     }
 
@@ -183,7 +183,7 @@ impl SourceReadFocus {
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("source-read-focus-v1", &self.basis, self.target.telemetry_id()?, self.question, &self.prerequisite))
     }
@@ -285,7 +285,7 @@ pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
     canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
 }
 fn hash(value: &impl Serialize) -> Result<String> {
-    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+    serde_json::to_vec(value).map(|bytes| digest(&bytes)).map_err(|_| crate::locate_error!(invalid()))
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()

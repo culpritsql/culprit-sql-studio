@@ -35,11 +35,11 @@ impl ConfiguredLogRateLimits {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&(&self.database_incarnation, &self.database_id, &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
@@ -72,18 +72,21 @@ pub struct ConfiguredLogRateRead {
 
 impl ConfiguredLogRateRead {
     pub fn from_source(source: &CollectionDescription, observation: Option<ConfiguredLogRateLimits>) -> Result<Self> {
-        let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+        let snapshot = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         if snapshot.dataset != SnapshotDataset::Operational {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let declared =
-            snapshot.sources.iter().find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE).ok_or_else(invalid)?;
+        let declared = snapshot
+            .sources
+            .iter()
+            .find(|source| source.source == CONFIGURED_LOG_RATES_SOURCE)
+            .ok_or_else(|| crate::locate_error!(invalid()))?;
         let read = Self {
             context: NativeReadContext::from_snapshot(source)?,
             source: declared.clone(),
             observation: observation.map(Box::new),
         };
-        read.is_valid_read(false).then_some(read).ok_or_else(invalid)
+        read.is_valid_read(false).then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {

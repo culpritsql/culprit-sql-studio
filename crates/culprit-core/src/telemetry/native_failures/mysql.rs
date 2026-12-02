@@ -23,11 +23,11 @@ impl MysqlErrorLogObservation {
     pub fn logged_at_from_microseconds(microseconds: u64) -> Result<String> {
         let seconds = microseconds / 1_000_000;
         if !(1..=i32::MAX as u64).contains(&seconds) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         DateTime::<Utc>::from_timestamp(seconds as i64, ((microseconds % 1_000_000) * 1000) as u32)
             .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-            .ok_or_else(|| CollectionStop::InvalidPage.error())
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn key(&self) -> Result<String> {

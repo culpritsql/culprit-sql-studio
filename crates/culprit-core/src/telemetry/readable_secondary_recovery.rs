@@ -93,7 +93,7 @@ pub(super) fn recovery_point_key(
     observed_at: &str,
 ) -> Result<String> {
     if !valid {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     serde_json::to_vec(&(
         "readable-secondary-recovery-v1",
@@ -104,7 +104,7 @@ pub(super) fn recovery_point_key(
         observed_at,
     ))
     .map(|bytes| digest(&bytes))
-    .map_err(|_| CollectionStop::InvalidPage.error())
+    .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(super) fn recovery_fits_source(valid: bool, context: &NativeReadContext, source: &CollectionDescription) -> bool {
@@ -134,7 +134,7 @@ pub(super) fn into_recovery_source_read(
     fact: crate::facts::EngineFact,
 ) -> Result<(CollectionDescription, TelemetryRecord)> {
     if !valid || focus.readable_secondary_request() != Some(point_focus) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let source = crate::source_id::READABLE_SECONDARY_RECOVERY.to_owned();
     // Selected endpoints are not an exhaustive process population or an absence/recovery verdict.
@@ -158,7 +158,7 @@ pub(super) fn into_recovery_source_read(
         ),
     };
     if !recovery_fits_source(valid, context, &description) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     let record = TelemetryRecord::Operational(crate::Observation::engine_sample(source, key?, fact));
     Ok((description, record))

@@ -196,6 +196,29 @@ fn changed_descriptor_or_proof_cannot_rebind_original_rows() {
 }
 
 #[test]
+fn rejected_original_positions_distinguish_the_rule_and_keep_the_shared_error() {
+    let original = read();
+    let mut wrong_ordinal = original.clone();
+    wrong_ordinal.origin.positions[0].row_ordinal = u32::MAX;
+    let ordinal_error = wrong_ordinal.captured_references().unwrap_err();
+    let ordinal_locator = ordinal_error.diagnostic().unwrap().locator().unwrap();
+    let (module, line) = ordinal_locator.rsplit_once(':').unwrap();
+    assert_eq!(module, "culprit_core::telemetry::captured_snapshot");
+    assert!(line.parse::<u32>().unwrap() > 0);
+
+    let mut wrong_digest = original;
+    wrong_digest.origin.positions[0].payload_sha256 = digest(b"other-original-row");
+    let digest_error = wrong_digest.captured_references().unwrap_err();
+    assert_eq!(digest_error.diagnostic().unwrap().locator(), Some("telemetry.captured_snapshot.payload_digest"));
+
+    let original_error = serde_json::to_value(CollectionStop::InvalidPage.error()).unwrap();
+    for error in [ordinal_error, digest_error] {
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+        assert_eq!(serde_json::to_value(error).unwrap(), original_error);
+    }
+}
+
+#[test]
 fn undeclared_duplicate_or_changed_native_rows_are_refused_without_repair() {
     for field in ["source", "key", "body", "duplicate-row", "duplicate-position", "missing-position"] {
         let mut changed = read();

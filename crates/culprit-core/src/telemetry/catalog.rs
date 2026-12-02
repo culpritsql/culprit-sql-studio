@@ -87,7 +87,9 @@ pub struct NativeCatalogDefinition {
 }
 impl NativeCatalogDefinition {
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(&self.identity).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(&self.identity)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         self.identity.is_valid()
@@ -130,7 +132,7 @@ impl ObjectDefinitionFact {
             Self::RetainedPlan(plan) => Ok(plan.definition.id.clone()),
             Self::Statement(statement) => serde_json::to_vec(&statement.identity)
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| CollectionStop::InvalidPage.error()),
+                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
             Self::Engine(fact) => fact.definition_key(),
         }
     }
@@ -169,7 +171,7 @@ pub struct ObjectDefinitionRecord {
 impl ObjectDefinitionRecord {
     pub(super) fn for_export(&self, engine: crate::Engine) -> Result<Self> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut fact = self.fact.clone();
         fact.redact(engine)?;
@@ -177,10 +179,11 @@ impl ObjectDefinitionRecord {
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {
         let key = fact.key()?;
-        let version = digest(&serde_json::to_vec(&fact).map_err(|_| CollectionStop::InvalidPage.error())?);
+        let version =
+            digest(&serde_json::to_vec(&fact).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?);
         let record = Self { source, key, version, fact };
         if !record.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(record)
     }

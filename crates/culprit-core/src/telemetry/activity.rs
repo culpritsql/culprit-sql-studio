@@ -532,7 +532,7 @@ impl ActivityEvidence {
         let mut refused = BTreeSet::new();
         for row in rows {
             if !row.is_valid() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             refused.extend(recorded_generation_refusal(row).cloned());
         }
@@ -551,7 +551,7 @@ impl ActivityEvidence {
         max_participants: u32,
     ) -> Result<BlockingContextSelection> {
         if !(1..=MAX_BLOCKING_PARTICIPANTS).contains(&max_participants) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let index = ActivityIndex::new(rows)?;
         Ok(context::bounded(&roots.iter().cloned().collect::<Vec<_>>(), &index, max_participants))
@@ -649,7 +649,7 @@ impl<'a> ActivityIndex<'a> {
         let mut disqualified_sessions = BTreeSet::new();
         for row in rows {
             if !row.is_valid() || by_key.insert(row.key.clone(), row).is_some() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
             }
             if generations
                 .insert(row.key.session.id.clone(), row.key.session.generation.clone())

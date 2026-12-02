@@ -156,11 +156,11 @@ pub struct PostgresTransactionMetadata {
 impl PostgresTransactionMetadata {
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&("postgres-transaction-metadata-point-v1", &self.focus, &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
     pub fn is_valid(&self) -> bool {
         let mut backends = BTreeSet::new();

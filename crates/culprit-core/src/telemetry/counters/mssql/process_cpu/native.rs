@@ -47,19 +47,19 @@ fn validate_point(
             !COMMON.contains(&name.as_str()) && !required.contains(&name.as_str()) && !optional.contains(&name.as_str())
         })
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     if !["2", "3", "4"].contains(&property(sample, "engine_edition")?)
         || native(property(sample, "major")?)? < 11
         || native(property(sample, "started_at_ticks")?)? > native(property(sample, "sample_ms_ticks")?)?
         || canonical_time(property(sample, "observed_at")?)? != property(sample, "observed_at")?
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(())
 }
 fn property<'a>(sample: &'a NativeCounterSet, name: &str) -> Result<&'a str> {
-    sample.properties.get(name).map(String::as_str).ok_or_else(invalid)
+    sample.properties.get(name).map(String::as_str).ok_or_else(|| crate::locate_error!(invalid()))
 }
 fn fits_point(sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
     context.contains_instance_point(
@@ -88,11 +88,11 @@ impl<'a> MssqlCpuPoolPoint<'a> {
             || !crate::telemetry::catalog::local_time(property(sample, "statistics_started_without_offset")?)
             || sample.counters.len() > 1
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut total_ms = None;
         for counter in &sample.counters {
-            let MeasurementValue::Integer(value) = &counter.value else { return Err(invalid()) };
+            let MeasurementValue::Integer(value) = &counter.value else { return Err(crate::locate_error!(invalid())) };
             native(value)?;
             if counter.key != "total_cpu_usage_ms"
                 || counter.native_name != counter.key
@@ -104,7 +104,7 @@ impl<'a> MssqlCpuPoolPoint<'a> {
                 || counter.scope != MeasurementScope::Server
                 || counter.reset != ResetMarker::Unknown
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
             total_ms = Some(value.as_str());
         }
@@ -113,7 +113,7 @@ impl<'a> MssqlCpuPoolPoint<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let point = Self::from_sample(sample)?;
         if !fits_point(sample, context) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(point)
     }
@@ -157,24 +157,24 @@ impl<'a> MssqlCpuHistoryPoint<'a> {
             &["host_platform", "process_utilization", "system_idle"],
         )?;
         if native(&sample.identity.id)? > i32::MAX as u64 || !sample.counters.is_empty() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let record = native(property(sample, "record_ms_ticks")?)?;
         if record < native(property(sample, "started_at_ticks")?)?
             || record > native(property(sample, "sample_ms_ticks")?)?
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if let Some(platform) = sample.properties.get("host_platform")
             && (platform.is_empty() || platform.len() > 32)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         for name in ["process_utilization", "system_idle"] {
             if let Some(value) = sample.properties.get(name)
                 && value.parse::<i32>().ok().is_none_or(|number| number.to_string() != *value)
             {
-                return Err(invalid());
+                return Err(crate::locate_error!(invalid()));
             }
         }
         Ok(Self { sample })
@@ -182,7 +182,7 @@ impl<'a> MssqlCpuHistoryPoint<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
         let point = Self::from_sample(sample)?;
         if !fits_point(sample, context) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(point)
     }

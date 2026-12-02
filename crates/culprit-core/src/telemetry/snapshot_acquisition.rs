@@ -113,7 +113,7 @@ pub(super) fn complete(
         scope: None,
     } = &source.observation
     else {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     };
     if source_is_consistent(source) != Some(true)
         || !declared.accepts_completion(&snapshot)
@@ -121,12 +121,12 @@ pub(super) fn complete(
         || !execution.completes_read(initial)
         || !completed_header_is_valid(&snapshot, &execution, settings_context.as_ref())
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     };
     let mut completed = source.clone();
     completed.observation = SourceObservation::snapshot_acquisition(snapshot, execution, settings_context);
     if source_is_consistent(&completed) != Some(true) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(completed)
 }

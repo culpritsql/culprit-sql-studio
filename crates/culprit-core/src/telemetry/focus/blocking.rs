@@ -24,7 +24,7 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         }
         if !self.matches_blocking_focus(&focus) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Blocking { focus: Box::new(focus) })))
     }

@@ -159,11 +159,11 @@ impl MssqlInstanceResourceObservation {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         serde_json::to_vec(&("mssql-instance-resources", &self.observed_at))
             .map(|bytes| digest(&bytes))
-            .map_err(|_| invalid())
+            .map_err(|_| crate::locate_error!(invalid()))
     }
 
     pub fn matches_context(&self, context: &NativeReadContext) -> bool {
@@ -239,34 +239,34 @@ impl InstanceResourceRead {
         observations: &[crate::Observation],
         read_complete: bool,
     ) -> Result<Self> {
-        let header = source.observation.snapshot().ok_or_else(invalid)?;
+        let header = source.observation.snapshot().ok_or_else(|| crate::locate_error!(invalid()))?;
         if header.dataset != SnapshotDataset::Operational {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let coverage = header
             .sources
             .iter()
             .find(|coverage| coverage.source == INSTANCE_RESOURCES_SOURCE)
-            .ok_or_else(invalid)?
+            .ok_or_else(|| crate::locate_error!(invalid()))?
             .clone();
         let mut points = observations.iter().filter(|row| row.source == INSTANCE_RESOURCES_SOURCE);
         let observation = points
             .next()
             .map(|row| {
                 if !row.is_valid() {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlInstanceResources(point),
                 )) = &row.body
                 else {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 };
                 Ok(point.clone())
             })
             .transpose()?;
         if points.next().is_some() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let read = Self {
             context: ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(source)?) },
@@ -274,7 +274,7 @@ impl InstanceResourceRead {
             observation,
             read_complete,
         };
-        read.is_valid().then_some(read).ok_or_else(invalid)
+        read.is_valid().then_some(read).ok_or_else(|| crate::locate_error!(invalid()))
     }
 }
 

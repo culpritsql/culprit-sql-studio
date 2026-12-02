@@ -156,7 +156,7 @@ impl PostgresErrorFrame {
                 if let Some((owner, reading)) = CounterOwner::reading(source, row, error)
                     && readings.insert(owner, reading).is_some()
                 {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
             }
         }

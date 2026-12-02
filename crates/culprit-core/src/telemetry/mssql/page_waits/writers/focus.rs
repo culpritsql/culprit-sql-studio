@@ -58,7 +58,7 @@ impl PageWaitWriterFocus {
 
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         hash(&("page-wait-writer-focus-v1", self))
     }

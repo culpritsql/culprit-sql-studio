@@ -62,9 +62,9 @@ impl QueryHistoryPopulationBinding {
                     !binding.qualifiers.is_empty()
                         && binding.qualifiers.iter().all(|(key, value)| qualifiers.get(key) == Some(value))
                 });
-                let first = matching.next().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+                let first = matching.next().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
                 if matching.next().is_some() {
-                    return Err(CollectionStop::InvalidPage.error());
+                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
                 }
                 Ok(QueryExecutionPopulation::Population(&first.population))
             }
@@ -76,7 +76,7 @@ impl QueryHistoryDescription {
     /// A standalone caller receives no selection authority from an invalid or incomplete declaration.
     pub fn execution_population(&self, qualifiers: &BTreeMap<String, String>) -> Result<QueryExecutionPopulation<'_>> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.population_binding.resolve(qualifiers)
     }

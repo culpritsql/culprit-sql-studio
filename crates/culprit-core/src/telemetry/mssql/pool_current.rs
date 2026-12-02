@@ -166,7 +166,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
     } = &source.observation
     else {
         if mssql_pool_operational_candidate(source) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         return Ok(None);
     };
@@ -178,7 +178,7 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
         || source.target != CollectionTarget::Shared(authority.before.pool.clone())
         || !authority.matches_snapshot(snapshot)
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
     Ok(Some(authority))
 }

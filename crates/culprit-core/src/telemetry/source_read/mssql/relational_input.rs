@@ -73,7 +73,7 @@ impl RelationalInputAnswer {
             observed_until,
         }) = &focus.prerequisite
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         let SourceObservation::Snapshot {
             snapshot,
@@ -81,12 +81,12 @@ impl RelationalInputAnswer {
             scope: Some(_),
         } = &source.observation
         else {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         };
         if source.observation.source_read_question()
             != Some(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let authority = SourceReadExecutionScope::from_context(focus.question, execution)?;
         let basis_context = focus.original_context(original_source)?;
@@ -105,18 +105,20 @@ impl RelationalInputAnswer {
             || rows.len() > 1
             || ObservationBounds::new(observed_until, &execution.observed_from).is_none()
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let selection = match rows {
             [] => RelationalInputSelection::NotObserved,
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
-                let TelemetryRecord::ObjectDefinition(definition) = &row.record else { return Err(invalid()) };
+                let TelemetryRecord::ObjectDefinition(definition) = &row.record else {
+                    return Err(crate::locate_error!(invalid()));
+                };
                 let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlRetainedPlan(retained),
                 )) = &definition.fact
                 else {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 };
                 if row.capture != capture.capture
                     || reference.capture_ref() != *capture
@@ -124,7 +126,7 @@ impl RelationalInputAnswer {
                     || !retained.native_plan_proofs_match(source)
                     || !retained.context.matches_locator(context)
                 {
-                    return Err(invalid());
+                    return Err(crate::locate_error!(invalid()));
                 }
                 if retained.context.identity.key()? == context.identity.key()?
                     && retained.context.query_hash == context.query_hash
@@ -138,7 +140,7 @@ impl RelationalInputAnswer {
                     RelationalInputSelection::IncarnationChanged
                 }
             }
-            _ => return Err(invalid()),
+            _ => return Err(crate::locate_error!(invalid())),
         };
         let answer = Self {
             basis: focus.basis.as_ref().clone(),
@@ -154,7 +156,7 @@ impl RelationalInputAnswer {
             unresolved: RelationalInputGap::ALL.to_vec(),
         };
         if !answer.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(answer)
     }
@@ -224,7 +226,7 @@ impl SourceReadFocus {
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
         if !episode.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext)).is_some()
             || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
@@ -240,7 +242,7 @@ impl SourceReadFocus {
             || row.payload_sha256()? != reference.payload_sha256
             || point.context.origin != StatementOrigin::Application
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let focus = Self {
             basis: Box::new(point.focus.parent.clone()),
@@ -254,7 +256,7 @@ impl SourceReadFocus {
             }),
         };
         if !focus.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(Some(focus))
     }
@@ -343,9 +345,9 @@ impl DiagnosticEpisode {
     ) -> Result<Self> {
         if !intent.matches_episode(self) || !intent.matches_result_source(source) || !self.needs_question(&intent.focus)
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
-        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(invalid()) };
+        let DiagnosticFocus::SourceRead { focus } = &intent.focus else { return Err(crate::locate_error!(invalid())) };
         let answer = RelationalInputAnswer::from_originals(focus, original_source, original, source, capture, rows)?;
         self.transition_source_read(
             focus,

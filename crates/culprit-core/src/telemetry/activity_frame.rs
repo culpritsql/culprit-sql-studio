@@ -89,13 +89,13 @@ fn validate_header(
     rows: usize,
     read_complete: bool,
 ) -> Result<(&ActivitySnapshotDescription, NativeReadContext)> {
-    let native = source.observation.activity().ok_or_else(invalid)?;
+    let native = source.observation.activity().ok_or_else(|| crate::locate_error!(invalid()))?;
     let context = NativeReadContext::from_activity(source)?;
     if rows > MAX_ACTIVITY_FRAME_OBSERVATIONS
         || rows > native.observations as usize
         || read_complete && rows != native.observations as usize
     {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok((native, context))
 }
@@ -111,10 +111,10 @@ fn validate_references<'a>(
     let mut positions = BTreeSet::new();
     for row in rows {
         if !row.observation.native_locks_fit_source(source) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         if !row.observation.fits_source_scope(source) {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let Some(reference) = row.reference else { continue };
         if !reference.is_valid()
@@ -123,14 +123,14 @@ fn validate_references<'a>(
             || capture.as_ref().is_some_and(|expected| *expected != reference.capture_ref())
             || !positions.insert((&reference.batch_id, reference.row_ordinal))
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         reference.validate_canonical_record(source, &TelemetryRecord::from(row.observation.clone()))?;
         capture = Some(reference.capture_ref());
         references.insert(row.observation.key.clone(), reference);
     }
     if !references.is_empty() && references.len() != rows.len() {
-        return Err(invalid());
+        return Err(crate::locate_error!(invalid()));
     }
     Ok(references)
 }

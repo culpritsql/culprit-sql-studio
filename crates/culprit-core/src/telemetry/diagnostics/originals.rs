@@ -261,7 +261,7 @@ pub fn diagnostic_original_source_kind(source: &CollectionDescription) -> Option
     diagnostic_original_input_qualification(Some(source)).source()
 }
 pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
-    let kind = diagnostic_original_source_kind(source).ok_or_else(invalid)?;
+    let kind = diagnostic_original_source_kind(source).ok_or_else(|| crate::locate_error!(invalid()))?;
     let scope = DiagnosticScope {
         target: source.target.clone(),
         partition: source.partition.clone(),
@@ -285,7 +285,7 @@ pub(super) fn scope(source: &CollectionDescription) -> Result<DiagnosticScope> {
         // Query history remains in its data namespace. The present acquisition process is not a historical executor.
         native_epoch: source.partition.native_epoch().map(str::to_owned),
     };
-    scope.is_valid().then_some(scope).ok_or_else(invalid)
+    scope.is_valid().then_some(scope).ok_or_else(|| crate::locate_error!(invalid()))
 }
 impl DiagnosticSignal {
     pub(super) fn generation_bound_subject(&self) -> Option<&NativeRecordIdentity> {
@@ -310,7 +310,7 @@ impl DiagnosticEpisode {
     /// and still owes its admitted work; the original observation does not become an established cause.
     pub fn finish_original_observation_planning(&self) -> Result<Self> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let mut settled = self.clone();
         if matches!(settled.signal, DiagnosticSignal::OriginalObservation { .. })
@@ -329,13 +329,13 @@ impl DiagnosticEpisode {
             }
         }
         if !settled.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         Ok(settled)
     }
     pub fn original_group_key(&self) -> Result<Option<String>> {
         if !self.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         match &self.signal {
             DiagnosticSignal::OriginalObservation { condition, .. }
@@ -459,7 +459,7 @@ impl DiagnosticEpisode {
 impl DiagnosticScope {
     pub fn original_group_key(&self, signal: &DiagnosticSignal) -> Result<String> {
         if !self.is_valid() || !matches!(signal, DiagnosticSignal::OriginalObservation { .. }) || !signal.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         digest_value(&("diagnostic-original-group-v1", self.key()?, signal.key()?))
     }

@@ -67,9 +67,11 @@ pub(crate) fn valid_local_time(at: &str) -> bool {
 
 pub(crate) fn position_key(native: &str, position: u32) -> Result<String> {
     if position as usize >= MAX_NATIVE_FAILURE_OBSERVATIONS {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
     }
-    serde_json::to_vec(&(native, position)).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+    serde_json::to_vec(&(native, position))
+        .map(|bytes| digest(&bytes))
+        .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
 }
 
 pub(crate) fn unsigned_decimal(value: &str) -> bool {
@@ -224,11 +226,11 @@ impl ConfiguredConnectionIdentity {
     pub fn new(namespace: &str, route_revision: &str, name: &str, engine: Engine) -> Result<Self> {
         let id = digest(
             &serde_json::to_vec(&("configured-collector-connection-v1", namespace, name, engine))
-                .map_err(|_| CollectionStop::InvalidPage.error())?,
+                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))?,
         );
         let target = Self { id, route_revision: route_revision.into(), name: name.into(), engine };
         if namespace.is_empty() || namespace.len() > 128 || !target.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(target)
     }
@@ -263,7 +265,9 @@ pub struct MssqlObjectIdentity {
 }
 impl MssqlObjectIdentity {
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub(crate) fn is_valid(&self) -> bool {
         self.database_id > 0 && self.object_id > 0 && valid_local_time(&self.created_without_offset)

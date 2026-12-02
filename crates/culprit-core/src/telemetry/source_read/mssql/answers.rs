@@ -88,7 +88,7 @@ impl MssqlQuestion {
             Self::CompilationHistory | Self::HyperscaleLogComponents if originals.rows.is_empty() => {
                 episode.complete_source_read(originals.intent, originals.source, originals.capture)
             }
-            Self::CompilationHistory | Self::HyperscaleLogComponents => Err(invalid()),
+            Self::CompilationHistory | Self::HyperscaleLogComponents => Err(crate::locate_error!(invalid())),
         }
     }
 }

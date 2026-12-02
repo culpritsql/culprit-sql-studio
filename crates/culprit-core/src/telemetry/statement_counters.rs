@@ -106,13 +106,13 @@ impl StatementCounterSample {
     /// Only source-declared semantic keys are interpreted. Native names and engine identity grant no meaning.
     pub fn outcomes(&self) -> crate::Result<crate::StatementOutcomeCounts> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let total = |key: &RuntimeMetricKey| -> crate::Result<Option<String>> {
             match self.totals.iter().find(|counter| &counter.key == key).map(|counter| &counter.total) {
                 None => Ok(None),
                 Some(MeasurementValue::Integer(value)) => Ok(Some(value.clone())),
-                Some(MeasurementValue::Real(_)) => Err(CollectionStop::InvalidPage.error()),
+                Some(MeasurementValue::Real(_)) => Err(crate::locate_error!(CollectionStop::InvalidPage.error())),
             }
         };
         Ok(crate::StatementOutcomeCounts {
@@ -169,12 +169,13 @@ impl StatementCounterSnapshot {
         }
     }
     pub fn from_source(source: &CollectionDescription, observations: Vec<crate::Observation>) -> crate::Result<Self> {
-        let frame = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let frame =
+            source.observation.snapshot().ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))?;
         if frame.dataset != SnapshotDataset::StatementCounters
             || frame.sources.len() != 1
             || !source.partition_is_consistent()
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let snapshot = Self {
             source: frame.sources[0].source.clone(),
@@ -185,7 +186,10 @@ impl StatementCounterSnapshot {
             coverage: frame.sources[0].clone(),
             observations,
         };
-        snapshot.is_valid_read(false).then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+        snapshot
+            .is_valid_read(false)
+            .then_some(snapshot)
+            .ok_or_else(|| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
     pub fn is_valid(&self) -> bool {

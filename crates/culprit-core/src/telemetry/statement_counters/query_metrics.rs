@@ -28,7 +28,7 @@ impl StatementQueryMetrics {
     /// first execution time, execution population or application classification.
     pub fn from_sample(sample: &StatementCounterSample) -> crate::Result<Option<Self>> {
         if !sample.is_valid() {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let distribution = sample
             .distributions
@@ -59,7 +59,7 @@ impl StatementQueryMetrics {
             || duration_distribution
                 .is_some_and(|distribution| distribution.key != RuntimeMetricKey::Duration || !distribution.is_valid())
         {
-            return Err(invalid());
+            return Err(crate::locate_error!(invalid()));
         }
         let total = |key: RuntimeMetricKey| counters.iter().find(|counter| counter.key == key);
         let Some(executions) = total(RuntimeMetricKey::Executions).and_then(count) else { return Ok(None) };

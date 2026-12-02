@@ -21,7 +21,9 @@ impl NativeIdentity {
     }
     /// A deterministic content key, independent of native authority or global namespace qualification.
     pub fn key(&self) -> Result<String> {
-        serde_json::to_vec(self).map(|bytes| digest(&bytes)).map_err(|_| CollectionStop::InvalidPage.error())
+        serde_json::to_vec(self)
+            .map(|bytes| digest(&bytes))
+            .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
         valid_key(&self.id) && native_properties_valid(&self.qualifiers)
@@ -81,7 +83,7 @@ impl StatementReferences {
         definition: Option<&'a QueryDefinition>,
     ) -> Result<Option<&'a QueryDefinition>> {
         if !self.is_valid() {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let Some(reference) = &self.query else { return Ok(None) };
         let Some(id) = &reference.definition_id else { return Ok(None) };
@@ -92,7 +94,7 @@ impl StatementReferences {
         if identity.definition_id(source)? != *id
             || definition.is_some_and(|value| value.id != *id || value.identity != identity)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(definition)
     }
@@ -121,7 +123,7 @@ impl StatementReferences {
                     || value.query_definition_id.as_ref().is_some_and(|parent| parent != query_id)
             })
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         // An independent cache entry is retained context, not this runtime's definition namespace.
         Ok(definition.filter(|value| value.query_definition_id.as_ref() == Some(query_id)))

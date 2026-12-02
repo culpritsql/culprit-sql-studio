@@ -60,13 +60,13 @@ impl DiagnosticInvestigationIntent {
 
     pub fn selection(&self) -> Result<CollectionSelection> {
         Ok(match (&self.focus, &self.execution) {
-            (DiagnosticFocus::Mssql(focus), DiagnosticExecutionBinding::Shared { .. }) => {
-                focus.shared_selection(self.qualification.scope().partition()).ok_or_else(invalid)?
-            }
+            (DiagnosticFocus::Mssql(focus), DiagnosticExecutionBinding::Shared { .. }) => focus
+                .shared_selection(self.qualification.scope().partition())
+                .ok_or_else(|| crate::locate_error!(invalid()))?,
             (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
                 CollectionSelection::SourceRead { focus: focus.clone(), execution: execution.clone() }
             }
-            _ => self.focus.activity_selection().ok_or_else(invalid)?,
+            _ => self.focus.activity_selection().ok_or_else(|| crate::locate_error!(invalid()))?,
         })
     }
 

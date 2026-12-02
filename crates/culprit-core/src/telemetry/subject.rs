@@ -57,7 +57,7 @@ impl CollectionSubject {
         match self {
             Self::Database => serde_json::to_vec(&("database-route", connection))
                 .map(|bytes| digest(&bytes))
-                .map_err(|_| CollectionStop::InvalidPage.error()),
+                .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
             Self::Shared { resource } => resource.telemetry_id(),
             Self::ConfiguredConnection { connection } => Ok(connection.id.clone()),
         }
@@ -110,7 +110,7 @@ impl ResourceDiscoveryRequest {
             })
             || !serde_json::to_vec(resources).is_ok_and(|bytes| bytes.len() <= self.budget.page_bytes as usize)
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(())
     }

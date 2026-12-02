@@ -106,7 +106,7 @@ impl SourceProfileAdmission {
             || qualification.purpose != RecipePurpose::Baseline
             || budget.intersection(&qualification.tested_budget) != budget
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             route_revision,
@@ -151,7 +151,7 @@ impl SourceProfileAdmission {
                 }
             }
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(Self {
             route_revision,
