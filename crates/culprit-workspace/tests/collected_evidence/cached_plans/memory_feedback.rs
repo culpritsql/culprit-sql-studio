@@ -101,7 +101,7 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         }
         assert!(plan.raw.is_none() && plan.statement.is_none());
         assert!(
-            plan.facts().retained.is_none(),
+            serde_json::to_value(plan.facts()).unwrap().get("retained").is_none(),
             "retained cache evidence supplies no historical execution-population authority"
         );
         assert!(plan.insights.as_ref().unwrap().items.iter().all(|insight| insight.fix_sql.is_none()));

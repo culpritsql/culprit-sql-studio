@@ -254,7 +254,6 @@ impl Execution<'_> {
                 return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
             }
             let mut plan = retained.plan;
-            plan.facts_mut().retained = Some(Box::new(retained.provenance));
             // Exact current statement identity is not a proof of the earlier execution's population or schema.
             culprit_checks::present_retained_plan(&mut plan, &t!("engine.execution.retained.actual_independent"));
             Ok(plan)

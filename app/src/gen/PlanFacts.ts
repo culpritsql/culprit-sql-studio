@@ -8,7 +8,6 @@ import type { PlanConversion } from "./PlanConversion";
 import type { PlanMemoryGrantFeedback } from "./PlanMemoryGrantFeedback";
 import type { PlanParameterContext } from "./PlanParameterContext";
 import type { PlanSampleSource } from "./PlanSampleSource";
-import type { RetainedPlanProvenance } from "./RetainedPlanProvenance";
 import type { TriggerTiming } from "./TriggerTiming";
 
 export type PlanFacts = { 
@@ -21,10 +20,6 @@ recorded_execution?: Period,
  * never the schema used at compilation, live input contents, parameter cardinality or a cause of the plan.
  */
 current_type_schema?: MssqlCurrentTypeSchema, 
-/**
- * Retained native cache evidence. Read ownership is separate from the earlier execution's unknown population.
- */
-retained?: RetainedPlanProvenance, 
 /**
  * Protection confirmed by the native provider for this measured execution. An imported or retained plan cannot
  * establish how Culprit executed it, and therefore leaves this unknown.

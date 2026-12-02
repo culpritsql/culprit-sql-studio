@@ -197,7 +197,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         }
         assert!(plan.raw.is_none() && plan.statement.is_none());
         assert!(
-            plan.facts().retained.is_none(),
+            serde_json::to_value(plan.facts()).unwrap().get("retained").is_none(),
             "reader scope cannot establish the retained run's execution population"
         );
         assert!(!plan.props.contains_key("CachedExecutions"));

@@ -223,7 +223,8 @@ fn verify_plan(
         if matches!(case, Case::Estimated | Case::SiblingOnlyRuntime) { PlanKind::Estimated } else { PlanKind::Actual }
     );
     assert!(plan.raw.is_none() && plan.statement.is_none());
-    assert!(plan.facts().last_run_at.is_none() && plan.facts().retained.is_none());
+    assert!(plan.facts().last_run_at.is_none());
+    assert!(serde_json::to_value(plan.facts()).unwrap().get("retained").is_none());
     assert!(!plan.props.contains_key("CachedExecutions"));
     let insight = plan.insights.as_ref().unwrap().items.iter().find(|insight| insight.rule == "parameter-context");
     let generic = matches!(

@@ -218,6 +218,6 @@ fn redacted_retained_xml_keeps_the_native_verdict_without_parameter_values_or_cu
         Some("9007199254740993")
     );
     assert!(!redacted.contains("private-value-canary"));
-    assert!(parsed.facts().retained.is_none());
+    assert!(serde_json::to_value(parsed.facts()).unwrap().get("retained").is_none());
     assert!(parsed.facts().execution_protection.is_none());
 }

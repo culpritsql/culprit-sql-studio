@@ -61,7 +61,8 @@ fn verify_plan(
     let io = |plan: &culprit_core::Plan| plan.root.runtime.as_ref().and_then(|runtime| runtime.page_server_io.clone());
     assert_eq!(io(plan), io(&direct), "same parser and exact original body: {case:?}");
     assert!(plan.raw.is_none() && plan.statement.is_none());
-    assert!(plan.facts().retained.is_none() && plan.facts().last_run_at.is_none());
+    assert!(plan.facts().last_run_at.is_none());
+    assert!(serde_json::to_value(plan.facts()).unwrap().get("retained").is_none());
     assert!(!plan.props.contains_key("CachedExecutions"));
     assert_eq!(
         plan.kind,

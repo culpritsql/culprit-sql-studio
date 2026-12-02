@@ -242,7 +242,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         let retained =
             ws.last_actual_plan_at("replayed", &query_id, Some(id), Some(&report.snapshot.id)).await.unwrap();
         assert!(retained.view.as_ref().unwrap().query.is_none());
-        assert!(retained.facts().retained.is_some());
+        assert!(serde_json::to_value(retained.facts()).unwrap().get("retained").is_none());
         assert!(retained.insights.as_ref().unwrap().items.iter().all(|item| item.fix_sql.is_none()));
         let note = retained.view.as_ref().unwrap().cost_note.as_deref().unwrap_or_default();
         assert!(!note.contains("322 pages a run") && !note.contains("20 ms"));
@@ -291,6 +291,74 @@ fn retained_workspace(
     let report = culprit_checks::analyze(snapshot);
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     (directory, workspace, report)
+}
+
+#[tokio::test]
+async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
+    let (case, mut reader, target) = known_retained_fixture();
+    let query = case.query.unwrap();
+    let query_id = query.id.clone();
+    reader.plan.root.act_rows = Some(7.0);
+    reader.plan.root.act_executions = Some(1.0);
+    let (_directory, workspace, report) = retained_workspace(query.clone(), Some(target.clone()), Some(reader.clone()));
+    let plan =
+        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let view = plan.view.as_ref().unwrap();
+    assert_eq!(view.nodes[0].rows_out, Some(7.0));
+    assert!(view.query.is_none());
+    assert_eq!(
+        plan.insights.unwrap().note.as_deref(),
+        Some(
+            "This retained execution has measured rows. Its execution group and relationship to the selected workload period are unverified."
+        )
+    );
+
+    // The operator facts and selected IDs are identical. Only the envelope's database incarnation changed.
+    let mut different = target.clone();
+    different.incarnation = Some("different-native-incarnation".into());
+    reader.provenance.read.target = different.into();
+    let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
+    let error = workspace
+        .last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(CollectionStop::SourceChanged.error()).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn landing_three_pin_redacted_retained_plan_bytes() {
+    let (case, mut reader, target) = known_retained_fixture();
+    let query = case.query.unwrap();
+    let query_id = query.id.clone();
+    reader.plan.statement = Some("SELECT id FROM shop.widgets WHERE name = N'private-plan-marker'".into());
+    reader.plan.root.act_rows = Some(7.0);
+    reader.plan.root.act_executions = Some(1.0);
+    let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
+    let plan =
+        workspace.last_actual_plan_at("replayed", &query_id, Some("slow"), Some(&report.snapshot.id)).await.unwrap();
+    let shared = culprit_plans::redact_plan(&plan);
+    let bytes = serde_json::to_vec(&shared).unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for withheld in ["private-plan-marker", "owned-test-machine", "replay.invalid", "\"retained\""] {
+        assert!(!text.contains(withheld), "{withheld} escaped redaction");
+    }
+    assert_eq!(digest(&bytes), "11f51155c98d3dbef7ce7cda412d9806cdc38b426ad37d0e88de1698e1d568c6");
+}
+
+#[test]
+fn standalone_plan_ignores_the_removed_retained_field() {
+    let (_, reader, _) = known_retained_fixture();
+    assert!(reader.provenance.is_valid());
+    let mut document = serde_json::to_value(reader.plan).unwrap();
+    assert!(document.get("format").is_none());
+    let current = culprit_plans::parse_plan(&document.to_string()).unwrap();
+
+    document["facts"]["retained"] = serde_json::to_value(reader.provenance).unwrap();
+    let legacy = culprit_plans::parse_plan(&document.to_string()).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&current).unwrap());
 }
 
 #[tokio::test]

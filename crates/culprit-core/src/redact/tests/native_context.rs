@@ -159,10 +159,10 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     };
     let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.plan.is_some()).unwrap();
     let query_id = query.id.clone();
-    query.native_identity = Some(native_query.clone());
+    query.native_identity = Some(native_query);
     query.native_plan_identity = Some(native_plan.clone());
     query.plans.push(PlanVariant {
-        native_identity: Some(native_plan.clone()),
+        native_identity: Some(native_plan),
         id: "variant".into(),
         executions: 40.0,
         total_time_ms: 4000.0,
@@ -182,14 +182,6 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     plan.facts.elapsed_ms = Some(123.0);
     plan.facts.memory_granted_kb = Some(4096.0);
     plan.facts.memory_max_used_kb = Some(1024.0);
-    let retained = RetainedPlanProvenance {
-        read: context.clone(),
-        statement: read.observations[0].context.clone(),
-        query: Some(native_query),
-        native_plan: Some(native_plan),
-    };
-    assert!(retained.is_valid());
-    plan.facts.retained = Some(Box::new(retained));
     query.plan_history = Some(crate::PlanHistory {
         source: crate::LocalizedText::raw("native-cache"),
         kind: crate::PlanHistoryKind::Cache,
@@ -212,7 +204,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     assert!(query.native_identity.is_none() && query.native_plan_identity.is_none());
     assert!(query.plans.iter().all(|plan| plan.native_identity.is_none()));
     for plan in [query.plan.as_ref().unwrap(), query.plan_history.as_ref().unwrap().captured_plan.as_ref().unwrap()] {
-        assert!(plan.facts.retained.is_none(), "shared measured plans are not live cache lookup proof");
+        assert!(serde_json::to_value(plan.facts()).unwrap().get("retained").is_none());
         assert_eq!(plan.facts.elapsed_ms, Some(123.0));
         assert_eq!(plan.facts.memory_granted_kb, Some(4096.0));
         assert_eq!(plan.facts.memory_max_used_kb, Some(1024.0));
