@@ -1182,21 +1182,6 @@ impl Snapshot {
         self.observations.iter_mut().find_map(|obs| obs.body.engine_fact_mut()?.maintenance_progress_mut())
     }
 
-    pub fn set_maintenance_progress(&mut self, value: Option<crate::telemetry::MaintenanceProgressSnapshot>) {
-        self.observations
-            .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.maintenance_progress().is_some()));
-        if let Some(value) = value {
-            match value.context.target.engine() {
-                crate::Engine::Yugabyte => yugabyte::set_maintenance_progress_read(self, Some(value)),
-                crate::Engine::Postgres
-                | crate::Engine::Mssql
-                | crate::Engine::Mysql
-                | crate::Engine::Clickhouse
-                | crate::Engine::Sqlite => postgres::set_maintenance_progress_read(self, Some(value)),
-            }
-        }
-    }
-
     pub fn render_observation_messages(&mut self) {
         for obs in &mut self.observations {
             if let ObservationBody::Engine(fact) = &mut obs.body {

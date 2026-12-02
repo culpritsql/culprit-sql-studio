@@ -28,9 +28,11 @@ pub fn analyze_settings_original(
         return Err(invalid());
     }
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
-        snapshot.server.platform = Some(culprit_core::Platform::AzureSqlManagedInstance);
+        snapshot.server.set_platform(Some(culprit_core::Platform::AzureSqlManagedInstance));
     }
-    culprit_core::facts::postgres::set_settings_read(&mut snapshot, projection.postgres);
+    if let Some(read) = projection.postgres {
+        culprit_core::facts::postgres::set_settings_read(&mut snapshot, Some(read));
+    }
     let empty = snapshot.settings.is_empty();
     let outcome =
         snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SETTINGS).ok_or_else(invalid)?;

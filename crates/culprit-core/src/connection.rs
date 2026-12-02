@@ -102,10 +102,9 @@ pub struct ConnectionSpec {
 
 /// A file path as a person writes it, with `~/` meaning their home folder (a SQLite connection's file).
 pub fn expand_home(path: &str) -> std::path::PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
-        _ => std::path::PathBuf::from(path),
-    }
+    let Some(relative) = path.strip_prefix("~/") else { return path.into() };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(std::env::home_dir);
+    home.map_or_else(|| path.into(), |home| home.join(relative))
 }
 
 /// Hosts that may receive a Microsoft Entra ID access token for this engine. The token is valid for every Azure database the
@@ -184,6 +183,36 @@ impl ConnectionSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn expand_home_respects_home_and_falls_back_to_the_platform() {
+        const CHILD: &str = "CULPRIT_EXPAND_HOME_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let home = std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::home_dir().expect("test user has a platform home directory"));
+            assert_eq!(expand_home("~/shop.db"), home.join("shop.db"));
+            assert_eq!(expand_home("shop.db"), std::path::Path::new("shop.db"));
+            assert_eq!(expand_home("~"), std::path::Path::new("~"));
+            return;
+        }
+
+        for home in [Some("custom-home"), Some(""), None] {
+            // Only the child gets an environment override, so parallel tests keep their own HOME.
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", "connection::tests::expand_home_respects_home_and_falls_back_to_the_platform"]);
+            command.env(CHILD, "1");
+            if let Some(home) = home {
+                command.env("HOME", home);
+            } else {
+                command.env_remove("HOME");
+            }
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "HOME={home:?}\n{stdout}");
+        }
+    }
 
     struct Route;
     #[async_trait::async_trait]

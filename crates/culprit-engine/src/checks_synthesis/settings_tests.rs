@@ -402,6 +402,29 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
             assert!(finding.finding.fix.as_ref().unwrap().sql.is_none());
             assert_eq!(finding.inputs, vec![original.reference(ordinal).unwrap()]);
         }
+        let pipeline = culprit_checks::Pipeline::builtin();
+        let report = crate::collected_evidence::analyze_settings_original(&original, &pipeline).unwrap().report;
+        let platform = (format == NativeSettingsFormat::AzureSqlManagedInstanceSettings)
+            .then_some(Platform::AzureSqlManagedInstance);
+        assert_eq!(report.snapshot.server.platform(), platform);
+        assert!(culprit_core::facts::postgres::settings_read(&report.snapshot).is_none());
+
+        let mut live_snapshot = report.evidence.as_ref().unwrap().input.as_ref().clone();
+        live_snapshot.server.set_platform(platform);
+        let live = pipeline.run(live_snapshot);
+        let compatibility_summary = |report: &culprit_core::Report| {
+            report
+                .findings
+                .iter()
+                .find(|finding| finding.check == "config" && finding.subject.name == "compatibility-level")
+                .unwrap()
+                .summary
+                .clone()
+        };
+        assert_eq!(
+            (report.snapshot.server.cloud.as_deref(), compatibility_summary(&report)),
+            (live.snapshot.server.cloud.as_deref(), compatibility_summary(&live)),
+        );
     }
 }
 
