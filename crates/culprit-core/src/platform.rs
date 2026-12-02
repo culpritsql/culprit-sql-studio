@@ -5,51 +5,12 @@
 //! matching its name. Adding a platform means a variant here, its answers below, and its detection in the provider
 //! that can see it: nothing else matches on platform names.
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
 use crate::cloud::CloudProvider;
 use crate::model::Engine;
 use crate::t;
 
-/// A managed service a database runs on. A server you run yourself has none.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum Platform {
-    /// Amazon RDS for PostgreSQL, MySQL, MariaDB or SQL Server.
-    AmazonRds,
-    /// Amazon Aurora, PostgreSQL- or MySQL-compatible.
-    AmazonAurora,
-    /// Azure SQL Database: one database (or an elastic pool), without the instance around it.
-    AzureSqlDatabase,
-    AzureSqlManagedInstance,
-    /// Azure Database for PostgreSQL, MySQL or MariaDB.
-    AzureDatabase,
-    GoogleCloudSql,
-    GoogleAlloyDb,
-    Neon,
-    Supabase,
-    /// Tiger Cloud, formerly Timescale Cloud. The TimescaleDB extension also runs on self-managed PostgreSQL.
-    TigerData,
-    /// MariaDB Cloud (formerly SkySQL).
-    MariaDbCloud,
-}
-
-/// Every platform, for tests and listings.
-pub const PLATFORMS: [Platform; 11] = [
-    Platform::AmazonRds,
-    Platform::AmazonAurora,
-    Platform::AzureSqlDatabase,
-    Platform::AzureSqlManagedInstance,
-    Platform::AzureDatabase,
-    Platform::GoogleCloudSql,
-    Platform::GoogleAlloyDb,
-    Platform::Neon,
-    Platform::Supabase,
-    Platform::TigerData,
-    Platform::MariaDbCloud,
-];
+mod value;
+pub use value::{PLATFORMS, Platform};
 
 impl Platform {
     /// How a person names it: "Amazon RDS", "Azure Database for PostgreSQL".

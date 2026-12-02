@@ -1,0 +1,15 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export)]
+pub enum FileKind {
+    /// Table and index data.
+    Data,
+    /// Transaction log, WAL, redo.
+    Log,
+    /// tempdb, temporary files and tablespaces.
+    Temp,
+    Other,
+}

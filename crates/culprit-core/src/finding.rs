@@ -199,13 +199,8 @@ pub struct QueryRef {
     pub note: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct Fix {
-    pub summary: String,
-    pub sql: Option<String>,
-    pub cost: Option<String>,
-}
+mod fix;
+pub use fix::Fix;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_finding {

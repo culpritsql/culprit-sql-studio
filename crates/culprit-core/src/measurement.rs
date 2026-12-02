@@ -177,19 +177,8 @@ pub enum MeasurementSource {
     Named(String),
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MeasurementScope {
-    Database,
-    Pool,
-    Node,
-    Cluster,
-    Server,
-    Session,
-    File,
-    Unknown,
-}
+mod scope;
+pub use scope::MeasurementScope;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

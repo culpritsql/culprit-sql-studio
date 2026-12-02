@@ -162,7 +162,7 @@ impl Connector {
         // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
         // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
         let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
-        let default = Tls::parse(&security.describe(spec).default_mode)?;
+        let default = Tls::parse(&culprit_core::describe_connection_security(&security, spec).default_mode)?;
         let mut tls = mode.map(Tls::parse).transpose()?.unwrap_or(default);
         let mut base = OptsBuilder::default()
             .ip_or_hostname(host.clone())

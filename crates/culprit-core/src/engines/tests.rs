@@ -1,6 +1,8 @@
 //! What each engine says, word for word, in English: its facts as the app reads them (said from the catalog), and the
 //! advice, settings, fixes, notes and refusals the checks and surfaces ask it for.
 
+use std::borrow::Cow;
+
 use super::*;
 
 mod identifiers;

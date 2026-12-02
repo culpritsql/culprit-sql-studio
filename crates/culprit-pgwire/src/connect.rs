@@ -306,7 +306,7 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
     let security =
         culprit_core::Engine::Postgres.spec().connection_security().expect("PostgreSQL has network security settings");
-    let default = security.describe(spec).default_mode;
+    let default = culprit_core::describe_connection_security(&security, spec).default_mode;
     let mode = if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) {
         default
     } else {

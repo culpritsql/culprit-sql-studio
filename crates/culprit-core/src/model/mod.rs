@@ -7,22 +7,39 @@ use ts_rs::TS;
 #[cfg(feature = "telemetry")]
 use crate::provider::SnapshotOptions;
 
+mod capability;
+mod index_state;
+mod server;
+mod session;
 #[cfg(feature = "telemetry")]
 mod session_action;
+#[cfg(feature = "telemetry")]
+mod span;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 #[cfg(feature = "telemetry")]
 mod workload;
 
+pub use crate::dialect::grammar::strip_direction;
+pub use capability::{Ability, Capability, CapabilityAction, EngineAbilities, MissingCapability};
+pub use index_state::IndexState;
+pub use server::{ServerInfo, version_at_least};
+pub use session::{SessionAction, session_number};
+
 #[cfg(feature = "telemetry")]
 pub use session_action::{SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
 #[cfg(feature = "telemetry")]
+pub use span::{
+    SpanLength, last_span, last_span_message, log_span, log_span_message, since_reset_span, since_reset_span_message,
+    span_length, span_words, span_words_message,
+};
+
+#[cfg(feature = "telemetry")]
 pub use workload::{
     Cadence, CounterScope, CounterSet, PER_DAY_MIN_HOURS, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat,
-    QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, SpanLength, Spread, StatementActivity, StatementCost,
-    Timeline, TimelineSource, Workload, last_span, last_span_message, log_span, log_span_message, since_reset_span,
-    since_reset_span_message, span_length, span_words, span_words_message,
+    QueryTrend, QueryVariantFamily, RATE_MIN_HOURS, ScanSpan, Spread, StatementActivity, StatementCost, Timeline,
+    TimelineSource, Workload,
 };
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
@@ -82,81 +99,6 @@ impl Engine {
     }
 }
 
-/// What an engine can answer (see [`Engine::abilities`]).
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct EngineAbilities {
-    /// Sessions, blocking and the Live view.
-    pub sessions: bool,
-    /// Sampling what the server waits on right now.
-    pub wait_sample: bool,
-    /// Deadlocks it records (graphs or a counter).
-    pub deadlocks: bool,
-    /// Running a statement once and reporting what each step actually did (rows, timings).
-    pub measures_runs: bool,
-    /// Row and cost estimates in its plans.
-    pub plan_estimates: bool,
-    /// Statements that change data, from the editor.
-    pub writes: bool,
-    /// Two periods of statement history to compare (What changed).
-    pub periods: bool,
-    /// The actual plan of a statement's most recent run, kept by the engine (SQL Server 2019+).
-    pub last_actual_plan: bool,
-    /// Live per-step counters of a running statement, sent every time (SQL Server); elsewhere the plan only when asked.
-    pub operator_progress: bool,
-    /// A sign-in: a password, a token. A file opened from disk takes none.
-    pub sign_in: bool,
-}
-
-/// One of an engine's [`EngineAbilities`], to ask about it or for the reason it lacks it ([`crate::EngineSpec::refusal`]).
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum Ability {
-    Sessions,
-    WaitSample,
-    Deadlocks,
-    MeasuresRuns,
-    PlanEstimates,
-    Writes,
-    Periods,
-    LastActualPlan,
-    OperatorProgress,
-    SignIn,
-}
-
-impl Ability {
-    pub const ALL: [Ability; 10] = [
-        Ability::Sessions,
-        Ability::WaitSample,
-        Ability::Deadlocks,
-        Ability::MeasuresRuns,
-        Ability::PlanEstimates,
-        Ability::Writes,
-        Ability::Periods,
-        Ability::LastActualPlan,
-        Ability::OperatorProgress,
-        Ability::SignIn,
-    ];
-}
-
-impl EngineAbilities {
-    pub fn has(&self, ability: Ability) -> bool {
-        match ability {
-            Ability::Sessions => self.sessions,
-            Ability::WaitSample => self.wait_sample,
-            Ability::Deadlocks => self.deadlocks,
-            Ability::MeasuresRuns => self.measures_runs,
-            Ability::PlanEstimates => self.plan_estimates,
-            Ability::Writes => self.writes,
-            Ability::Periods => self.periods,
-            Ability::LastActualPlan => self.last_actual_plan,
-            Ability::OperatorProgress => self.operator_progress,
-            Ability::SignIn => self.sign_in,
-        }
-    }
-}
-
 impl fmt::Display for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.label())
@@ -178,228 +120,6 @@ impl Environment {
     pub fn is_production(self) -> bool {
         self == Environment::Production
     }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum Capability {
-    ClickHouseQueryLog,
-    QueryStore,
-    PlanCache,
-    PgStatStatements,
-    PerformanceSchema,
-    QueryPlans,
-    GenericPlans,
-    TableStats,
-    IndexUsage,
-    MissingIndexes,
-    Statistics,
-    WaitStats,
-    ResourceUsage,
-    Sessions,
-    Showplan,
-    SlowLog,
-    /// The statements and their times from a log the application's framework writes, for an engine that keeps none.
-    QueryLog,
-}
-
-impl Capability {
-    /// The label in `engine`'s own words: estimated plans are SHOWPLAN on SQL Server and EXPLAIN elsewhere.
-    pub fn label_for(self, engine: Engine) -> String {
-        match self {
-            Capability::Showplan => crate::i18n::t(engine.spec().estimated_plans_label(), &[]),
-            _ => self.label(),
-        }
-    }
-
-    /// Its stable id, as it serializes (`query-store`).
-    pub fn id(self) -> String {
-        wire_name(&self)
-    }
-
-    /// A source of statement statistics: without it a scan has no workload, and its reason says why.
-    pub fn is_workload_source(self) -> bool {
-        matches!(
-            self,
-            Capability::QueryStore
-                | Capability::PlanCache
-                | Capability::ClickHouseQueryLog
-                | Capability::PgStatStatements
-                | Capability::PerformanceSchema
-                | Capability::SlowLog
-                | Capability::QueryLog
-        )
-    }
-
-    /// What it is, as a person reads it, in the current language.
-    pub fn label(self) -> String {
-        match self {
-            Capability::ClickHouseQueryLog => crate::t!("provider.clickhouse.history"),
-            Capability::QueryStore => crate::t!("core.model.capability.query_store"),
-            Capability::PlanCache => crate::t!("core.model.capability.plan_cache"),
-            Capability::PgStatStatements => crate::t!("core.model.capability.pg_stat_statements"),
-            Capability::PerformanceSchema => crate::t!("core.model.capability.performance_schema"),
-            Capability::QueryPlans => crate::t!("core.model.capability.query_plans"),
-            Capability::GenericPlans => crate::t!("core.model.capability.generic_plans"),
-            Capability::TableStats => crate::t!("core.model.capability.table_stats"),
-            Capability::IndexUsage => crate::t!("core.model.capability.index_usage"),
-            Capability::MissingIndexes => crate::t!("core.model.capability.missing_indexes"),
-            Capability::Statistics => crate::t!("core.model.capability.statistics"),
-            Capability::WaitStats => crate::t!("core.model.capability.wait_stats"),
-            Capability::ResourceUsage => crate::t!("core.model.capability.resource_usage"),
-            Capability::Sessions => crate::t!("core.model.capability.sessions"),
-            Capability::Showplan => crate::t!("core.model.capability.showplan"),
-            Capability::SlowLog => crate::t!("core.model.capability.slow_log"),
-            Capability::QueryLog => crate::t!("core.model.capability.query_log"),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-pub struct MissingCapability {
-    pub capability: Capability,
-    pub reason: crate::LocalizedText,
-    pub fix: Option<crate::LocalizedText>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub action: Option<CapabilityAction>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[serde(deny_unknown_fields)]
-pub struct CapabilityAction {
-    pub sql: String,
-    pub detail: Option<crate::LocalizedText>,
-}
-
-impl MissingCapability {
-    pub fn new(capability: Capability, reason: impl Into<crate::i18n::Message>) -> Self {
-        Self { capability, reason: crate::LocalizedText::new(reason), fix: None, action: None }
-    }
-
-    pub fn with_fix(mut self, fix: impl Into<crate::i18n::Message>) -> Self {
-        self.fix = Some(crate::LocalizedText::new(fix));
-        self
-    }
-
-    pub fn sql(capability: Capability, reason: impl Into<crate::i18n::Message>, sql: impl Into<String>) -> Self {
-        let sql = sql.into();
-        Self::new(capability, reason).with_fix(sql.clone()).with_action(sql, None)
-    }
-
-    pub fn with_action(mut self, sql: impl Into<String>, detail: Option<crate::i18n::Message>) -> Self {
-        self.action = Some(CapabilityAction { sql: sql.into(), detail: detail.map(crate::LocalizedText::new) });
-        self
-    }
-
-    pub fn render_messages(&mut self) {
-        self.reason.render();
-        if let Some(fix) = &mut self.fix {
-            fix.render();
-        }
-        if let Some(detail) = self.action.as_mut().and_then(|action| action.detail.as_mut()) {
-            detail.render();
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct ServerInfo {
-    pub engine: Engine,
-    pub product: String,
-    pub version: String,
-    pub edition: Option<String>,
-    /// The managed service it runs on, as a person names it ("Amazon RDS"). For sentences; [`ServerInfo::platform`]
-    /// is what code asks.
-    pub cloud: Option<String>,
-    /// The managed service it runs on (`None`: a server you run yourself).
-    pub platform: Option<crate::platform::Platform>,
-    pub database: String,
-    pub database_size_bytes: Option<f64>,
-    pub started_at: Option<String>,
-    pub read_only_session: bool,
-    pub capabilities: Vec<Capability>,
-    pub missing: Vec<MissingCapability>,
-}
-
-/// Whether a server version string ("5.7.44-log", "10.5.29-MariaDB-ubu2004", "8.0.36") is at least `wanted`. Text
-/// that doesn't start with a version counts as new enough, so an unknown build is never refused for its age.
-pub fn version_at_least(version: &str, wanted: [u32; 3]) -> bool {
-    let numbers: Vec<u32> = version
-        .split(|c: char| !c.is_ascii_digit() && c != '.')
-        .next()
-        .unwrap_or_default()
-        .split('.')
-        .map_while(|p| p.parse().ok())
-        .collect();
-    if numbers.is_empty() {
-        return true;
-    }
-    let have = [0, 1, 2].map(|i| numbers.get(i).copied().unwrap_or(0));
-    have >= wanted
-}
-
-impl ServerInfo {
-    pub fn has(&self, capability: Capability) -> bool {
-        self.capabilities.contains(&capability)
-    }
-
-    /// The managed service it runs on, as the provider detected it.
-    pub fn platform(&self) -> Option<crate::platform::Platform> {
-        self.platform
-    }
-
-    /// Record the managed service it runs on, with the label `cloud` shows for it, as a provider does.
-    pub fn set_platform(&mut self, platform: Option<crate::platform::Platform>) {
-        self.platform = platform;
-        self.cloud = platform.map(|p| p.label(self.engine).to_string());
-    }
-
-    /// Whether it runs on `platform`.
-    pub fn on(&self, platform: crate::platform::Platform) -> bool {
-        self.platform() == Some(platform)
-    }
-
-    /// Whether it runs on a managed service at all: no superuser, no configuration file, no operating system.
-    pub fn is_managed(&self) -> bool {
-        self.platform.is_some()
-    }
-
-    /// The identified product, independently of the provider's execution family.
-    pub fn database_product(&self) -> Option<crate::DatabaseProduct> {
-        self.engine.spec().product(&self.product).map(|product| product.id)
-    }
-
-    /// The server's product name in sentences, from its provider's declared identities.
-    pub fn name(&self) -> &'static str {
-        self.engine.spec().product(&self.product).map_or_else(|| self.engine.label(), |product| product.label)
-    }
-
-    /// MariaDB, which Culprit reads through the MySQL provider: where the two differ (histograms, userstat, ignored
-    /// indexes), the rules ask this.
-    pub fn is_mariadb(&self) -> bool {
-        self.database_product() == Some(crate::DatabaseProduct::Mariadb)
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum IndexState {
-    Active,
-    Disabled,
-    Invalid,
-    Invisible,
-    Ignored,
-}
-
-pub fn strip_direction(column: &str) -> &str {
-    column.strip_suffix(" DESC").unwrap_or(column)
 }
 
 /// What a workload was read from. The rules that depend on it ask this, never the name in `Workload::source`: a slow
@@ -1100,28 +820,6 @@ mod telemetry_model {
 
 #[cfg(feature = "telemetry")]
 pub use telemetry_model::*;
-
-/// A numeric session id from `live()` (SQL Server spid, Postgres pid, MySQL thread id). Ids are spliced into `KILL`, so
-/// anything but digits is refused.
-pub fn session_number(session: &str) -> crate::error::Result<u64> {
-    let session = session.trim();
-    let invalid = || crate::error::Error::invalid(crate::message!("core.model.session_id", session = session));
-    if session.is_empty() || session.len() > 19 || !session.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    session.parse().map_err(|_| invalid())
-}
-
-/// Something Live can do to another session. Never offered on production connections.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum SessionAction {
-    /// Stop the statement the session is running; the session stays connected.
-    Cancel,
-    /// Close the session; its open transaction rolls back.
-    Terminate,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]

@@ -13,20 +13,27 @@ mod clickhouse;
 mod existing_index;
 #[cfg(feature = "telemetry")]
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
+mod live_values;
 mod mssql;
 mod mysql;
 mod native;
 pub use native::{NativeEngineSpec, native_spec};
 mod pg_identifiers;
+mod policy_values;
 mod postgres;
 mod presentation;
 mod products;
 mod sqlite;
+mod statement_metrics;
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
 mod timescale;
 mod yugabyte;
 
+pub use crate::dialect::grammar::SqlSyntax;
+#[cfg(feature = "telemetry")]
+pub use live_values::WaitReportPeriod;
+pub use live_values::{SessionIdFormat, WaitSampling};
 pub use mssql::QueryStoreReadMode;
 #[cfg(feature = "telemetry")]
 pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
@@ -34,14 +41,20 @@ pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
+pub use policy_values::{
+    CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    ConstraintValidation, CounterResetBasis, IndexWriteAccounting, LockCapture, LockHistory, OnlineIndexDdlKind,
+    PartitionTail, QueryFamilyGrouping, ReferencedKeyLockKind, ReplicaLagKind, SequenceAllocationAdvice, SettingChange,
+    StorageFileGrouping, StorageWaitComparison, UnstableQueryGuidance, UuidStorage,
+};
 #[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
-pub use presentation::{EvidencePresentation, StatisticsFreshness};
+pub use presentation::{Connect, EvidencePresentation, Refusal, StatisticsFreshness};
 pub use products::{DatabaseProduct, ProductFacts, ProductSpec};
+pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -50,86 +63,9 @@ use ts_rs::TS;
 use crate::dialect::Dialect;
 use crate::error::{Error, ErrorCode};
 use crate::finding::Fix;
-use crate::i18n::{self, Arg, CatalogKey, StoredCatalogKey};
+use crate::i18n::{self, Arg, CatalogKey};
 use crate::model::{Ability, Engine, EngineAbilities, ServerInfo, SessionAction, wire_name};
 use crate::{catalog_key, key, t};
-
-/// How to apply a server setting: the SQL that does it (`sp_configure`, `ALTER SYSTEM` and a reload, `SET PERSIST`,
-/// `PRAGMA`) and a sentence on where and how. A managed service changes settings in its own control instead; the checks'
-/// `setting_change` says so before asking the engine.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SettingChange {
-    /// One sentence: where and how to set it.
-    pub how: String,
-    /// The statements, on servers where they work.
-    pub sql: Option<String>,
-}
-
-/// Whether a finite last boundary establishes a finite overall partition range.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum PartitionTail {
-    FromCatalog,
-    Unbounded,
-    Unsupported,
-    Unknown,
-}
-
-/// What a collected constraint issue means to the engine, independently of SQL grammar.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum ConstraintValidation {
-    /// SQL Server's trusted constraints may inform optimization.
-    OptimizerTrust,
-    /// PostgreSQL CHECK constraints may inform constraint exclusion when its settings permit it.
-    CheckExclusion,
-    /// YSQL records deferred validation without establishing a planner consequence.
-    Deferred,
-    /// This provider does not collect constraint validation issues.
-    Unsupported,
-}
-
-/// Which native evidence can establish cleanup retention, independently of SQL grammar or engine identity.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum CleanupEvidence {
-    LoggedAndVersionedTransactions,
-    TransactionHorizons,
-    SharedUndoReadViews,
-    FileLock,
-    Unavailable,
-}
-
-/// How Live labels an already qualified native actor. This formats an identity; it does not discover one.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum SessionIdFormat {
-    NativeId,
-    NativeIdAndGeneration,
-}
-
-#[cfg(feature = "telemetry")]
-impl SessionIdFormat {
-    pub fn display(self, id: &str, generation: &str) -> String {
-        match self {
-            Self::NativeId => id.to_owned(),
-            Self::NativeIdAndGeneration => format!("{id}/{generation}"),
-        }
-    }
-}
-
-/// Recorded clocks and server metadata used to describe the waits report's period.
-#[cfg(feature = "telemetry")]
-pub struct WaitReportPeriod<'a> {
-    pub server: &'a ServerInfo,
-    /// Normalized workload window, absent when there was no workload.
-    pub workload_hours: Option<f64>,
-    pub uptime_hours: Option<f64>,
-}
 
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
 #[derive(Clone, Copy)]
@@ -144,39 +80,6 @@ pub struct EditorCatalogQueries {
 pub struct SupplementalCatalogQueries {
     pub list_tables: &'static str,
     pub columns_for: fn(&str) -> String,
-}
-
-/// What a reported table write counts when estimating secondary-index upkeep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IndexWriteAccounting {
-    Statements,
-    NonHotRows,
-    Changes,
-}
-
-/// How a source groups different texts in its native statement history.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum QueryFamilyGrouping {
-    CachedStatements,
-    NormalizedValueLists,
-}
-
-/// How an operator can capture the next lock holder after a transient wait.
-pub struct LockHistory {
-    pub capture: LockCapture,
-    pub label: &'static str,
-}
-
-pub enum LockCapture {
-    LogLockWaits,
-    SlowQueryLog,
-    Existing(&'static str),
-}
-
-#[derive(Clone, Copy)]
-pub struct UuidStorage {
-    pub data_type: &'static str,
-    pub cost_context: &'static str,
 }
 
 #[cfg(feature = "telemetry")]
@@ -714,292 +617,6 @@ pub trait EngineSpec: Send + Sync {
     }
 }
 
-/// The SQL grammar a server speaks, independently of its storage engine and measurements.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum SqlSyntax {
-    Clickhouse,
-    Mssql,
-    Postgres,
-    Mysql,
-    Sqlite,
-}
-impl SqlSyntax {
-    pub(crate) fn folds_bare_predicate_identifiers(self, qualified: bool) -> bool {
-        match self {
-            // PostgreSQL folds unquoted names. SQLite compares names case-insensitively.
-            Self::Postgres | Self::Sqlite => true,
-            // MySQL column names are case-insensitive, but database and table qualifiers depend on server settings.
-            Self::Mysql => !qualified,
-            // SQL Server follows the catalog collation. ClickHouse resolves identifiers by their spelling.
-            Self::Mssql | Self::Clickhouse => false,
-        }
-    }
-
-    pub(crate) fn dollar_quoted_strings(self) -> bool {
-        matches!(self, Self::Postgres | Self::Clickhouse)
-    }
-
-    fn setting_literal(self, value: &str) -> Option<String> {
-        if self == Self::Postgres && value.contains('\0') {
-            return None;
-        }
-        if is_unsigned_decimal(value) {
-            return Some(value.to_owned());
-        }
-        if self == Self::Mysql && value.contains(['\\', '\0', '\u{1a}']) {
-            // Hex text is independent of NO_BACKSLASH_ESCAPES and survives client NUL/EOF handling.
-            let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
-            return Some(format!("_utf8mb4 X'{hex}'"));
-        }
-        let quoted = value.replace('\'', "''");
-        Some(match self {
-            // E strings have the same meaning with either standard_conforming_strings setting.
-            Self::Postgres if value.contains('\\') => format!("E'{}'", quoted.replace('\\', "\\\\")),
-            Self::Clickhouse => format!("'{}'", quoted.replace('\\', "\\\\")),
-            Self::Mssql if !value.is_ascii() => format!("N'{quoted}'"),
-            Self::Mssql | Self::Sqlite | Self::Postgres | Self::Mysql => format!("'{quoted}'"),
-        })
-    }
-}
-
-fn is_unsigned_decimal(value: &str) -> bool {
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-    !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum WaitSampling {
-    Sessions,
-    Counters,
-}
-
-/// What the engine calls finding a statement's plan before running it: SQL Server compiles, the others plan. Messages
-/// `select` on it (`{planning, select, compiling {..} other {..}}`), so another language's words can agree with it.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum PlanningStep {
-    Planning,
-    Compiling,
-}
-
-impl PlanningStep {
-    /// The message key of its label: "Planning", "Compiling".
-    pub fn label_key(self) -> &'static str {
-        match self {
-            PlanningStep::Planning => key!("core.engines.planning.planning"),
-            PlanningStep::Compiling => key!("core.engines.planning.compiling"),
-        }
-    }
-}
-
-/// The log a statement's changes are written to before they reach the data files: PostgreSQL's WAL, the others'
-/// transaction log. Messages `select` on it (`{log, select, wal {..} other {..}}`).
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum WriteLog {
-    Unavailable,
-    Wal,
-    TransactionLog,
-}
-
-impl WriteLog {
-    /// The message key of its name in a sentence: "WAL", "log".
-    pub fn name_key(self) -> &'static str {
-        match self {
-            WriteLog::Unavailable => key!("core.engines.clickhouse.no_log"),
-            WriteLog::Wal => key!("core.engines.log.wal"),
-            WriteLog::TransactionLog => key!("core.engines.log.transaction_log"),
-        }
-    }
-
-    /// The message key of the label of what a statement wrote to it: "WAL written", "Log written".
-    pub fn written_key(self) -> &'static str {
-        match self {
-            WriteLog::Unavailable => key!("core.engines.clickhouse.no_log"),
-            WriteLog::Wal => key!("core.engines.log_written.wal"),
-            WriteLog::TransactionLog => key!("core.engines.log_written.transaction_log"),
-        }
-    }
-}
-
-/// What a statement's reads are counted in: pages on most engines, rows examined on MySQL and MariaDB (the rows the
-/// storage engine handed to the server). Messages `select` on it.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum ReadUnit {
-    RowsRead,
-    Pages,
-    RowsExamined,
-}
-
-impl ReadUnit {
-    /// The message key of a run's reads as a metric's label: "Pages read per run", "Rows examined per run".
-    pub fn per_run_key(self) -> &'static str {
-        match self {
-            ReadUnit::RowsRead => key!("core.engines.clickhouse.reads"),
-            ReadUnit::Pages => key!("common.metric.pages_read_per_run"),
-            ReadUnit::RowsExamined => key!("common.metric.rows_examined_per_run"),
-        }
-    }
-}
-
-/// What the row count of a statement that writes means: the rows it touched, the rows it changed, or (where the engine
-/// counts nothing else) the rows it returned.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-pub enum WriteRows {
-    Rows,
-    Changed,
-    Returned,
-}
-
-impl WriteRows {
-    /// The message key of a run's rows as a metric's label: "Rows changed per run".
-    pub fn per_run_key(self) -> CatalogKey<'static> {
-        match self {
-            WriteRows::Rows => catalog_key!("core.engines.write_rows.rows"),
-            WriteRows::Changed => catalog_key!("core.engines.write_rows.changed"),
-            WriteRows::Returned => catalog_key!("common.metric.rows_returned_per_run"),
-        }
-    }
-
-    /// The message key of the rows of all its runs as a metric's label: "Rows changed".
-    pub fn total_key(self) -> &'static str {
-        match self {
-            WriteRows::Rows => key!("common.metric.rows"),
-            WriteRows::Changed => key!("core.engines.write_rows.changed_total"),
-            WriteRows::Returned => key!("common.metric.rows_returned"),
-        }
-    }
-}
-
-/// Counter semantics shared with the app. Optional facts describe support; a particular scan may still lack data. Its
-/// words are message keys, said with [`i18n::t`]; a note's `{engine}` is the server's display name, including product
-/// variants such as MariaDB.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-pub struct StatementMetrics {
-    pub planning: PlanningStep,
-    /// Message key: what [`StatementMetrics::planning`] is called ("Compiling").
-    pub planning_label: Cow<'static, str>,
-    pub planning_setting: Option<Cow<'static, str>>,
-    pub compilation_history: bool,
-    pub reads: ReadUnit,
-    /// Message key: a run's reads ("Pages read per run").
-    pub reads_label: Cow<'static, str>,
-    /// What a write's row count means; `None` where the engine counts no rows for a write (MySQL).
-    pub write_rows: Option<WriteRows>,
-    /// A run's rows of a write, said in the current language when the facts were asked for ("Rows changed per run"),
-    /// for the checks that put it on a metric. The app has no use for it.
-    #[serde(skip)]
-    #[ts(skip)]
-    pub write_rows_label: Option<Cow<'static, str>>,
-    pub lock_time: bool,
-    pub log: WriteLog,
-    /// Message key: [`StatementMetrics::log`] in a sentence ("WAL").
-    pub log_name: Cow<'static, str>,
-    /// Message key: the label of what a statement wrote to it ("WAL written").
-    pub log_label: Cow<'static, str>,
-    pub missing_costs_note: Option<Cow<'static, str>>,
-    pub errors_note: Option<Cow<'static, str>>,
-    pub runtime_note: Cow<'static, str>,
-    pub runtime_histogram_note: Option<Cow<'static, str>>,
-    pub runtime_cache_note: Option<Cow<'static, str>>,
-}
-
-impl StatementMetrics {
-    /// The words for an engine's planning step, reads, write rows and log, with the run-time note of an engine whose
-    /// statistics are aggregates; its file says what else it keeps.
-    fn new(planning: PlanningStep, reads: ReadUnit, write_rows: Option<WriteRows>, log: WriteLog) -> Self {
-        Self {
-            planning,
-            planning_label: planning.label_key().into(),
-            planning_setting: None,
-            compilation_history: false,
-            reads,
-            reads_label: reads.per_run_key().into(),
-            write_rows,
-            write_rows_label: write_rows.map(|rows| i18n::t(rows.per_run_key(), &[]).into()),
-            lock_time: false,
-            log,
-            log_name: log.name_key().into(),
-            log_label: log.written_key().into(),
-            missing_costs_note: None,
-            errors_note: None,
-            runtime_note: key!("core.engines.runtime_note").into(),
-            runtime_histogram_note: None,
-            runtime_cache_note: None,
-        }
-    }
-
-    /// YSQL and PostgreSQL share these statement statistics, without sharing heap or WAL measurements.
-    fn pg_stat_statements(log: WriteLog) -> Self {
-        Self {
-            planning_setting: Some("pg_stat_statements.track_planning".into()),
-            missing_costs_note: Some(key!("core.engines.pg_stat_statements.missing_costs_note").into()),
-            runtime_note: key!("core.engines.pg_stat_statements.runtime_note").into(),
-            ..Self::new(PlanningStep::Planning, ReadUnit::Pages, Some(WriteRows::Changed), log)
-        }
-    }
-}
-
-/// Why an engine can't do something: the message and, when there's one, what to do instead, as message keys. Each is
-/// said with the engine's label as `{engine}` and the ability's id as `{ability}` ([`Engine::refused`]).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct Refusal {
-    #[ts(as = "String")]
-    pub message: StoredCatalogKey,
-    #[ts(as = "Option<String>")]
-    pub hint: Option<StoredCatalogKey>,
-}
-
-impl Refusal {
-    fn new(message: CatalogKey<'static>, hint: Option<CatalogKey<'static>>) -> Refusal {
-        Refusal { message: i18n::store_catalog_key(message), hint: hint.map(i18n::store_catalog_key) }
-    }
-
-    /// "PostgreSQL can't do this (last actual plan)": for an ability an engine has nothing better to say about.
-    fn cant() -> Refusal {
-        Refusal::new(catalog_key!("core.engines.refusal.cant"), None)
-    }
-}
-
-/// How a person connects to an engine: the file they choose, or what they paste and how Culprit reads it.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct Connect {
-    /// The engine where a person picks it, with what else it serves: "MySQL / MariaDB".
-    pub choice: String,
-    /// The database is a file on this computer (SQLite), chosen rather than pasted.
-    pub file: bool,
-    /// Whether Culprit can forward this connection over an SSH jump host.
-    pub ssh: bool,
-    /// What to paste, or the path to type, as an example.
-    pub example: String,
-    /// Message key: what Culprit reads, in a sentence.
-    pub accepts: String,
-}
-
-impl Connect {
-    fn server(choice: &str, example: &str, accepts: &'static str) -> Connect {
-        Connect { choice: choice.into(), file: false, ssh: true, example: example.into(), accepts: accepts.into() }
-    }
-
-    fn without_ssh(mut self) -> Connect {
-        self.ssh = false;
-        self
-    }
-}
-
 /// Everything the app needs to know about an engine without a connection: written to `app/src/gen/engines.json`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -1127,111 +744,6 @@ impl Engine {
             distributed_query_workers: spec.distributed_query_workers(),
         }
     }
-}
-
-/// Built-in multi-engine check families supported by an engine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CheckSupport {
-    pub deadlocks: bool,
-    pub over_indexed: bool,
-    pub index_usage_or_filtered: bool,
-    pub scan_heavy: bool,
-    pub btree_duplicate_or_fk: bool,
-    pub stale_stats: bool,
-    pub config: bool,
-    pub server_posture: bool,
-    pub network_and_backup_posture: bool,
-    pub operational_signals: bool,
-    pub chatty_query: bool,
-    pub query_plans_or_regression: bool,
-    pub failing_query: bool,
-    pub large_rows_or_log_or_planning: bool,
-    pub untrusted_or_query_family: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CounterResetBasis {
-    ServerRestart,
-    CompareWithServerStart,
-    AlwaysResetTimestamp,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SequenceAllocationAdvice {
-    CounterSequence(String),
-    BatchInserts(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReferencedKeyLockKind {
-    KeyShare,
-    Shared,
-    InspectQuery,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StorageWaitComparison {
-    None,
-    Checkpoint,
-    LogAndStorage,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnstableQueryGuidance {
-    pub verify_log_key: &'static str,
-    pub storage_wait_key: &'static str,
-    pub referenced_lock: ReferencedKeyLockKind,
-    pub query_store_waits_only: bool,
-    pub can_log_slow_waits: bool,
-    pub storage_comparison: StorageWaitComparison,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnDetail {
-    None,
-    Static(&'static str),
-    PostgresSessionLength,
-    MssqlPooledReuse,
-    MysqlThreadCacheMisses,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionChurnFix {
-    Static(&'static str),
-    MysqlThreadCache,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ConnectionChurnSpec {
-    pub min_per_second: f64,
-    pub check_long_session_length: bool,
-    pub check_high_pooled_reuse: bool,
-    pub check_thread_cache: bool,
-    pub detail: ConnectionChurnDetail,
-    pub fix: ConnectionChurnFix,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplicaLagKind {
-    WalSlots,
-    BinlogRelay,
-    TransactionLogRedo,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StorageFileGrouping {
-    MssqlDatabaseFiles,
-    PostgresClusterFiles,
-    NamedFiles,
-}
-
-/// Online/non-blocking index DDL mechanism supported by an engine's SQL grammar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnlineIndexDdlKind {
-    None,
-    PostgresConcurrently,
-    MssqlOnlineOn,
-    MysqlInplaceLockNone,
 }
 
 /// A sentence about a period of `hours`, worded whole per unit as [`crate::span_words`] rounds it.

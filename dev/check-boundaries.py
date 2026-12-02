@@ -1838,13 +1838,15 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-core/src/coverage.rs": ("i18n::t(self.reads)", "Message::catalog(source.reads)", "Message::catalog(source.reads)"),
     "crates/culprit-core/src/derived_diagnosis/redaction.rs": ("Message::Catalog",),
     "crates/culprit-core/src/engines/mod.rs": (
-        "i18n::t(key)", "i18n::t(rows.per_run_key())", "i18n::t(i18n::borrow_catalog_key(&r.message))",
+        "i18n::t(key)", "i18n::t(i18n::borrow_catalog_key(&r.message))",
         "i18n::t(i18n::borrow_catalog_key(&hint))", "i18n::t(key)",
     ),
+    "crates/culprit-core/src/engines/statement_metrics.rs": ("i18n::t(rows.per_run_key())",),
     "crates/culprit-core/src/events.rs": ("i18n::t(key)",),
     "crates/culprit-core/src/finding.rs": ("i18n::t(key)", "i18n::t(key)"),
-    "crates/culprit-core/src/model/mod.rs": ("i18n::t(engine.spec().estimated_plans_label())",),
-    "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)", "Message::catalog(key)"),
+    "crates/culprit-core/src/model/capability.rs": ("i18n::t(engine.spec().estimated_plans_label())",),
+    "crates/culprit-core/src/model/span.rs": ("Message::catalog(key)",),
+    "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)",),
     "crates/culprit-core/src/redact/mod.rs": ("Message::Catalog", "Message::Catalog"),
     "crates/culprit-core/src/waits.rs": ("i18n::t(reason)", "i18n::t(reason)"),
     # Unit/month dispatch and previously recorded, locally built messages.

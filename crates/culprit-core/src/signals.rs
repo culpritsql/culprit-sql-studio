@@ -60,6 +60,11 @@ pub struct DocdbIndex {
 }
 
 #[cfg(feature = "telemetry")]
+mod file_kind;
+#[cfg(feature = "telemetry")]
+pub use file_kind::FileKind;
+
+#[cfg(feature = "telemetry")]
 mod telemetry_signals {
     use super::*;
 
@@ -160,19 +165,6 @@ mod telemetry_signals {
                 q.costs.get_or_insert_with(QueryCosts::default).row_bytes = Some(width);
             }
         }
-    }
-
-    #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-    #[serde(rename_all = "kebab-case")]
-    #[ts(export)]
-    pub enum FileKind {
-        /// Table and index data.
-        Data,
-        /// Transaction log, WAL, redo.
-        Log,
-        /// tempdb, temporary files and tablespaces.
-        Temp,
-        Other,
     }
 
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

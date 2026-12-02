@@ -7,16 +7,13 @@
 
 pub mod aws;
 
+#[cfg(feature = "telemetry")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "telemetry")]
 use ts_rs::TS;
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum CloudProvider {
-    Aws,
-    Azure,
-}
+mod provider;
+pub use provider::CloudProvider;
 
 #[cfg(feature = "telemetry")]
 mod telemetry_cloud {
