@@ -5,7 +5,7 @@ use super::*;
 mod execution_profile;
 #[cfg(feature = "telemetry")]
 mod performance_counters;
-use crate::dialect::{NewIndex, Online, included, keys, unique};
+use crate::dialect::{IndexKeys, NewIndex, Online, included, unique};
 use crate::model::Capability;
 
 pub(super) struct Mssql;
@@ -833,13 +833,13 @@ impl Dialect for Mssql {
         format!("[{}]", ident.replace(']', "]]"))
     }
 
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let mut sql = format!(
             "CREATE {}NONCLUSTERED INDEX {}\n    ON {} ({})",
             unique(index),
             self.quote(index.name),
             index.target,
-            keys(self, index)
+            key_source.render(self, index, false)
         );
         let include = included(self, index);
         if !include.is_empty() {

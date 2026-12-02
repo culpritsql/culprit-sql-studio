@@ -944,3 +944,43 @@ fn sqlite_explain_refuses_pragmas_but_preserves_read_plans() {
         assert_eq!(read_only_statement(sql, engine).unwrap(), sql);
     }
 }
+
+#[test]
+fn statement_spans_skip_empty_statements_and_comment_trivia_in_each_mode() {
+    let sql = " ; /* leading */ SELECT 'é;'; # hold; DROP INDEX idx;\n SELECT 2 # trailing";
+    let first = sql.find("SELECT").unwrap();
+    let second = sql.find("SELECT 2").unwrap();
+    let readings = statement_spans(sql, Engine::Mysql.sql_syntax());
+    assert_eq!(readings.len(), 4);
+    for spans in readings {
+        assert_eq!(spans, [first..first + "SELECT 'é;';".len(), second..second + "SELECT 2".len()]);
+    }
+    assert!(statement_spans("# hold; SELECT 1;", Engine::Mysql.sql_syntax()).iter().all(Vec::is_empty));
+}
+
+#[test]
+fn statement_spans_keep_each_mode_and_its_completed_prefix() {
+    let postgres = Engine::Postgres.sql_syntax();
+    let escaped = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
+    let readings = statement_spans(escaped, postgres);
+    assert_eq!(readings.len(), 2);
+    for spans in readings {
+        let end = escaped.find(" VACUUM").unwrap();
+        assert_eq!(spans, [0..end, end + 1..escaped.len()]);
+    }
+
+    let sql = r"SELECT 1; SELECT 'C:\'; VACUUM FULL orders; rest';";
+    let readings = statement_spans(sql, postgres);
+    let statements = |mode: usize| readings[mode].iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>();
+    assert_eq!(statements(0), ["SELECT 1;", r"SELECT 'C:\'; VACUUM FULL orders; rest';"]);
+    assert_eq!(statements(1), ["SELECT 1;", r"SELECT 'C:\';", "VACUUM FULL orders;"]);
+
+    let mysql = Engine::Mysql.sql_syntax();
+    let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
+    let readings = statement_spans(sql, mysql);
+    let statements = |mode: usize| readings[mode].iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>();
+    assert_eq!(statements(0), [sql]);
+    for mode in [1, 2, 3] {
+        assert_eq!(statements(mode), [r#"SELECT "C:\";"#, "SELECT 2;"]);
+    }
+}

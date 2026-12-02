@@ -24,7 +24,7 @@ pub use inspect::{
     creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, isolated_counter_update,
     limit_count, offset_count, table_aliases, table_aliases_for_syntax, tables_in,
 };
-pub(crate) use lexer::{DoubleQuote, strip_outer_parens};
+pub(crate) use lexer::{DoubleQuote, invisible, strip_outer_parens};
 pub use lexer::{
     LexError, balanced_parens, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier,
     dollar_quoted_end, dollar_tag, identifier_parts, line_end, quoted_end, skip_quoted_bytes, split_top_level_and,
@@ -36,7 +36,8 @@ pub use mssql::*;
 pub use predicate::same_predicate;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
 pub use safety::{
-    check, is_session_statement, read_only_statement, reads_only, single_statement, without_parameter_list,
+    check, is_session_statement, read_only_statement, reads_only, single_statement, statement_spans,
+    without_parameter_list,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

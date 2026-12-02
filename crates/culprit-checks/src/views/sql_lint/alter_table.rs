@@ -9,7 +9,9 @@ use culprit_core::{
 use crate::support::{base_score, finding, subject};
 
 use super::index_ddl::{check_workload_references, has_mysql_online_ddl};
-use super::lex::{append_sql_clause, compact_sql, parse_paren_list, split_top_level_commas, tokenize};
+use super::lex::{compact_sql, parse_paren_list, split_top_level_commas, tokenize};
+use super::rewrite::{AcceptedStatement, RewriteInput, Shape};
+use super::target::established_table;
 use super::{
     GB, HIGH_TABLE_ROWS, ScriptContext, find_table, is_large_table, push_table_metrics, table_bytes, table_matches,
     table_rows, table_size_label, unquote_ident,
@@ -63,6 +65,7 @@ pub(super) fn check_alter_table(
     snapshot: &Snapshot,
     stmt: &str,
     tokens: &[String],
+    rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
 ) {
@@ -77,10 +80,8 @@ pub(super) fn check_alter_table(
     if upper.get(pos).map(String::as_str) == Some("ONLY") {
         pos += 1;
     }
-    let Some(raw_table) = tokens.get(pos) else {
-        return;
-    };
-    let Some(table) = find_table(snapshot, raw_table) else {
+    let Some(table_token) = tokens.get(pos) else { return };
+    let Some(table) = find_table(snapshot, table_token) else {
         return;
     };
     if pos + 1 >= tokens.len() {
@@ -88,7 +89,15 @@ pub(super) fn check_alter_table(
     }
 
     let before_count = findings.len();
-    let scope = AlterTableScope { snapshot, stmt, table, ctx, before_count };
+    let scope = AlterTableScope {
+        snapshot,
+        stmt,
+        table,
+        table_token: rewrite.alter_target.map_or("<table>", |name| name.text),
+        edit: rewrite.accepted.as_ref(),
+        ctx,
+        before_count,
+    };
     for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
         check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
     }
@@ -121,10 +130,12 @@ pub(super) fn check_alter_table(
         f.impact.set_label(size.clone());
         f.title = t!("view.sql_lint.mysql_online_ddl.title", table = &table.name, size = &size);
         f.summary = t!("view.sql_lint.mysql_online_ddl.summary", sql = compact_sql(stmt), table = &qual, size = size);
-        let can_append = !upper.iter().any(|t| matches!(t.as_str(), "ALGORITHM" | "LOCK"));
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.mysql_online_ddl.fix"),
-            sql: can_append.then(|| append_sql_clause(stmt, ", ALGORITHM=INPLACE, LOCK=NONE;")),
+            sql: scope.edit.and_then(|edit| {
+                let Shape::AddColumn(name) = edit.shape else { return None };
+                established_table(snapshot, name, table).then(|| edit.append(", ALGORITHM=INPLACE, LOCK=NONE"))
+            }),
             cost: None,
         });
         push_table_metrics(&mut f, rows, bytes);
@@ -137,6 +148,8 @@ struct AlterTableScope<'a> {
     snapshot: &'a Snapshot,
     stmt: &'a str,
     table: &'a TableStat,
+    table_token: &'a str,
+    edit: Option<&'a AcceptedStatement<'a>>,
     ctx: &'a ScriptContext<'a>,
     before_count: usize,
 }
@@ -369,13 +382,14 @@ fn check_postgres_constraint_additions(
     let is_unique = upper.iter().any(|t| t == "UNIQUE");
     let is_pk = upper.windows(2).any(|w| w == ["PRIMARY", "KEY"]);
     let has_using_index = upper.windows(2).any(|w| w == ["USING", "INDEX"]);
+    let constraint_token = tokens.get(2).filter(|_| upper.get(1).is_some_and(|word| word == "CONSTRAINT"));
+    let constraint_display = |kind: &str| {
+        constraint_token.map_or_else(|| kind.to_ascii_lowercase().replace(' ', "-"), |token| unquote_ident(token))
+    };
+    let constraint_sql = constraint_token.map_or("<constraint_name>", String::as_str);
     if (is_fk || is_check) && !has_not_valid {
         let kind = if is_fk { "FOREIGN KEY" } else { "CHECK" };
-        let cname = if upper.get(1).map(String::as_str) == Some("CONSTRAINT") {
-            tokens.get(2).map(|s| unquote_ident(s)).unwrap_or_else(|| kind.to_ascii_lowercase().replace(' ', "-"))
-        } else {
-            kind.to_ascii_lowercase().replace(' ', "-")
-        };
+        let cname = constraint_display(kind);
         let mut f = finding(
             "sql-lint",
             &format!("unvalidated-constraint:{qual}:{cname}"),
@@ -401,7 +415,7 @@ fn check_postgres_constraint_additions(
             summary: t!(
                 "view.sql_lint.unvalidated_constraint.fix",
                 kind = kind,
-                validate = format!("ALTER TABLE {qual} VALIDATE CONSTRAINT {cname};")
+                validate = format!("ALTER TABLE {} VALIDATE CONSTRAINT {};", scope.table_token, constraint_sql)
             ),
             sql: None,
             cost: None,
@@ -411,11 +425,7 @@ fn check_postgres_constraint_additions(
         findings.push(f);
     } else if (is_unique || is_pk) && !has_using_index {
         let kind = if is_pk { "PRIMARY KEY" } else { "UNIQUE" };
-        let cname = if upper.get(1).map(String::as_str) == Some("CONSTRAINT") {
-            tokens.get(2).map(|s| unquote_ident(s)).unwrap_or_else(|| kind.to_ascii_lowercase().replace(' ', "-"))
-        } else {
-            kind.to_ascii_lowercase().replace(' ', "-")
-        };
+        let cname = constraint_display(kind);
         let mut f = finding(
             "sql-lint",
             &format!("blocking-unique-constraint:{qual}:{cname}"),
@@ -440,7 +450,10 @@ fn check_postgres_constraint_additions(
         f.fix = Some(Fix {
             summary: t!(
                 "view.sql_lint.blocking_unique.fix",
-                attach = format!("ALTER TABLE {qual} ADD CONSTRAINT {cname} {kind} USING INDEX <index_name>;")
+                attach = format!(
+                    "ALTER TABLE {} ADD CONSTRAINT {} {kind} USING INDEX <index_name>;",
+                    scope.table_token, constraint_sql
+                )
             ),
             sql: None,
             cost: None,
@@ -486,7 +499,7 @@ fn check_add_volatile_default(
         let bytes = table_bytes(table);
         let qual = table.qualified();
         let col_name = unquote_ident(raw_col);
-        let fn_display = tokens[fn_idx].clone();
+        let fn_display = &tokens[fn_idx];
         let mut f = finding(
             "sql-lint",
             &format!("volatile-default:{qual}.{col_name}"),
@@ -503,7 +516,7 @@ fn check_add_volatile_default(
         f.title = t!(
             "view.sql_lint.volatile_default.title",
             column = format!("{}.{col_name}", table.name),
-            function = &fn_display,
+            function = fn_display,
             size = &size
         );
         f.summary = t!(
@@ -512,13 +525,14 @@ fn check_add_volatile_default(
             column = &col_name,
             table = &qual,
             size = size,
-            function = &fn_display
+            function = fn_display
         );
         f.fix = Some(Fix {
             summary: t!(
                 "view.sql_lint.volatile_default.fix",
                 column = &col_name,
-                set_default = format!("ALTER TABLE {qual} ALTER COLUMN {col_name} SET DEFAULT {fn_display}();")
+                set_default =
+                    format!("ALTER TABLE {} ALTER COLUMN {raw_col} SET DEFAULT {fn_display}();", scope.table_token)
             ),
             sql: None,
             cost: None,
@@ -709,15 +723,20 @@ fn check_foreign_key_addition(
             parent = raw_parent,
             name = &child_table.name
         );
-        let pg_in_tx = ctx.in_transaction
-            && snapshot.server.engine.spec().online_index_ddl() == OnlineIndexDdlKind::PostgresConcurrently;
+        let spec = snapshot.server.engine.spec();
+        let pg_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::PostgresConcurrently;
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
-            sql: (!pg_in_tx)
-                .then(|| {
-                    crate::support::create_index_sql(snapshot, &child_table.schema, &child_table.name, child_cols, &[])
-                })
-                .flatten(),
+            sql: scope.edit.filter(|_| !pg_in_tx).and_then(|edit| {
+                let Shape::AddForeignKey { table: name, keys } = &edit.shape else { return None };
+                if !established_table(snapshot, *name, child_table)
+                    || !keys.iter().copied().map(unquote_ident).eq(child_cols.iter().map(String::as_str))
+                    || keys.iter().any(|key| spec.is_reserved_identifier(key))
+                {
+                    return None;
+                }
+                crate::support::create_statement_index_sql(snapshot, child_table, name.text, child_cols, keys)
+            }),
             cost: None,
         });
         f.verify = vec![t!("view.sql_lint.unindexed_fk.verify")];

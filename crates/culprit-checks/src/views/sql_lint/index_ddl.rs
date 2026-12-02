@@ -5,13 +5,12 @@ use culprit_core::{Actionability, Category, Confidence, Finding, Fix, Severity, 
 
 use crate::support::{base_score, finding, subject, supports_online_index};
 
-use super::lex::{
-    append_sql_clause, compact_sql, contains_identifier, ends_with_line_comment, find_keyword_outside_comments,
-    parse_paren_list, tokenize,
-};
+use super::lex::{compact_sql, contains_identifier, parse_paren_list, tokenize};
+use super::rewrite::{AcceptedStatement, Shape};
+use super::target::{established_index, established_table};
 use super::{
-    GB, HIGH_TABLE_ROWS, find_table, is_large_table, postgres_qualified_index, push_table_metrics,
-    supports_concurrent_index, table_bytes, table_rows, table_size_label, unquote_ident,
+    GB, HIGH_TABLE_ROWS, find_table, is_large_table, push_table_metrics, supports_concurrent_index, table_bytes,
+    table_rows, table_size_label, unquote_ident,
 };
 
 pub(super) fn check_concurrent_in_tx(
@@ -80,6 +79,7 @@ pub(super) fn check_drop_or_truncate(
     stmt: &str,
     tokens: &[String],
     upper: &[String],
+    edit: Option<&AcceptedStatement<'_>>,
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -94,11 +94,8 @@ pub(super) fn check_drop_or_truncate(
             let Some(raw_idx) = tokens.get(pos) else { return };
             let idx_clean = unquote_ident(raw_idx);
             let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
-            let on_table = upper
-                .iter()
-                .position(|t| t == "ON")
-                .and_then(|on_pos| tokens.get(on_pos + 1))
-                .and_then(|raw_tbl| find_table(snapshot, raw_tbl));
+            let on_pos = upper.iter().position(|t| t == "ON").map(|pos| pos + 1);
+            let on_table = on_pos.and_then(|pos| tokens.get(pos)).and_then(|raw_tbl| find_table(snapshot, raw_tbl));
             let Some(ix) = snapshot.indexes.iter().find(|i| {
                 i.name.eq_ignore_ascii_case(idx_leaf)
                     && on_table.is_none_or(|t| {
@@ -150,7 +147,16 @@ pub(super) fn check_drop_or_truncate(
                 );
                 f.fix = Some(Fix {
                     summary: t!("view.sql_lint.drop_index.mysql.fix"),
-                    sql: Some(engine.dialect().drop_index(&ix.schema, &ix.table, &ix.name)),
+                    sql: edit.and_then(|edit| {
+                        let Shape::DropTableIndex { index, table: name } = edit.shape else { return None };
+                        if !established_table(snapshot, name, table)
+                            || !established_index(snapshot, index, ix, table, true)
+                        {
+                            return None;
+                        }
+                        let replacement = engine.dialect().drop_index_from_tokens(name.text, index.text)?;
+                        Some(edit.replace(replacement.strip_suffix(';')?))
+                    }),
                     cost: None,
                 });
                 f.verify = vec![t!("view.sql_lint.drop_index.mysql.verify")];
@@ -164,12 +170,13 @@ pub(super) fn check_drop_or_truncate(
                     table = &qual,
                     size = size
                 );
-                let multi_drop = upper.iter().any(|t| t == ",");
-                let q_idx = postgres_qualified_index(&ix.schema, &ix.name);
                 f.fix = Some(Fix {
                     summary: t!("view.sql_lint.drop_index.postgres.fix"),
-                    sql: (!in_transaction && !multi_drop)
-                        .then(|| format!("DROP INDEX CONCURRENTLY IF EXISTS {q_idx};")),
+                    sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                        let Shape::DropIndex(name) = edit.shape else { return None };
+                        established_index(snapshot, name, ix, table, false)
+                            .then(|| edit.replace(&format!("DROP INDEX CONCURRENTLY IF EXISTS {}", name.text)))
+                    }),
                     cost: Some(t!("view.sql_lint.drop_index.postgres.cost")),
                 });
                 f.verify = vec![t!("view.sql_lint.drop_index.postgres.verify")];
@@ -288,6 +295,7 @@ pub(super) fn check_maintenance(
     stmt: &str,
     tokens: &[String],
     upper: &[String],
+    edit: Option<&AcceptedStatement<'_>>,
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -354,7 +362,11 @@ pub(super) fn check_maintenance(
             f.summary = t!("view.sql_lint.vacuum_full.summary", sql = compact_sql(stmt), table = &qual, size = size);
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.vacuum_full.fix"),
-                sql: Some(format!("VACUUM (ANALYZE) {qual};")),
+                sql: edit.and_then(|edit| {
+                    let Shape::Vacuum(name) = edit.shape else { return None };
+                    established_table(snapshot, name, table)
+                        .then(|| edit.replace(&format!("VACUUM (ANALYZE) {}", name.text)))
+                }),
                 cost: None,
             });
             push_table_metrics(&mut f, rows, bytes);
@@ -443,7 +455,11 @@ pub(super) fn check_maintenance(
                         t!("view.sql_lint.reindex_table.summary", sql = compact_sql(stmt), table = &qual, size = size);
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_table.fix"),
-                        sql: (!in_transaction).then(|| format!("REINDEX TABLE CONCURRENTLY {qual};")),
+                        sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                            let Shape::ReindexTable(name) = edit.shape else { return None };
+                            established_table(snapshot, name, table)
+                                .then(|| edit.replace(&format!("REINDEX TABLE CONCURRENTLY {}", name.text)))
+                        }),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
                     });
                     push_table_metrics(&mut f, rows, bytes);
@@ -486,10 +502,13 @@ pub(super) fn check_maintenance(
                         table = &qual,
                         size = size
                     );
-                    let q_idx = postgres_qualified_index(&ix.schema, &ix.name);
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_index.fix"),
-                        sql: (!in_transaction).then(|| format!("REINDEX INDEX CONCURRENTLY {q_idx};")),
+                        sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                            let Shape::ReindexIndex(name) = edit.shape else { return None };
+                            established_index(snapshot, name, ix, table, false)
+                                .then(|| edit.replace(&format!("REINDEX INDEX CONCURRENTLY {}", name.text)))
+                        }),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
                     });
                     push_table_metrics(&mut f, rows, bytes);
@@ -507,6 +526,7 @@ pub(super) fn check_create_index(
     snapshot: &Snapshot,
     stmt: &str,
     tokens: &[String],
+    edit: Option<&AcceptedStatement<'_>>,
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -558,13 +578,17 @@ pub(super) fn check_create_index(
     let size = table_size_label(rows, bytes);
     f.impact.set_label(size.clone());
     let sql = compact_sql(stmt);
+    let accepted = edit.and_then(|edit| {
+        let Shape::CreateIndex { table: name, index_keyword_end } = edit.shape else { return None };
+        established_table(snapshot, name, table).then_some((edit, index_keyword_end))
+    });
     match online_ddl {
         OnlineIndexDdlKind::PostgresConcurrently => {
             f.title = t!("view.sql_lint.create_index.postgres.title", table = &table.name, size = &size);
             f.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.create_index.postgres.fix"),
-                sql: (!in_transaction).then(|| suggest_concurrent_index(stmt)).flatten(),
+                sql: accepted.filter(|_| !in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY")),
                 cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
             });
         }
@@ -573,7 +597,7 @@ pub(super) fn check_create_index(
             f.summary = t!("view.sql_lint.create_index.mssql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.create_index.mssql.fix"),
-                sql: suggest_mssql_online_index(stmt, &upper),
+                sql: accepted.map(|(edit, _)| edit.append(" WITH (ONLINE = ON)")),
                 cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
             });
         }
@@ -582,7 +606,7 @@ pub(super) fn check_create_index(
             f.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.create_index.mysql.fix"),
-                sql: suggest_mysql_online_index(stmt, &upper),
+                sql: accepted.map(|(edit, _)| edit.append(" ALGORITHM=INPLACE LOCK=NONE")),
                 cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
             });
         }
@@ -677,35 +701,4 @@ pub(super) fn has_mssql_online_on(upper: &[String]) -> bool {
 pub(super) fn has_mysql_online_ddl(upper: &[String]) -> bool {
     upper.windows(3).any(|w| w == ["LOCK", "=", "NONE"] || w == ["ALGORITHM", "=", "INSTANT"])
         || upper.windows(2).any(|w| w == ["LOCK", "NONE"] || w == ["ALGORITHM", "INSTANT"])
-}
-
-fn suggest_mysql_online_index(stmt: &str, upper: &[String]) -> Option<String> {
-    if upper.iter().any(|t| matches!(t.as_str(), "ALGORITHM" | "LOCK")) {
-        return None;
-    }
-    Some(append_sql_clause(stmt, " ALGORITHM=INPLACE LOCK=NONE;"))
-}
-
-fn suggest_concurrent_index(stmt: &str) -> Option<String> {
-    let trimmed = stmt.trim().trim_end_matches(';').trim_end();
-    let create_pos = find_keyword_outside_comments(trimmed, "CREATE")?;
-    let idx_pos = find_keyword_outside_comments(trimmed, "INDEX")?;
-    if idx_pos <= create_pos || find_keyword_outside_comments(trimmed, "CONCURRENTLY").is_some() {
-        return None;
-    }
-    let is_unique = find_keyword_outside_comments(&trimmed[create_pos..idx_pos], "UNIQUE").is_some();
-    let rest = trimmed[idx_pos + "INDEX".len()..].trim_start();
-    if rest.is_empty() {
-        return None;
-    }
-    let head = if is_unique { "CREATE UNIQUE INDEX CONCURRENTLY " } else { "CREATE INDEX CONCURRENTLY " };
-    let sep = if ends_with_line_comment(rest) { "\n;" } else { ";" };
-    Some(format!("{head}{rest}{sep}"))
-}
-
-fn suggest_mssql_online_index(stmt: &str, upper: &[String]) -> Option<String> {
-    if upper.iter().any(|t| t == "WITH") {
-        return None;
-    }
-    Some(append_sql_clause(stmt, " WITH (ONLINE = ON);"))
 }

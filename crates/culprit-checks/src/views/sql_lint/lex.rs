@@ -1,7 +1,8 @@
 //! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
 //! built on [`culprit_core::sql`] lexical primitives.
 
-use culprit_core::sql::{block_comment_end, dollar_quoted_end, dollar_tag, line_end};
+use culprit_core::SqlSyntax;
+use culprit_core::sql::dollar_tag;
 
 use super::unquote_ident;
 
@@ -23,13 +24,22 @@ pub(super) fn contains_identifier(sql_text: &str, ident: &str) -> bool {
     })
 }
 
-pub(super) fn split_statements(sql: &str) -> Vec<String> {
-    split_statement_spans(sql).into_iter().map(|(_, _, s)| s).collect()
+pub(super) fn split_statements(sql: &str, syntax: SqlSyntax) -> Vec<String> {
+    split_statement_spans(sql, syntax).into_iter().map(|span| span.statement).collect()
 }
 
 fn parse_dollar_tag_str(sql: &str) -> Option<&str> {
     let tag = dollar_tag(sql.as_bytes(), 0)?;
     std::str::from_utf8(tag).ok()
+}
+
+fn single_quote_escapes(syntax: SqlSyntax, before_quote: &str) -> bool {
+    if syntax != SqlSyntax::Postgres {
+        return matches!(syntax, SqlSyntax::Mysql | SqlSyntax::Clickhouse);
+    }
+    let mut preceding = before_quote.chars().rev();
+    matches!(preceding.next(), Some('E' | 'e'))
+        && preceding.next().is_none_or(|ch| !ch.is_alphanumeric() && !matches!(ch, '_' | '$'))
 }
 
 fn skip_nested_block_comment(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) {
@@ -49,13 +59,24 @@ fn skip_nested_block_comment(chars: &mut std::iter::Peekable<std::str::CharIndic
     }
 }
 
-pub(super) fn split_statement_spans(sql: &str) -> Vec<(usize, usize, String)> {
+pub(super) struct StatementSpan {
+    pub start: usize,
+    pub end: usize,
+    pub statement: String,
+    /// The enclosing source segment includes trivia omitted from the diagnostic span.
+    pub segment_start: usize,
+    pub segment_end: usize,
+}
+
+pub(super) fn split_statement_spans(sql: &str, syntax: SqlSyntax) -> Vec<StatementSpan> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut stmt_start: Option<usize> = None;
     let mut stmt_end: usize = 0;
+    let mut segment_start = 0;
     let mut chars = sql.char_indices().peekable();
     let mut in_single = false;
+    let mut backslash_escapes = false;
     let mut in_double = false;
     let mut in_backtick = false;
     let mut in_bracket = false;
@@ -75,7 +96,7 @@ pub(super) fn split_statement_spans(sql: &str) -> Vec<(usize, usize, String)> {
             }
             continue;
         }
-        if in_single && c == '\\' {
+        if in_single && backslash_escapes && c == '\\' {
             current.push(c);
             if let Some((end_i, next_c)) = chars.next() {
                 current.push(next_c);
@@ -120,15 +141,30 @@ pub(super) fn split_statement_spans(sql: &str) -> Vec<(usize, usize, String)> {
                 if !trimmed.is_empty()
                     && let Some(start) = stmt_start.take()
                 {
-                    out.push((start, idx + 1, trimmed.to_string()));
+                    out.push(StatementSpan {
+                        start,
+                        end: idx + 1,
+                        statement: trimmed.into(),
+                        segment_start,
+                        segment_end: idx + 1,
+                    });
                 }
                 current.clear();
                 stmt_start = None;
+                segment_start = idx + 1;
                 continue;
             }
         }
         if c == '\'' && !in_double && !in_backtick && !in_bracket {
+            if in_single && let Some((end, _)) = chars.next_if(|(_, next)| *next == '\'') {
+                current.push_str("''");
+                stmt_end = end + 1;
+                continue;
+            }
             in_single = !in_single;
+            if in_single {
+                backslash_escapes = single_quote_escapes(syntax, &sql[..idx]);
+            }
         } else if c == '"' && !in_single && !in_backtick && !in_bracket {
             in_double = !in_double;
         } else if c == '`' && !in_single && !in_double && !in_bracket {
@@ -158,7 +194,13 @@ pub(super) fn split_statement_spans(sql: &str) -> Vec<(usize, usize, String)> {
     if !trimmed.is_empty()
         && let Some(start) = stmt_start.take()
     {
-        out.push((start, stmt_end, trimmed.to_string()));
+        out.push(StatementSpan {
+            start,
+            end: stmt_end,
+            statement: trimmed.into(),
+            segment_start,
+            segment_end: sql.len(),
+        });
     }
     out
 }
@@ -322,141 +364,4 @@ pub(super) fn split_top_level_commas<'a>(
         out.push((&tokens[start..], &upper[start..]));
     }
     out
-}
-
-fn scan_outside_quotes_and_comments(
-    sql: &str,
-    mut on_unquoted_byte: impl FnMut(&[u8], usize) -> bool,
-    mut on_line_comment: impl FnMut(&[u8], usize, usize) -> bool,
-) -> Option<usize> {
-    let bytes = sql.as_bytes();
-    let mut i = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut in_backtick = false;
-    let mut in_bracket = false;
-    while i < bytes.len() {
-        if in_single && bytes[i] == b'\\' {
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if !in_single && !in_double && !in_backtick && !in_bracket {
-            if bytes[i] == b'$'
-                && let Some(tag) = dollar_tag(bytes, i)
-            {
-                i = dollar_quoted_end(bytes, i, tag).unwrap_or(bytes.len());
-                continue;
-            }
-            if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
-                let end = line_end(bytes, i);
-                if on_line_comment(bytes, i, end) {
-                    return Some(i);
-                }
-                i = end;
-                continue;
-            }
-            if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                i = block_comment_end(bytes, i, true).unwrap_or(bytes.len());
-                continue;
-            }
-            if on_unquoted_byte(bytes, i) {
-                return Some(i);
-            }
-        }
-        if bytes[i] == b'\'' && !in_double && !in_backtick && !in_bracket {
-            if in_single && bytes.get(i + 1) == Some(&b'\'') {
-                i += 2;
-                continue;
-            }
-            in_single = !in_single;
-        } else if bytes[i] == b'"' && !in_single && !in_backtick && !in_bracket {
-            if in_double && bytes.get(i + 1) == Some(&b'"') {
-                i += 2;
-                continue;
-            }
-            in_double = !in_double;
-        } else if bytes[i] == b'`' && !in_single && !in_double && !in_bracket {
-            if in_backtick && bytes.get(i + 1) == Some(&b'`') {
-                i += 2;
-                continue;
-            }
-            in_backtick = !in_backtick;
-        } else if bytes[i] == b'[' && !in_single && !in_double && !in_backtick && !in_bracket {
-            in_bracket = true;
-        } else if bytes[i] == b']' && in_bracket {
-            if bytes.get(i + 1) == Some(&b']') {
-                i += 2;
-                continue;
-            }
-            in_bracket = false;
-        }
-        i += 1;
-    }
-    None
-}
-
-pub(super) fn find_keyword_outside_comments(sql: &str, keyword: &str) -> Option<usize> {
-    let kw = keyword.as_bytes();
-    if kw.is_empty() {
-        return None;
-    }
-    let is_word_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    scan_outside_quotes_and_comments(
-        sql,
-        |bytes, i| {
-            i + kw.len() <= bytes.len()
-                && bytes[i..i + kw.len()].eq_ignore_ascii_case(kw)
-                && (i == 0 || !is_word_byte(bytes[i - 1]))
-                && (i + kw.len() == bytes.len() || !is_word_byte(bytes[i + kw.len()]))
-        },
-        |_, _, _| false,
-    )
-}
-
-pub(super) fn ends_with_line_comment(sql: &str) -> bool {
-    scan_outside_quotes_and_comments(sql, |_, _| false, |bytes, _, end| end == bytes.len()).is_some()
-}
-
-pub(super) fn append_sql_clause(stmt: &str, clause: &str) -> String {
-    let body = stmt.trim().strip_suffix(';').unwrap_or(stmt).trim_end();
-    if ends_with_line_comment(body) { format!("{body}\n{}", clause.trim_start()) } else { format!("{body}{clause}") }
-}
-
-pub(super) fn rewrite_preserving_comments(orig_span: &str, rep_sql: &str) -> String {
-    if !orig_span.contains("--") && !orig_span.contains("/*") {
-        return rep_sql.to_string();
-    }
-    let rep_upper = rep_sql.to_ascii_uppercase();
-    // 1. CREATE [UNIQUE] INDEX -> insert CONCURRENTLY right after INDEX in orig_span
-    if rep_upper.starts_with("CREATE ")
-        && rep_upper.contains(" INDEX CONCURRENTLY ")
-        && let Some(pos) = find_keyword_outside_comments(orig_span, "INDEX")
-    {
-        let after_idx = pos + "INDEX".len();
-        let mut rewritten = String::with_capacity(orig_span.len() + 16);
-        rewritten.push_str(&orig_span[..after_idx]);
-        rewritten.push_str(" CONCURRENTLY");
-        rewritten.push_str(&orig_span[after_idx..]);
-        if !rewritten.trim_end().ends_with(';') && rep_sql.ends_with(';') {
-            if ends_with_line_comment(rewritten.trim_end()) {
-                rewritten.push('\n');
-            }
-            rewritten.push(';');
-        }
-        return rewritten;
-    }
-    // 2. Suffix additions (WITH (ONLINE = ON); or ALGORITHM=INPLACE[ ,] LOCK=NONE;)
-    for suffix in [" WITH (ONLINE = ON);", " ALGORITHM=INPLACE LOCK=NONE;", ", ALGORITHM=INPLACE, LOCK=NONE;"] {
-        if rep_sql.ends_with(suffix.trim_start()) {
-            return append_sql_clause(orig_span.trim_end(), suffix);
-        }
-    }
-    // 3. Preserve leading comments before a rewritten statement (DROP INDEX CONCURRENTLY, REINDEX CONCURRENTLY, VACUUM)
-    if let Some(first_kw) =
-        ["DROP", "REINDEX", "VACUUM"].into_iter().find_map(|kw| find_keyword_outside_comments(orig_span, kw))
-        && first_kw > 0
-    {
-        return format!("{}{rep_sql}", &orig_span[..first_kw]);
-    }
-    rep_sql.to_string()
 }

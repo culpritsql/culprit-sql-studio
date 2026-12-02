@@ -362,7 +362,7 @@ pub fn create_filtered_index_sql(
     include: &[String],
     filter: &str,
 ) -> Option<String> {
-    index_sql(snapshot, schema, table, keys, include, Some(filter))
+    index_sql(snapshot, IndexTarget::Catalog { schema, table }, keys, include, Some(filter))
 }
 
 /// A new index on `schema.table` in the engine's dialect, online where the server's edition can build it so.
@@ -373,32 +373,56 @@ pub fn create_index_sql(
     keys: &[String],
     include: &[String],
 ) -> Option<String> {
-    index_sql(snapshot, schema, table, keys, include, None)
+    index_sql(snapshot, IndexTarget::Catalog { schema, table }, keys, include, None)
+}
+
+pub(crate) fn create_statement_index_sql(
+    snapshot: &Snapshot,
+    table: &culprit_core::TableStat,
+    token: &str,
+    columns: &[String],
+    keys: &[&str],
+) -> Option<String> {
+    index_sql(snapshot, IndexTarget::Statement { table, token, keys }, columns, &[], None)
+}
+
+enum IndexTarget<'a> {
+    Catalog { schema: &'a str, table: &'a str },
+    Statement { table: &'a culprit_core::TableStat, token: &'a str, keys: &'a [&'a str] },
 }
 
 fn index_sql(
     snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
+    target: IndexTarget<'_>,
     keys: &[String],
     include: &[String],
     filter: Option<&str>,
 ) -> Option<String> {
+    use culprit_core::dialect::IndexKeys;
+    use std::borrow::Cow;
+
     let engine = snapshot.server.engine;
-    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    let dialect = engine.spec().table_dialect(kind);
+    let (table, dialect, target, key_source) = match target {
+        IndexTarget::Catalog { schema, table } => {
+            let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
+            let dialect = engine.spec().table_dialect(kind);
+            (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
+        }
+        IndexTarget::Statement { table, token, keys } => {
+            let dialect = engine.spec().table_dialect(table.kind.as_deref());
+            (
+                table.name.as_str(),
+                dialect,
+                Cow::Borrowed(token),
+                IndexKeys::Statement { keys, table_schema: &table.schema },
+            )
+        }
+    };
     let name = index_name(table, keys);
     let name = if engine.spec().preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
     let online = if supports_online_index(snapshot) { culprit_core::Online::Yes } else { culprit_core::Online::No };
-    dialect.create_index(&culprit_core::NewIndex {
-        target: &dialect.qualified(&[schema, table]),
-        unique: false,
-        name: &name,
-        keys,
-        include,
-        filter,
-        online,
-    })
+    let index = culprit_core::NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
+    dialect.create_index_with_keys(&index, key_source)
 }
 
 pub fn drop_index_for_snapshot(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> String {

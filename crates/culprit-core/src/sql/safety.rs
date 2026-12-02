@@ -1,6 +1,8 @@
 //! Statement boundary, read-only classification, T-SQL marker injection, and session-statement detection.
 
-use crate::sql::lexer::{Token, readings};
+use std::ops::Range;
+
+use crate::sql::lexer::{Token, lex_with_spans, modes_for_syntax, readings};
 use crate::{
     Engine, Error, ErrorCode, ErrorDetail, Result,
     sql::{StatementCheck, StatementProblem},
@@ -48,6 +50,38 @@ pub fn single_statement(text: &str, engine: Engine) -> Result<&str> {
         return Err(too_many().with_hint(t!("core.sql.mssql_second_statement_hint", word = word)));
     }
     Ok(statement)
+}
+
+/// Byte ranges of semicolon-delimited statements, separately for every modeled
+/// quoting mode and in the same mode order for every input of a given syntax.
+/// A range starts at the first SQL token and ends after the terminator, or after
+/// the last token at EOF. On a lexical error, only completed ranges are returned
+/// for that mode.
+pub fn statement_spans(text: &str, syntax: crate::SqlSyntax) -> Vec<Vec<Range<usize>>> {
+    modes_for_syntax(syntax)
+        .iter()
+        .map(|&mode| {
+            let mut spans = Vec::new();
+            let mut start = None;
+            let mut end = 0;
+            let result = lex_with_spans(text, syntax, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |token| {
+                if text.as_bytes()[token.start] == b';' {
+                    if let Some(start) = start.take() {
+                        spans.push(start..token.end);
+                    }
+                } else {
+                    start.get_or_insert(token.start);
+                    end = token.end;
+                }
+            });
+            if result.is_ok()
+                && let Some(start) = start
+            {
+                spans.push(start..end);
+            }
+            spans
+        })
+        .collect()
 }
 
 /// Keywords that can only start a T-SQL statement: at the top level after the first word they begin a second one.

@@ -270,7 +270,7 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     let non_tx_out = lint_sql(&s, &non_tx_sql);
     assert_eq!(
         non_tx_out[0].fix.as_ref().unwrap().sql.as_deref(),
-        Some(format!("CREATE UNIQUE INDEX CONCURRENTLY idx_new on {table} (id);").as_str())
+        Some(format!("create  unique\n  index CONCURRENTLY idx_new on {table} (id);").as_str())
     );
 
     // MySQL online DDL: CREATE INDEX, DROP INDEX, and ALTER TABLE without LOCK=NONE or ALGORITHM=INSTANT are flagged.
@@ -338,30 +338,14 @@ fn flags_vacuum_full_cluster_blocking_reindex_and_suppresses_concurrent_quick_fi
     assert_eq!(normalized_base_type("bigint(20) unsigned"), "bigint unsigned");
     assert_eq!(normalized_base_type("bigint(20)"), "bigint");
 
-    // Nested block comments, carriage-return line comments, and escaped brackets with semicolons are lexed cleanly.
+    // Nested block comments, CRLF line comments, and delimited names with semicolons are preserved.
     let nested_and_cr = format!(
-        "-- header comment\rCREATE /* outer /* INDEX */ inner */ INDEX [idx]]semi;colon] ON {table} (created_at);"
+        "-- header comment\r\nCREATE /* outer /* INDEX */ inner */ INDEX \"idx\"\"semi;colon\" ON {table} (created_at);"
     );
     let (rewritten_nested, nested_count) = apply_sql_fixes(&s, &nested_and_cr);
     assert_eq!(nested_count, 1);
-    assert!(rewritten_nested.contains("CREATE /* outer /* INDEX */ inner */ INDEX CONCURRENTLY [idx]]semi;colon]"));
+    assert!(rewritten_nested.contains("CREATE /* outer /* INDEX */ inner */ INDEX CONCURRENTLY \"idx\"\"semi;colon\""));
     assert!(lint_sql(&s, &rewritten_nested).is_empty());
-
-    // Suffix rewrites handle trailing line comments before `;` and do not confuse `'a--b'` string literals with comments.
-    assert_eq!(
-        super::lex::rewrite_preserving_comments(
-            "CREATE INDEX idx ON orders (customer_id) -- inline comment\n   ;",
-            "CREATE INDEX idx ON orders (customer_id) WITH (ONLINE = ON);",
-        ),
-        "CREATE INDEX idx ON orders (customer_id) -- inline comment\nWITH (ONLINE = ON);"
-    );
-    assert_eq!(
-        super::lex::rewrite_preserving_comments(
-            "/* header */ ALTER TABLE orders ADD note VARCHAR(20) DEFAULT 'a--b';",
-            "ALTER TABLE orders ADD note VARCHAR(20) DEFAULT 'a--b', ALGORITHM=INPLACE, LOCK=NONE;",
-        ),
-        "/* header */ ALTER TABLE orders ADD note VARCHAR(20) DEFAULT 'a--b', ALGORITHM=INPLACE, LOCK=NONE;"
-    );
 
     // Column named `modify` or `alter`, or nullable column with `CHECK (c IS NOT NULL) NOT VALID`, does not false-flag.
     let col_edge_sql = format!(
@@ -423,4 +407,696 @@ fn a_table_size_says_what_the_snapshot_knows() {
     assert_eq!(super::table_size_label(2_000_000.0, 0.0), "2.0M rows");
     assert_eq!(super::table_size_label(0.0, 400.0 * 1024.0 * 1024.0), "400 MB");
     assert_eq!(super::table_size_label(0.0, 0.0), "large table");
+}
+
+fn lint_target_snapshot(schema: &str, name: &str) -> Snapshot {
+    let mut snapshot = postgres_snapshot();
+    let mut table = snapshot.tables[0].clone();
+    table.schema = schema.into();
+    table.name = name.into();
+    table.rows = Some(1_000_000.0);
+    table.kind = None;
+    snapshot.tables = vec![table];
+    snapshot.indexes.clear();
+    snapshot
+}
+
+fn assert_lint_rewrite(snapshot: &Snapshot, sql: &str, expected: Option<&str>) {
+    let findings = lint_sql(snapshot, sql);
+    assert!(!findings.is_empty(), "{sql}");
+    let fixes: Vec<_> = findings.iter().filter_map(|f| f.fix.as_ref()?.sql.as_deref()).collect();
+    assert_eq!(fixes, expected.into_iter().collect::<Vec<_>>(), "{sql}");
+    if expected.is_none() {
+        assert_eq!(apply_sql_fixes(snapshot, sql), (sql.into(), 0), "{sql}");
+    }
+}
+
+fn index_targets() -> Snapshot {
+    let mut snapshot = lint_target_snapshot("west", "orders");
+    let template = postgres_snapshot().indexes.remove(0);
+    for (schema, name) in [("west", "order"), ("east", "Order"), ("east", "order"), ("public", "order")] {
+        if snapshot.tables.iter().all(|table| table.schema != schema) {
+            let mut table = snapshot.tables[0].clone();
+            table.schema = schema.into();
+            snapshot.tables.push(table);
+        }
+        let mut index = template.clone();
+        index.schema = schema.into();
+        index.table = "orders".into();
+        index.name = name.into();
+        snapshot.indexes.push(index);
+    }
+    snapshot
+}
+
+#[test]
+fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spelling() {
+    let source = index_targets();
+    for (command, rewritten) in
+        [("DROP INDEX", "DROP INDEX CONCURRENTLY IF EXISTS"), ("REINDEX INDEX", "REINDEX INDEX CONCURRENTLY")]
+    {
+        for (first, target, subject) in [
+            (0, r#"east."order""#, "west.orders.order"),
+            (1, r#"east."Order""#, "east.orders.Order"),
+            (2, r#"EAST."order""#, "east.orders.order"),
+            (3, r#"public."order""#, "public.orders.order"),
+        ] {
+            let mut snapshot = source.clone();
+            snapshot.indexes.swap(0, first);
+            let sql = format!("{command} {target};");
+            assert_eq!(lint_sql(&snapshot, &sql)[0].subject.name, subject, "{sql}");
+            let expected = format!("{rewritten} {target};");
+            if first == 0 {
+                assert_lint_rewrite(&snapshot, &sql, None);
+            } else {
+                assert_lint_rewrite(&snapshot, &sql, Some(&expected));
+                assert_eq!(apply_sql_fixes(&snapshot, &sql), (expected, 1));
+            }
+        }
+        for target in [r#""order""#, r#"missing."order""#] {
+            assert_lint_rewrite(&source, &format!("{command} {target};"), None);
+        }
+    }
+}
+
+#[test]
+fn maintenance_edits_require_the_diagnostic_table_and_keep_its_source_spelling() {
+    let mut snapshot = lint_target_snapshot("public", "Orders");
+    let mut lower = snapshot.tables[0].clone();
+    lower.name = "orders".into();
+    snapshot.tables.push(lower);
+    let mut east = snapshot.tables[1].clone();
+    east.schema = "east".into();
+    snapshot.tables.push(east);
+
+    for (command, rewritten) in [("VACUUM FULL", "VACUUM (ANALYZE)"), ("REINDEX TABLE", "REINDEX TABLE CONCURRENTLY")] {
+        for input in ["public.OrDeRs", r#"public."orders""#, r#"public."Orders""#, "east.orders"] {
+            let sql = format!("{command} {input};");
+            let expected = format!("{rewritten} {input};");
+            let wrong_case_first = matches!(input, "public.OrDeRs" | r#"public."orders""#);
+            if wrong_case_first {
+                assert_eq!(lint_sql(&snapshot, &sql)[0].subject.name, "public.Orders", "{sql}");
+                assert_lint_rewrite(&snapshot, &sql, None);
+            } else {
+                assert_lint_rewrite(&snapshot, &sql, Some(&expected));
+                assert_eq!(apply_sql_fixes(&snapshot, &sql), (expected.clone(), 1));
+            }
+            if wrong_case_first {
+                let mut lower_first = snapshot.clone();
+                lower_first.tables.swap(0, 1);
+                assert_lint_rewrite(&lower_first, &sql, Some(&expected));
+                assert_eq!(apply_sql_fixes(&lower_first, &sql), (expected, 1));
+            }
+        }
+        assert_lint_rewrite(&snapshot, &format!("{command} orders;"), None);
+        let mut missing = snapshot.clone();
+        missing.tables.truncate(1);
+        assert_lint_rewrite(&missing, &format!("{command} public.orders;"), None);
+        let reserved = lint_target_snapshot("select", "order");
+        let sql = format!(r#"{command} "select"."order";"#);
+        let expected = format!(r#"{rewritten} "select"."order";"#);
+        assert_eq!(apply_sql_fixes(&reserved, &sql), (expected, 1));
+    }
+}
+
+#[test]
+fn foreign_key_index_renders_statement_keys_without_repairing_them() {
+    let snapshot = lint_target_snapshot("public", "orders");
+    for token in ["MixedName", r#""group""#, r#""a""b""#, r#""a.b""#, r#""column DESC""#] {
+        let sql = format!("ALTER TABLE public.orders ADD CONSTRAINT fk FOREIGN KEY ({token}) REFERENCES parent (id);");
+        let (output, count) = apply_sql_fixes(&snapshot, &sql);
+        assert_eq!(count, 1, "{sql}");
+        assert!(output.contains(&format!("ON public.orders ({token});")), "{output}");
+    }
+    for engine in [Engine::Postgres, Engine::Yugabyte] {
+        let mut snapshot = snapshot.clone();
+        snapshot.server.engine = engine;
+        let sql = "ALTER TABLE public.orders ADD CONSTRAINT fk FOREIGN KEY (GrOuP) REFERENCES parent (id);";
+        assert_lint_rewrite(&snapshot, sql, None);
+        assert!(lint_sql(&snapshot, sql)[0].summary.contains("(GrOuP)"));
+    }
+}
+
+#[test]
+fn anonymous_constraint_examples_use_a_placeholder() {
+    let snapshot = lint_target_snapshot("public", "orders");
+    for (clause, expected) in [
+        ("ADD CHECK (amount > 0)", "VALIDATE CONSTRAINT <constraint_name>;"),
+        ("ADD UNIQUE (amount)", "ADD CONSTRAINT <constraint_name> UNIQUE USING INDEX <index_name>;"),
+    ] {
+        let findings = lint_sql(&snapshot, &format!("ALTER TABLE public.orders {clause};"));
+        let summary = &findings[0].fix.as_ref().unwrap().summary;
+        assert!(summary.contains(expected), "{summary}");
+    }
+}
+
+#[test]
+fn statement_spans_follow_the_dialect_backslash_default() {
+    for (engine, first) in [
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';"),
+        (Engine::Mysql, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\\';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\\';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'C:\';still inside';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT e'C:\';still inside';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1#E'C:\';still inside';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 1+E'C:\';still inside';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT ends_in_e'C:\';"),
+        (Engine::Postgres, r"ALTER TABLE orders ADD COLUMN path text DEFAULT E'it''s C:\';still inside';"),
+        (Engine::Mysql, r"ALTER TABLE orders ADD COLUMN path text DEFAULT 'C:\';still inside';"),
+    ] {
+        let mut snapshot = lint_target_snapshot("public", "orders");
+        snapshot.server.engine = engine;
+        let first = first.replacen("ADD COLUMN path", "ADD COLUMN stamp timestamp DEFAULT uuid(), ADD COLUMN path", 1);
+        let second = "CREATE INDEX idx_path ON orders (path);";
+        let script = format!("{first}\n{second}");
+        let findings = lint_sql(&snapshot, &script);
+        assert!(findings.iter().any(|f| f.facts.statement.as_ref().unwrap().sql == first), "{script}");
+        let source = findings
+            .iter()
+            .find_map(|f| f.facts.statement.as_ref().filter(|statement| statement.sql == second))
+            .unwrap_or_else(|| panic!("{script}"));
+        assert_eq!((source.start, source.end, source.line), (first.len() + 1, script.len(), 2));
+    }
+}
+
+#[test]
+fn postgres_create_and_fk_edits_require_the_named_table() {
+    let mut snapshot = lint_target_snapshot("west", "Orders");
+    for (schema, name) in [("west", "orders"), ("east", "orders")] {
+        let mut table = snapshot.tables[0].clone();
+        table.schema = schema.into();
+        table.name = name.into();
+        snapshot.tables.push(table);
+    }
+    for input in [r#"west."Orders""#, "east.orders"] {
+        let source = format!("CREATE INDEX idx_new ON {input} (parent_id);");
+        let expected = format!("CREATE INDEX CONCURRENTLY idx_new ON {input} (parent_id);");
+        assert_lint_rewrite(&snapshot, &source, Some(&expected));
+        assert_eq!(apply_sql_fixes(&snapshot, &source), (expected, 1));
+        let fk = format!("ALTER TABLE {input} ADD FOREIGN KEY (parent_id) REFERENCES parent (id);");
+        let (output, count) = apply_sql_fixes(&snapshot, &fk);
+        assert_eq!(count, 1);
+        assert!(output.contains(&format!("ON {input} (parent_id);\n{fk}")), "{output}");
+    }
+    for source in [
+        "CREATE INDEX idx_new ON orders (parent_id);",
+        "ALTER TABLE orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
+        "CREATE INDEX idx_new ON west.OrDeRs (parent_id);",
+        "ALTER TABLE west.OrDeRs ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
+    ] {
+        assert_lint_rewrite(&snapshot, source, None);
+    }
+    let unresolved = lint_target_snapshot("west", "Orders");
+    for (unique, missing) in [
+        ("CREATE INDEX idx_new ON west.\"Orders\" (parent_id);", "CREATE INDEX idx_new ON west.orders (parent_id);"),
+        (
+            "ALTER TABLE west.\"Orders\" ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
+            "ALTER TABLE west.orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
+        ),
+    ] {
+        let expected = lint_sql(&unresolved, unique);
+        let actual = lint_sql(&unresolved, missing);
+        assert_eq!(actual[0].id, expected[0].id);
+        assert_eq!(actual[0].subject.name, expected[0].subject.name);
+        assert_eq!(actual[0].severity, expected[0].severity);
+        assert_lint_rewrite(&unresolved, missing, None);
+    }
+}
+
+#[test]
+fn mysql_edits_resolve_exact_table_and_index_within_the_on_clause() {
+    let mut snapshot = index_targets();
+    snapshot.server.engine = Engine::Mysql;
+    let drop = "DROP INDEX `order` ON west.orders;";
+    let replacement = "ALTER TABLE west.orders DROP INDEX `order`, ALGORITHM=INPLACE, LOCK=NONE;";
+    assert_lint_rewrite(&snapshot, drop, Some(replacement));
+    assert_eq!(apply_sql_fixes(&snapshot, drop), (replacement.into(), 1));
+    for sql in [
+        "DROP INDEX `order` ON east.orders;",
+        "DROP INDEX `order` ON orders;",
+        "DROP INDEX `order` ON west.Orders;",
+        "DROP INDEX `order` ON missing.orders;",
+        "DROP INDEX `order`;",
+    ] {
+        assert_lint_rewrite(&snapshot, sql, None);
+    }
+    let mut case_variant = snapshot.tables[0].clone();
+    case_variant.name = "Orders".into();
+    snapshot.tables.push(case_variant);
+    for (statement, option) in [
+        ("CREATE INDEX idx_new ON {target} (id)", " ALGORITHM=INPLACE LOCK=NONE;"),
+        ("ALTER TABLE {target} ADD COLUMN comment varchar(120)", ", ALGORITHM=INPLACE, LOCK=NONE;"),
+    ] {
+        let qualified = statement.replace("{target}", "`east`.`orders`");
+        let sql = format!("{qualified};");
+        let expected = format!("{qualified}{option}");
+        assert_lint_rewrite(&snapshot, &sql, Some(&expected));
+        assert_eq!(apply_sql_fixes(&snapshot, &sql), (expected, 1));
+        for target in ["orders", "west.orders", "east.Orders"] {
+            assert_lint_rewrite(&snapshot, &format!("{};", statement.replace("{target}", target)), None);
+        }
+    }
+}
+
+#[test]
+fn mssql_create_index_edit_requires_exact_unambiguous_spelling() {
+    let mut snapshot =
+        serde_json::from_str::<Snapshot>(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut table = snapshot.tables[0].clone();
+    table.schema = "west".into();
+    table.name = "Orders".into();
+    table.rows = Some(1_000_000.0);
+    snapshot.tables = vec![table.clone()];
+    table.schema = "east".into();
+    snapshot.tables.push(table.clone());
+    table.name = "orders".into();
+    snapshot.tables.push(table);
+    let exact = "CREATE INDEX idx_new ON [west].[Orders] (id)";
+    assert_lint_rewrite(&snapshot, &format!("{exact};"), Some(&format!("{exact} WITH (ONLINE = ON);")));
+    for target in ["Orders", "west.orders", "east.Orders"] {
+        assert_lint_rewrite(&snapshot, &format!("CREATE INDEX idx_new ON {target} (id);"), None);
+    }
+}
+
+#[test]
+fn alter_examples_preserve_statement_tokens_independently_of_the_diagnostic_match() {
+    let snapshot = lint_target_snapshot("select", "order");
+    for (clause, example) in [
+        (r#"ADD CONSTRAINT "group" CHECK ("from" > 0)"#, r#"VALIDATE CONSTRAINT "group""#),
+        ("ADD CONSTRAINT SELECT CHECK (id > 0)", "VALIDATE CONSTRAINT SELECT"),
+        ("ADD CONSTRAINT Positive CHECK (id > 0)", "VALIDATE CONSTRAINT Positive"),
+        (r#"ADD CONSTRAINT "group" UNIQUE ("from")"#, r#"ADD CONSTRAINT "group" UNIQUE USING INDEX <index_name>"#),
+        (
+            r#"ADD COLUMN "group" timestamptz DEFAULT clock_timestamp()"#,
+            r#"ALTER COLUMN "group" SET DEFAULT clock_timestamp()"#,
+        ),
+        (r#"ADD CONSTRAINT "A.""B" CHECK (id > 0)"#, r#"VALIDATE CONSTRAINT "A.""B""#),
+        (
+            "ADD COLUMN CreatedAt timestamptz DEFAULT clock_timestamp()",
+            "ALTER COLUMN CreatedAt SET DEFAULT clock_timestamp()",
+        ),
+    ] {
+        let findings = lint_sql(&snapshot, &format!(r#"ALTER TABLE "select"."order" {clause};"#));
+        let fix = findings[0].fix.as_ref().unwrap();
+        assert_eq!(findings[0].subject.name, "select.order");
+        assert!(fix.summary.contains(&format!(r#"ALTER TABLE "select"."order" {example};"#)), "{}", fix.summary);
+    }
+
+    let missing = lint_target_snapshot("public", "Orders");
+    let sql = "ALTER TABLE public.orders ADD CONSTRAINT Positive CHECK (id > 0);";
+    let findings = lint_sql(&missing, sql);
+    let fix = findings[0].fix.as_ref().unwrap();
+    assert!(fix.summary.contains("ALTER TABLE public.orders VALIDATE CONSTRAINT Positive;"));
+    assert_lint_rewrite(&missing, sql, None);
+}
+
+#[test]
+fn scripts_keep_unqualified_vacuum_and_mysql_drop_bound_at_runtime() {
+    let snapshot = lint_target_snapshot("public", "orders");
+    let sql = "CREATE TEMP TABLE orders (id int); VACUUM FULL orders;";
+    assert_lint_rewrite(&snapshot, sql, Some("VACUUM (ANALYZE) orders;"));
+    assert_eq!(
+        apply_sql_fixes(&snapshot, sql),
+        ("CREATE TEMP TABLE orders (id int); VACUUM (ANALYZE) orders;".into(), 1),
+    );
+    let fk = "ALTER TABLE orders ADD FOREIGN KEY (\"MixedName\") REFERENCES parent (id);";
+    let (output, count) = apply_sql_fixes(&snapshot, fk);
+    assert_eq!(count, 1);
+    assert!(output.contains(&format!("ON orders (\"MixedName\");\n{fk}")), "{output}");
+
+    let mut snapshot = index_targets();
+    snapshot.tables.truncate(1);
+    snapshot.indexes.truncate(1);
+    snapshot.indexes[0].name = "idx".into();
+    snapshot.server.engine = Engine::Mysql;
+    let sql = "USE east; DROP INDEX idx ON orders;";
+    let replacement = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
+    assert_lint_rewrite(&snapshot, sql, Some(replacement));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (format!("USE east; {replacement}"), 1));
+}
+
+#[test]
+fn vacuum_with_extra_relations_or_columns_has_no_edit() {
+    let snapshot = index_targets();
+    for sql in ["VACUUM FULL west.orders, east.orders;", "VACUUM (FULL, ANALYZE) west.orders (name, id), east.orders;"]
+    {
+        assert_lint_rewrite(&snapshot, sql, None);
+    }
+    assert_lint_rewrite(&snapshot, "VACUUM (FULL, ANALYZE) west.orders (name, id);", None);
+}
+
+#[test]
+fn mssql_index_with_storage_placement_has_no_edit() {
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.tables[0].schema = "west".into();
+    snapshot.tables[0].name = "Orders".into();
+    snapshot.tables[0].rows = Some(1_000_000.0);
+    for clause in [
+        "ON [PRIMARY]",
+        "ON [by_customer] (id)",
+        "FILESTREAM_ON [file_data]",
+        "ON[PRIMARY]",
+        "ON[tenant_range](id)",
+        "FILESTREAM_ON[Archive]",
+        "INCLUDE ([extra])",
+    ] {
+        assert_lint_rewrite(&snapshot, &format!("CREATE CLUSTERED INDEX idx ON west.Orders (id) {clause};"), None);
+    }
+    assert_lint_rewrite(
+        &snapshot,
+        "CREATE INDEX idx ON west.Orders ([ON]);",
+        Some("CREATE INDEX idx ON west.Orders ([ON]) WITH (ONLINE = ON);"),
+    );
+}
+
+#[test]
+fn sqlite_fk_index_preserves_the_authors_schema_and_table_tokens() {
+    let mut snapshot = lint_target_snapshot("main", "Orders");
+    snapshot.server.engine = Engine::Sqlite;
+    for (source, prefix) in [
+        ("main.[Orders]", "main."),
+        ("[Orders]", ""),
+        (r#""main".[Orders]"#, r#""main"."#),
+        ("`main`.[Orders]", "`main`."),
+    ] {
+        let sql = format!("ALTER TABLE {source} ADD FOREIGN KEY ([ParentID]) REFERENCES parent (id);");
+        let (output, count) = apply_sql_fixes(&snapshot, &sql);
+        assert_eq!(count, 1, "{sql}");
+        assert!(
+            output.starts_with(&format!(
+                "CREATE INDEX IF NOT EXISTS {prefix}\"ix_orders_parentid\"\n    ON [Orders] ([ParentID]);"
+            )),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn rewrites_require_the_complete_supported_shape() {
+    let postgres = index_targets();
+    let mut mysql = postgres.clone();
+    mysql.server.engine = Engine::Mysql;
+
+    for (snapshot, plain, expected, extra) in [
+        (&postgres, "VACUUM FULL west.orders;", "VACUUM (ANALYZE) west.orders;", "VACUUM (FULL, VERBOSE) west.orders;"),
+        (
+            &postgres,
+            "REINDEX TABLE west.orders;",
+            "REINDEX TABLE CONCURRENTLY west.orders;",
+            "REINDEX TABLE west.orders FILLFACTOR;",
+        ),
+        (
+            &postgres,
+            r#"REINDEX INDEX west."order";"#,
+            r#"REINDEX INDEX CONCURRENTLY west."order";"#,
+            r#"REINDEX INDEX west."order" LOGGING;"#,
+        ),
+        (
+            &postgres,
+            r#"DROP INDEX west."order";"#,
+            r#"DROP INDEX CONCURRENTLY IF EXISTS west."order";"#,
+            r#"DROP INDEX west."order" RESTRICT;"#,
+        ),
+        (
+            &postgres,
+            "CREATE INDEX idx ON west.orders (id DESC);",
+            "CREATE INDEX CONCURRENTLY idx ON west.orders (id DESC);",
+            "CREATE INDEX idx ON west.orders (id DESC) INCLUDE (parent_id);",
+        ),
+        (
+            &mysql,
+            "DROP INDEX `order` ON west.orders;",
+            "ALTER TABLE west.orders DROP INDEX `order`, ALGORITHM=INPLACE, LOCK=NONE;",
+            "DROP INDEX `order` ON west.orders WAIT 2;",
+        ),
+        (
+            &mysql,
+            "CREATE INDEX idx ON west.orders (id);",
+            "CREATE INDEX idx ON west.orders (id) ALGORITHM=INPLACE LOCK=NONE;",
+            "CREATE INDEX idx ON west.orders (id) COMMENT 'local';",
+        ),
+        (
+            &mysql,
+            "ALTER TABLE west.orders ADD COLUMN marker varchar(12) NULL;",
+            "ALTER TABLE west.orders ADD COLUMN marker varchar(12) NULL, ALGORITHM=INPLACE, LOCK=NONE;",
+            "ALTER TABLE west.orders ADD COLUMN marker varchar(12) NULL AFTER id;",
+        ),
+    ] {
+        assert_lint_rewrite(snapshot, plain, Some(expected));
+        assert_eq!(apply_sql_fixes(snapshot, plain), (expected.into(), 1));
+        assert_lint_rewrite(snapshot, extra, None);
+    }
+    for sql in [
+        r#"REINDEX (TABLESPACE "Archive Cold") TABLE west.orders;"#,
+        r#"REINDEX (TABLESPACE "Archive Cold") INDEX west."order";"#,
+    ] {
+        assert_lint_rewrite(&postgres, sql, None);
+    }
+    let fk = "ALTER TABLE west.orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);";
+    assert_lint_rewrite(
+        &postgres,
+        fk,
+        Some("CREATE INDEX CONCURRENTLY ix_orders_parent_id\n    ON west.orders (parent_id);"),
+    );
+    let extra = "ALTER TABLE west.orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id) ON DELETE CASCADE;";
+    assert_lint_rewrite(&postgres, extra, None);
+}
+
+#[test]
+fn executable_mysql_comments_cannot_authorize_an_edit() {
+    let mut snapshot = index_targets();
+    snapshot.tables.truncate(1);
+    snapshot.indexes.truncate(1);
+    snapshot.indexes[0].name = "idx".into();
+    snapshot.server.engine = Engine::Mysql;
+    for statement in [
+        "ALTER TABLE {comment} orders ADD FOREIGN KEY (parent_id) REFERENCES parent (id);",
+        "DROP INDEX idx ON {comment} orders;",
+        "CREATE INDEX idx ON {comment} orders (id);",
+        "ALTER TABLE {comment} orders ADD COLUMN marker integer;",
+    ] {
+        for comment in ["/*!80000 east. */", "/*M! east. */"] {
+            assert_lint_rewrite(&snapshot, &statement.replace("{comment}", comment), None);
+        }
+    }
+    for sql in [
+        "/*! ALTER TABLE audit DROP COLUMN flag */ DROP INDEX idx ON orders;",
+        "DROP INDEX idx ON orders /*M! WAIT 1 */;",
+        "DROP INDEX idx ON orders /*! WAIT 1 */",
+        "DROP /* inside */ INDEX idx ON orders;",
+        "DROP INDEX /* inside */ idx ON orders;",
+        "DROP INDEX idx ON orders /* inside */;",
+    ] {
+        assert_lint_rewrite(&snapshot, sql, None);
+    }
+    let sql = "/* before */ DROP INDEX idx ON orders; /* after */ -- next";
+    let fix = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
+    assert_lint_rewrite(&snapshot, sql, Some(fix));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (format!("/* before */ {fix} /* after */ -- next"), 1));
+    let sql = "CREATE /* inside */ INDEX idx ON orders (id) -- after\n  ;";
+    let fix = "CREATE /* inside */ INDEX idx ON orders (id) ALGORITHM=INPLACE LOCK=NONE -- after\n  ;";
+    assert_lint_rewrite(&snapshot, sql, Some(fix));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (fix.into(), 1));
+    let sql = "ALTER TABLE orders ADD COLUMN marker integer -- after";
+    let fix = "ALTER TABLE orders ADD COLUMN marker integer, ALGORITHM=INPLACE, LOCK=NONE;";
+    assert_lint_rewrite(&snapshot, sql, Some(fix));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (format!("{fix} -- after"), 1));
+}
+
+#[test]
+fn alter_examples_share_the_full_source_target_span() {
+    let snapshot = lint_target_snapshot("public", "west");
+    for (clause, sql) in [
+        ("ADD CONSTRAINT positive CHECK (id > 0)", "VALIDATE CONSTRAINT positive;"),
+        ("ADD CONSTRAINT uq UNIQUE (id)", "ADD CONSTRAINT uq UNIQUE USING INDEX <index_name>;"),
+        ("ADD COLUMN stamp timestamp DEFAULT clock_timestamp()", "ALTER COLUMN stamp SET DEFAULT clock_timestamp();"),
+    ] {
+        for (target, expected) in [("west . orders", "west . orders"), ("west .. orders", "<table>")] {
+            let findings = lint_sql(&snapshot, &format!("ALTER TABLE {target} ADD COLUMN marker integer, {clause};"));
+            assert_eq!(findings.len(), 1);
+            let fix = findings[0].fix.as_ref().unwrap();
+            assert!(fix.summary.contains(&format!("ALTER TABLE {expected} {sql}")), "{}", fix.summary);
+            assert!(fix.sql.is_none());
+        }
+    }
+    let sql = "VACUUM FULL west . orders;";
+    assert_lint_rewrite(&snapshot, sql, None);
+    assert_eq!(lint_sql(&snapshot, sql)[0].subject.name, "public.west");
+}
+
+#[test]
+fn sqlite_unqualified_fk_index_requires_the_main_schema() {
+    let mut snapshot = lint_target_snapshot("east", "orders");
+    snapshot.server.engine = Engine::Sqlite;
+    let bare = "ALTER TABLE orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
+    assert_lint_rewrite(&snapshot, bare, None);
+    let qualified = "ALTER TABLE east.orders ADD FOREIGN KEY (CustomerId) REFERENCES parent (id);";
+    let (output, edits) = apply_sql_fixes(&snapshot, qualified);
+    assert_eq!(edits, 1);
+    assert!(
+        output.starts_with("CREATE INDEX IF NOT EXISTS east.\"ix_orders_customerid\"\n    ON orders (CustomerId);")
+    );
+}
+
+#[test]
+fn corrected_literal_boundaries_keep_the_vacuum_finding_without_an_edit() {
+    let snapshot = lint_target_snapshot("public", "orders");
+    for sql in [
+        r"CREATE TABLE path_demo (txt text DEFAULT 'C:\'); VACUUM FULL orders;",
+        r"SELECT ends_in_e'C:\'; VACUUM FULL orders;",
+        r"SET standard_conforming_strings = off; SELECT 'C:\'; VACUUM FULL orders; y';",
+    ] {
+        assert_lint_rewrite(&snapshot, sql, None);
+        let findings = lint_sql(&snapshot, sql);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "sql-lint:vacuum-full:public.orders");
+        assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, "VACUUM FULL orders;");
+    }
+
+    let sql = r"SELECT E'C:\';still inside'; VACUUM FULL orders;";
+    assert_lint_rewrite(&snapshot, sql, Some("VACUUM (ANALYZE) orders;"));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (r"SELECT E'C:\';still inside'; VACUUM (ANALYZE) orders;".into(), 1));
+}
+
+#[test]
+fn mysql_lint_edits_require_agreement_in_every_quoting_mode() {
+    let mut snapshot = lint_target_snapshot("public", "orders");
+    snapshot.server.engine = Engine::Mysql;
+    let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    for sql in [
+        format!(r"SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT 'C:\' # ignored'; {foreign_key}"),
+        format!(r#"SELECT "C:\"; {foreign_key} rest";"#),
+    ] {
+        assert_lint_rewrite(&snapshot, &sql, None);
+        let findings = lint_sql(&snapshot, &sql);
+        assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, foreign_key);
+    }
+}
+
+#[test]
+fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
+    let mut mysql = lint_target_snapshot("public", "orders");
+    mysql.server.engine = Engine::Mysql;
+    let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    for comment in ["# hold;", "-- hold;"] {
+        let bare = format!("{comment}\r{foreign_key}");
+        assert_lint_rewrite(&mysql, &bare, None);
+        let crlf = format!("{comment}\r\n{foreign_key}");
+        let findings = lint_sql(&mysql, &crlf);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
+        let (output, edits) = apply_sql_fixes(&mysql, &crlf);
+        assert_eq!(edits, 1);
+        assert!(output.starts_with(&format!("{comment}\r\nCREATE INDEX")));
+        assert!(output.ends_with(foreign_key));
+    }
+    let postgres = lint_target_snapshot("public", "orders");
+    assert_lint_rewrite(&postgres, "VACUUM FULL orders;\r", None);
+}
+
+#[test]
+fn mysql_hash_comments_cannot_supply_editable_statements() {
+    let mut snapshot = index_targets();
+    snapshot.server.engine = Engine::Mysql;
+    snapshot.tables.truncate(1);
+    snapshot.indexes.truncate(1);
+    snapshot.indexes[0].name = "idx".into();
+
+    let hidden_fk = "# hold; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    for sql in [hidden_fk.to_string(), format!("SELECT 1; {hidden_fk}"), format!("SELECT id FROM orders{hidden_fk}")] {
+        assert_lint_rewrite(&snapshot, &sql, None);
+        let findings = lint_sql(&snapshot, &sql);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].subject.name, "west.orders");
+    }
+    assert_lint_rewrite(&snapshot, "DROP INDEX idx ON orders # keep this text", None);
+
+    let advice = "# hold; ALTER TABLE orders ADD COLUMN stamp INT DEFAULT uuid();";
+    assert_lint_rewrite(&snapshot, advice, None);
+    let findings = lint_sql(&snapshot, advice);
+    let fix = findings[0].fix.as_ref().unwrap();
+    assert!(fix.summary.contains("ALTER TABLE <table> ALTER COLUMN stamp"), "{}", fix.summary);
+
+    let replacement = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
+    for prefix in ["SELECT 'quoted#value'; ", "SELECT `quoted#name`; ", "SELECT 1 # trailing\n; "] {
+        let source = format!("{prefix}DROP INDEX idx ON orders;");
+        assert_lint_rewrite(&snapshot, &source, Some(replacement));
+        assert_eq!(apply_sql_fixes(&snapshot, &source), (format!("{prefix}{replacement}"), 1));
+    }
+    let source = format!("DROP INDEX idx ON orders; SELECT id FROM orders{hidden_fk}");
+    let expected = format!("{replacement} SELECT id FROM orders{hidden_fk}");
+    assert_eq!(apply_sql_fixes(&snapshot, &source), (expected, 1));
+}
+
+#[test]
+fn postgres_array_boundaries_cannot_supply_editable_statements() {
+    let snapshot = lint_target_snapshot("public", "orders");
+    let sql = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
+    assert!(lint_sql(&snapshot, sql).iter().all(|finding| finding.fix.as_ref().unwrap().sql.is_none()));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (sql.into(), 0));
+
+    let sql = r"SELECT ARRAY[E'C:\']; VACUUM FULL orders; still inside'];";
+    assert_lint_rewrite(&snapshot, sql, None);
+    assert_eq!(lint_sql(&snapshot, sql)[0].id, "sql-lint:vacuum-full:public.orders");
+}
+
+#[test]
+fn core_boundaries_allow_edits_for_ordinary_scripts() {
+    let postgres = lint_target_snapshot("main", "orders");
+    let mut yugabyte = postgres.clone();
+    yugabyte.server.engine = Engine::Yugabyte;
+    let mut mysql = postgres.clone();
+    mysql.server.engine = Engine::Mysql;
+    let mut sqlite = postgres.clone();
+    sqlite.server.engine = Engine::Sqlite;
+    let mut mssql: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    mssql.tables = postgres.tables.clone();
+
+    let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    for (snapshot, statement, replacement_or_prefix) in [
+        (&postgres, "VACUUM FULL orders;", "VACUUM (ANALYZE) orders;"),
+        (&yugabyte, foreign_key, "CREATE INDEX ix_orders_parentid"),
+        (&mysql, "CREATE INDEX idx ON orders (id);", "CREATE INDEX idx ON orders (id) ALGORITHM=INPLACE LOCK=NONE;"),
+        (&sqlite, foreign_key, "CREATE INDEX IF NOT EXISTS \"ix_orders_parentid\""),
+        (&mssql, "CREATE INDEX idx ON orders (id);", "CREATE INDEX idx ON orders (id) WITH (ONLINE = ON);"),
+    ] {
+        let sql = format!("SELECT 1; /* leading */ {statement} -- trailing");
+        let findings = lint_sql(snapshot, &sql);
+        assert_eq!(findings.len(), 1, "{:?}: {sql}", snapshot.server.engine);
+        let fix = findings[0].fix.as_ref().unwrap().sql.as_deref().unwrap();
+        assert!(fix.starts_with(replacement_or_prefix), "{fix}");
+        let (output, edits) = apply_sql_fixes(snapshot, &sql);
+        assert_eq!(edits, 1, "{:?}: {sql}", snapshot.server.engine);
+        assert!(output.starts_with("SELECT 1; /* leading */"));
+        assert!(output.contains(replacement_or_prefix), "{output}");
+        assert!(output.ends_with(" -- trailing"), "{output}");
+    }
+
+    // ClickHouse has no automatic SQL for these rules. Its advice still names the established table.
+    let mut clickhouse = postgres;
+    clickhouse.server.engine = Engine::Clickhouse;
+    let sql = "SELECT 1; /* leading */ ALTER TABLE orders ADD COLUMN stamp UInt32 DEFAULT rand(); -- trailing";
+    assert_lint_rewrite(&clickhouse, sql, None);
+    let findings = lint_sql(&clickhouse, sql);
+    let fix = findings[0].fix.as_ref().unwrap();
+    assert!(fix.summary.contains("ALTER TABLE orders"), "{}", fix.summary);
+}
+
+#[test]
+fn alter_examples_reject_a_partial_unicode_delimited_target() {
+    let mut snapshot = lint_target_snapshot("public", r#"U&"orders"#);
+    for name in ["orders", "u"] {
+        let mut table = snapshot.tables[0].clone();
+        table.name = name.into();
+        snapshot.tables.push(table);
+    }
+    for target in [r#"U&"orders""#, r#"U&"orders" UESCAPE '!'"#] {
+        let sql = format!("ALTER TABLE {target} ADD COLUMN a int, ADD CONSTRAINT ck CHECK (a > 0);");
+        assert_lint_rewrite(&snapshot, &sql, None);
+        let findings = lint_sql(&snapshot, &sql);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].subject.name, r#"public.U&"orders"#);
+        let fix = findings[0].fix.as_ref().unwrap();
+        assert!(fix.summary.contains("ALTER TABLE <table> VALIDATE CONSTRAINT ck;"), "{}", fix.summary);
+    }
 }

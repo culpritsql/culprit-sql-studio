@@ -112,7 +112,7 @@ impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
 fix: Run standard `VACUUM (ANALYZE)` (which reclaims dead tuples online without blocking reads or writes), or use `pg_repack` if physical table compaction is required.
-sql: VACUUM (ANALYZE) public.orders;
+sql: VACUUM (ANALYZE) orders;
 verify: Replace `VACUUM FULL` with `VACUUM (ANALYZE)` or `pg_repack`.
 == sql-lint:cluster:public.orders · High
 title: CLUSTER on orders (2.0M rows, 380 MB) rewrites the table under an ACCESS EXCLUSIVE lock
@@ -129,7 +129,7 @@ impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
 fix: Use `REINDEX TABLE CONCURRENTLY` (outside a transaction block) so concurrent reads and writes can continue.
-sql: REINDEX TABLE CONCURRENTLY public.orders;
+sql: REINDEX TABLE CONCURRENTLY orders;
 cost: REINDEX CONCURRENTLY cannot run inside a transaction block.
 verify: Re-run `culprit lint-sql` after switching to `REINDEX TABLE CONCURRENTLY`.
 == sql-lint:blocking-reindex:orders_pkey · High
@@ -156,7 +156,7 @@ summary: The statement `ALTER TABLE orders ADD CONSTRAINT uq_code UNIQUE (requir
 impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Build the unique index first with `CREATE UNIQUE INDEX CONCURRENTLY`, then attach it with `ALTER TABLE public.orders ADD CONSTRAINT uq_code UNIQUE USING INDEX <index_name>;`.
+fix: Build the unique index first with `CREATE UNIQUE INDEX CONCURRENTLY`, then attach it with `ALTER TABLE orders ADD CONSTRAINT uq_code UNIQUE USING INDEX <index_name>;`.
 verify: Re-run `culprit lint-sql` after switching to `CREATE UNIQUE INDEX CONCURRENTLY` + `ADD CONSTRAINT ... USING INDEX`.
 == sql-lint:blocking-unique-constraint:public.orders:primary-key · High
 title: ADD PRIMARY KEY constraint on orders (2.0M rows, 380 MB) without USING INDEX builds the index under an ACCESS EXCLUSIVE lock
@@ -164,7 +164,7 @@ summary: The statement `ALTER TABLE orders ADD PRIMARY KEY (id)` adds a PRIMARY 
 impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Build the unique index first with `CREATE UNIQUE INDEX CONCURRENTLY`, then attach it with `ALTER TABLE public.orders ADD CONSTRAINT primary-key PRIMARY KEY USING INDEX <index_name>;`.
+fix: Build the unique index first with `CREATE UNIQUE INDEX CONCURRENTLY`, then attach it with `ALTER TABLE orders ADD CONSTRAINT <constraint_name> PRIMARY KEY USING INDEX <index_name>;`.
 verify: Re-run `culprit lint-sql` after switching to `CREATE UNIQUE INDEX CONCURRENTLY` + `ADD CONSTRAINT ... USING INDEX`.
 == sql-lint:unvalidated-constraint:public.orders:chk_positive · High
 title: ADD CHECK constraint on orders (2.0M rows, 380 MB) without NOT VALID scans the table under a lock
@@ -172,7 +172,7 @@ summary: The statement `ALTER TABLE orders ADD CONSTRAINT chk_positive CHECK (to
 impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Add the CHECK constraint with `NOT VALID` first, then run `ALTER TABLE public.orders VALIDATE CONSTRAINT chk_positive;` in a separate step (which only holds `SHARE UPDATE EXCLUSIVE` and allows concurrent reads and writes).
+fix: Add the CHECK constraint with `NOT VALID` first, then run `ALTER TABLE orders VALIDATE CONSTRAINT chk_positive;` in a separate step (which only holds `SHARE UPDATE EXCLUSIVE` and allows concurrent reads and writes).
 verify: Re-run `culprit lint-sql` after adding `NOT VALID` to the constraint definition.
 == sql-lint:volatile-default:public.orders.token · High
 title: ADD COLUMN orders.token with volatile DEFAULT gen_random_uuid() rewrites the table (2.0M rows, 380 MB)
@@ -180,7 +180,7 @@ summary: The statement `ALTER TABLE orders ADD COLUMN token uuid DEFAULT gen_ran
 impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Add `token` without a default, backfill existing rows in batches, and then set `ALTER TABLE public.orders ALTER COLUMN token SET DEFAULT gen_random_uuid();`.
+fix: Add `token` without a default, backfill existing rows in batches, and then set `ALTER TABLE orders ALTER COLUMN token SET DEFAULT gen_random_uuid();`.
 verify: Verify in staging with `SET lock_timeout = '2s'` before running on production.
 == sql-lint:table-rewrite:public.orders · High
 title: Column type change on orders (2.0M rows, 380 MB) can rewrite the table under an exclusive lock
@@ -204,7 +204,7 @@ summary: The statement `ALTER TABLE orders ADD CONSTRAINT fk_customer FOREIGN KE
 impact: unindexed FK
 fix: Create an index on public.orders (customer_ref) before or alongside the foreign key.
 sql: CREATE INDEX CONCURRENTLY ix_orders_customer_ref
-    ON public.orders (customer_ref);
+    ON orders (customer_ref);
 verify: Add the supporting `CREATE INDEX` to the migration and re-run `culprit lint-sql`.
 == sql-lint:fk-type-mismatch:public.orders.customer_ref · Medium
 title: Foreign key orders.customer_ref (bigint) does not match customers.id (integer)
@@ -218,7 +218,7 @@ summary: The statement `ALTER TABLE orders ADD CONSTRAINT fk_customer FOREIGN KE
 impact: 2.0M rows, 380 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Add the FOREIGN KEY constraint with `NOT VALID` first, then run `ALTER TABLE public.orders VALIDATE CONSTRAINT fk_customer;` in a separate step (which only holds `SHARE UPDATE EXCLUSIVE` and allows concurrent reads and writes).
+fix: Add the FOREIGN KEY constraint with `NOT VALID` first, then run `ALTER TABLE orders VALIDATE CONSTRAINT fk_customer;` in a separate step (which only holds `SHARE UPDATE EXCLUSIVE` and allows concurrent reads and writes).
 verify: Re-run `culprit lint-sql` after adding `NOT VALID` to the constraint definition.
 == sql-lint:workload-break:public.customers · High
 title: DROP TABLE on customers breaks 1 active workload query
@@ -336,7 +336,7 @@ summary: The statement `VACUUM FULL customers` runs `VACUUM FULL` on public.cust
 impact: 200K rows
 metric: Rows in snapshot
 fix: Run standard `VACUUM (ANALYZE)` (which reclaims dead tuples online without blocking reads or writes), or use `pg_repack` if physical table compaction is required.
-sql: VACUUM (ANALYZE) public.customers;
+sql: VACUUM (ANALYZE) customers;
 verify: Replace `VACUUM FULL` with `VACUUM (ANALYZE)` or `pg_repack`.
 == sql-lint:vacuum-full:public.order_items · High
 title: VACUUM FULL on order_items (500 MB) rewrites the entire table under an ACCESS EXCLUSIVE lock
@@ -344,7 +344,7 @@ summary: The statement `VACUUM FULL order_items` runs `VACUUM FULL` on public.or
 impact: 500 MB
 metric: Table size in snapshot
 fix: Run standard `VACUUM (ANALYZE)` (which reclaims dead tuples online without blocking reads or writes), or use `pg_repack` if physical table compaction is required.
-sql: VACUUM (ANALYZE) public.order_items;
+sql: VACUUM (ANALYZE) order_items;
 verify: Replace `VACUUM FULL` with `VACUUM (ANALYZE)` or `pg_repack`."#,
     );
 }
@@ -377,7 +377,7 @@ impact: 199K rows, 21.0 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
 fix: Drop the index with `ALGORITHM=INPLACE, LOCK=NONE` so concurrent reads and writes are not blocked.
-sql: ALTER TABLE `shop`.`customers` DROP INDEX `ix_customers_region`, ALGORITHM=INPLACE, LOCK=NONE;
+sql: ALTER TABLE customers DROP INDEX ix_customers_region, ALGORITHM=INPLACE, LOCK=NONE;
 verify: Re-run `culprit lint-sql` after adding `ALGORITHM=INPLACE, LOCK=NONE`.
 == sql-lint:mysql-online-ddl:shop.orders · Medium
 title: ALTER TABLE on orders (499K rows, 66.1 MB) without LOCK=NONE or ALGORITHM=INSTANT can lock the table
@@ -394,7 +394,7 @@ summary: The statement `ALTER TABLE customers ADD COLUMN token char(36) DEFAULT 
 impact: 199K rows, 21.0 MB
 metric: Rows in snapshot
 metric: Table size in snapshot
-fix: Add `token` without a default, backfill existing rows in batches, and then set `ALTER TABLE shop.customers ALTER COLUMN token SET DEFAULT uuid();`.
+fix: Add `token` without a default, backfill existing rows in batches, and then set `ALTER TABLE customers ALTER COLUMN token SET DEFAULT uuid();`.
 verify: Verify in staging with `SET lock_timeout = '2s'` before running on production.
 == sql-lint:table-rewrite:shop.orders · Medium
 title: Column type change on orders (499K rows, 66.1 MB) can rewrite the table under an exclusive lock

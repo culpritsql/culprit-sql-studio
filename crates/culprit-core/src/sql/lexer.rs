@@ -217,14 +217,31 @@ fn lex_into_syntax<'a>(
     comment: &mut impl FnMut(&'a str),
     literal: &mut impl FnMut(&'a str),
 ) -> std::result::Result<(), LexError> {
+    lex_with_spans(text, engine, mode, tokens, comment, literal, &mut |_| {})
+}
+
+pub(super) fn lex_with_spans<'a>(
+    text: &'a str,
+    engine: SqlSyntax,
+    mode: Mode,
+    tokens: &mut Vec<Token<'a>>,
+    comment: &mut impl FnMut(&'a str),
+    literal: &mut impl FnMut(&'a str),
+    code: &mut impl FnMut(std::ops::Range<usize>),
+) -> std::result::Result<(), LexError> {
     let backslash = mode.backslash;
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        let start = i;
+        let mut trivia = false;
         let c = bytes[i];
         let next = bytes.get(i + 1).copied();
         match c {
-            b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c' => i += 1,
+            b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c' => {
+                i += 1;
+                trivia = true;
+            }
             b';' => {
                 tokens.push(Token::Semicolon(i));
                 i += 1;
@@ -234,8 +251,12 @@ fn lex_into_syntax<'a>(
                 && (engine != SqlSyntax::Mysql || bytes.get(i + 2).is_none_or(|b| *b <= b' ')) =>
             {
                 i = line_end(bytes, i);
+                trivia = true;
             }
-            b'#' if matches!(engine, SqlSyntax::Clickhouse | SqlSyntax::Mysql) => i = line_end(bytes, i),
+            b'#' if matches!(engine, SqlSyntax::Clickhouse | SqlSyntax::Mysql) => {
+                i = line_end(bytes, i);
+                trivia = true;
+            }
             b'/' if next == Some(b'*') => {
                 if engine == SqlSyntax::Mysql && matches!(bytes.get(i + 2), Some(b'!') | Some(b'M')) {
                     // `/*! … */` and MariaDB's `/*M! … */` are executed by the server, so they are code, not comments.
@@ -247,6 +268,7 @@ fn lex_into_syntax<'a>(
                 let end = block_comment_end(bytes, i, engine != SqlSyntax::Mysql)?;
                 comment(&text[i..end]);
                 i = end;
+                trivia = true;
             }
             b'\'' => {
                 let end = quoted_end(bytes, i, b'\'', backslash == Backslash::Escapes)?;
@@ -317,6 +339,9 @@ fn lex_into_syntax<'a>(
                 tokens.push(Token::Punct(ch));
                 i += ch.len_utf8();
             }
+        }
+        if !trivia {
+            code(start..i);
         }
     }
     Ok(())

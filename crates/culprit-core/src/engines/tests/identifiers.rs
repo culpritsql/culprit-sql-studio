@@ -154,3 +154,55 @@ fn ordinary_identifiers_keep_their_original_spelling_in_each_dialect() {
         assert_eq!(Engine::Postgres.spec().table_dialect(Some("hypertable")).quote(name), name);
     }
 }
+
+#[test]
+fn catalog_identifiers_apply_the_syntax_case_policy() {
+    for engine in Engine::ALL {
+        let parts = engine.catalog_identifier_parts("Store.Orders").unwrap();
+        assert_eq!(parts.len(), 2);
+        let (expected, other, could_name_other) = match engine {
+            Engine::Postgres | Engine::Yugabyte => ("orders", "Orders", false),
+            Engine::Mysql | Engine::Mssql | Engine::Sqlite => ("Orders", "orders", true),
+            Engine::Clickhouse => ("Orders", "orders", false),
+        };
+        assert!(parts[1].is_exact(expected), "{engine:?}");
+        assert!(!parts[1].is_exact(other), "{engine:?}");
+        assert_eq!(parts[1].could_name(other), could_name_other, "{engine:?}");
+        let non_ascii = engine.catalog_identifier_parts("Ärenden").unwrap();
+        assert_eq!(non_ascii[0].could_name("ärenden"), could_name_other, "{engine:?}");
+    }
+}
+
+#[test]
+fn catalog_identifiers_keep_dots_and_doubled_delimiters_inside_names() {
+    for (engine, name, spelling) in [
+        (Engine::Postgres, r#"shop."a.b""c""#, "a.b\"c"),
+        (Engine::Yugabyte, r#"shop."a.b""c""#, "a.b\"c"),
+        (Engine::Mysql, "shop.`a.b``c`", "a.b`c"),
+        (Engine::Mssql, "shop.[a.b]]c]", "a.b]c"),
+        (Engine::Sqlite, r#"shop."a.b""c""#, "a.b\"c"),
+        (Engine::Clickhouse, "`shop`.`a.b`", "a.b"),
+    ] {
+        let parts = engine.catalog_identifier_parts(name).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].is_exact("shop"));
+        assert!(parts[1].is_exact(spelling));
+        assert!(engine.catalog_identifier_parts(&format!("{name}.")).is_none());
+    }
+    assert!(Engine::Postgres.catalog_identifier_parts("select").is_none());
+    assert!(Engine::Postgres.catalog_identifier_parts(r#"public."orders"#).is_none());
+    assert!(Engine::Postgres.catalog_identifier_parts(r#"public."orders"tail"#).is_none());
+}
+
+#[test]
+fn reserved_statement_identifiers_are_known_only_for_the_postgres_grammars() {
+    for engine in Engine::ALL {
+        let spec = engine.spec();
+        let postgres_grammar = matches!(engine, Engine::Postgres | Engine::Yugabyte);
+        assert_eq!(spec.is_reserved_identifier("GrOuP"), postgres_grammar, "{engine:?}");
+        assert!(!spec.is_reserved_identifier(r#""group""#), "{engine:?}");
+        assert!(!spec.is_reserved_identifier("MixedName"), "{engine:?}");
+    }
+    assert!(Engine::Postgres.spec().is_reserved_identifier("system_user"));
+    assert!(Engine::Yugabyte.spec().is_reserved_identifier("nonconcurrently"));
+}

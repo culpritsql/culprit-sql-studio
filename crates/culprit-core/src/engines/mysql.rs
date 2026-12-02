@@ -1,7 +1,7 @@
 //! MySQL and MariaDB, told apart by the server's product where they differ.
 
 use super::*;
-use crate::dialect::{NewIndex, keys, unique};
+use crate::dialect::{IndexKeys, NewIndex, unique};
 use crate::model::Capability;
 
 #[cfg(feature = "telemetry")]
@@ -640,7 +640,7 @@ impl Dialect for Mysql {
         format!("`{}`", ident.replace('`', "``"))
     }
 
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
         // keys. No partial indexes either.
         Some(format!(
@@ -648,17 +648,16 @@ impl Dialect for Mysql {
             unique(index),
             self.quote(index.name),
             index.target,
-            keys(self, index)
+            key_source.render(self, index, false)
         ))
     }
 
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String {
-        // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them (comma-separated) on both.
-        format!(
-            "ALTER TABLE {} DROP INDEX {}, ALGORITHM=INPLACE, LOCK=NONE;",
-            self.qualified(&[schema, table]),
-            self.quote(index)
-        )
+        online_drop_index(&self.qualified(&[schema, table]), &self.quote(index))
+    }
+
+    fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {
+        Some(online_drop_index(table, index))
     }
 
     fn refresh_statistics(&self, target: &str) -> Option<String> {
@@ -668,6 +667,11 @@ impl Dialect for Mysql {
     fn end_session(&self, session: &str) -> Option<String> {
         Some(format!("KILL {session};"))
     }
+}
+
+fn online_drop_index(table: &str, index: &str) -> String {
+    // MariaDB's DROP INDEX takes no ALGORITHM/LOCK options; ALTER TABLE takes them on both.
+    format!("ALTER TABLE {table} DROP INDEX {index}, ALGORITHM=INPLACE, LOCK=NONE;")
 }
 
 pub(super) fn connection_security() -> crate::ConnectionSecuritySpec {

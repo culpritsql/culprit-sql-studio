@@ -215,12 +215,16 @@ pub(super) const YSQL: &[&str] = &[
     "with",
 ];
 
+pub(super) fn is_reserved(token: &str, reserved: &[&str]) -> bool {
+    if token.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        reserved.binary_search(&token.to_ascii_lowercase().as_str()).is_ok()
+    } else {
+        reserved.binary_search(&token).is_ok()
+    }
+}
+
 pub(super) fn quote(name: &str, reserved: &[&str]) -> String {
     let simple = name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
         && !name.starts_with(|c: char| c.is_ascii_digit());
-    if simple && reserved.binary_search(&name).is_err() {
-        name.to_owned()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
+    if simple && !is_reserved(name, reserved) { name.to_owned() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
 }

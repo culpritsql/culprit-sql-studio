@@ -1,7 +1,7 @@
 //! DDL for TimescaleDB-managed hypertables. Ordinary PostgreSQL tables keep the PostgreSQL dialect.
 
 use super::postgres::Postgres;
-use crate::dialect::{Dialect, NewIndex, included, keys, unique};
+use crate::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
 
 pub(super) struct Timescale {
     pub per_chunk: bool,
@@ -12,13 +12,13 @@ impl Dialect for Timescale {
         Postgres.quote(ident)
     }
 
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let mut sql = format!(
             "CREATE {}INDEX {}\n    ON {} ({})",
             unique(index),
             self.quote(index.name),
             index.target,
-            keys(self, index)
+            key_source.render(self, index, false)
         );
         let include = included(self, index);
         if !include.is_empty() {

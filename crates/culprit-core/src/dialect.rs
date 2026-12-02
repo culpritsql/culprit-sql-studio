@@ -3,6 +3,11 @@
 //! implements [`Dialect`] in its own file under `engines/`; checks, plan insights, and the UI read from this module
 //! instead of maintaining parallel SQL dialects. Culprit never runs this SQL automatically.
 
+mod identifiers;
+
+pub use identifiers::CatalogIdentifier;
+pub(crate) use identifiers::identifier_token_end;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,8 +27,9 @@ pub enum Online {
     Unknown,
 }
 
-/// An index to suggest. `target` is the table, already qualified with [`Dialect::qualified`]; `name` is used as given;
-/// a key ending in " DESC" is descending, as `IndexStat::columns` writes it.
+/// An index to suggest. `target` is the table name as it should appear in SQL. Catalog
+/// callers qualify it with [`Dialect::qualified`]. Lint callers supply the original target token.
+/// `name` is rendered by the dialect. Catalog keys can carry a trailing " DESC", as `IndexStat::columns` writes it.
 pub struct NewIndex<'a> {
     pub target: &'a str,
     pub unique: bool,
@@ -33,6 +39,13 @@ pub struct NewIndex<'a> {
     /// The rows it keeps (a filtered or partial index), written as the engine keeps filters.
     pub filter: Option<&'a str>,
     pub online: Online,
+}
+
+/// Index keys from catalog statistics or from the original DDL.
+#[derive(Clone, Copy)]
+pub enum IndexKeys<'a> {
+    Catalog,
+    Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
 pub trait Dialect: Send + Sync {
@@ -46,10 +59,22 @@ pub trait Dialect: Send + Sync {
 
     /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
     /// when the engine does not build conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
-    fn create_index(&self, index: &NewIndex) -> Option<String>;
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
+        self.create_index_with_keys(index, IndexKeys::Catalog)
+    }
+
+    /// Build an index using the selected source's column spelling.
+    fn create_index_with_keys(&self, _index: &NewIndex, _keys: IndexKeys<'_>) -> Option<String> {
+        None
+    }
 
     /// `DROP INDEX`, without blocking where the engine can.
     fn drop_index(&self, schema: &str, table: &str, index: &str) -> String;
+
+    /// Rewrite a table-local drop using exactly the table and index tokens from the statement.
+    fn drop_index_from_tokens(&self, _table: &str, _index: &str) -> Option<String> {
+        None
+    }
 
     /// Recompute a table's optimizer statistics, with the engine's defaults (`target` already qualified); `None` when
     /// the engine has no table-level statistics refresh statement.
@@ -353,16 +378,25 @@ pub(crate) fn included(d: &dyn Dialect, index: &NewIndex) -> Vec<String> {
     index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
 }
 
-pub(crate) fn keys(d: &dyn Dialect, index: &NewIndex) -> String {
-    index
-        .keys
-        .iter()
-        .map(|k| {
-            let name = crate::model::strip_direction(k);
-            if name.len() == k.len() { d.quote(name) } else { format!("{} DESC", d.quote(name)) }
-        })
-        .collect::<Vec<_>>()
+impl IndexKeys<'_> {
+    pub(crate) fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> String {
+        let asc = if force_order { " ASC" } else { "" };
+        match self {
+            Self::Catalog => index
+                .keys
+                .iter()
+                .map(|key| {
+                    let name = crate::model::strip_direction(key);
+                    let descending =
+                        if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
+                    let direction = if descending { " DESC" } else { asc };
+                    format!("{}{direction}", dialect.quote(name))
+                })
+                .collect::<Vec<_>>(),
+            Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
+        }
         .join(", ")
+    }
 }
 
 pub(crate) fn unique(index: &NewIndex) -> &'static str {

@@ -1,6 +1,6 @@
 //! YugabyteDB: PostgreSQL's SQL grammar over DocDB's distributed LSM storage.
 use super::*;
-use crate::dialect::{NewIndex, included, unique};
+use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
 pub(super) struct Yugabyte;
 
@@ -257,6 +257,10 @@ impl EngineSpec for Yugabyte {
             key!("core.engines.yugabyte.accepts"),
         )
     }
+    fn is_reserved_identifier(&self, token: &str) -> bool {
+        super::pg_identifiers::is_reserved(token, super::pg_identifiers::YSQL)
+    }
+
     fn dialect(&self) -> &'static dyn Dialect {
         &Yugabyte
     }
@@ -528,18 +532,9 @@ impl Dialect for Yugabyte {
     fn quote(&self, name: &str) -> String {
         pg_identifiers::quote(name, pg_identifiers::YSQL)
     }
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.
-        let keys = index
-            .keys
-            .iter()
-            .map(|key| {
-                let name = crate::model::strip_direction(key);
-                let descending = key.to_ascii_uppercase().ends_with(" DESC");
-                format!("{} {}", self.quote(name), if descending { "DESC" } else { "ASC" })
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let keys = key_source.render(self, index, true);
         let mut sql =
             format!("CREATE {}INDEX {}\n    ON {} ({keys})", unique(index), self.quote(index.name), index.target);
         let include = included(self, index);

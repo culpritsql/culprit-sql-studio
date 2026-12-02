@@ -1,7 +1,7 @@
 //! PostgreSQL, including the managed services (RDS, Aurora, Azure, Cloud SQL).
 
 use super::*;
-use crate::dialect::{NewIndex, included, keys, unique};
+use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
 /// Source-owned token bytes shared by PostgreSQL Activity and selected current-request readers.
 /// The caller validates native PID and generation facts; no SQL text or query hash establishes this token.
@@ -382,6 +382,10 @@ impl EngineSpec for Postgres {
         }
     }
 
+    fn is_reserved_identifier(&self, token: &str) -> bool {
+        super::pg_identifiers::is_reserved(token, super::pg_identifiers::POSTGRES)
+    }
+
     fn dialect(&self) -> &'static dyn Dialect {
         &Postgres
     }
@@ -714,13 +718,13 @@ impl Dialect for Postgres {
         pg_identifiers::quote(ident, pg_identifiers::POSTGRES)
     }
 
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         let mut sql = format!(
             "CREATE {}INDEX CONCURRENTLY {}\n    ON {} ({})",
             unique(index),
             self.quote(index.name),
             index.target,
-            keys(self, index)
+            key_source.render(self, index, false)
         );
         let include = included(self, index);
         if !include.is_empty() {

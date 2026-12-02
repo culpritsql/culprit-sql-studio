@@ -423,6 +423,11 @@ pub trait EngineSpec: Send + Sync {
     /// How it spells the SQL Culprit suggests.
     fn dialect(&self) -> &'static dyn Dialect;
 
+    /// Whether a bare token is a known reserved identifier word in this grammar.
+    fn is_reserved_identifier(&self, _token: &str) -> bool {
+        false
+    }
+
     /// A storage-managed table may constrain DDL even when it speaks the server's usual SQL dialect.
     fn table_dialect(&self, _kind: Option<&str>) -> &'static dyn Dialect {
         self.dialect()

@@ -2,7 +2,7 @@
 //! deadlocks; EXPLAIN QUERY PLAN has the access path only; a query log is one period, with none to compare.
 
 use super::*;
-use crate::dialect::{NewIndex, keys, unique};
+use crate::dialect::{IndexKeys, NewIndex, unique};
 
 pub(super) struct Sqlite;
 
@@ -373,23 +373,31 @@ impl Dialect for Sqlite {
         format!("\"{}\"", ident.replace('"', "\"\""))
     }
 
-    fn create_index(&self, index: &NewIndex) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
         // No INCLUDE and no online build: SQLite builds an index under the database's write lock, so writers wait.
-        // SQLite qualifies the index, not the ON table. The target was quoted by this dialect: a dot inside a
-        // quoted identifier (including one with doubled quotes) is part of the name, not a schema separator.
-        let mut quoted = false;
-        let split = index.target.char_indices().find_map(|(at, ch)| {
-            if ch == '"' {
-                quoted = !quoted;
-            }
-            (ch == '.' && !quoted).then_some(at)
+        // A SQLite index lives in its table's schema, which is written before the index name.
+        let qualified = crate::dialect::identifier_token_end(crate::SqlSyntax::Sqlite, index.target).and_then(|at| {
+            let leaf = index.target[at..].trim_start().strip_prefix('.')?.trim_start();
+            Some((index.target[..at].trim_end(), leaf))
         });
-        let (name, target) = match split {
-            Some(at) => (format!("{}.{}", &index.target[..at], self.quote(index.name)), &index.target[at + 1..]),
-            None => (self.quote(index.name), index.target),
+        let (name, target) = match qualified {
+            Some((schema, leaf)) => (format!("{schema}.{}", self.quote(index.name)), leaf),
+            None => {
+                if let IndexKeys::Statement { table_schema, .. } = key_source
+                    && !table_schema.eq_ignore_ascii_case("main")
+                {
+                    return None;
+                }
+                (self.quote(index.name), index.target)
+            }
         };
-        let mut sql =
-            format!("CREATE {}INDEX IF NOT EXISTS {}\n    ON {} ({})", unique(index), name, target, keys(self, index));
+        let mut sql = format!(
+            "CREATE {}INDEX IF NOT EXISTS {}\n    ON {} ({})",
+            unique(index),
+            name,
+            target,
+            key_source.render(self, index, false)
+        );
         if let Some(filter) = index.filter {
             sql.push_str(&format!("\n    WHERE {filter}"));
         }

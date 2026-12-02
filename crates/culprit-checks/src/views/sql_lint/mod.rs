@@ -11,7 +11,8 @@
 mod alter_table;
 mod index_ddl;
 mod lex;
-mod postgres;
+mod rewrite;
+mod target;
 #[cfg(test)]
 mod tests;
 
@@ -21,8 +22,8 @@ use alter_table::{check_alter_table, collect_validated_constraint_tables};
 use index_ddl::{
     check_concurrent_in_tx, check_create_index, check_drop_or_truncate, check_maintenance, collect_script_indexes,
 };
-use lex::{rewrite_preserving_comments, split_statement_spans, split_statements, tokenize};
-pub(super) use postgres::postgres_qualified_index;
+use lex::{split_statement_spans, split_statements, tokenize};
+use rewrite::{RewriteInput, confirmed_statement_spans};
 
 pub(super) const LARGE_TABLE_ROWS: f64 = 100_000.0;
 pub(super) const HIGH_TABLE_ROWS: f64 = 1_000_000.0;
@@ -38,25 +39,28 @@ pub(super) struct ScriptContext<'a> {
 
 /// Lint one or more SQL statements (such as a migration file) against the catalog and table sizes in `snapshot`.
 pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
-    let spans = split_statement_spans(sql);
-    let statements: Vec<String> = spans.iter().map(|(_, _, statement)| statement.clone()).collect();
+    let syntax = snapshot.server.engine.sql_syntax();
+    let spans = split_statement_spans(sql, syntax);
+    let confirmed_spans = confirmed_statement_spans(sql, syntax);
+    let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let created_indexes = collect_script_indexes(&statements);
     let validated_tables = collect_validated_constraint_tables(&statements);
     let mut findings = Vec::new();
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
-    for (start, end, stmt) in &spans {
-        let prefix = &sql[previous..*start];
+    for span in &spans {
+        let prefix = &sql[previous..span.start];
         utf16 += prefix.encode_utf16().count();
         line += prefix.bytes().filter(|byte| *byte == b'\n').count();
-        previous = *start;
-        let source = &sql[*start..*end];
+        previous = span.start;
+        let source = &sql[span.start..span.end];
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = findings.len();
         let ctx =
             ScriptContext { created_indexes: &created_indexes, validated_tables: &validated_tables, in_transaction };
-        lint_single_statement(snapshot, stmt, &ctx, &mut in_transaction, &mut findings);
+        let rewrite = RewriteInput::read(snapshot.server.engine, sql, span, &confirmed_spans);
+        lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut findings);
         for finding in &mut findings[first..] {
             finding.facts.statement = Some(evidence.clone());
         }
@@ -66,20 +70,22 @@ pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
 
 /// Apply all safe DDL auto-fixes (`Fix.sql`) recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
 pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
-    let spans = split_statement_spans(sql);
+    let syntax = snapshot.server.engine.sql_syntax();
+    let spans = split_statement_spans(sql, syntax);
     if spans.is_empty() {
         return (sql.to_string(), 0);
     }
-    let statements: Vec<String> = spans.iter().map(|(_, _, s)| s.clone()).collect();
+    let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let mut created_indexes = collect_script_indexes(&statements);
     let validated_tables = collect_validated_constraint_tables(&statements);
 
+    let confirmed_spans = confirmed_statement_spans(sql, syntax);
     let mut out = String::with_capacity(sql.len() + 128);
     let mut last_pos = 0usize;
     let mut applied = 0usize;
     let mut in_transaction = false;
 
-    for (start, end, stmt) in &spans {
+    for span in &spans {
         let mut stmt_findings = Vec::new();
         {
             let ctx = ScriptContext {
@@ -87,10 +93,11 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
                 validated_tables: &validated_tables,
                 in_transaction,
             };
-            lint_single_statement(snapshot, stmt, &ctx, &mut in_transaction, &mut stmt_findings);
+            let rewrite = RewriteInput::read(snapshot.server.engine, sql, span, &confirmed_spans);
+            lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_findings);
         }
 
-        out.push_str(&sql[last_pos..*start]);
+        out.push_str(&sql[last_pos..span.start]);
 
         let mut emitted_fk_fixes = Vec::<String>::new();
         for f in &stmt_findings {
@@ -104,7 +111,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
                     out.push_str(trimmed);
                     out.push('\n');
-                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed)));
+                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, syntax)));
                     emitted_fk_fixes.push(trimmed.to_string());
                     applied += 1;
                 }
@@ -118,12 +125,12 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
             .collect();
 
         if let [rep_sql] = replacements.as_slice() {
-            out.push_str(&rewrite_preserving_comments(&sql[*start..*end], rep_sql.trim()));
+            out.push_str(rep_sql);
             applied += 1;
         } else {
-            out.push_str(&sql[*start..*end]);
+            out.push_str(&sql[span.start..span.end]);
         }
-        last_pos = *end;
+        last_pos = span.end;
     }
     out.push_str(&sql[last_pos..]);
     (out, applied)
@@ -132,6 +139,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
 fn lint_single_statement(
     snapshot: &Snapshot,
     stmt: &str,
+    rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
     in_transaction: &mut bool,
     findings: &mut Vec<Finding>,
@@ -150,10 +158,10 @@ fn lint_single_statement(
         return;
     }
     check_concurrent_in_tx(snapshot, stmt, &tokens, &upper, *in_transaction, findings);
-    check_create_index(snapshot, stmt, &tokens, *in_transaction, findings);
-    check_drop_or_truncate(snapshot, stmt, &tokens, &upper, *in_transaction, findings);
-    check_maintenance(snapshot, stmt, &tokens, &upper, *in_transaction, findings);
-    check_alter_table(snapshot, stmt, &tokens, ctx, findings);
+    check_create_index(snapshot, stmt, &tokens, rewrite.accepted.as_ref(), *in_transaction, findings);
+    check_drop_or_truncate(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), *in_transaction, findings);
+    check_maintenance(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), *in_transaction, findings);
+    check_alter_table(snapshot, stmt, &tokens, rewrite, ctx, findings);
 }
 
 fn is_transaction_begin(upper: &[String]) -> bool {
