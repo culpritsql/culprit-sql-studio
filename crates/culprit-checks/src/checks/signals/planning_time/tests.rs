@@ -116,3 +116,20 @@ fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     assert!(PlanningTimeCheck.run(&snapshot).is_empty());
 }
+
+#[test]
+fn compilation_directive_requires_compiling_history_and_visible_sql() {
+    let text = "SELECT id FROM orders OPTION (RECOMPILE)";
+    for (engine, text, expected) in [
+        (Engine::Mssql, text, PlanningInvestigation::StatementRecompileDirective),
+        (Engine::Mssql, "SELECT 'OPTION (RECOMPILE)' FROM orders", PlanningInvestigation::CompilationCauseUnknown),
+        (Engine::Postgres, text, PlanningInvestigation::PreparationAndPlanChoice),
+        (Engine::Yugabyte, text, PlanningInvestigation::PreparationAndPlanChoice),
+    ] {
+        let cases = planning_times(&measured(engine, Some(10.0), text))
+            .into_iter()
+            .map(|case| std::mem::discriminant(&case.investigation))
+            .collect::<Vec<_>>();
+        assert_eq!(cases, [std::mem::discriminant(&expected)], "{engine:?} · {text}");
+    }
+}

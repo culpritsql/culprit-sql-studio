@@ -2773,3 +2773,27 @@ stale with catalog: SQL Server reported no usable statistics on tenant_id and st
 "##;
 
 mod indexed_views;
+
+#[test]
+fn nested_loop_cartesian_estimate_requires_the_original_plan_policy() {
+    let mut join = node(0, "Nested Loop", NodeKind::Join);
+    let mut outer = node(1, "Seq Scan", NodeKind::Scan);
+    outer.est_rows = 10.0;
+    let mut inner = node(2, "Limit", NodeKind::Other);
+    inner.est_rows = 10.0;
+    inner.children.push(node(3, "Index Scan", NodeKind::Scan));
+    join.est_rows = 50.0;
+    join.children = vec![outer, inner];
+    for engine in Engine::ALL {
+        let mut plan = plan(engine, join.clone());
+        let estimate_is_evidence = matches!(engine, Engine::Postgres | Engine::Yugabyte);
+        let expected = if estimate_is_evidence { &[0][..] } else { &[][..] };
+        assert_eq!(query::cross_joins(&Cx::new(&plan)), expected, "{engine:?}");
+
+        plan.root.est_rows = 49.0;
+        assert!(query::cross_joins(&Cx::new(&plan)).is_empty(), "{engine:?}: below the threshold");
+        plan.root.est_rows = 50.0;
+        plan.root.children[1].children[0].seek_predicate = Some("customer_id = outer.id".into());
+        assert!(query::cross_joins(&Cx::new(&plan)).is_empty(), "{engine:?}: condition below the inner root");
+    }
+}

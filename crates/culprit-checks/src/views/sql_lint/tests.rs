@@ -1100,3 +1100,21 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
         assert!(fix.summary.contains("ALTER TABLE <table> VALIDATE CONSTRAINT ck;"), "{}", fix.summary);
     }
 }
+
+#[test]
+fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
+    use super::{lex::split_statements, rewrite::confirmed_statement_spans};
+    for engine in [Engine::Postgres, Engine::Yugabyte] {
+        let sql = r"SELECT E'a\';still a literal'; SELECT $note$from orders;$note$;";
+        let statements = [r"SELECT E'a\';still a literal'", "SELECT $note$from orders;$note$"];
+        assert_eq!(split_statements(sql, engine.sql_syntax()), statements);
+        let confirmed = confirmed_statement_spans(sql, engine.sql_syntax());
+        assert_eq!(
+            confirmed.iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>(),
+            [r"SELECT E'a\';still a literal';", "SELECT $note$from orders;$note$;",]
+        );
+    }
+
+    let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
+    assert!(confirmed_statement_spans(sql, Engine::Mysql.sql_syntax()).is_empty());
+}

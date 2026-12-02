@@ -99,3 +99,75 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
             .is_err()
     );
 }
+
+#[test]
+fn retained_settings_preserve_original_product() {
+    for (format, owner, raw, expected, product, version, bad_raw) in [
+        (
+            NativeSettingsFormat::PostgresSettings,
+            Engine::Postgres,
+            "180006",
+            DatabaseProduct::Postgres,
+            "PostgreSQL 18.6",
+            "18.6",
+            "0180006",
+        ),
+        (
+            NativeSettingsFormat::MysqlGlobalVariables,
+            Engine::Mysql,
+            "8.4.6-log",
+            DatabaseProduct::Mysql,
+            "MySQL 8.4.6",
+            "8.4.6-log",
+            "8.4.6-MariaDB",
+        ),
+        (
+            NativeSettingsFormat::MariaDbGlobalVariables,
+            Engine::Mysql,
+            "5.5.5-11.8.3-MariaDB",
+            DatabaseProduct::Mariadb,
+            "MariaDB 11.8.3",
+            "11.8.3-MariaDB",
+            "11.8.3",
+        ),
+        (
+            NativeSettingsFormat::MssqlSettings,
+            Engine::Mssql,
+            "16",
+            DatabaseProduct::Mssql,
+            "SQL Server 16.0",
+            "16.0",
+            "16.0",
+        ),
+        (
+            NativeSettingsFormat::AzureSqlManagedInstanceSettings,
+            Engine::Mssql,
+            "12",
+            DatabaseProduct::Mssql,
+            "Azure SQL Managed Instance",
+            "12.0",
+            "11",
+        ),
+    ] {
+        for engine in Engine::ALL {
+            // Deliberately start with unrelated branding and recorded metadata.
+            let mut original = server(engine);
+            original.product = "Unrelated Product 1".into();
+            original.version = "prior".into();
+            original.edition = Some("recorded edition".into());
+            original.started_at = Some("2026-01-02T03:04:05Z".into());
+            let mut before = serde_json::to_value(&original).unwrap();
+            let invalid = NativeSettingsContext { format, version: bad_raw.into() };
+            assert!(!invalid.apply_server_metadata(&mut original), "{format:?} {engine:?}");
+            assert_eq!(serde_json::to_value(&original).unwrap(), before);
+            let valid = NativeSettingsContext { format, version: raw.into() };
+            assert_eq!(valid.apply_server_metadata(&mut original), engine == owner, "{format:?} {engine:?}");
+            if engine == owner {
+                assert_eq!(original.database_product(), Some(expected));
+                before["product"] = product.into();
+                before["version"] = version.into();
+            }
+            assert_eq!(serde_json::to_value(&original).unwrap(), before, "{format:?} {engine:?}");
+        }
+    }
+}

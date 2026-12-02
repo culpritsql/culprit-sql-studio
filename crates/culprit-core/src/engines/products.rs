@@ -129,6 +129,64 @@ mod tests {
     }
 
     #[test]
+    fn product_resolution_preserves_base_order_and_prefix() {
+        let cases = [
+            (Engine::Clickhouse, &[DatabaseProduct::Clickhouse][..]),
+            (Engine::Mssql, &[DatabaseProduct::Mssql][..]),
+            (Engine::Mysql, &[DatabaseProduct::Mysql, DatabaseProduct::Mariadb][..]),
+            (Engine::Postgres, &[DatabaseProduct::Postgres, DatabaseProduct::Timescale][..]),
+            (Engine::Sqlite, &[DatabaseProduct::Sqlite][..]),
+            (Engine::Yugabyte, &[DatabaseProduct::Yugabyte][..]),
+        ];
+        for (engine, products) in cases {
+            let profile = engine.spec();
+            let declared: Vec<_> = profile.products().iter().map(|product| product.id).collect();
+            assert_eq!(declared, products, "{engine:?}");
+            for recorded in ["", "UNKNOWN", " MariaDB 11", "mariadb 11", " TimescaleDB", "Timescaledb", "Other MariaDB"]
+            {
+                assert_eq!(profile.product(recorded).unwrap().id, products[0], "{engine:?}: {recorded:?}");
+            }
+            for recorded in ["MariaDB", "MariaDB-extra", "MariaDB 11.8.9"] {
+                let product = profile.product(recorded).unwrap();
+                if engine == Engine::Mysql {
+                    assert_eq!(
+                        (product.id, product.label, product.wait_history_override),
+                        (DatabaseProduct::Mariadb, "MariaDB", Some("ui.waits_panel.no_history.mariadb"),)
+                    );
+                } else {
+                    assert_eq!(product.id, products[0], "{engine:?}: {recorded:?}");
+                }
+            }
+            for recorded in ["TimescaleDB", "TimescaleDB-tail", "TimescaleDB 2.31"] {
+                let product = profile.product(recorded).unwrap();
+                if engine == Engine::Postgres {
+                    assert_eq!(
+                        (product.id, product.label, product.wait_history_override),
+                        (DatabaseProduct::Timescale, "TimescaleDB", None,)
+                    );
+                } else {
+                    assert_eq!(product.id, products[0], "{engine:?}: {recorded:?}");
+                }
+            }
+        }
+        for (product, tag) in [
+            (DatabaseProduct::Clickhouse, "clickhouse"),
+            (DatabaseProduct::Mssql, "mssql"),
+            (DatabaseProduct::Mysql, "mysql"),
+            (DatabaseProduct::Mariadb, "mariadb"),
+            (DatabaseProduct::Postgres, "postgres"),
+            (DatabaseProduct::Timescale, "timescale"),
+            (DatabaseProduct::Sqlite, "sqlite"),
+            (DatabaseProduct::Yugabyte, "yugabyte"),
+        ] {
+            let serialized = serde_json::to_string(&product).unwrap();
+            assert_eq!(serialized, format!("{tag:?}"));
+            assert_eq!(serde_json::from_str::<DatabaseProduct>(&serialized).unwrap(), product);
+        }
+        assert!(serde_json::from_str::<DatabaseProduct>(r#""unknown""#).is_err());
+    }
+
+    #[test]
     fn exported_facts_retain_the_core_product_rules() {
         for engine in Engine::ALL {
             let facts = engine.facts();

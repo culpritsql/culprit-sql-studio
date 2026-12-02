@@ -539,3 +539,30 @@ week one: Some("shop.customers receives about 0.1 writes a day; each one will al
 short none: Some("shop.customers had no writes in the 10 h its counters cover, too short to say it gets none (a weekly job may not have run yet); each write it gets will also update this index.")
 short some: Some("shop.customers receives 700 writes in the 10 hours since the server last restarted; each one will also update this index.")
 reset none: Some("shop.orders had no writes in what its counters cover, which may be short: performance_schema's counters start over when they are reset, and a weekly job may not have run since; each write it gets will also update this index.")"#;
+
+#[test]
+fn foreign_key_text_aliases_keep_their_engine_specific_compatibility() {
+    let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let fk = snapshot.foreign_keys[0].clone();
+    let child_column = snapshot
+        .columns
+        .iter_mut()
+        .find(|column| column.schema == fk.schema && column.table == fk.table && column.name == fk.columns[0])
+        .unwrap();
+    child_column.data_type = "citext".into();
+    let parent_column = snapshot
+        .columns
+        .iter_mut()
+        .find(|column| {
+            column.schema == fk.ref_schema && column.table == fk.ref_table && column.name == fk.ref_columns[0]
+        })
+        .unwrap();
+    parent_column.data_type = "varchar(80)".into();
+    for (engine, mismatched) in [(Engine::Postgres, false), (Engine::Yugabyte, false), (Engine::Mssql, true)] {
+        snapshot.server.engine = engine;
+        let finding = unindexed_fk(&snapshot)
+            .into_iter()
+            .find(|finding| finding.id.starts_with("unindexed-fk:type-mismatch:") && finding.title.contains("citext"));
+        assert_eq!(finding.is_some(), mismatched, "{engine:?}");
+    }
+}

@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use super::*;
 
 mod identifiers;
+mod portable_profile_parity;
 
 #[test]
 fn setting_literals_preserve_existing_advice_values() {

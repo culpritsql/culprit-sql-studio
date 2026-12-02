@@ -984,3 +984,204 @@ fn statement_spans_keep_each_mode_and_its_completed_prefix() {
         assert_eq!(statements(mode), [r#"SELECT "C:\";"#, "SELECT 2;"]);
     }
 }
+
+#[test]
+fn grammar_facts_preserve_readings() {
+    fn spans(sql: &str, engine: Engine) -> Vec<Vec<&str>> {
+        statement_spans(sql, engine.sql_syntax())
+            .into_iter()
+            .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect())
+            .collect()
+    }
+
+    let sql = "/* leading */ SELECT 'é;'; SELECT 2";
+    for (engine, modes) in [
+        (Engine::Clickhouse, 1),
+        (Engine::Mssql, 2),
+        (Engine::Mysql, 4),
+        (Engine::Postgres, 2),
+        (Engine::Sqlite, 2),
+        (Engine::Yugabyte, 2),
+    ] {
+        assert_eq!(spans(sql, engine), vec![vec!["SELECT 'é;';", "SELECT 2"]; modes], "{engine:?}");
+    }
+
+    let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
+    assert_eq!(
+        spans(sql, Engine::Mysql),
+        [
+            vec![sql],
+            vec![r#"SELECT "C:\";"#, "SELECT 2;"],
+            vec![r#"SELECT "C:\";"#, "SELECT 2;"],
+            vec![r#"SELECT "C:\";"#, "SELECT 2;"]
+        ]
+    );
+    let sql = r"SELECT 'C:\'; SELECT 2; rest';";
+    for engine in [Engine::Postgres, Engine::Yugabyte] {
+        assert_eq!(spans(sql, engine), [vec![sql], vec![r"SELECT 'C:\';", "SELECT 2;"]]);
+    }
+    for engine in [Engine::Postgres, Engine::Yugabyte, Engine::Clickhouse] {
+        let sql = "SELECT $note$first; /* inside */ $note$; SELECT 2";
+        let expected = vec!["SELECT $note$first; /* inside */ $note$;", "SELECT 2"];
+        let modes = if engine == Engine::Clickhouse { 1 } else { 2 };
+        assert_eq!(spans(sql, engine), vec![expected; modes]);
+        assert_eq!(crate::redact::redact_sql("SELECT $note$first; /* inside */ $note$, $1", engine), "SELECT '?', $1");
+    }
+
+    let preview =
+        TablePreviewOptions { schema: "shop".into(), table: "orders".into(), filter: None, order: None, limit: 7 };
+    for (engine, sql) in [
+        (Engine::Mssql, "SELECT TOP (7) * FROM [shop].[orders]"),
+        (Engine::Mysql, "SELECT * FROM `shop`.`orders` LIMIT 7"),
+        (Engine::Clickhouse, "SELECT * FROM `shop`.`orders` LIMIT 7"),
+        (Engine::Sqlite, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+        (Engine::Postgres, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+        (Engine::Yugabyte, "SELECT * FROM \"shop\".\"orders\" LIMIT 7"),
+    ] {
+        assert_eq!(table_preview_sql(engine, &preview).unwrap(), sql);
+    }
+
+    use crate::maintenance::MaintenanceKind::*;
+    for (engine, statement, kind) in [
+        (Engine::Postgres, "CREATE INDEX CONCURRENTLY ON shop.orders (state)", IndexCreate),
+        (Engine::Yugabyte, "REINDEX INDEX shop.orders_by_state", IndexReindex),
+        (Engine::Mssql, "ALTER INDEX orders_by_state ON shop.orders REORGANIZE", IndexReorganize),
+        (Engine::Mysql, "CREATE OR REPLACE INDEX orders_by_state ON shop.orders (state)", IndexReplace),
+        (Engine::Clickhouse, "OPTIMIZE TABLE shop.orders", TableOptimize),
+        (Engine::Sqlite, "ANALYZE orders", Statistics),
+    ] {
+        assert_eq!(maintenance_statement(statement, engine).unwrap(), Some(kind), "{engine:?}");
+    }
+    assert_eq!(
+        maintenance_statement("CREATE INDEX orders_by_state ON orders (state)", Engine::Clickhouse).unwrap(),
+        None
+    );
+    assert!(same_predicate(Engine::Postgres.sql_syntax(), "state IS NULL", "STATE is null"));
+    assert!(!same_predicate(Engine::Mssql.sql_syntax(), "state IS NULL", "STATE is null"));
+
+    let sql = "SELECT * FROM orders WHERE n = -7";
+    assert_eq!(crate::fingerprint::fingerprint(sql, Engine::Postgres).display, "SELECT * FROM orders WHERE n = ?");
+    assert_eq!(crate::fingerprint::fingerprint(r#"SELECT "note""#, Engine::Mysql).key, "select ?");
+    assert_eq!(
+        crate::redact::redact_sql("INSERT INTO orders FORMAT CSV\nprivate-value", Engine::Clickhouse),
+        "INSERT INTO orders FORMAT …"
+    );
+}
+
+#[test]
+fn grammar_facts_preserve_read_admission() {
+    use crate::{ErrorCode, ErrorDetail};
+
+    fn refuse(
+        engine: Engine,
+        sql: &str,
+        code: ErrorCode,
+        problem: Option<StatementProblem>,
+        message: &str,
+        hint: Option<&str>,
+    ) {
+        let error = read_only_statement(sql, engine).expect_err("statement must be refused");
+        assert_eq!(
+            (error.code, error.detail, error.message.as_str(), error.hint.as_deref()),
+            (code, problem.map(ErrorDetail::Statement), message, hint),
+            "{engine:?} · {sql:?}",
+        );
+        assert!(!reads_only(sql, engine), "{engine:?} · {sql:?}");
+    }
+
+    let multiple = |engine, sql| {
+        refuse(
+            engine,
+            sql,
+            ErrorCode::InvalidInput,
+            Some(StatementProblem::Multiple),
+            "This text holds more than one statement",
+            Some("Run or explain one statement at a time: select it in the editor first."),
+        );
+    };
+    let lex = |engine, sql, problem, message| {
+        refuse(engine, sql, ErrorCode::InvalidInput, Some(StatementProblem::Lexical(problem)), message, None);
+    };
+    let not_read = |engine, sql| {
+        refuse(
+            engine,
+            sql,
+            ErrorCode::PermissionDenied,
+            None,
+            "Only statements that read data run here",
+            Some("Send a single SELECT: no writes, DDL, procedure calls or locking reads."),
+        );
+    };
+
+    crate::i18n::scope("en", || {
+        for engine in Engine::ALL {
+            let sql = "SELECT ';' /* ; hidden in comment */";
+            assert_eq!(read_only_statement(sql, engine).unwrap(), sql, "{engine:?}");
+            not_read(engine, "SELECT id INTO archived_orders FROM orders");
+            multiple(engine, "SELECT ';'; /* commentary */ SELECT 2");
+            lex(
+                engine,
+                "SELECT 'unclosed; SELECT 2",
+                LexError::UnclosedQuote,
+                "A quoted string or name is never closed",
+            );
+            lex(
+                engine,
+                "SELECT 1 /* never closed ; SELECT 2",
+                LexError::UnclosedComment,
+                "A /* comment */ is never closed",
+            );
+        }
+
+        refuse(
+            Engine::Mssql,
+            "SELECT [a;b] FROM orders PRINT 'notice'",
+            ErrorCode::InvalidInput,
+            Some(StatementProblem::Multiple),
+            "This text holds more than one statement",
+            Some(
+                "SQL Server reads `PRINT` here as the start of another statement. Run or explain one statement at a time.",
+            ),
+        );
+        refuse(
+            Engine::Mssql,
+            "SELECT id FROM orders FOR UPDATE",
+            ErrorCode::InvalidInput,
+            Some(StatementProblem::Multiple),
+            "This text holds more than one statement",
+            Some(
+                "SQL Server reads `UPDATE` here as the start of another statement. Run or explain one statement at a time.",
+            ),
+        );
+        for engine in [Engine::Postgres, Engine::Yugabyte] {
+            multiple(engine, r"SELECT 'a\'; SELECT 2; -- '");
+            multiple(engine, "SELECT 1 # 2; SELECT 3");
+        }
+        for engine in [Engine::Postgres, Engine::Yugabyte, Engine::Clickhouse] {
+            let sql = "SELECT $$; SELECT 2$$";
+            assert_eq!(read_only_statement(sql, engine).unwrap(), sql);
+            multiple(engine, "SELECT $test$; SELECT 2$test$; SELECT 3");
+            lex(
+                engine,
+                "SELECT $$unclosed; SELECT 2",
+                LexError::UnclosedDollarQuote,
+                "A $$-quoted string is never closed",
+            );
+        }
+        multiple(Engine::Mysql, r"SELECT 'a\'; SELECT 2; -- '");
+        multiple(Engine::Mysql, r#"SELECT "a\"; SELECT 2; -- ""#);
+        multiple(Engine::Mysql, "SELECT 1--1; SELECT 2");
+        multiple(Engine::Mysql, "SELECT 1 /* outer /* inner */ ; SELECT 2");
+        lex(
+            Engine::Mysql,
+            r"SELECT 'a\'; SELECT 2; SELECT '",
+            LexError::UnclosedQuote,
+            "A quoted string or name is never closed",
+        );
+        for sql in ["SELECT 1 /*!80000 ; SELECT 2 */", "SELECT 1 /*M!100000 ; SELECT 2 */"] {
+            lex(Engine::Mysql, sql, LexError::ExecutableComment, "Executable comments (/*! … */) aren't allowed here");
+        }
+        multiple(Engine::Sqlite, "SELECT `a;b` FROM orders; SELECT 2");
+        not_read(Engine::Sqlite, "EXPLAIN QUERY PLAN PRAGMA query_only");
+    });
+}

@@ -622,6 +622,28 @@ mod tests {
     const SKIPS_EXISTING: &str =
         "INSERT INTO order_items (order_id, product_id, quantity) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
 
+    #[test]
+    fn run_variation_caveat_and_referenced_key_wording_follow_the_original_engine() {
+        for (engine, key_share) in [(Engine::Postgres, true), (Engine::Yugabyte, true), (Engine::Mssql, false)] {
+            let mut snapshot = unstable_insert(SKIPS_EXISTING);
+            snapshot.server.engine = engine;
+            let evidence =
+                unstable_queries(&snapshot).into_iter().find(|case| case.query.id == "3432126458605143571").unwrap();
+            let finding = culprit_core::i18n::scope("en", || unstable_query_finding(&snapshot, evidence));
+            assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
+            assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
+            let caveat = finding
+                .caveats
+                .iter()
+                .find(|line| line.contains("one minimum, average, maximum and standard deviation"));
+            if key_share {
+                assert!(caveat.unwrap().starts_with(engine.label()), "{engine:?}");
+            } else {
+                assert!(caveat.is_none(), "{engine:?}");
+            }
+        }
+    }
+
     // The aptabase reading: "Its plan reads no table (it writes the values it is given)" for an INSERT … ON CONFLICT
     // DO NOTHING that looks its key up in the primary key on every run, and finds it there 3 times in 4; and the
     // summary's "locks or deletes the referenced row" against the fix's "… or changes its key".

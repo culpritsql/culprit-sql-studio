@@ -449,3 +449,36 @@ pub(super) fn capitalize(text: &str) -> String {
         None => String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_family_verification_distinguishes_retained_entries() {
+        let family = culprit_core::QueryFamily {
+            key: "orders-by-state".into(),
+            sample: "SELECT id FROM orders WHERE state IN ('open', 'held')".into(),
+            variants: 12.0,
+            executions: 30.0,
+            total_time_ms: 100.0,
+            cached_bytes: None,
+            query_ids: Vec::new(),
+        };
+        let retained = "After a deploy, no new copies should appear: pg_stat_statements keeps an entry for each copy until it evicts it or its statistics are reset, so compare the family's copies in a scan taken when the change ships and one a day or more later (12 in this scan): the count should stay as it is, or fall.";
+        let shrinks = "Re-scan after a deploy: this family shrinks to one or a few statements.";
+        for (engine, expected) in [(Engine::Postgres, retained), (Engine::Yugabyte, retained), (Engine::Mssql, shrinks)]
+        {
+            let snapshot = crate::waits::snapshot_with(engine);
+            let case = Copies {
+                family: &family,
+                differ: Differ::ValueLists,
+                inferred: false,
+                share: None,
+                severity: Severity::Low,
+            };
+            let finding = culprit_core::i18n::scope("en", || copies_finding(&snapshot, case));
+            assert_eq!(finding.verify, [expected], "{engine:?}");
+        }
+    }
+}

@@ -901,3 +901,28 @@ fn sentence_initial_handles_preserve_native_session_text() {
         });
     }
 }
+
+#[test]
+fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
+    let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    snapshot.workload.as_mut().unwrap().queries.truncate(1);
+    for engine in Engine::ALL {
+        snapshot.server.engine = engine;
+        for (text, catalog) in [
+            ("SELECT * FROM PG_CLASS", true),
+            ("SELECT * FROM pg_namespace", true),
+            ("SELECT * FROM \"PG_CLASS\"", false),
+            ("SELECT 'pg_class' FROM orders", false),
+            ("SELECT pg_class FROM orders", false),
+            ("SELECT * FROM pg_unknown", false),
+        ] {
+            snapshot.workload.as_mut().unwrap().queries[0].text = text.into();
+            let excluded = app_queries(&snapshot).next().is_none();
+            assert_eq!(
+                excluded,
+                catalog && matches!(engine, Engine::Postgres | Engine::Yugabyte),
+                "{engine:?} · {text}"
+            );
+        }
+    }
+}
