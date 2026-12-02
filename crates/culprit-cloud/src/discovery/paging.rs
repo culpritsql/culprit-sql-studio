@@ -2,7 +2,7 @@
 use culprit_core::Secret;
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
-use culprit_core::t;
+use culprit_core::{error::FailureClass, locate_error, t};
 use serde_json::{Value, json};
 use tokio::{sync::Semaphore, time::Instant};
 
@@ -63,10 +63,11 @@ impl AzureTransport for AzureCloud {
         self.tokens.bearer_token("https://management.azure.com/").await
     }
     async fn arm(&self, url: &str, token: &Secret) -> Result<Value> {
-        let reply = self.http.get_bearer(url, token, MAX_OUTPUT).await?;
+        let (reply, failure) = self.http.get_bearer_observed(url, token, MAX_OUTPUT).await?;
         if reply.status != 200 {
-            return Err(Error::new(ErrorCode::QueryFailed, t!("engine.discover.arm_failed"))
-                .with_hint(t!("engine.discover.arm_failed_hint")));
+            return Err(locate_error!(Error::new(ErrorCode::QueryFailed, t!("engine.discover.arm_failed")))
+                .with_hint(t!("engine.discover.arm_failed_hint"))
+                .with_class(FailureClass::Http(failure)));
         }
         Ok(reply.json)
     }

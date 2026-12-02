@@ -50,7 +50,9 @@ impl<'a> GitHubIssues<'a> {
         let path = format!("issues?state=open&labels={ALERT_LABEL}&per_page={MAX_OPEN_ISSUES}");
         let response = self.request(HttpMethod::Get, &path, None, LIST_RESPONSE_BYTES).await?;
         let failure = response.http_failure();
-        if let (HttpFailure::Throttled { .. }, Err(body_failure)) = (failure, &response.body) {
+        if response.status != 403
+            && let (HttpFailure::Throttled { .. }, Err(body_failure)) = (failure, &response.body)
+        {
             return Err(list_body_error(*body_failure).with_class(FailureClass::Http(failure)));
         }
         expect_status(&response, 200)?;
@@ -221,25 +223,48 @@ fn expect_operation_status(response: &ObservedHttpResponse, expected: u16, messa
         return Ok(());
     }
     let status = response.status.to_string();
+    let failure = issue_http_failure(response);
     let error = Error::new(
         ErrorCode::QueryFailed,
         i18n::t(message, &[("status", status.into()), ("label", ALERT_LABEL.into())]),
     )
-    .with_class(FailureClass::Http(response.http_failure()));
-    if response.status == 403 {
-        return Err(error.with_hint(t!("notify.github.forbidden_hint")));
-    }
-    Err(error)
+    .with_class(FailureClass::Http(failure));
+    Err(forbidden_hint(error, response.status, failure))
 }
 
 fn expect_status(response: &ObservedHttpResponse, expected: u16) -> Result<()> {
     if response.status == expected {
         Ok(())
     } else {
-        Err(http_error(response.status).with_class(FailureClass::Http(response.http_failure())))
+        let failure = issue_http_failure(response);
+        let error = http_error(response.status).with_class(FailureClass::Http(failure));
+        Err(forbidden_hint(error, response.status, failure))
     }
 }
 
 fn http_error(status: u16) -> Error {
     Error::new(ErrorCode::QueryFailed, t!("notify.delivery.http_failed", sink = SINK_KIND, status = status.to_string()))
+}
+
+fn forbidden_hint(error: Error, status: u16, failure: HttpFailure) -> Error {
+    if status != 403 {
+        return error;
+    }
+    error.with_hint(match failure {
+        HttpFailure::Throttled { .. } => t!("notify.github.rate_limited_hint"),
+        _ => t!("notify.github.forbidden_hint"),
+    })
+}
+
+fn issue_http_failure(response: &ObservedHttpResponse) -> HttpFailure {
+    if response.status != 403 {
+        return response.http_failure();
+    }
+    let retry_delay = response.throttling.retry_after_seconds().or(response.throttling.exhausted_reset_seconds());
+    match retry_delay {
+        Some(seconds) => {
+            HttpFailure::Throttled { retry_after_seconds: Some(seconds.min(HttpFailure::MAX_RETRY_AFTER_SECONDS)) }
+        }
+        None => HttpFailure::Authentication,
+    }
 }

@@ -6,6 +6,10 @@ use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
 use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_core::{
+    error::{FailureClass, HttpFailure},
+    locate_error,
+};
 use ring::rand::SecureRandom;
 use serde_json::Value;
 use std::sync::Arc;
@@ -99,7 +103,7 @@ pub(crate) fn command(origin: &str, token: &culprit_core::Secret, command: &str)
         .send(body.to_string())
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
-        return Err(DeliveryProblem::Transport.error());
+        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(rejection_class(&response)));
     }
     response
         .body_mut()
@@ -118,7 +122,7 @@ pub(crate) fn discover(origin: &str) -> Result<Audience> {
         .call()
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
-        return Err(DeliveryProblem::Transport.error());
+        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(rejection_class(&response)));
     }
     let bytes = response
         .body_mut()
@@ -162,6 +166,7 @@ pub(crate) fn query(
         .send(body)
         .map_err(|_| DeliveryProblem::Transport.error())?;
     if response.status().as_u16() != 200 {
+        let class = rejection_class(&response);
         #[cfg(test)]
         if origin.starts_with("http://127.0.0.1:") {
             // Synthetic owned-emulator replies only; production/cloud errors remain credential-free.
@@ -175,7 +180,7 @@ pub(crate) fn query(
                 Err(_) => eprintln!("Owned emulator query HTTP {status}: bounded diagnostic reply unavailable"),
             }
         }
-        return Err(DeliveryProblem::Transport.error());
+        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(class));
     }
     let bytes = response
         .body_mut()
@@ -199,6 +204,12 @@ pub(crate) fn query(
         );
     }
     result
+}
+
+pub(crate) fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
+    let received_at = chrono::Utc::now();
+    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
 }
 pub(crate) fn agent(origin: &str) -> &'static ureq::Agent {
     static CLOUD: OnceLock<ureq::Agent> = OnceLock::new();

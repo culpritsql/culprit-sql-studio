@@ -18,6 +18,10 @@ use culprit_collector::delivery::object_store::provider::RecoveryProvider;
 #[cfg(feature = "write")]
 use culprit_collector::delivery::object_store::provider::RecoveryTarget;
 use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_core::{
+    error::{FailureClass, HttpFailure},
+    locate_error,
+};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
@@ -98,7 +102,7 @@ impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport fo
                     let (etag, bytes) = metadata(&response)?;
                     Ok(Some(bridge::Download { etag, bytes, body: Box::new(response.into_body().into_reader()) }))
                 }
-                _ => Err(transport()),
+                _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
             }
         })
         .await
@@ -195,8 +199,8 @@ fn write(
         200 => Ok(ObjectWrite::Written),
         412 => Ok(ObjectWrite::ConditionNotMet),
         // A racing delete/conditional write has no commit proof. The shared protocol reconciles before another attempt.
-        409 => Err(DeliveryProblem::Conflict.error()),
-        _ => Err(transport()),
+        409 => Err(locate_error!(DeliveryProblem::Conflict.error()).with_class(rejection_class(&response))),
+        _ => Err(locate_error!(transport()).with_class(rejection_class(&response))),
     }
 }
 fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)> {
@@ -219,6 +223,12 @@ fn metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(String, u64)
         return Err(DeliveryProblem::Capacity.error());
     }
     Ok((etag, bytes))
+}
+
+fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
+    let received_at = chrono::Utc::now();
+    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
 }
 fn agent(secure: bool) -> &'static ureq::Agent {
     static SECURE: OnceLock<ureq::Agent> = OnceLock::new();

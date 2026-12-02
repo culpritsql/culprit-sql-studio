@@ -1,4 +1,8 @@
 use super::*;
+use culprit_core::{
+    error::{FailureClass, HttpFailure},
+    locate_error,
+};
 
 pub(super) struct BlobRequest {
     endpoint: Arc<Endpoint>,
@@ -47,7 +51,7 @@ impl BlobRequest {
             return Ok(None);
         }
         if response.status().as_u16() != 200 {
-            return Err(transport_error());
+            return Err(locate_error!(transport_error()).with_class(rejection_class(&response)));
         }
         let (etag, bytes) = response_metadata(&response)?;
         Ok(Some((response, etag, bytes)))
@@ -77,6 +81,12 @@ fn write_result(response: &ureq::http::Response<ureq::Body>, condition: &Conditi
         409 if matches!(condition, Condition::Absent) && code.is_some_and(|code| code == "BlobAlreadyExists") => {
             Ok(ObjectWrite::ConditionNotMet)
         }
-        _ => Err(transport_error()),
+        _ => Err(locate_error!(transport_error()).with_class(rejection_class(response))),
     }
+}
+
+fn rejection_class(response: &ureq::http::Response<ureq::Body>) -> FailureClass {
+    let received_at = chrono::Utc::now();
+    let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+    FailureClass::Http(HttpFailure::classify(response.status().as_u16(), retry_after, received_at))
 }

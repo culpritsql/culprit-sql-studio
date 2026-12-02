@@ -11,6 +11,7 @@ use culprit_collector::delivery::sink::TelemetrySink;
 use culprit_collector::delivery::sink::VerificationBudget;
 use culprit_collector::delivery::sink::dispatch_range;
 use culprit_collector::delivery::sink::verify;
+use culprit_core::error::{FailureClass, HttpFailure};
 use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Value, json};
 use std::{
@@ -84,7 +85,7 @@ fn server(replies: Vec<(u16, String)>) -> Server {
             seen.lock().unwrap().push(crate::http_fixture::request(&mut socket).unwrap());
             write!(
                 socket,
-                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} Test\r\nRetry-After: 23\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -176,14 +177,16 @@ fn metadata_requires_complete_typed_resources_and_cannot_send_sas_credentials_to
 
 #[tokio::test]
 async fn rejected_resource_discovery_stops_before_upload_without_exposing_service_secrets() {
-    let server = server(vec![(403, "synthetic-sas-canary".into())]);
-    let queued = dispatcher(&server.origin);
-    *queued.resources.lock().await = None;
-    let error = queued.resources().await.err().unwrap();
-    assert!(!format!("{error:?}").contains("synthetic-sas-canary"));
-    assert!(queued.resources.lock().await.is_none());
-    server.join.join().unwrap();
-    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    for (status, failure) in http_failures() {
+        let fixture = server(vec![(status, "synthetic-sas-canary".into())]);
+        let queued = dispatcher(&fixture.origin);
+        *queued.resources.lock().await = None;
+        let error = queued.resources().await.err().unwrap();
+        assert_http_failure(&error, failure);
+        assert!(queued.resources.lock().await.is_none());
+        fixture.join.join().unwrap();
+        assert_eq!(fixture.requests.lock().unwrap().len(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -277,25 +280,28 @@ async fn queued_batches_and_publication_share_exact_readback_and_never_trust_que
 
 #[tokio::test]
 async fn a_failed_upload_never_enqueues_and_a_failed_enqueue_invalidates_its_resource_cache() {
-    for replies in
-        [vec![(503, "synthetic-sas-canary".into())], vec![(201, String::new()), (503, "synthetic-sas-canary".into())]]
-    {
-        let count = replies.len();
-        let server = server(replies);
-        let queued = dispatcher(&server.origin);
-        let scratch = tempfile::tempdir().unwrap();
-        let catalog = Arc::new(SchemaCatalog::new().unwrap());
-        let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
-        let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
-        let encoder = BatchEncoder::new(catalog, recovery, scratch.path()).unwrap();
-        let encoded = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
-        let batch = Arc::new(IngestionBatch::encoded(&range, &DeliveryAttempt::new(1).unwrap(), encoded).unwrap());
-        let error = queued.submit(batch).await.unwrap_err();
-        assert!(!format!("{error:?}").contains("synthetic-sas-canary"));
-        assert!(!queued.resources.lock().await.as_ref().unwrap().usable());
-        server.join.join().unwrap();
-        assert_eq!(server.requests.lock().unwrap().len(), count);
-        assert_eq!(queued.deliveries.available_permits(), MAX_PARALLEL_DELIVERIES);
+    for (status, failure) in http_failures() {
+        for replies in [
+            vec![(status, "synthetic-sas-canary".into())],
+            vec![(201, String::new()), (status, "synthetic-sas-canary".into())],
+        ] {
+            let count = replies.len();
+            let server = server(replies);
+            let queued = dispatcher(&server.origin);
+            let scratch = tempfile::tempdir().unwrap();
+            let catalog = Arc::new(SchemaCatalog::new().unwrap());
+            let recovery = Arc::new(Recovery::new("adx:test", catalog.digest()));
+            let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
+            let encoder = BatchEncoder::new(catalog, recovery, scratch.path()).unwrap();
+            let encoded = Arc::new(encoder.encode(&range, &range.manifest().batches[0].batch_id).await.unwrap());
+            let batch = Arc::new(IngestionBatch::encoded(&range, &DeliveryAttempt::new(1).unwrap(), encoded).unwrap());
+            let error = queued.submit(batch).await.unwrap_err();
+            assert_http_failure(&error, failure);
+            assert!(!queued.resources.lock().await.as_ref().unwrap().usable());
+            server.join.join().unwrap();
+            assert_eq!(server.requests.lock().unwrap().len(), count);
+            assert_eq!(queued.deliveries.available_permits(), MAX_PARALLEL_DELIVERIES);
+        }
     }
 }
 
@@ -340,4 +346,30 @@ async fn cancellation_keeps_the_native_upload_owner_and_batch_until_queue_comple
     .await
     .unwrap();
     server.join().unwrap();
+}
+
+fn http_failures() -> [(u16, HttpFailure); 4] {
+    [
+        (401, HttpFailure::Authentication),
+        (403, HttpFailure::Authentication),
+        (429, HttpFailure::Throttled { retry_after_seconds: Some(23) }),
+        (503, HttpFailure::Server),
+    ]
+}
+
+fn assert_http_failure(error: &culprit_core::Error, failure: HttpFailure) {
+    assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+    assert!(!format!("{error:?}").contains("synthetic-sas-canary"));
+}
+
+#[test]
+fn metadata_http_rejections_retain_the_class() {
+    for (status, failure) in http_failures() {
+        let fixture = server(vec![(status, "synthetic-sas-canary".into())]);
+        let error = http::discover(&fixture.origin).err().unwrap();
+        assert_http_failure(&error, failure);
+        fixture.join.join().unwrap();
+        let requests = fixture.requests.lock().unwrap();
+        assert!(String::from_utf8_lossy(&requests[0]).starts_with("GET /v1/rest/auth/metadata "));
+    }
 }

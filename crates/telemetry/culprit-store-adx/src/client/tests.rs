@@ -113,9 +113,21 @@ fn native_http_and_server_options_obey_the_smaller_query_response_limit() {
 }
 #[test]
 fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() {
-    for (status, has_errors, success) in [(200, false, true), (200, true, false), (429, false, false)] {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    const REQUEST_MARKER: &str = "adx-request-canary";
+    const HEADER_MARKER: &str = "adx-header-canary";
+    const BODY_MARKER: &str = "adx-body-canary";
+
+    for (status, has_errors, success, failure) in [
+        (200, false, true, None),
+        (200, true, false, None),
+        (401, false, false, Some(HttpFailure::Authentication)),
+        (403, false, false, Some(HttpFailure::Authentication)),
+        (429, false, false, Some(HttpFailure::Throttled { retry_after_seconds: Some(23) })),
+        (503, false, false, Some(HttpFailure::Server)),
+    ] {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let origin = format!("http://{}/{REQUEST_MARKER}", listener.local_addr().unwrap());
         let body = json!([
             {"FrameType":"DataSetHeader","Version":"v2.0","IsProgressive":false},
             {"FrameType":"DataTable","TableId":0,"TableKind":"PrimaryResult","Columns":[{"ColumnName":"RecordId","ColumnType":"string"}],"Rows":[["native"]]},
@@ -124,10 +136,10 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
         let server = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let request = crate::http_fixture::request(&mut socket).unwrap();
-            let body = if status == 200 { body } else { "private-service-error-canary".into() };
+            let body = if status == 200 { body } else { format!("{{{BODY_MARKER}") };
             write!(
                 socket,
-                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} Test\r\nRetry-After: 23\r\nX-Failure-Fixture: {HEADER_MARKER}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -145,10 +157,14 @@ fn query_http_checks_native_completion_and_never_exposes_service_error_bodies() 
         );
         assert_eq!(result.is_ok(), success);
         if let Err(error) = result {
-            assert!(!format!("{error:?}").contains("private-service-error-canary"));
+            let whole_error = format!("{error:?}");
+            for marker in [REQUEST_MARKER, HEADER_MARKER, BODY_MARKER] {
+                assert!(!whole_error.contains(marker), "remote data entered the ADX error");
+            }
+            assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.class), failure.map(FailureClass::Http));
         }
         let sent = server.join().unwrap().to_ascii_lowercase();
-        assert!(sent.starts_with("post /v2/rest/query "));
+        assert!(sent.starts_with(&format!("post /{REQUEST_MARKER}/v2/rest/query ")));
         assert!(sent.contains("x-ms-readonly: true"));
     }
 }

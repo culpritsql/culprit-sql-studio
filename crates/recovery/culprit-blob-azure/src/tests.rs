@@ -209,3 +209,55 @@ async fn azurite_conditional_checkpoint_and_streamed_payload_roundtrip() {
     let transport = Arc::new(local_transport(port, "/culprittest/recovery/roundtrip"));
     culprit_collector::delivery::object_store::test_support::verify_recovery_contract(transport).await;
 }
+
+#[tokio::test]
+async fn read_and_write_rejections_keep_http_class_without_response_data() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_core::telemetry::{CollectionSubject, FleetInventory, FleetTarget};
+
+    let inventory = FleetInventory {
+        targets: vec![FleetTarget {
+            id: "shop".into(),
+            subject: CollectionSubject::Database,
+            connection: "shop".into(),
+            shard: "alpha".into(),
+            admission_group: "shop".into(),
+            schedules: vec![],
+        }],
+    };
+    let health = culprit_collector::health::CollectorHealth::for_assignments(&inventory, "alpha").unwrap();
+
+    for (status, failure) in [
+        (401, HttpFailure::Authentication),
+        (403, HttpFailure::Authentication),
+        (429, HttpFailure::Throttled { retry_after_seconds: Some(23) }),
+        (503, HttpFailure::Server),
+    ] {
+        for write in [false, true] {
+            let (port, worker) = server(
+                format!("HTTP/1.1 {status} Rejected\r\nRetry-After: 23\r\nContent-Length: 12\r\nConnection: close\r\n\r\nprivate-body")
+                    .into_bytes(),
+            );
+            let transport = local_transport(port, "/test");
+            let error = if write {
+                transport.put("state.json", vec![], WriteCondition::Absent).await.err().unwrap()
+            } else {
+                transport.get("state.json").await.err().unwrap()
+            };
+            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+            let rendered = format!("{error:?}");
+            assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));
+            health.delivery(&Err(error)).unwrap();
+            worker.join().unwrap();
+        }
+    }
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    for class in ["http.authentication", "http.throttled", "http.server"] {
+        assert!(metrics.lines().any(|line| {
+            line.starts_with("culprit_collector_failure_diagnostics_total{operation=\"delivery\"")
+                && line.contains(&format!("class=\"{class}\""))
+        }));
+    }
+    assert!(!metrics.contains("private-body") && !metrics.contains("retry_after_seconds"));
+}

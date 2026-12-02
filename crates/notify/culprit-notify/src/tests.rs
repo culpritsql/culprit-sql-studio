@@ -40,8 +40,13 @@ mod resource_history;
 #[tokio::test]
 async fn transports_requiring_a_complete_body_keep_their_original_error() {
     let transport = RecordedTransport::with_observed_replies([
-        Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]), failure: None }),
-        Ok(ObservedHttpResponse { status: 202, body: Err(ResponseBodyError::Interrupted), failure: None }),
+        Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]), failure: None, throttling: Default::default() }),
+        Ok(ObservedHttpResponse {
+            status: 202,
+            body: Err(ResponseBodyError::Interrupted),
+            failure: None,
+            throttling: Default::default(),
+        }),
     ]);
     for _ in 0..2 {
         let request = OutboundHttpRequest {
@@ -966,4 +971,11 @@ async fn failing_route_does_not_starve_later_routes_or_duplicate_succeeded_route
     assert_eq!(pagerduty_calls.load(Ordering::SeqCst), 1, "PagerDuty must not receive duplicate alerts on retry");
     assert_eq!(webhook_calls.load(Ordering::SeqCst), 2);
     assert!(store.load().unwrap().state.pending_deliveries.is_empty());
+}
+
+#[test]
+fn throttle_observations_bound_both_delays_at_construction() {
+    let facts = HttpThrottling::new(Some(u32::MAX), Some(u32::MAX));
+    assert_eq!(facts.retry_after_seconds(), Some(86_400));
+    assert_eq!(facts.exhausted_reset_seconds(), Some(86_400));
 }

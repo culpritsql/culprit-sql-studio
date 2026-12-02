@@ -107,7 +107,7 @@ impl NotificationTransport for EngineNotificationTransport {
             }
             .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("notify.delivery.transport_failed")))?;
 
-            Ok(observe_notification_response(&mut response, max_bytes))
+            Ok(observe_notification_response(&mut response, max_bytes, chrono::Utc::now()))
         })
         .await
         .map_err(|_| Error::internal(t!("engine.http.reader_stopped")))?
@@ -117,14 +117,43 @@ impl NotificationTransport for EngineNotificationTransport {
 fn observe_notification_response(
     response: &mut ureq::http::Response<ureq::Body>,
     max_bytes: usize,
+    received_at: chrono::DateTime<chrono::Utc>,
 ) -> ObservedHttpResponse {
-    let received_at = chrono::Utc::now();
     let status = response.status().as_u16();
     let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
     let failure = HttpFailure::classify(status, retry_after, received_at);
+    let throttling = if status == 403 {
+        observe_throttling(response.headers(), retry_after, received_at)
+    } else {
+        culprit_notify::HttpThrottling::default()
+    };
     let mut observed = ObservedHttpResponse::read(status, response.body_mut().as_reader(), max_bytes);
     observed.failure = Some(failure);
+    observed.throttling = throttling;
     observed
+}
+
+fn observe_throttling(
+    headers: &ureq::http::HeaderMap,
+    retry_after: Option<&str>,
+    received_at: chrono::DateTime<chrono::Utc>,
+) -> culprit_notify::HttpThrottling {
+    let exhausted_reset_seconds = if headers.get("X-RateLimit-Remaining").is_some_and(|value| value == "0") {
+        headers
+            .get("X-RateLimit-Reset")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<i64>().ok())
+            // A reset must be a positive, representable Unix timestamp. It may have already elapsed.
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map(|reset| HttpFailure::retry_delay_until(reset, received_at))
+    } else {
+        None
+    };
+    culprit_notify::HttpThrottling::new(
+        retry_after.and_then(|value| HttpFailure::parse_retry_after(value, received_at)),
+        exhausted_reset_seconds,
+    )
 }
 
 /// Construct a `Notifier` pre-populated with all compiled built-in sink adapters.
@@ -313,7 +342,54 @@ fn notification_headers_retain_typed_retry_delay_even_when_the_body_is_too_large
         .header("Retry-After", "23")
         .body(ureq::Body::builder().data(b"private body".to_vec()))
         .unwrap();
-    let observed = observe_notification_response(&mut response, 3);
+    let observed = observe_notification_response(&mut response, 3, chrono::Utc::now());
     assert_eq!(observed.http_failure(), HttpFailure::Throttled { retry_after_seconds: Some(23) });
     assert_eq!(observed.body, Err(culprit_notify::ResponseBodyError::TooLarge));
+}
+
+#[cfg(test)]
+#[test]
+fn forbidden_header_observations_keep_the_generic_class_and_bound_the_rate_limit() {
+    let now = "1994-11-06T08:49:30.500Z".parse().unwrap();
+    let epoch_header =
+        |timestamp: &str| timestamp.parse::<chrono::DateTime<chrono::Utc>>().unwrap().timestamp().to_string();
+    let reset = epoch_header("1994-11-06T08:49:37Z");
+    let passed_reset = epoch_header("1994-11-06T08:49:20Z");
+    let later = epoch_header("1994-11-09T08:49:37Z");
+    for (remaining, reset, retry_after, expected_retry, expected_reset) in [
+        (None, None, None, None, None),
+        (Some("0"), None, None, None, None),
+        (None, Some(reset.as_str()), None, None, None),
+        (Some("1"), Some(reset.as_str()), None, None, None),
+        (Some("00"), Some(reset.as_str()), None, None, None),
+        (Some("bad-remaining"), Some(reset.as_str()), None, None, None),
+        (Some("0"), Some("bad-reset"), None, None, None),
+        (Some("0"), Some("9223372036854775808"), None, None, None),
+        (Some("0"), Some("9223372036854775807"), None, None, None),
+        (Some("0"), Some("-1"), None, None, None),
+        (Some("0"), Some("0"), None, None, None),
+        (Some("0"), Some(reset.as_str()), None, None, Some(7)),
+        (Some("0"), Some(passed_reset.as_str()), None, None, Some(0)),
+        (Some("0"), Some(later.as_str()), Some("23"), Some(23), Some(86_400)),
+        (Some("0"), Some(reset.as_str()), Some("bad-retry"), None, Some(7)),
+        (Some("0"), Some("bad-reset"), Some("bad-retry"), None, None),
+        (None, None, Some("Sun, 06 Nov 1994 08:49:37 GMT"), Some(7), None),
+        (None, None, Some("Sun, 06 Nov 1994 08:49:37 +0000"), None, None),
+        (None, None, Some("18446744073709551616"), Some(86_400), None),
+    ] {
+        let mut response = ureq::http::Response::builder().status(403);
+        for (name, value) in
+            [("X-RateLimit-Remaining", remaining), ("X-RateLimit-Reset", reset), ("Retry-After", retry_after)]
+        {
+            if let Some(value) = value {
+                response = response.header(name, value);
+            }
+        }
+        let mut response = response.body(ureq::Body::builder().data(b"private body".to_vec())).unwrap();
+        let observed = observe_notification_response(&mut response, 3, now);
+        assert_eq!(observed.http_failure(), HttpFailure::Authentication);
+        assert_eq!(observed.throttling.retry_after_seconds(), expected_retry);
+        assert_eq!(observed.throttling.exhausted_reset_seconds(), expected_reset);
+        assert_eq!(observed.body, Err(culprit_notify::ResponseBodyError::TooLarge));
+    }
 }

@@ -318,3 +318,32 @@ async fn cancelled_upload_keeps_its_native_worker_and_open_file_owned_until_comp
     drop(permit);
     assert!(server.join().unwrap().ends_with(b"owned-native-payload"));
 }
+
+#[tokio::test]
+async fn read_and_write_rejections_keep_http_class_without_response_data() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    for (status, failure) in [
+        (401, HttpFailure::Authentication),
+        (403, HttpFailure::Authentication),
+        (429, HttpFailure::Throttled { retry_after_seconds: Some(23) }),
+        (503, HttpFailure::Server),
+    ] {
+        for write in [false, true] {
+            let (port, worker) = server(
+                format!("HTTP/1.1 {status} Rejected\r\nRetry-After: 23\r\nContent-Length: 12\r\nConnection: close\r\n\r\nprivate-body")
+                    .into_bytes(),
+            );
+            let transport = transport_at(port);
+            let error = if write {
+                transport.put("state.json", vec![], WriteCondition::Absent).await.err().unwrap()
+            } else {
+                transport.get("state.json").await.err().unwrap()
+            };
+            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+            let rendered = format!("{error:?}");
+            assert!(!rendered.contains("private-body") && !rendered.contains("127.0.0.1"));
+            worker.join().unwrap();
+        }
+    }
+}

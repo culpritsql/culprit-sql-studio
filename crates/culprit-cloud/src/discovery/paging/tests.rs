@@ -317,3 +317,46 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
         "Cloud discovery timed out; narrow the search or choose specific regions"
     );
 }
+
+#[tokio::test]
+async fn arm_rejections_keep_existing_guidance_and_typed_http_facts() {
+    use crate::{CloudHttp, JsonReply};
+    use culprit_core::error::HttpFailure;
+    use std::sync::Arc;
+
+    struct RejectedArm {
+        status: u16,
+        failure: HttpFailure,
+    }
+
+    #[async_trait::async_trait]
+    impl CloudHttp for RejectedArm {
+        async fn get_bearer(&self, _: &str, _: &Secret, _: u64) -> Result<JsonReply> {
+            Ok(JsonReply { status: self.status, json: json!("private response") })
+        }
+
+        async fn get_bearer_observed(
+            &self,
+            url: &str,
+            token: &Secret,
+            max_bytes: u64,
+        ) -> Result<(JsonReply, HttpFailure)> {
+            Ok((self.get_bearer(url, token, max_bytes).await?, self.failure))
+        }
+    }
+
+    for (status, failure) in [
+        (401, HttpFailure::Authentication),
+        (403, HttpFailure::Authentication),
+        (429, HttpFailure::Throttled { retry_after_seconds: Some(23) }),
+        (503, HttpFailure::Server),
+    ] {
+        let mut cloud = crate::test_support::azure();
+        cloud.http = Arc::new(RejectedArm { status, failure });
+        let error = cloud.arm("https://management.azure.com/synthetic", &"fixture".into()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::QueryFailed);
+        assert_eq!(error.message, t!("engine.discover.arm_failed"));
+        assert_eq!(error.hint, Some(t!("engine.discover.arm_failed_hint")));
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+    }
+}

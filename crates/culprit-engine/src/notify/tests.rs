@@ -4,6 +4,7 @@ use culprit_notify::{AvailabilityAlertInput, RecordedTransport};
 use serde_json::json;
 
 mod capacity;
+mod http_responses;
 
 struct WebhookCredentials;
 

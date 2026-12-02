@@ -2,6 +2,10 @@ use super::*;
 use crate::response;
 #[cfg(feature = "write")]
 use crate::schema::quote;
+use culprit_core::{
+    error::{FailureClass, HttpFailure},
+    locate_error,
+};
 #[cfg(feature = "write")]
 use std::io::Read;
 use std::{sync::OnceLock, time::Duration};
@@ -61,9 +65,14 @@ pub(super) fn query(
     }
     let mut response =
         request.send(format!("/* culprit */ {} FORMAT JSONCompact", input.text)).map_err(|_| transport())?;
-    if response.status().as_u16() != 200 || response.headers().get("Content-Encoding").is_some_and(|v| v != "identity")
-    {
-        return Err(transport());
+    if response.status().as_u16() != 200 {
+        let received_at = chrono::Utc::now();
+        let retry_after = response.headers().get("Retry-After").and_then(|value| value.to_str().ok());
+        let failure = HttpFailure::classify(response.status().as_u16(), retry_after, received_at);
+        return Err(locate_error!(transport()).with_class(FailureClass::Http(failure)));
+    }
+    if response.headers().get("Content-Encoding").is_some_and(|v| v != "identity") {
+        return Err(locate_error!(transport()));
     }
     let bytes =
         response.body_mut().with_config().limit(input.byte_limit as u64).read_to_vec().map_err(|_| transport())?;

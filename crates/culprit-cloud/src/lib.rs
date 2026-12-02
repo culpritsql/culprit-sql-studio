@@ -5,6 +5,7 @@ pub mod metrics;
 pub mod posture;
 pub mod providers;
 use async_trait::async_trait;
+use culprit_core::error::HttpFailure;
 use culprit_core::{Engine, Error, ErrorCode, Result, t};
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use providers::{AwsCloud, AzureCloud};
@@ -25,6 +26,18 @@ pub struct JsonReply {
 #[async_trait]
 pub trait CloudHttp: Send + Sync {
     async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply>;
+
+    /// Retain the failure class from headers when the transport can observe them.
+    async fn get_bearer_observed(
+        &self,
+        url: &str,
+        token: &culprit_core::Secret,
+        max_bytes: u64,
+    ) -> Result<(JsonReply, HttpFailure)> {
+        let reply = self.get_bearer(url, token, max_bytes).await?;
+        let failure = HttpFailure::from_status(reply.status);
+        Ok((reply, failure))
+    }
 }
 #[derive(Default)]
 pub struct DiscoveryRequest {

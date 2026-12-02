@@ -99,13 +99,20 @@ async fn quorum_writer_keeps_insert_policy_and_sequential_verification_out_of_re
     assert!(request.contains("insert_quorum_timeout=30000"));
     assert!(request.contains("insert_quorum_parallel=0"));
 }
+const RESPONSE_HEADER_MARKER: &str = "clickhouse-header-canary";
+
 fn server(body: Vec<u8>, status: u16) -> (String, std::thread::JoinHandle<Vec<u8>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         let bytes = crate::http_fixture::request(&mut socket).unwrap();
-        write!(socket, "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+        write!(
+            socket,
+            "HTTP/1.1 {status} OK\r\nRetry-After: 23\r\nX-Failure-Fixture: {RESPONSE_HEADER_MARKER}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
         socket.write_all(&body).unwrap();
         bytes
     });
@@ -257,4 +264,40 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     .unwrap();
     assert!(!path.exists());
     culprit_collector::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
+}
+
+#[tokio::test]
+async fn rejected_queries_preserve_the_http_class_without_the_body() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    const REQUEST_MARKER: &str = "clickhouse-query-canary";
+    const BODY_MARKER: &str = "clickhouse-body-canary";
+
+    for (status, failure) in [
+        (401, HttpFailure::Authentication),
+        (403, HttpFailure::Authentication),
+        (429, HttpFailure::Throttled { retry_after_seconds: Some(23) }),
+        (503, HttpFailure::Server),
+    ] {
+        let (endpoint, worker) = server(format!("{{{BODY_MARKER}").into_bytes(), status);
+        let client = ClickHouseClient::new(config(endpoint), credentials()).unwrap();
+        let error = client
+            .query(QueryRequest {
+                text: "SELECT {marker:String} AS n".into(),
+                parameters: BTreeMap::from([("marker".into(), REQUEST_MARKER.into())]),
+                columns: vec![Column { name: "n".into(), kind: "String".into() }],
+                row_limit: 1,
+                byte_limit: 1024,
+            })
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+        let whole_error = format!("{error:?}");
+        for marker in [REQUEST_MARKER, RESPONSE_HEADER_MARKER, BODY_MARKER] {
+            assert!(!whole_error.contains(marker), "remote data entered the ClickHouse error");
+        }
+        let request = String::from_utf8(worker.join().unwrap()).unwrap();
+        assert!(request.lines().next().unwrap().contains(&format!("param_marker={REQUEST_MARKER}")));
+    }
 }

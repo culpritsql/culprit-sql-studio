@@ -5,6 +5,8 @@ use crate::{ConnectionInfo, EffectReceipt, RequestOperation, private_fs};
 use culprit_cloud::{CloudConnection, CloudServices, MetricsCache};
 #[cfg(feature = "auth-azure")]
 use culprit_cloud::{CloudHttp, JsonReply};
+#[cfg(feature = "auth-azure")]
+use culprit_core::error::HttpFailure;
 use culprit_core::{CloudSignals, Result};
 use std::path::Path;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
@@ -16,8 +18,17 @@ struct Http;
 #[async_trait::async_trait]
 impl CloudHttp for Http {
     async fn get_bearer(&self, url: &str, token: &culprit_core::Secret, max_bytes: u64) -> Result<JsonReply> {
+        self.get_bearer_observed(url, token, max_bytes).await.map(|(reply, _)| reply)
+    }
+
+    async fn get_bearer_observed(
+        &self,
+        url: &str,
+        token: &culprit_core::Secret,
+        max_bytes: u64,
+    ) -> Result<(JsonReply, HttpFailure)> {
         let reply = crate::http::get_bearer_limited(url.into(), token.copy_secret(), max_bytes).await?;
-        Ok(JsonReply { status: reply.status, json: reply.json })
+        Ok((JsonReply { status: reply.status, json: reply.json }, reply.failure))
     }
 }
 pub(crate) fn services() -> CloudServices {

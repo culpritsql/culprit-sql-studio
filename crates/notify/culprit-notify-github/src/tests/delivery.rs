@@ -319,7 +319,7 @@ async fn throttled_or_unavailable_label_creation_reports_the_operation_and_retry
         if status == 403 {
             assert_eq!(error.hint, Some(t!("notify.github.forbidden_hint")));
             let hint = error.hint.unwrap();
-            assert!(hint.contains("rate limit") && hint.contains("permission"));
+            assert!(hint.contains("permission") && !hint.contains("rate limit"));
         } else {
             assert!(!error.message.contains("Grant"), "{}", error.message);
             assert!(error.hint.is_none());
@@ -495,16 +495,21 @@ async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors
     use culprit_notify::ObservedHttpResponse;
 
     let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
-    let rejected = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
-        status: 429,
-        body: Ok(b"private response".to_vec()),
-        failure: Some(throttled),
-    })]);
-    let error = deliver(AlertTransition::Triggered, &rejected).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
-    assert_eq!(error.message, t!("notify.delivery.http_failed", sink = SINK_KIND, status = "429"));
-    assert_eq!(error.hint, None);
-    assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
+    for (status, observed, expected) in
+        [(401, None, HttpFailure::Authentication), (429, Some(throttled), throttled), (503, None, HttpFailure::Server)]
+    {
+        let rejected = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
+            status,
+            body: Ok(b"private response".to_vec()),
+            failure: observed,
+            throttling: Default::default(),
+        })]);
+        let error = deliver(AlertTransition::Triggered, &rejected).await.unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(error.message, t!("notify.delivery.http_failed", sink = SINK_KIND, status = status.to_string()));
+        assert_eq!(error.hint, None);
+        assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(expected)));
+    }
 
     let forbidden = RecordedTransport::with_replies([
         reply(200, json!([])),
@@ -533,11 +538,13 @@ async fn throttled_issue_lookup_keeps_oversized_and_interrupted_body_errors_and_
             status: 200,
             body: Err(body_error),
             failure: None,
+            throttling: Default::default(),
         })]);
         let observed = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
             status: 429,
             body: Err(body_error),
             failure: Some(throttled),
+            throttling: Default::default(),
         })]);
         let baseline = deliver(AlertTransition::Triggered, &baseline).await.unwrap_err();
         let error = deliver(AlertTransition::Triggered, &observed).await.unwrap_err();
@@ -546,4 +553,71 @@ async fn throttled_issue_lookup_keeps_oversized_and_interrupted_body_errors_and_
         assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
         assert_requests(&observed, &[(HttpMethod::Get, OPEN_ISSUES)]);
     }
+}
+
+#[tokio::test]
+async fn github_forbidden_reports_throttling_only_with_rate_limit_facts() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_notify::{HttpThrottling, ObservedHttpResponse};
+
+    let injected = HttpFailure::Throttled { retry_after_seconds: Some(u32::MAX) };
+    for (retry_after_seconds, exhausted_reset_seconds, observed_class, expected) in [
+        (None, None, HttpFailure::Authentication, None),
+        (Some(23), None, HttpFailure::Authentication, Some(23)),
+        (None, Some(42), HttpFailure::Authentication, Some(42)),
+        (Some(23), Some(42), HttpFailure::Authentication, Some(23)),
+        (None, None, injected, None),
+        (Some(u32::MAX), None, injected, Some(86_400)),
+        (None, Some(u32::MAX), injected, Some(86_400)),
+    ] {
+        let response = ObservedHttpResponse {
+            status: 403,
+            body: Ok(b"private response".to_vec()),
+            failure: Some(observed_class),
+            throttling: HttpThrottling::new(retry_after_seconds, exhausted_reset_seconds),
+        };
+        let (failure, hint) = match expected {
+            Some(seconds) => {
+                (HttpFailure::Throttled { retry_after_seconds: Some(seconds) }, t!("notify.github.rate_limited_hint"))
+            }
+            None => (HttpFailure::Authentication, t!("notify.github.forbidden_hint")),
+        };
+        let replies = [
+            reply(200, json!([])).map(Into::into),
+            push_permission().map(Into::into),
+            reply(404, Value::Null).map(Into::into),
+            Ok(response.clone()),
+        ];
+        for (transport, message) in [
+            (
+                RecordedTransport::with_observed_replies([Ok(response)]),
+                t!("notify.delivery.http_failed", sink = SINK_KIND, status = "403"),
+            ),
+            (
+                RecordedTransport::with_observed_replies(replies),
+                t!("notify.github.label_creation_failed", label = "culprit", status = "403"),
+            ),
+        ] {
+            let error = deliver(AlertTransition::Triggered, &transport).await.unwrap_err();
+            assert_eq!(error.message, message);
+            assert_eq!(error.hint.as_deref(), Some(hint.as_str()));
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_injected_forbidden_class_cannot_select_the_throttled_lookup_body_error() {
+    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_notify::{ObservedHttpResponse, ResponseBodyError};
+
+    let transport = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {
+        status: 403,
+        body: Err(ResponseBodyError::Interrupted),
+        failure: Some(HttpFailure::Throttled { retry_after_seconds: Some(u32::MAX) }),
+        throttling: Default::default(),
+    })]);
+    let error = deliver(AlertTransition::Triggered, &transport).await.unwrap_err();
+    assert_eq!(error.hint, Some(t!("notify.github.forbidden_hint")));
+    assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Authentication)));
 }

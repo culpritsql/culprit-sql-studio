@@ -38,6 +38,9 @@ mod fleet;
 pub mod history;
 #[cfg(feature = "auth-azure")]
 mod http;
+#[cfg(all(test, feature = "auth-azure"))]
+#[path = "../../../tests/support/http.rs"]
+mod http_fixture;
 pub mod import;
 pub mod incident_history;
 #[cfg(feature = "collector")]

@@ -2,11 +2,11 @@
 use super::resources::Resources;
 use crate::{http, ingestion::IngestionBatch};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use culprit_core::Secret;
 use culprit_core::{
     Result,
     telemetry::{DeliveryProblem, digest},
 };
+use culprit_core::{Secret, locate_error};
 use serde_json::json;
 use std::io::Read;
 use zeroize::Zeroizing;
@@ -53,7 +53,7 @@ fn enqueue(origin: &str, location: &Secret, message: Secret) -> Result<()> {
 }
 fn acknowledgement(response: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
     if response.status().as_u16() != 201 {
-        return Err(DeliveryProblem::Transport.error());
+        return Err(locate_error!(DeliveryProblem::Transport.error()).with_class(http::rejection_class(response)));
     }
     response
         .body_mut()

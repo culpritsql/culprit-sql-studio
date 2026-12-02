@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_core::{Error, Result, t};
 use culprit_notify::{
     AlertSeverity, HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
     SanitizedAlertEvent, SinkDeliveryReceipt,
@@ -102,7 +102,7 @@ impl NotificationSink for PagerDutySink {
         );
         let endpoint = format!("{origin}/v2/enqueue");
         let response = transport
-            .send_http(
+            .send_http_observed(
                 OutboundHttpRequest {
                     method: HttpMethod::Post,
                     url: endpoint.into(),
@@ -113,15 +113,10 @@ impl NotificationSink for PagerDutySink {
                 cancellation,
             )
             .await?;
-        if !(200..300).contains(&response.status) {
-            return Err(Error::new(
-                ErrorCode::QueryFailed,
-                t!("notify.delivery.http_failed", sink = self.kind(), status = response.status.to_string()),
-            ));
-        }
+        let status_code = response.delivery_status_for_acknowledgement(self.kind(), 202)?;
         Ok(SinkDeliveryReceipt {
             sink_kind: self.kind().into(),
-            status_code: response.status,
+            status_code,
             external_id: Some(event.dedup_key.clone()),
             warning: None,
         })
@@ -132,7 +127,9 @@ impl NotificationSink for PagerDutySink {
 mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-    use culprit_notify::{AlertCategory, AlertTransition, RecordedTransport, RedactedAlertEvent};
+    use culprit_notify::{
+        AlertCategory, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent, ResponseBodyError,
+    };
     use std::sync::Arc;
 
     struct Creds;
@@ -201,5 +198,90 @@ mod tests {
         assert_eq!(trigger_json["event_action"], "trigger");
         assert_eq!(resolve_json["event_action"], "resolve");
         assert_eq!(trigger_json["dedup_key"], resolve_json["dedup_key"]);
+    }
+    async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {
+        let config = json!({"routing_key_credential": "pd_routing"});
+        let event: RedactedAlertEvent = serde_json::from_value(json!({
+            "dedup_key": "shop", "category": "incident", "transition": "triggered", "severity": "high",
+            "resource_alias": "shop", "headline": "Alert", "summary": "Example incident",
+            "observed_at": "2026-11-25T12:00:00Z"
+        }))
+        .unwrap();
+        let transport = RecordedTransport::with_observed_replies([Ok(response)]);
+        let result = PagerDutySink::new()
+            .deliver(&event.sanitized(), &config, &Creds, &transport, &CollectionCancellation::default())
+            .await;
+        assert_eq!(transport.calls().len(), 1);
+        result
+    }
+
+    #[tokio::test]
+    async fn accepted_status_acknowledges_delivery_even_if_body_is_unreadable() {
+        for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+            let response =
+                ObservedHttpResponse { status: 202, body: Err(failure), failure: None, throttling: Default::default() };
+            assert_eq!(deliver_reply(response).await.unwrap().status_code, 202);
+        }
+    }
+
+    #[tokio::test]
+    async fn undocumented_success_status_keeps_the_complete_body_requirement() {
+        for status in [200, 204] {
+            for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+                let response =
+                    ObservedHttpResponse { status, body: Err(failure), failure: None, throttling: Default::default() };
+                let error = deliver_reply(response).await.unwrap_err();
+                assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+                assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+            }
+            let response =
+                ObservedHttpResponse { status, body: Ok(Vec::new()), failure: None, throttling: Default::default() };
+            assert_eq!(deliver_reply(response).await.unwrap().status_code, status);
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_status_keeps_its_class_and_original_error() {
+        use culprit_core::{
+            ErrorCode,
+            error::{FailureClass, HttpFailure},
+        };
+
+        let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
+        for (status, failure) in [
+            (401, HttpFailure::Authentication),
+            (403, HttpFailure::Authentication),
+            (429, throttled),
+            (503, HttpFailure::Server),
+        ] {
+            let observed_class = (status == 429).then_some(failure);
+            let error = deliver_reply(ObservedHttpResponse {
+                status,
+                body: Ok(b"private response".to_vec()),
+                failure: observed_class,
+                throttling: Default::default(),
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::QueryFailed);
+            assert_eq!(
+                error.message,
+                t!("notify.delivery.http_failed", sink = PagerDutySink::new().kind(), status = status.to_string())
+            );
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
+        }
+        for body_error in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+            let error = deliver_reply(ObservedHttpResponse {
+                status: 429,
+                body: Err(body_error),
+                failure: Some(throttled),
+                throttling: Default::default(),
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Internal);
+            assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
+        }
     }
 }

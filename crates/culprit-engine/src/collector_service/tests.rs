@@ -210,12 +210,9 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
 }
 
 #[cfg(all(feature = "auth-aws", feature = "recovery-s3"))]
-#[path = "../../../../tests/support/http.rs"]
-mod http_fixture;
-
-#[cfg(all(feature = "auth-aws", feature = "recovery-s3"))]
 #[tokio::test]
 async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_cli() {
+    use crate::http_fixture;
     use std::{io::Write, net::TcpListener, time::Duration};
 
     const CHILD: &str = "CULPRIT_TEST_NATIVE_AWS_RECOVERY";

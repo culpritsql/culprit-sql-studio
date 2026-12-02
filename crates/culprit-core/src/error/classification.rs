@@ -43,6 +43,9 @@ pub enum HttpFailure {
 }
 
 impl HttpFailure {
+    /// Maximum retained HTTP retry delay. Retry policy applies its own limits.
+    pub const MAX_RETRY_AFTER_SECONDS: u32 = 24 * 60 * 60;
+
     /// Classify a status when the transport has no header information.
     pub fn from_status(status: u16) -> Self {
         match status {
@@ -57,39 +60,44 @@ impl HttpFailure {
     pub fn classify(status: u16, retry_after: Option<&str>, received_at: DateTime<Utc>) -> Self {
         match Self::from_status(status) {
             Self::Throttled { .. } => Self::Throttled {
-                retry_after_seconds: retry_after
-                    .and_then(|value| retry_delay(value.trim_matches([' ', '\t']), received_at)),
+                retry_after_seconds: retry_after.and_then(|value| Self::parse_retry_after(value, received_at)),
             },
             class => class,
         }
     }
+
+    /// Parse a Retry-After observation separately from an adapter's status policy.
+    pub fn parse_retry_after(value: &str, received_at: DateTime<Utc>) -> Option<u32> {
+        retry_delay(value.trim_matches([' ', '\t']), received_at)
+    }
+
+    /// Convert a retry deadline to a bounded delay, rounding a partial second up.
+    pub fn retry_delay_until(deadline: DateTime<Utc>, received_at: DateTime<Utc>) -> u32 {
+        let remaining = deadline.signed_duration_since(received_at);
+        let whole = remaining.num_seconds().max(0) + i64::from(remaining.subsec_nanos() > 0);
+        whole.min(i64::from(Self::MAX_RETRY_AFTER_SECONDS)) as u32
+    }
 }
 
-/// The retained Retry-After observation is capped at one day. Retry policy applies its own limits.
-const MAX_RETRY_AFTER_SECONDS: u32 = 24 * 60 * 60;
 const IMF_FIXDATE: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
 fn deserialize_retry_delay<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
     let seconds = Option::<u64>::deserialize(deserializer)?;
-    Ok(seconds.map(|seconds| seconds.min(u64::from(MAX_RETRY_AFTER_SECONDS)) as u32))
+    Ok(seconds.map(|seconds| seconds.min(u64::from(HttpFailure::MAX_RETRY_AFTER_SECONDS)) as u32))
 }
 
 fn retry_delay(value: &str, received_at: DateTime<Utc>) -> Option<u32> {
     if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Some(
-            value
-                .bytes()
-                .fold(0u32, |seconds, byte| (seconds * 10 + u32::from(byte - b'0')).min(MAX_RETRY_AFTER_SECONDS)),
-        );
+        return Some(value.bytes().fold(0u32, |seconds, byte| {
+            (seconds * 10 + u32::from(byte - b'0')).min(HttpFailure::MAX_RETRY_AFTER_SECONDS)
+        }));
     }
     // Chrono parses the calendar. The round trip enforces HTTP's fixed padding, capitalization and GMT zone.
     let deadline = NaiveDateTime::parse_from_str(value, IMF_FIXDATE).ok()?;
     if value.len() != 29 || deadline.format(IMF_FIXDATE).to_string() != value {
         return None;
     }
-    let remaining = deadline.and_utc().signed_duration_since(received_at);
-    let whole = remaining.num_seconds().max(0) + i64::from(remaining.subsec_nanos() > 0);
-    Some(whole.min(i64::from(MAX_RETRY_AFTER_SECONDS)) as u32)
+    Some(HttpFailure::retry_delay_until(deadline.and_utc(), received_at))
 }
 
 /// A machine-readable cause independent of the error's business detail and prose.

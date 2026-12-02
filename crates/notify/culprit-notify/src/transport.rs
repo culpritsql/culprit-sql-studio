@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::Secret;
-use culprit_core::{Error, Result, error::HttpFailure, t, telemetry::CollectionStop};
+use culprit_core::error::{FailureClass, HttpFailure};
+use culprit_core::{Error, ErrorCode, Result, locate_error, t, telemetry::CollectionStop};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::VecDeque, io::Read, sync::Mutex};
 
@@ -37,11 +38,38 @@ pub struct ObservedHttpResponse {
     pub status: u16,
     pub body: std::result::Result<Vec<u8>, ResponseBodyError>,
     pub failure: Option<HttpFailure>,
+    pub throttling: HttpThrottling,
+}
+
+/// Rate-limit observations retained separately from the transport's status class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HttpThrottling {
+    retry_after_seconds: Option<u32>,
+    exhausted_reset_seconds: Option<u32>,
+}
+
+impl HttpThrottling {
+    /// The reset delay represents a valid reset observed together with an exhausted limit.
+    pub fn new(retry_after_seconds: Option<u32>, exhausted_reset_seconds: Option<u32>) -> Self {
+        let bounded = |seconds: u32| seconds.min(HttpFailure::MAX_RETRY_AFTER_SECONDS);
+        Self {
+            retry_after_seconds: retry_after_seconds.map(bounded),
+            exhausted_reset_seconds: exhausted_reset_seconds.map(bounded),
+        }
+    }
+
+    pub fn retry_after_seconds(self) -> Option<u32> {
+        self.retry_after_seconds
+    }
+
+    pub fn exhausted_reset_seconds(self) -> Option<u32> {
+        self.exhausted_reset_seconds
+    }
 }
 
 impl From<OutboundHttpResponse> for ObservedHttpResponse {
     fn from(response: OutboundHttpResponse) -> Self {
-        Self { status: response.status, body: Ok(response.body), failure: None }
+        Self { status: response.status, body: Ok(response.body), failure: None, throttling: HttpThrottling::default() }
     }
 }
 
@@ -53,12 +81,43 @@ impl ObservedHttpResponse {
             .read_to_end(&mut bytes)
             .map(|_| bytes)
             .map_err(|_| ResponseBodyError::Interrupted);
-        Self { status, body, failure: None }.bounded(limit)
+        Self { status, body, failure: None, throttling: HttpThrottling::default() }.bounded(limit)
     }
 
     /// The status is always known. Only a transport with header access can retain Retry-After.
     pub fn http_failure(&self) -> HttpFailure {
         self.failure.unwrap_or_else(|| HttpFailure::from_status(self.status))
+    }
+
+    /// Require a complete response even when the status is accepted.
+    pub fn complete_delivery_status(self, sink: &str) -> Result<u16> {
+        if (200..300).contains(&self.status) {
+            return self.into_complete().map(|response| response.status);
+        }
+        self.delivery_status(sink)
+    }
+
+    /// Acknowledge one documented status without a body. Other 2xx still require a complete read.
+    pub fn delivery_status_for_acknowledgement(self, sink: &str, acknowledged_status: u16) -> Result<u16> {
+        if self.status == acknowledged_status {
+            return self.delivery_status(sink);
+        }
+        self.complete_delivery_status(sink)
+    }
+
+    /// Accept a delivery acknowledged by its 2xx status.
+    pub fn delivery_status(self, sink: &str) -> Result<u16> {
+        let status = self.status;
+        if (200..300).contains(&status) {
+            return Ok(status);
+        }
+        let class = FailureClass::Http(self.http_failure());
+        self.into_complete().map_err(|error| locate_error!(error).with_class(class))?;
+        Err(locate_error!(Error::new(
+            ErrorCode::QueryFailed,
+            t!("notify.delivery.http_failed", sink = sink, status = status.to_string()),
+        ))
+        .with_class(class))
     }
 
     /// Discard an oversized buffered body while retaining the HTTP status.
@@ -177,12 +236,14 @@ impl NotificationTransport for RecordedTransport {
             non_secret_headers,
             body: request.body,
         });
-        let reply = self
-            .replies
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_front()
-            .unwrap_or_else(|| Ok(ObservedHttpResponse { status: 200, body: Ok(b"{}".to_vec()), failure: None }))?;
+        let reply = self.replies.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or_else(|| {
+            Ok(ObservedHttpResponse {
+                status: 200,
+                body: Ok(b"{}".to_vec()),
+                failure: None,
+                throttling: HttpThrottling::default(),
+            })
+        })?;
         Ok(reply.bounded(request.max_response_bytes))
     }
 }

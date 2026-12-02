@@ -28,8 +28,8 @@ pub use store::{
     PendingRouteDelivery,
 };
 pub use transport::{
-    HttpMethod, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse, RecordedCall,
-    RecordedTransport, ResponseBodyError,
+    HttpMethod, HttpThrottling, NotificationTransport, ObservedHttpResponse, OutboundHttpRequest, OutboundHttpResponse,
+    RecordedCall, RecordedTransport, ResponseBodyError,
 };
 
 pub const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
