@@ -39,9 +39,9 @@ pub(super) struct ScriptContext<'a> {
 
 /// Lint one or more SQL statements (such as a migration file) against the catalog and table sizes in `snapshot`.
 pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
-    let syntax = snapshot.server.engine.sql_syntax();
-    let spans = split_statement_spans(sql, syntax);
-    let confirmed_spans = confirmed_statement_spans(sql, syntax);
+    let grammar = snapshot.server.engine.grammar();
+    let spans = split_statement_spans(sql, grammar);
+    let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let created_indexes = collect_script_indexes(&statements);
     let validated_tables = collect_validated_constraint_tables(&statements);
@@ -70,8 +70,8 @@ pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
 
 /// Apply all safe DDL auto-fixes (`Fix.sql`) recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
 pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
-    let syntax = snapshot.server.engine.sql_syntax();
-    let spans = split_statement_spans(sql, syntax);
+    let grammar = snapshot.server.engine.grammar();
+    let spans = split_statement_spans(sql, grammar);
     if spans.is_empty() {
         return (sql.to_string(), 0);
     }
@@ -79,7 +79,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
     let mut created_indexes = collect_script_indexes(&statements);
     let validated_tables = collect_validated_constraint_tables(&statements);
 
-    let confirmed_spans = confirmed_statement_spans(sql, syntax);
+    let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let mut out = String::with_capacity(sql.len() + 128);
     let mut last_pos = 0usize;
     let mut applied = 0usize;
@@ -111,7 +111,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
                     out.push_str(trimmed);
                     out.push('\n');
-                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, syntax)));
+                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, grammar)));
                     emitted_fk_fixes.push(trimmed.to_string());
                     applied += 1;
                 }

@@ -1,6 +1,8 @@
 use crate::sql::{quoted_end, unquote_identifier};
 use crate::{Engine, SqlSyntax};
 
+use super::{GrammarProfile, grammar_compat};
+
 /// A statement's identifier component, ready to compare with catalog spelling.
 pub struct CatalogIdentifier {
     spelling: String,
@@ -24,35 +26,37 @@ impl Engine {
     /// One complete identifier token at this position, with the original delimiters.
     /// Keyword classification is left to the grammar that owns the token.
     pub fn statement_identifier_prefix(self, sql: &str) -> Option<&str> {
-        let syntax = self.sql_syntax();
-        if let Some(close) = identifier_delimiter(syntax, sql) {
-            let end = quoted_end(sql.as_bytes(), 0, close, syntax == SqlSyntax::Clickhouse).ok()?;
+        let grammar = self.grammar();
+        if let Some(close) = identifier_delimiter(grammar, sql) {
+            let end = quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok()?;
             let token = &sql[..end];
-            return (end > 2 && !token.contains('\0') && (syntax != SqlSyntax::Clickhouse || !token.contains('\\')))
-                .then_some(token);
+            return (end > 2
+                && !token.contains('\0')
+                && (!grammar.reject_identifier_backslashes_for_catalog_lookup || !token.contains('\\')))
+            .then_some(token);
         }
-        statement_word(syntax, sql).filter(|token| bare_identifier(token) && !token.chars().any(crate::sql::invisible))
+        statement_word(grammar, sql).filter(|token| bare_identifier(token) && !token.chars().any(crate::sql::invisible))
     }
 
     /// Parse a statement's qualified name for catalog lookup. Keep delimiter boundaries and
     /// fold only bare PostgreSQL-family identifiers. Other grammars require exact spelling.
     /// Case-only ambiguity is rejected when a server may allow case-insensitive lookup.
     pub fn catalog_identifier_parts(self, mut sql: &str) -> Option<Vec<CatalogIdentifier>> {
-        let syntax = self.sql_syntax();
+        let grammar = self.grammar();
         let mut parts = Vec::new();
         loop {
-            let end = identifier_token_end(syntax, sql)?;
+            let end = identifier_token_end_for_grammar(grammar, sql)?;
             let token = &sql[..end];
             let tail = &sql[end..];
-            let spelling = if identifier_delimiter(syntax, token).is_some() {
+            let spelling = if identifier_delimiter(grammar, token).is_some() {
                 // The linter does not decode ClickHouse's backslash escapes.
-                if syntax == SqlSyntax::Clickhouse && token.contains('\\') {
+                if grammar.reject_identifier_backslashes_for_catalog_lookup && token.contains('\\') {
                     return None;
                 }
                 unquote_identifier(token)
-            } else if !bare_identifier(token) || self.spec().is_reserved_identifier(token) {
+            } else if !bare_identifier(token) || grammar.is_reserved_identifier(token) {
                 return None;
-            } else if syntax == SqlSyntax::Postgres {
+            } else if grammar.lowercase_bare_catalog_identifiers {
                 token.to_ascii_lowercase()
             } else {
                 token.to_owned()
@@ -60,7 +64,7 @@ impl Engine {
             if spelling.is_empty() || spelling.contains('\0') {
                 return None;
             }
-            let case_can_be_ambiguous = matches!(syntax, SqlSyntax::Mssql | SqlSyntax::Mysql | SqlSyntax::Sqlite);
+            let case_can_be_ambiguous = grammar.catalog_identifier_case_may_be_ambiguous;
             parts.push(CatalogIdentifier { spelling, case_can_be_ambiguous });
             if tail.is_empty() {
                 return Some(parts);
@@ -72,20 +76,31 @@ impl Engine {
 
 /// The end of the first component, including any compact identifier delimiters.
 pub(crate) fn identifier_token_end(syntax: SqlSyntax, sql: &str) -> Option<usize> {
-    match identifier_delimiter(syntax, sql) {
-        Some(close) => quoted_end(sql.as_bytes(), 0, close, syntax == SqlSyntax::Clickhouse).ok(),
+    identifier_token_end_for_grammar(grammar_compat::for_syntax(syntax), sql)
+}
+
+fn identifier_token_end_for_grammar(grammar: &GrammarProfile, sql: &str) -> Option<usize> {
+    match identifier_delimiter(grammar, sql) {
+        Some(close) => quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok(),
         None => Some(sql.find('.').unwrap_or(sql.len())),
     }
 }
 
-fn identifier_delimiter(syntax: SqlSyntax, sql: &str) -> Option<u8> {
-    match (syntax, sql.as_bytes().first()?) {
-        (SqlSyntax::Mysql | SqlSyntax::Clickhouse | SqlSyntax::Sqlite, b'`') => Some(b'`'),
-        (SqlSyntax::Mssql | SqlSyntax::Sqlite, b'[') => Some(b']'),
-        // On SQL Server and MySQL a double-quoted word can be a string. Only the
-        // engine's unambiguous delimiters establish identity on those servers.
-        (SqlSyntax::Postgres | SqlSyntax::Sqlite | SqlSyntax::Clickhouse, b'"') => Some(b'"'),
+fn identifier_delimiter(grammar: &GrammarProfile, sql: &str) -> Option<u8> {
+    match sql.as_bytes().first()? {
+        b'`' if grammar.accept_backtick_identifiers => Some(b'`'),
+        b'[' if grammar.accept_bracket_identifiers => Some(b']'),
+        // A delimiter establishes identity only where the grammar unambiguously treats it as an identifier.
+        b'"' if grammar.unambiguous_double_quoted_identifiers => Some(b'"'),
         _ => None,
+    }
+}
+
+fn identifier_escapes(grammar: &GrammarProfile, close: u8) -> bool {
+    match close {
+        b'`' => grammar.backtick_identifier_backslash_escapes,
+        b'"' => grammar.double_quoted_identifier_backslash_escapes,
+        _ => false,
     }
 }
 
@@ -95,11 +110,14 @@ fn bare_identifier(token: &str) -> bool {
     chars.next().is_some_and(starts_name) && chars.all(|ch| starts_name(ch) || ch.is_ascii_digit() || ch == '$')
 }
 
-fn statement_word(syntax: SqlSyntax, text: &str) -> Option<&str> {
-    let postgres = syntax == SqlSyntax::Postgres;
+fn statement_word<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<&'a str> {
     let bytes = text.as_bytes();
     let first = *bytes.first()?;
-    if !(first.is_ascii_alphabetic() || first == b'_' || first >= 0x80 || (!postgres && first == b'@')) {
+    if !(first.is_ascii_alphabetic()
+        || first == b'_'
+        || first >= 0x80
+        || grammar.statement_word_extra_start.contains(&first))
+    {
         return None;
     }
     let end = bytes
@@ -108,7 +126,7 @@ fn statement_word(syntax: SqlSyntax, text: &str) -> Option<&str> {
             !(b.is_ascii_alphanumeric()
                 || matches!(b, b'_' | b'$')
                 || b >= 0x80
-                || (!postgres && matches!(b, b'@' | b'#')))
+                || grammar.statement_word_extra_continue.contains(&b))
         })
         .unwrap_or(bytes.len());
     Some(&text[..end])

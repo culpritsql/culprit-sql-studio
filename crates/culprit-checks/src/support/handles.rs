@@ -136,27 +136,14 @@ pub fn is_monitoring_query(q: &QueryStat) -> bool {
 /// Native YSQL size functions can record their internal, unqualified catalog reads without the caller's query tag.
 /// Resolve relation tokens rather than treating a catalog name in a string or an application column as monitoring.
 fn is_monitoring_statement(text: &str, engine: Engine) -> bool {
-    is_monitoring_text(text)
-        || (engine.sql_syntax() == culprit_core::SqlSyntax::Postgres
-            // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
-            && !text.contains('"')
-            && text.to_ascii_lowercase().contains("pg_")
-            && culprit_core::sql::tables_in(text, engine).iter().any(|table| {
-                matches!(
-                    table.as_str(),
-                    "pg_class"
-                        | "pg_attribute"
-                        | "pg_namespace"
-                        | "pg_index"
-                        | "pg_constraint"
-                        | "pg_type"
-                        | "pg_proc"
-                        | "pg_database"
-                        | "pg_settings"
-                        | "pg_roles"
-                        | "pg_extension"
-                )
-            }))
+    is_monitoring_text(text) || {
+        let relations = engine.unqualified_monitoring_relations();
+        !relations.is_empty()
+                // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
+                && !text.contains('"')
+                && text.to_ascii_lowercase().contains("pg_")
+                && culprit_core::sql::tables_in(text, engine).iter().any(|table| relations.contains(&table.as_str()))
+    }
 }
 
 /// Statements that read the server's own catalog and statistics (monitoring tools, audits, Culprit-like agents), in

@@ -3,27 +3,27 @@ use super::*;
 #[test]
 fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
     for engine in Engine::ALL {
-        let cases = match engine.sql_syntax() {
-            SqlSyntax::Clickhouse => vec![],
-            SqlSyntax::Mssql => vec![
+        let cases = match engine {
+            Engine::Clickhouse => vec![],
+            Engine::Mssql => vec![
                 ("ALTER INDEX [ix] ON [dbo].[orders] REBUILD WITH (ONLINE = ON)", MaintenanceKind::IndexRebuild),
                 ("ALTER INDEX ALL ON dbo.orders REORGANIZE", MaintenanceKind::IndexReorganize),
                 ("UPDATE STATISTICS dbo.orders ix", MaintenanceKind::Statistics),
             ],
-            SqlSyntax::Postgres => vec![
+            Engine::Postgres | Engine::Yugabyte => vec![
                 ("CLUSTER orders USING ix", MaintenanceKind::Cluster),
                 ("REINDEX (VERBOSE) INDEX CONCURRENTLY public.ix", MaintenanceKind::IndexReindex),
                 ("VACUUM (ANALYZE) public.orders", MaintenanceKind::Vacuum),
                 ("ANALYZE public.orders", MaintenanceKind::Statistics),
             ],
-            SqlSyntax::Mysql => vec![
+            Engine::Mysql => vec![
                 ("ALTER TABLE orders ADD INDEX ix(id)", MaintenanceKind::IndexCreate),
                 ("CREATE OR REPLACE INDEX ix ON orders(id)", MaintenanceKind::IndexReplace),
                 ("OPTIMIZE LOCAL TABLE orders", MaintenanceKind::TableOptimize),
                 ("REPAIR NO_WRITE_TO_BINLOG TABLE orders QUICK", MaintenanceKind::TableRepair),
                 ("ANALYZE TABLE orders", MaintenanceKind::Statistics),
             ],
-            SqlSyntax::Sqlite => vec![
+            Engine::Sqlite => vec![
                 ("REINDEX main.ix", MaintenanceKind::IndexReindex),
                 ("VACUUM", MaintenanceKind::Vacuum),
                 ("ANALYZE main.orders", MaintenanceKind::Statistics),

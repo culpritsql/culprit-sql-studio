@@ -1,93 +1,37 @@
 //! Low-level SQL lexical scanning across engine quoting and comment modes, shared by statement safety,
 //! static predicate matching, and plan predicate inspection.
 
-use crate::{Engine, SqlSyntax};
+pub(crate) use crate::dialect::{DoubleQuote, SqlToken as Token};
+use crate::{
+    Engine,
+    dialect::{Backslash, GrammarProfile, SqlMode as Mode},
+};
 pub use culprit_model::error_detail::LexError;
 
-/// How backslashes behave inside quoted text. MySQL and Postgres both have a server setting that flips this
-/// (NO_BACKSLASH_ESCAPES, standard_conforming_strings).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Backslash {
-    Escapes,
-    Literal,
-}
-
-/// What `"…"` is. MySQL's ANSI_QUOTES and SQL Server's QUOTED_IDENTIFIER flip it between a string and a name,
-/// independently of the backslash setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DoubleQuote {
-    String,
-    Identifier,
-}
-
-/// One combination of the server settings that change how text is lexed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Mode {
-    pub(crate) backslash: Backslash,
-    pub(crate) double_quote: DoubleQuote,
-}
-
-/// Every combination a server can be running with: the text is lexed under each and every reading must agree, so a
-/// session setting Culprit didn't choose can never make the server see a statement the lexer didn't.
-pub(crate) fn modes(engine: Engine) -> &'static [Mode] {
-    modes_for_syntax(engine.sql_syntax())
-}
-
-pub(crate) fn modes_for_syntax(syntax: SqlSyntax) -> &'static [Mode] {
-    use Backslash::*;
-    use DoubleQuote::*;
-    match syntax {
-        // QUOTED_IDENTIFIER ON (the driver default) and OFF.
-        SqlSyntax::Mssql => {
-            &[Mode { backslash: Literal, double_quote: Identifier }, Mode { backslash: Literal, double_quote: String }]
-        }
-        // standard_conforming_strings on and off (E'…' always escapes).
-        SqlSyntax::Postgres => &[
-            Mode { backslash: Escapes, double_quote: Identifier },
-            Mode { backslash: Literal, double_quote: Identifier },
-        ],
-        // No backslash escapes. A double-quoted word is a name, or a string when no such name exists (SQLite's legacy rule).
-        SqlSyntax::Sqlite => {
-            &[Mode { backslash: Literal, double_quote: Identifier }, Mode { backslash: Literal, double_quote: String }]
-        }
-        // NO_BACKSLASH_ESCAPES × ANSI_QUOTES.
-        SqlSyntax::Clickhouse => &[Mode { backslash: Escapes, double_quote: Identifier }],
-        SqlSyntax::Mysql => &[
-            Mode { backslash: Escapes, double_quote: String },
-            Mode { backslash: Literal, double_quote: String },
-            Mode { backslash: Escapes, double_quote: Identifier },
-            Mode { backslash: Literal, double_quote: Identifier },
-        ],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Token<'a> {
-    Word(&'a str),
-    /// A quoted identifier's raw text between its delimiters (`"name"`, `[name]`, `` `name` ``). The server treats it
-    /// like a word (it can name a function), so the read check must see it.
-    Quoted(&'a str, u8),
-    Semicolon(usize),
-    Punct(char),
-}
-
 /// Top-level tokens, with literals and comments skipped. Errors on text it can't lex safely.
-pub(crate) fn lex_for_syntax(
-    text: &str,
-    syntax: SqlSyntax,
+pub(crate) fn lex_for_grammar<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
     mode: Mode,
-) -> std::result::Result<Vec<Token<'_>>, LexError> {
+) -> std::result::Result<Vec<Token<'a>>, LexError> {
     let mut tokens = Vec::new();
-    lex_into_syntax(text, syntax, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
+    lex_into_grammar(text, grammar, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
 }
 
-/// Every reading of `text` under the server settings that change lexing (see [`modes`]). A setting under which the
+/// Every reading of `text` under the server settings that change lexing (see [`GrammarProfile::modes`]). A setting under which the
 /// text has a quote that never closes is one where the server rejects the text whole, so that reading is left out — as
 /// long as nothing before the open quote could run on its own: MySQL runs multi-statement text a statement at a time, so
 /// a `;` before it keeps the error. Every other error (comments, executable comments, invisible characters) refuses the
 /// text in any reading, and at least one reading must succeed.
 pub(crate) fn readings(text: &str, engine: Engine) -> std::result::Result<Vec<Vec<Token<'_>>>, LexError> {
-    scan_readings(text, engine).map(|readings| readings.into_iter().map(|reading| reading.tokens).collect())
+    readings_for_grammar(text, engine.grammar())
+}
+
+pub(crate) fn readings_for_grammar<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+) -> std::result::Result<Vec<Vec<Token<'a>>>, LexError> {
+    scan_readings(text, grammar).map(|readings| readings.into_iter().map(|reading| reading.tokens).collect())
 }
 struct Reading<'a> {
     tokens: Vec<Token<'a>>,
@@ -97,7 +41,7 @@ struct Reading<'a> {
 
 /// Expression classifiers need to reject literal arguments rather than lose them in the statement token view.
 pub(crate) fn literal_free_readings(text: &str, engine: Engine) -> Option<Vec<Vec<Token<'_>>>> {
-    let readings = scan_readings(text, engine).ok()?;
+    let readings = scan_readings(text, engine.grammar()).ok()?;
     if readings.iter().any(|reading| !reading.literals.is_empty()) {
         return None;
     }
@@ -106,22 +50,27 @@ pub(crate) fn literal_free_readings(text: &str, engine: Engine) -> Option<Vec<Ve
 /// Exact quoted fragments reported by the same scanner, only when every lexical mode agrees.
 /// Callers can bind a closed literal operand without dropping or rewriting other original SQL.
 pub(crate) fn literal_fragments(text: &str, engine: Engine) -> Option<Vec<&str>> {
-    let readings = scan_readings(text, engine).ok()?;
+    let readings = scan_readings(text, engine.grammar()).ok()?;
     let first = &readings.first()?.literals;
     readings.iter().all(|reading| reading.literals == *first).then(|| first.clone())
 }
-fn scan_readings(text: &str, engine: Engine) -> std::result::Result<Vec<Reading<'_>>, LexError> {
+fn scan_readings<'a>(text: &'a str, grammar: &GrammarProfile) -> std::result::Result<Vec<Reading<'a>>, LexError> {
     let mut out = Vec::new();
-    for &mode in modes(engine) {
+    for &mode in grammar.modes {
         let mut tokens = Vec::new();
         let mut comments = Vec::new();
         let mut literals = Vec::new();
-        match lex_into(text, engine, mode, &mut tokens, &mut |comment| comments.push(comment), &mut |literal| {
-            literals.push(literal)
-        }) {
+        match lex_into_grammar(
+            text,
+            grammar,
+            mode,
+            &mut tokens,
+            &mut |comment| comments.push(comment),
+            &mut |literal| literals.push(literal),
+        ) {
             Ok(()) => out.push(Reading { tokens, comments, literals }),
             Err(error) => {
-                let ran_before = engine.sql_syntax() == SqlSyntax::Mysql
+                let ran_before = grammar.unclosed_quote_after_separator_is_error
                     && tokens.iter().any(|token| matches!(token, Token::Semicolon(_)));
                 if error != LexError::UnclosedQuote || ran_before {
                     return Err(error);
@@ -133,7 +82,7 @@ fn scan_readings(text: &str, engine: Engine) -> std::result::Result<Vec<Reading<
 }
 /// Actual block comments, excluding strings and quoted identifiers. Ambiguous server modes return None.
 pub fn block_comments(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
-    let readings = scan_readings(text, engine)?;
+    let readings = scan_readings(text, engine.grammar())?;
     let Some(first) = readings.first() else { return Ok(None) };
     if readings.iter().any(|reading| reading.comments != first.comments) {
         return Ok(None);
@@ -145,9 +94,11 @@ pub fn block_comments(text: &str, engine: Engine) -> std::result::Result<Option<
 /// A marker is established only when every supported lexical mode agrees on those comments.
 pub fn block_comments_in_prefix(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
     let mut agreed = None;
-    for &mode in modes(engine) {
+    let grammar = engine.grammar();
+    for &mode in grammar.modes {
         let mut comments = Vec::new();
-        let result = lex_into(text, engine, mode, &mut Vec::new(), &mut |comment| comments.push(comment), &mut |_| {});
+        let result =
+            lex_into_grammar(text, grammar, mode, &mut Vec::new(), &mut |comment| comments.push(comment), &mut |_| {});
         match result {
             Ok(()) | Err(LexError::UnclosedQuote | LexError::UnclosedComment | LexError::UnclosedDollarQuote) => {}
             Err(error) => return Err(error),
@@ -160,31 +111,20 @@ pub fn block_comments_in_prefix(text: &str, engine: Engine) -> std::result::Resu
     Ok(agreed)
 }
 
-fn lex_into<'a>(
+fn lex_into_grammar<'a>(
     text: &'a str,
-    engine: Engine,
+    grammar: &GrammarProfile,
     mode: Mode,
     tokens: &mut Vec<Token<'a>>,
     comment: &mut impl FnMut(&'a str),
     literal: &mut impl FnMut(&'a str),
 ) -> std::result::Result<(), LexError> {
-    lex_into_syntax(text, engine.sql_syntax(), mode, tokens, comment, literal)
-}
-
-fn lex_into_syntax<'a>(
-    text: &'a str,
-    engine: SqlSyntax,
-    mode: Mode,
-    tokens: &mut Vec<Token<'a>>,
-    comment: &mut impl FnMut(&'a str),
-    literal: &mut impl FnMut(&'a str),
-) -> std::result::Result<(), LexError> {
-    lex_with_spans(text, engine, mode, tokens, comment, literal, &mut |_| {})
+    lex_with_spans(text, grammar, mode, tokens, comment, literal, &mut |_| {})
 }
 
 pub(super) fn lex_with_spans<'a>(
     text: &'a str,
-    engine: SqlSyntax,
+    grammar: &GrammarProfile,
     mode: Mode,
     tokens: &mut Vec<Token<'a>>,
     comment: &mut impl FnMut(&'a str),
@@ -209,25 +149,23 @@ pub(super) fn lex_with_spans<'a>(
                 i += 1;
             }
             // MySQL only treats `--` as a comment when whitespace or a control character follows; `1--1` is arithmetic.
-            b'-' if next == Some(b'-')
-                && (engine != SqlSyntax::Mysql || bytes.get(i + 2).is_none_or(|b| *b <= b' ')) =>
-            {
+            b'-' if next == Some(b'-') && grammar.read_dash_comment.accepts(&text[i + 2..]) => {
                 i = line_end(bytes, i);
                 trivia = true;
             }
-            b'#' if matches!(engine, SqlSyntax::Clickhouse | SqlSyntax::Mysql) => {
+            b'#' if grammar.hash_line_comments => {
                 i = line_end(bytes, i);
                 trivia = true;
             }
             b'/' if next == Some(b'*') => {
-                if engine == SqlSyntax::Mysql && matches!(bytes.get(i + 2), Some(b'!') | Some(b'M')) {
+                if grammar.executable_comments && matches!(bytes.get(i + 2), Some(b'!') | Some(b'M')) {
                     // `/*! … */` and MariaDB's `/*M! … */` are executed by the server, so they are code, not comments.
                     let executable = bytes.get(i + 2) == Some(&b'!') || bytes.get(i + 3) == Some(&b'!');
                     if executable {
                         return Err(LexError::ExecutableComment);
                     }
                 }
-                let end = block_comment_end(bytes, i, engine != SqlSyntax::Mysql)?;
+                let end = block_comment_end(bytes, i, grammar.nested_block_comments)?;
                 comment(&text[i..end]);
                 i = end;
                 trivia = true;
@@ -249,17 +187,17 @@ pub(super) fn lex_with_spans<'a>(
                 }
                 i = end;
             }
-            b'`' if matches!(engine, SqlSyntax::Mysql | SqlSyntax::Sqlite | SqlSyntax::Clickhouse) => {
-                let end = quoted_end(bytes, i, b'`', engine == SqlSyntax::Clickhouse)?;
+            b'`' if grammar.accept_backtick_identifiers => {
+                let end = quoted_end(bytes, i, b'`', grammar.backtick_identifier_backslash_escapes)?;
                 tokens.push(Token::Quoted(&text[i + 1..end - 1], b'`'));
                 i = end;
             }
-            b'[' if matches!(engine, SqlSyntax::Mssql | SqlSyntax::Sqlite) => {
+            b'[' if grammar.accept_bracket_identifiers => {
                 let end = quoted_end(bytes, i, b']', false)?;
                 tokens.push(Token::Quoted(&text[i + 1..end - 1], b']'));
                 i = end;
             }
-            b'$' if engine.dollar_quoted_strings() => match dollar_tag(bytes, i) {
+            b'$' if grammar.dollar_quoted_strings => match dollar_tag(bytes, i) {
                 Some(tag) => {
                     let end = dollar_quoted_end(bytes, i, tag)?;
                     literal(&text[i..end]);
@@ -287,7 +225,7 @@ pub(super) fn lex_with_spans<'a>(
                     return Err(LexError::UnusualWhitespace);
                 }
                 // Postgres E'…' strings always treat backslashes as escapes.
-                if engine == SqlSyntax::Postgres && word.eq_ignore_ascii_case("e") && bytes.get(i) == Some(&b'\'') {
+                if grammar.e_prefixed_string_escapes && word.eq_ignore_ascii_case("e") && bytes.get(i) == Some(&b'\'') {
                     let end = quoted_end(bytes, i, b'\'', true)?;
                     literal(&text[start..end]);
                     i = end;

@@ -9,7 +9,7 @@ use ts_rs::TS;
 mod inspect;
 mod lexer;
 #[cfg(feature = "telemetry")]
-mod maintenance;
+pub(crate) mod maintenance;
 mod mssql;
 mod predicate;
 mod preview;
@@ -22,8 +22,8 @@ pub use culprit_model::error_detail::StatementProblem;
 #[cfg(feature = "telemetry")]
 pub use inspect::resolve_write_targets;
 pub use inspect::{
-    creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_limit, isolated_counter_update,
-    limit_count, offset_count, table_aliases, table_aliases_for_syntax, tables_in,
+    creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_compilation_directive, has_limit,
+    isolated_counter_update, limit_count, offset_count, table_aliases, table_aliases_for_grammar, tables_in,
 };
 pub(crate) use lexer::{DoubleQuote, invisible, strip_outer_parens};
 pub use lexer::{

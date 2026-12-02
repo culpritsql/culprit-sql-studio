@@ -1,54 +1,25 @@
-//! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`SqlSyntax`] and [`DoubleQuote`].
+//! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`GrammarProfile`] and [`DoubleQuote`].
 
 use super::lexer::{DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag, quoted_end};
-use crate::SqlSyntax;
+use crate::dialect::GrammarProfile;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScanOptions {
-    pub syntax: SqlSyntax,
-    pub double_quote: DoubleQuote,
-    /// Recognize `x'..'`, `b'..'`, `n'..'`, and (on Postgres) `e'..'` as a single `StringLiteral` span.
-    pub prefixed_strings: bool,
-    /// Emit dialect placeholders (`?`, `?1`, `$1`, `:p`, `@p`, `$p`) as `Placeholder`; otherwise preserve `$1`/`@p`/`:p` as `Marker`.
-    pub placeholders: bool,
+#[derive(Clone, Copy)]
+pub(crate) struct ScanOptions<'grammar> {
+    grammar: &'grammar GrammarProfile,
+    double_quote: DoubleQuote,
+    /// Recognize prefixed strings in the lossless fingerprint reading.
+    prefixed_strings: bool,
+    /// Emit placeholders in fingerprint mode; keep markers verbatim in redaction mode.
+    placeholders: bool,
 }
 
-impl ScanOptions {
-    pub fn for_fingerprint(syntax: SqlSyntax) -> Self {
-        Self {
-            syntax,
-            double_quote: if syntax == SqlSyntax::Mysql { DoubleQuote::String } else { DoubleQuote::Identifier },
-            prefixed_strings: true,
-            placeholders: true,
-        }
+impl<'grammar> ScanOptions<'grammar> {
+    pub fn for_fingerprint(grammar: &'grammar GrammarProfile) -> Self {
+        Self { grammar, double_quote: grammar.default_double_quote, prefixed_strings: true, placeholders: true }
     }
 
-    pub fn for_redact(syntax: SqlSyntax, double_quote: DoubleQuote) -> Self {
-        Self { syntax, double_quote, prefixed_strings: false, placeholders: false }
-    }
-
-    pub fn default_backslash(self) -> bool {
-        matches!(self.syntax, SqlSyntax::Mysql | SqlSyntax::Clickhouse)
-    }
-
-    pub fn hash_comments(self) -> bool {
-        matches!(self.syntax, SqlSyntax::Mysql | SqlSyntax::Clickhouse)
-    }
-
-    pub fn backticks(self) -> bool {
-        matches!(self.syntax, SqlSyntax::Mysql | SqlSyntax::Sqlite | SqlSyntax::Clickhouse)
-    }
-
-    pub fn brackets(self) -> bool {
-        matches!(self.syntax, SqlSyntax::Mssql | SqlSyntax::Sqlite)
-    }
-
-    pub fn named_parameters(self) -> &'static [u8] {
-        match self.syntax {
-            SqlSyntax::Mssql => b"@",
-            SqlSyntax::Sqlite => b":@$",
-            SqlSyntax::Mysql | SqlSyntax::Postgres | SqlSyntax::Clickhouse => b"",
-        }
+    pub fn for_redact(grammar: &'grammar GrammarProfile, double_quote: DoubleQuote) -> Self {
+        Self { grammar, double_quote, prefixed_strings: false, placeholders: false }
     }
 }
 
@@ -96,8 +67,8 @@ pub(crate) enum RawSpan<'a> {
     Punct(&'a str),
 }
 
-pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: impl FnMut(RawSpan<'a>) -> bool) {
-    let syntax = options.syntax;
+pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl FnMut(RawSpan<'a>) -> bool) {
+    let grammar = options.grammar;
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut prev_word_is_e = false;
@@ -126,11 +97,8 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
         }
 
         // Line comments (`#` on MySQL/ClickHouse; `--` everywhere, requiring whitespace/EOF after `--` on MySQL).
-        let is_dash_comment = b == b'-'
-            && next == Some(b'-')
-            && (syntax != SqlSyntax::Mysql
-                || text.get(i + 2..).and_then(|s| s.chars().next()).is_none_or(char::is_whitespace));
-        if (options.hash_comments() && b == b'#') || is_dash_comment {
+        let is_dash_comment = b == b'-' && next == Some(b'-') && grammar.span_dash_comment.accepts(&text[i + 2..]);
+        if (grammar.hash_line_comments && b == b'#') || is_dash_comment {
             let start = i;
             let end = bytes[i..].iter().position(|&x| matches!(x, b'\n' | b'\r')).map_or(bytes.len(), |p| i + p);
             prev_word_is_e = false;
@@ -143,7 +111,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
 
         // Block comments (`/* ... */`).
         if b == b'/' && next == Some(b'*') {
-            let nests = syntax != SqlSyntax::Mysql;
+            let nests = grammar.nested_block_comments;
             let (end, closed) = match block_comment_end(bytes, i, nests) {
                 Ok(end) => (end, true),
                 Err(_) => (bytes.len(), false),
@@ -160,7 +128,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
         // Prefixed string literals when requested (`x'..'`, `b'..'`, `n'..'`, and on Postgres `e'..'`).
         let prefixed = options.prefixed_strings
             && (matches!(b, b'x' | b'X' | b'b' | b'B' | b'n' | b'N')
-                || (syntax == SqlSyntax::Postgres && matches!(b, b'e' | b'E')))
+                || (grammar.e_prefixed_string_escapes && matches!(b, b'e' | b'E')))
             && next == Some(b'\'')
             && !word_before(text, i);
         if b == b'\'' || (b == b'"' && options.double_quote == DoubleQuote::String) || prefixed {
@@ -170,12 +138,18 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
             let force_backslash = (prefixed && matches!(b, b'e' | b'E'))
                 || (!prefixed
                     && quote == b'\''
-                    && syntax == SqlSyntax::Postgres
+                    && grammar.e_prefixed_string_escapes
                     && prev_word_is_e
                     && i > 0
                     && matches!(bytes[i - 1], b'e' | b'E'));
-            let (end, closed) =
-                skip_quoted_smart_bytes(text, quote_start, quote, options.default_backslash(), force_backslash, false);
+            let (end, closed) = skip_quoted_smart_bytes(
+                text,
+                quote_start,
+                quote,
+                grammar.default_string_backslash_escapes,
+                force_backslash,
+                false,
+            );
             let body_end = if closed { end - 1 } else { end };
             prev_word_is_e = false;
             if !visit(RawSpan::StringLiteral {
@@ -192,10 +166,12 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
 
         // Quoted identifiers (`"..."`, `` `...` ``, `[...]`).
         let ident_delim = match b {
-            b'`' if options.backticks() => Some(('`', b'`', syntax == SqlSyntax::Clickhouse)),
-            b'[' if options.brackets() => Some(('[', b']', false)),
+            b'`' if grammar.accept_backtick_identifiers => {
+                Some(('`', b'`', grammar.backtick_identifier_backslash_escapes))
+            }
+            b'[' if grammar.accept_bracket_identifiers => Some(('[', b']', false)),
             b'"' if options.double_quote == DoubleQuote::Identifier => {
-                Some(('"', b'"', syntax == SqlSyntax::Clickhouse))
+                Some(('"', b'"', grammar.double_quoted_identifier_backslash_escapes))
             }
             _ => None,
         };
@@ -212,7 +188,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
         }
 
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on Postgres/Yugabyte/ClickHouse.
-        if b == b'$' && syntax.dollar_quoted_strings() {
+        if b == b'$' && grammar.dollar_quoted_strings {
             if let Some(tag) = dollar_tag(bytes, i) {
                 let (end, closed) = match dollar_quoted_end(bytes, i, tag) {
                     Ok(end) => (end, true),
@@ -253,7 +229,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
                 }
                 continue;
             }
-            if b == b'$' && syntax != SqlSyntax::Mysql && next.is_some_and(|n| n.is_ascii_digit()) {
+            if b == b'$' && grammar.fingerprint_dollar_number_parameters && next.is_some_and(|n| n.is_ascii_digit()) {
                 let start = i;
                 i += 1;
                 while i < bytes.len() && bytes[i].is_ascii_digit() {
@@ -265,7 +241,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
                 }
                 continue;
             }
-            if options.named_parameters().contains(&b)
+            if grammar.fingerprint_named_parameters.contains(&b)
                 && text.get(i + 1..).and_then(|s| s.chars().next()).is_some_and(|n| n.is_alphabetic() || n == '_')
                 && !(b == b':' && i > 0 && bytes[i - 1] == b':')
             {
@@ -294,7 +270,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
         {
             let mut end = i + 1 + usize::from(next == Some(b'@'));
             while end < bytes.len() {
-                if syntax.dollar_quoted_strings() && bytes[end] == b'$' && dollar_tag(bytes, end).is_some() {
+                if grammar.dollar_quoted_strings && bytes[end] == b'$' && dollar_tag(bytes, end).is_some() {
                     break;
                 }
                 let next_ch = text[end..].chars().next().unwrap_or('\0');
@@ -326,7 +302,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
         // Words (identifiers / keywords).
         let is_word = |c: char, first: bool| {
             if options.placeholders {
-                c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || (c == '#' && !options.hash_comments())
+                c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || (c == '#' && !grammar.hash_line_comments)
             } else if first {
                 c.is_alphabetic() || c == '_'
             } else {
@@ -337,7 +313,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions, mut visit: imp
             let start = i;
             i += ch.len_utf8();
             while i < bytes.len() {
-                if syntax.dollar_quoted_strings() && bytes[i] == b'$' && dollar_tag(bytes, i).is_some() {
+                if grammar.dollar_quoted_strings && bytes[i] == b'$' && dollar_tag(bytes, i).is_some() {
                     break;
                 }
                 let next_ch = text[i..].chars().next().unwrap_or('\0');

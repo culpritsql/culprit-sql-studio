@@ -306,8 +306,8 @@ fn indexes(
     let mut matched_a: BTreeSet<usize> = BTreeSet::new();
     let mut matched_b: BTreeSet<usize> = BTreeSet::new();
 
-    let syntax = sa.server.engine.sql_syntax();
-    let compare = |i, j| compare_index_definition(syntax, i, j, RedactedFilterComparison::Drift);
+    let grammar = sa.server.engine.grammar();
+    let compare = |i, j| compare_index_definition(grammar, i, j, RedactedFilterComparison::Drift);
     for (x, i) in ia.iter().enumerate() {
         if let Some(y) = ib
             .iter()

@@ -68,8 +68,12 @@ fn planning_times(snapshot: &Snapshot) -> Vec<PlanningTime<'_>> {
                 step,
                 investigation: if step == culprit_core::PlanningStep::Planning {
                     PlanningInvestigation::PreparationAndPlanChoice
-                } else if snapshot.server.engine.sql_syntax() == culprit_core::SqlSyntax::Mssql
-                    && culprit_core::sql::has_mssql_recompile_hint(&q.text)
+                } else if let Some(directive) = snapshot.server.engine.compilation_recheck_directive()
+                    && culprit_core::sql::has_compilation_directive(
+                        &q.text,
+                        snapshot.server.engine.grammar(),
+                        directive,
+                    )
                 {
                     PlanningInvestigation::StatementRecompileDirective
                 } else {

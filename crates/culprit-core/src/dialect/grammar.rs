@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::Engine;
+use crate::{i18n::CatalogKey, model::Engine};
+
+#[cfg(feature = "telemetry")]
+use super::maintenance_kind::MaintenanceKind;
 
 /// The SQL grammar a server speaks, independently of its storage engine and measurements.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,21 +19,218 @@ pub enum SqlSyntax {
     Mysql,
     Sqlite,
 }
-impl SqlSyntax {
-    pub(crate) fn folds_bare_predicate_identifiers(self, qualified: bool) -> bool {
+pub struct GrammarProfile {
+    pub strict_identifier_quote: IdentifierQuote,
+    pub modes: &'static [SqlMode],
+    pub default_double_quote: DoubleQuote,
+    pub default_string_backslash_escapes: bool,
+    pub ansi_quotes_sql_mode: bool,
+    pub accept_bracket_identifiers: bool,
+    pub accept_backtick_identifiers: bool,
+    pub unambiguous_double_quoted_identifiers: bool,
+    pub backtick_identifier_backslash_escapes: bool,
+    pub double_quoted_identifier_backslash_escapes: bool,
+    pub reject_identifier_backslashes_for_catalog_lookup: bool,
+    pub lowercase_bare_catalog_identifiers: bool,
+    pub catalog_identifier_case_may_be_ambiguous: bool,
+    pub statement_word_extra_start: &'static [u8],
+    pub statement_word_extra_continue: &'static [u8],
+    pub predicate_case: PredicateCase,
+    pub bare_predicate_keywords: &'static [&'static str],
+    pub reserved_identifiers: &'static [&'static str],
+    pub dollar_quoted_strings: bool,
+    pub e_prefixed_string_escapes: bool,
+    pub hash_line_comments: bool,
+    pub read_dash_comment: DashCommentRule,
+    pub span_dash_comment: DashCommentRule,
+    pub nested_block_comments: bool,
+    pub executable_comments: bool,
+    pub unclosed_quote_after_separator_is_error: bool,
+    pub fingerprint_named_parameters: &'static [u8],
+    pub fingerprint_dollar_number_parameters: bool,
+    pub fingerprint_fold_unary_sign: bool,
+    pub fingerprint_interval_unit_prefix: Option<&'static str>,
+    pub insert_format_has_raw_payload: bool,
+    pub setting_text_literal: SettingTextLiteral,
+    pub preview_limit: PreviewLimit,
+    pub limit_offset_comma: bool,
+    pub counter_update_last_insert_id: bool,
+    pub implicit_statement_boundary: Option<ImplicitStatementBoundary>,
+    #[cfg(feature = "telemetry")]
+    pub maintenance: MaintenanceGrammar,
+}
+
+pub enum IdentifierQuote {
+    BracketDoubling,
+    BacktickBackslash,
+    BacktickDoubling,
+    DoubleQuoteDoubling,
+}
+pub enum PredicateCase {
+    Preserve,
+    FoldAll,
+    FoldOnlyUnqualified,
+}
+#[derive(Clone, Copy)]
+pub enum DashCommentRule {
+    Always,
+    AsciiSpaceOrControlOrEof,
+    UnicodeWhitespaceOrEof,
+}
+pub enum SettingTextLiteral {
+    DoubledQuote,
+    EscapedBackslash,
+    EscapePrefixRejectNul,
+    HexOnUnsafeBytes,
+    UnicodePrefix,
+}
+pub enum PreviewLimit {
+    Top,
+    TrailingLimit,
+}
+
+/// How backslashes behave inside quoted text. MySQL and Postgres both have a server setting that flips this
+/// (NO_BACKSLASH_ESCAPES, standard_conforming_strings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backslash {
+    Escapes,
+    Literal,
+}
+
+/// What `"…"` is. MySQL's ANSI_QUOTES and SQL Server's QUOTED_IDENTIFIER flip it between a string and a name,
+/// independently of the backslash setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoubleQuote {
+    String,
+    Identifier,
+}
+
+/// One combination of the server settings that change how text is lexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SqlMode {
+    pub backslash: Backslash,
+    pub double_quote: DoubleQuote,
+}
+
+pub struct ImplicitStatementBoundary {
+    pub second_statement: for<'a> fn(&[SqlToken<'a>]) -> Option<&'a str>,
+    pub error_hint: CatalogKey<'static>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlToken<'a> {
+    Word(&'a str),
+    /// A quoted identifier's raw text between its delimiters (`"name"`, `[name]`, `` `name` ``). The server treats it
+    /// like a word (it can name a function), so the read check must see it.
+    Quoted(&'a str, u8),
+    Semicolon(usize),
+    Punct(char),
+}
+
+#[cfg(feature = "telemetry")]
+pub struct MaintenanceGrammar {
+    pub classify_non_create: for<'a> fn(&[SqlToken<'a>]) -> crate::Result<Option<MaintenanceKind>>,
+    pub create_index: Option<CreateIndexGrammar>,
+}
+
+#[cfg(feature = "telemetry")]
+pub struct CreateIndexGrammar {
+    pub modifiers: &'static [&'static str],
+    pub or_replace: bool,
+    pub concurrently: bool,
+    pub if_not_exists: bool,
+    pub omitted_name: bool,
+    pub using_before_on: bool,
+    pub only_after_on: bool,
+}
+
+pub struct ReadSafetyProfile {
+    pub mutating_function: fn(&str) -> bool,
+    pub read_starts: &'static [&'static str],
+    pub side_effect_functions: &'static [&'static str],
+    pub side_effect_family: fn(&str) -> bool,
+    pub deny_advisory_function_names: bool,
+    pub deny_explain_pragma: bool,
+    pub deny_next_value_for: bool,
+}
+
+pub struct CompilationDirective {
+    pub clause: &'static str,
+    pub word: &'static str,
+}
+
+impl DashCommentRule {
+    pub fn accepts(self, following: &str) -> bool {
         match self {
-            // PostgreSQL folds unquoted names. SQLite compares names case-insensitively.
-            Self::Postgres | Self::Sqlite => true,
-            // MySQL column names are case-insensitive, but database and table qualifiers depend on server settings.
-            Self::Mysql => !qualified,
-            // SQL Server follows the catalog collation. ClickHouse resolves identifiers by their spelling.
-            Self::Mssql | Self::Clickhouse => false,
+            Self::Always => true,
+            Self::AsciiSpaceOrControlOrEof => following.as_bytes().first().is_none_or(|b| *b <= b' '),
+            Self::UnicodeWhitespaceOrEof => following.chars().next().is_none_or(char::is_whitespace),
+        }
+    }
+}
+
+impl GrammarProfile {
+    pub fn quote_strict(&self, name: &str) -> String {
+        match self.strict_identifier_quote {
+            IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),
+            IdentifierQuote::BacktickBackslash => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
+            IdentifierQuote::BacktickDoubling => format!("`{}`", name.replace('`', "``")),
+            IdentifierQuote::DoubleQuoteDoubling => format!("\"{}\"", name.replace('"', "\"\"")),
         }
     }
 
-    pub(crate) fn dollar_quoted_strings(self) -> bool {
-        matches!(self, Self::Postgres | Self::Clickhouse)
+    pub fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
+        match self.predicate_case {
+            PredicateCase::Preserve => false,
+            PredicateCase::FoldAll => true,
+            PredicateCase::FoldOnlyUnqualified => !qualified,
+        }
     }
+
+    pub fn is_reserved_identifier(&self, token: &str) -> bool {
+        let reserved = self.reserved_identifiers;
+        if reserved.is_empty() {
+            return false;
+        }
+        if token.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            reserved.binary_search(&token.to_ascii_lowercase().as_str()).is_ok()
+        } else {
+            reserved.binary_search(&token).is_ok()
+        }
+    }
+}
+
+impl GrammarProfile {
+    pub fn setting_literal(&self, value: &str) -> Option<String> {
+        if matches!(self.setting_text_literal, SettingTextLiteral::EscapePrefixRejectNul) && value.contains('\0') {
+            return None;
+        }
+        if is_unsigned_decimal(value) {
+            return Some(value.to_owned());
+        }
+        if matches!(self.setting_text_literal, SettingTextLiteral::HexOnUnsafeBytes)
+            && value.contains(['\\', '\0', '\u{1a}'])
+        {
+            // Hex text is independent of NO_BACKSLASH_ESCAPES and survives client NUL/EOF handling.
+            let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+            return Some(format!("_utf8mb4 X'{hex}'"));
+        }
+        let quoted = value.replace('\'', "''");
+        Some(match self.setting_text_literal {
+            // E strings have the same meaning with either standard_conforming_strings setting.
+            SettingTextLiteral::EscapePrefixRejectNul if value.contains('\\') => {
+                format!("E'{}'", quoted.replace('\\', "\\\\"))
+            }
+            SettingTextLiteral::EscapedBackslash => format!("'{}'", quoted.replace('\\', "\\\\")),
+            SettingTextLiteral::UnicodePrefix if !value.is_ascii() => format!("N'{quoted}'"),
+            _ => format!("'{quoted}'"),
+        })
+    }
+}
+
+fn is_unsigned_decimal(value: &str) -> bool {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
 }
 
 /// Whether an index can be built while the table stays writable, as far as the caller knows. SQL Server needs an
@@ -103,12 +303,7 @@ pub trait Dialect: Send + Sync {
 
 /// Quote an identifier strictly (always delimited), matching catalog-exact DDL and preview quoting.
 pub fn quote_strict(engine: Engine, name: &str) -> String {
-    match engine.sql_syntax() {
-        SqlSyntax::Mssql => format!("[{}]", name.replace(']', "]]")),
-        SqlSyntax::Clickhouse => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
-        SqlSyntax::Mysql => format!("`{}`", name.replace('`', "``")),
-        SqlSyntax::Postgres | SqlSyntax::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
-    }
+    engine.grammar().quote_strict(name)
 }
 
 #[cfg(feature = "telemetry")]

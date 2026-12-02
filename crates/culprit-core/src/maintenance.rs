@@ -9,27 +9,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod classification;
+pub use crate::dialect::MaintenanceKind;
 pub use classification::{MAX_MAINTENANCE_STATEMENT_BYTES, classify_maintenance};
 
 pub const MAX_MAINTENANCE_OBSERVATIONS: usize = crate::telemetry::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 pub const MAX_MAINTENANCE_ENTRIES: usize = 256;
 pub const MAX_MAINTENANCE_REFERENCES_PER_ENTRY: usize = 16;
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum MaintenanceKind {
-    IndexCreate,
-    IndexReplace,
-    IndexRebuild,
-    IndexReorganize,
-    IndexReindex,
-    Cluster,
-    Vacuum,
-    Statistics,
-    TableOptimize,
-    TableRepair,
-}
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

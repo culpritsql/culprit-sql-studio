@@ -1,4 +1,4 @@
-use culprit_core::{IndexStat, SqlSyntax, sql::same_predicate};
+use culprit_core::{IndexStat, dialect::GrammarProfile, sql::same_predicate};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum IndexDefinitionMatch {
@@ -15,7 +15,7 @@ pub(super) enum RedactedFilterComparison {
 
 /// Compare usable definitions regardless of name or usage counters. A known difference outweighs missing evidence.
 pub(super) fn compare_index_definition(
-    syntax: SqlSyntax,
+    grammar: &GrammarProfile,
     a: &IndexStat,
     b: &IndexStat,
     redacted: RedactedFilterComparison,
@@ -28,7 +28,7 @@ pub(super) fn compare_index_definition(
         && a.is_disabled == b.is_disabled
         && same_ordered_parts(&a.columns, &b.columns)
         && same_ordered_parts(non_default_opclasses(a), non_default_opclasses(b))
-        && same_filter(syntax, a, b, redacted)
+        && same_filter(grammar, a, b, redacted)
         && sorted_includes(a) == sorted_includes(b);
     if !matching_catalog {
         return IndexDefinitionMatch::Different;
@@ -50,7 +50,7 @@ fn non_default_opclasses(index: &IndexStat) -> &[String] {
     index.opclasses.as_deref().filter(|ops| ops.iter().any(|op| !op.is_empty())).unwrap_or_default()
 }
 
-fn same_filter(syntax: SqlSyntax, a: &IndexStat, b: &IndexStat, redacted: RedactedFilterComparison) -> bool {
+fn same_filter(grammar: &GrammarProfile, a: &IndexStat, b: &IndexStat, redacted: RedactedFilterComparison) -> bool {
     let (a_text, b_text) = (a.filter.as_deref(), b.filter.as_deref());
     if a.filter_facts.is_some() || b.filter_facts.is_some() {
         // Retain each view's historical comparison of displayed text for shared snapshots.
@@ -62,7 +62,7 @@ fn same_filter(syntax: SqlSyntax, a: &IndexStat, b: &IndexStat, redacted: Redact
     }
     match (a_text, b_text) {
         // Token comparison strips only whole-predicate wrappers. It cannot equate `(a) AND b` with `a AND b`.
-        (Some(a), Some(b)) => same_predicate(syntax, a, b),
+        (Some(a), Some(b)) => same_predicate(grammar, a, b),
         (None, None) => true,
         _ => false,
     }

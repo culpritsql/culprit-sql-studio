@@ -1,8 +1,11 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
-use crate::sql::lexer::{Token, lex_for_syntax, modes_for_syntax, readings};
-use crate::sql::safety::{mssql_second_statement, without_parameter_list};
-use crate::{Engine, SqlSyntax};
+use crate::sql::lexer::{Token, lex_for_grammar, readings, readings_for_grammar};
+use crate::sql::safety::without_parameter_list;
+use crate::{
+    Engine,
+    dialect::{CompilationDirective, GrammarProfile},
+};
 
 /// Words that end a table reference or can't be one.
 const NOT_NAMES: &[&str] = &[
@@ -58,12 +61,12 @@ pub fn tables_in(text: &str, engine: Engine) -> Vec<String> {
 /// The aliases a statement gives its tables (`FROM orders AS o`: `o` → `orders`), lower-cased, for plans that name a
 /// table by its alias (SQLite's `SCAN o`). Best effort, like [`tables_in`].
 pub fn table_aliases(text: &str, engine: Engine) -> Vec<(String, String)> {
-    table_aliases_for_syntax(text, engine.sql_syntax())
+    table_aliases_for_grammar(text, engine.grammar())
 }
 
-/// Like [`table_aliases`], parameterized directly by [`SqlSyntax`] when no [`Engine`] is involved.
-pub fn table_aliases_for_syntax(text: &str, syntax: SqlSyntax) -> Vec<(String, String)> {
-    table_refs_for_syntax(text, syntax).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
+/// Like [`table_aliases`], parameterized directly by [`GrammarProfile`] when no [`Engine`] is involved.
+pub fn table_aliases_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, String)> {
+    table_refs_for_grammar(text, grammar).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
 }
 
 /// Whether suggested SQL creates an index. Identifiers, literals and comments cannot supply the operation.
@@ -99,8 +102,11 @@ pub fn creates_unfiltered_index(text: &str, engine: Engine) -> bool {
                     tokens.split(|t| matches!(t, Token::Semicolon(_))).filter(|statement| !statement.is_empty()).all(
                         |statement| {
                             index_creation(statement)
-                                && (engine.sql_syntax() != SqlSyntax::Mssql
-                                    || mssql_second_statement(statement).is_none())
+                                && engine
+                                    .grammar()
+                                    .implicit_statement_boundary
+                                    .as_ref()
+                                    .is_none_or(|boundary| (boundary.second_statement)(statement).is_none())
                                 && !statement
                                     .iter()
                                     .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("where")))
@@ -146,7 +152,7 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
         let Some(at) = tokens.iter().position(
             |t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("output") || w.eq_ignore_ascii_case("returning")),
         ) else {
-            return engine.sql_syntax() == SqlSyntax::Mysql
+            return engine.grammar().counter_update_last_insert_id
                 && tokens[set + 1..end]
                     .iter()
                     .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("last_insert_id")));
@@ -327,11 +333,11 @@ pub fn resolve_write_targets(snapshot: &mut crate::Snapshot) {
 }
 
 fn table_refs(text: &str, engine: Engine) -> Vec<(String, Option<String>)> {
-    table_refs_for_syntax(text, engine.sql_syntax())
+    table_refs_for_grammar(text, engine.grammar())
 }
 
-fn table_refs_for_syntax(text: &str, syntax: SqlSyntax) -> Vec<(String, Option<String>)> {
-    let Some(tokens) = modes_for_syntax(syntax).iter().find_map(|m| lex_for_syntax(text, syntax, *m).ok()) else {
+fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
+    let Some(tokens) = grammar.modes.iter().find_map(|m| lex_for_grammar(text, grammar, *m).ok()) else {
         return Vec::new();
     };
     let word = |i: usize| match tokens.get(i) {
@@ -473,7 +479,7 @@ pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
             }
         }
         if value.is_none()
-            && matches!(engine.sql_syntax(), SqlSyntax::Mysql | SqlSyntax::Sqlite)
+            && engine.grammar().limit_offset_comma
             && let Some(rest) = after_limit(text, engine)
         {
             let rest = rest.trim_start();
@@ -829,4 +835,39 @@ fn is_file_line_token(token: &str) -> bool {
         return false;
     };
     !file_part.is_empty() && has_source_extension(file_part)
+}
+
+/// Whether every lexical reading has the directive's unquoted clause and hint keyword.
+pub fn has_compilation_directive(text: &str, grammar: &GrammarProfile, directive: &CompilationDirective) -> bool {
+    let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    readings.iter().all(|tokens| {
+        tokens.iter().enumerate().any(|(i, t)| {
+            if !matches!(t, Token::Word(w) if w.eq_ignore_ascii_case(directive.clause))
+                || tokens.get(i + 1) != Some(&Token::Punct('('))
+            {
+                return false;
+            }
+            let mut depth = 1;
+            for at in i + 2..tokens.len() {
+                if depth == 1
+                    && matches!(tokens[at], Token::Word(w) if w.eq_ignore_ascii_case(directive.word))
+                    && matches!(tokens[at - 1], Token::Punct('(' | ','))
+                    && matches!(tokens.get(at + 1), Some(Token::Punct(',' | ')')))
+                {
+                    return true;
+                }
+                match tokens[at] {
+                    Token::Punct('(') => depth += 1,
+                    Token::Punct(')') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        })
+    })
 }

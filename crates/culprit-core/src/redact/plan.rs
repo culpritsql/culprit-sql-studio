@@ -1,6 +1,5 @@
 //! Plan tree, `PlanFacts`, `PlanNodeFacts`, and native plan format (Showplan XML, EXPLAIN JSON, text) redaction.
 
-use crate::SqlSyntax;
 use crate::model::{Engine, Properties};
 use crate::plan::{Plan, PlanNode};
 
@@ -33,7 +32,7 @@ fn redact_props(props: &Properties, engine: Engine) -> Properties {
                     v.clone()
                 } else {
                     let value = redact_sql(v, engine);
-                    if engine.sql_syntax() == SqlSyntax::Mssql { strip_database(&value) } else { value }
+                    if engine.redact_database_qualifiers() { strip_database(&value) } else { value }
                 },
             )
         })
@@ -72,12 +71,12 @@ fn redact_plan_expression(text: &str, engine: Engine) -> String {
 }
 
 fn redact_plan_text(text: &str, engine: Engine) -> String {
-    let redacted = if engine.sql_syntax() == SqlSyntax::Postgres {
+    let redacted = if engine.preserve_subplan_references() {
         redact_plan_expression(text, engine)
     } else {
         redact_sql(text, engine)
     };
-    if engine.sql_syntax() == SqlSyntax::Mssql { strip_database(&redacted) } else { redacted }
+    if engine.redact_database_qualifiers() { strip_database(&redacted) } else { redacted }
 }
 
 /// The plan with literal values replaced in its statement, predicates and text properties. The original plan text
@@ -105,7 +104,7 @@ pub fn redact_plan(plan: &Plan) -> Plan {
                 .iter()
                 .map(|v| {
                     let value = redact_plan_text(v, engine);
-                    if engine.sql_syntax() == SqlSyntax::Mssql { strip_parts(&value, 2) } else { value }
+                    if engine.redact_function_to_two_parts() { strip_parts(&value, 2) } else { value }
                 })
                 .collect();
             for c in &mut f.conversions {
@@ -196,7 +195,7 @@ pub fn redact_parameter_context(context: &mut crate::plan_facts::PlanParameterCo
         let data_type = original_type
             .as_deref()
             .and_then(|data_type| {
-                if engine.sql_syntax() == SqlSyntax::Mssql {
+                if engine.redact_parameter_type_schema() {
                     super::mssql::parameter_types::redact(data_type)
                 } else {
                     Some(redact_plan_text(data_type, engine))
@@ -217,7 +216,7 @@ pub fn redact_parameter_context(context: &mut crate::plan_facts::PlanParameterCo
 pub fn redact_native(raw: &str, engine: Engine) -> String {
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with('<') {
-        return if engine.sql_syntax() == SqlSyntax::Mssql {
+        return if engine.redact_xml_plan() {
             super::mssql::showplan::redact_showplan(raw)
         } else {
             super::mssql::showplan::redaction_failed()

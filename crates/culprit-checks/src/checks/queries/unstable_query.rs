@@ -223,7 +223,7 @@ fn unstable_query_finding(snapshot: &Snapshot, case: UnstableQuery<'_>) -> Findi
     }
     f.fix = Some(fix);
     f.verify = vec![verify_new_runs(snapshot)];
-    if snapshot.server.engine.sql_syntax() == culprit_core::SqlSyntax::Postgres {
+    if snapshot.server.engine.explain_aggregate_run_variation() {
         // A plan that reads no table has no values to blame: which ones were slow doesn't matter.
         let unknown = if case.waited.is_some() { "calls" } else { "values" };
         let engine = snapshot.server.engine.label();
@@ -383,7 +383,11 @@ impl<'a> WriteWaits<'a> {
         let checks = (!self.keys.is_empty()).then(|| {
             let columns: Vec<String> = self.keys.iter().map(|k| k.columns.join(", ")).collect();
             let (columns, parents) = (format::list(&columns), self.parents());
-            match (self.keys.len() == 1, engine.sql_syntax() == culprit_core::SqlSyntax::Postgres) {
+            match (
+                self.keys.len() == 1,
+                engine.spec().unstable_query_guidance().referenced_lock
+                    == culprit_core::engines::ReferencedKeyLockKind::KeyShare,
+            ) {
                 (true, true) => t!("check.unstable_query.checks.one_key_share", columns = columns, parents = parents),
                 (true, false) => t!("check.unstable_query.checks.one", columns = columns, parents = parents),
                 (false, true) => t!("check.unstable_query.checks.many_key_share", columns = columns, parents = parents),

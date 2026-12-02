@@ -1848,6 +1848,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-core/src/model/span.rs": ("Message::catalog(key)",),
     "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)",),
     "crates/culprit-core/src/redact/mod.rs": ("Message::Catalog", "Message::Catalog"),
+    "crates/culprit-core/src/sql/safety.rs": ("i18n::t(boundary.error_hint)",),
     "crates/culprit-core/src/waits.rs": ("i18n::t(reason)", "i18n::t(reason)"),
     # Unit/month dispatch and previously recorded, locally built messages.
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),

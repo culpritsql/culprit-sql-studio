@@ -3,7 +3,6 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
-use crate::SqlSyntax;
 use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, dollar_quoted_end, dollar_tag,
@@ -36,7 +35,8 @@ pub(super) const SIZED_TYPES: &[&str] = &[
 ];
 
 fn double_quote_for(engine: Engine, ansi_quotes: bool) -> DoubleQuote {
-    if engine.sql_syntax() == SqlSyntax::Mysql && !ansi_quotes { DoubleQuote::String } else { DoubleQuote::Identifier }
+    let grammar = engine.grammar();
+    if grammar.ansi_quotes_sql_mode && ansi_quotes { DoubleQuote::Identifier } else { grammar.default_double_quote }
 }
 
 /// Replace literal values in SQL text (a statement or a plan predicate) with placeholders.
@@ -101,12 +101,13 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             continue;
         }
         if in_code_span && double_quote == DoubleQuote::Identifier && ch == '"' {
-            let (end, _) = skip_quoted_closed_bytes(text, i, b'"', engine.sql_syntax() == SqlSyntax::Clickhouse);
+            let (end, _) =
+                skip_quoted_closed_bytes(text, i, b'"', engine.grammar().double_quoted_identifier_backslash_escapes);
             out.push_str(&text[i..end]);
             i = end;
             continue;
         }
-        if in_code_span && matches!(engine.sql_syntax(), SqlSyntax::Mssql | SqlSyntax::Sqlite) && ch == '[' {
+        if in_code_span && engine.grammar().accept_bracket_identifiers && ch == '[' {
             let (end, _) = skip_quoted_closed_bytes(text, i, b']', false);
             out.push_str(&text[i..end]);
             i = end;
@@ -117,7 +118,7 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             let prefix = prev.is_some_and(|p| matches!(p.to_ascii_uppercase(), 'N' | 'E' | 'X' | 'B')) && !word(prev2);
             if !word(prev) || prefix {
                 let is_e_quote = prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E')) && prefix;
-                let backslashes = matches!(engine.sql_syntax(), SqlSyntax::Mysql | SqlSyntax::Clickhouse) || is_e_quote;
+                let backslashes = engine.grammar().default_string_backslash_escapes || is_e_quote;
                 let (end, closed) = skip_quoted_smart_bytes(text, i, b'\'', backslashes, is_e_quote, true);
                 out.push_str("'?'");
                 if !closed {
@@ -128,7 +129,7 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             }
         }
         if ch == '$'
-            && engine.sql_syntax().dollar_quoted_strings()
+            && engine.grammar().dollar_quoted_strings
             && let Some(tag) = dollar_tag(bytes, i)
         {
             out.push_str("'?'");
@@ -177,14 +178,14 @@ pub fn redact_strings(text: &str, engine: Engine) -> String {
 }
 
 fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) -> String {
-    let syntax = engine.sql_syntax();
+    let grammar = engine.grammar();
     let mut out = String::with_capacity(text.len());
     // For each open parenthesis: whether it belongs to a sized type, so numbers in it are sizes.
     let mut parens: Vec<bool> = Vec::new();
     let mut last_word = String::new();
-    let mut clickhouse_insert = false;
+    let mut insert_has_payload = false;
 
-    scan_spans(text, ScanOptions::for_redact(syntax, double_quote), |span| {
+    scan_spans(text, ScanOptions::for_redact(grammar, double_quote), |span| {
         match span {
             RawSpan::Whitespace(ws) => out.push_str(ws),
             RawSpan::LineComment { hash: true, .. } => out.push_str("# …"),
@@ -192,7 +193,7 @@ fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) 
                 out.push_str(if raw.len() > 2 { "-- …" } else { "--" });
             }
             RawSpan::BlockComment { raw, body, closed } => {
-                let nests = syntax != SqlSyntax::Mysql;
+                let nests = grammar.nested_block_comments;
                 let safe_hint = closed
                     && body.trim_start().starts_with('+')
                     && !body.contains(['\'', '"', '$'])
@@ -252,9 +253,9 @@ fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) 
                 last_word.clear();
                 last_word.push_str(word);
                 out.push_str(word);
-                if syntax == SqlSyntax::Clickhouse && parens.is_empty() {
-                    clickhouse_insert |= last_word.eq_ignore_ascii_case("insert");
-                    if clickhouse_insert && last_word.eq_ignore_ascii_case("format") {
+                if grammar.insert_format_has_raw_payload && parens.is_empty() {
+                    insert_has_payload |= last_word.eq_ignore_ascii_case("insert");
+                    if insert_has_payload && last_word.eq_ignore_ascii_case("format") {
                         // Raw input following INSERT FORMAT is not SQL and can contain unquoted application data.
                         out.push_str(" …");
                         return false;

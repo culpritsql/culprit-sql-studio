@@ -244,7 +244,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
     }
     // pg_stat_statements keeps an entry for each copy until it is evicted or reset: a deploy stops new ones, and
     // the old ones stay counted.
-    f.verify = vec![if engine.sql_syntax() == culprit_core::SqlSyntax::Postgres {
+    f.verify = vec![if engine.retains_statement_family_entries() {
         t!("check.query_family.verify.entries_kept", count = &variants)
     } else {
         t!("check.query_family.verify.shrinks")

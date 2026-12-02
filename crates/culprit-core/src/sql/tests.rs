@@ -1,5 +1,5 @@
 use crate::Engine;
-use crate::sql::safety::MSSQL_STATEMENTS;
+use crate::dialect::grammar_compat::MSSQL_STATEMENTS;
 use crate::sql::*;
 
 #[test]
@@ -950,17 +950,17 @@ fn statement_spans_skip_empty_statements_and_comment_trivia_in_each_mode() {
     let sql = " ; /* leading */ SELECT 'é;'; # hold; DROP INDEX idx;\n SELECT 2 # trailing";
     let first = sql.find("SELECT").unwrap();
     let second = sql.find("SELECT 2").unwrap();
-    let readings = statement_spans(sql, Engine::Mysql.sql_syntax());
+    let readings = statement_spans(sql, Engine::Mysql.grammar());
     assert_eq!(readings.len(), 4);
     for spans in readings {
         assert_eq!(spans, [first..first + "SELECT 'é;';".len(), second..second + "SELECT 2".len()]);
     }
-    assert!(statement_spans("# hold; SELECT 1;", Engine::Mysql.sql_syntax()).iter().all(Vec::is_empty));
+    assert!(statement_spans("# hold; SELECT 1;", Engine::Mysql.grammar()).iter().all(Vec::is_empty));
 }
 
 #[test]
 fn statement_spans_keep_each_mode_and_its_completed_prefix() {
-    let postgres = Engine::Postgres.sql_syntax();
+    let postgres = Engine::Postgres.grammar();
     let escaped = r"SELECT ARRAY[E'C:\'];still inside']; VACUUM FULL orders;";
     let readings = statement_spans(escaped, postgres);
     assert_eq!(readings.len(), 2);
@@ -975,7 +975,7 @@ fn statement_spans_keep_each_mode_and_its_completed_prefix() {
     assert_eq!(statements(0), ["SELECT 1;", r"SELECT 'C:\'; VACUUM FULL orders; rest';"]);
     assert_eq!(statements(1), ["SELECT 1;", r"SELECT 'C:\';", "VACUUM FULL orders;"]);
 
-    let mysql = Engine::Mysql.sql_syntax();
+    let mysql = Engine::Mysql.grammar();
     let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
     let readings = statement_spans(sql, mysql);
     let statements = |mode: usize| readings[mode].iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>();
@@ -988,7 +988,7 @@ fn statement_spans_keep_each_mode_and_its_completed_prefix() {
 #[test]
 fn grammar_facts_preserve_readings() {
     fn spans(sql: &str, engine: Engine) -> Vec<Vec<&str>> {
-        statement_spans(sql, engine.sql_syntax())
+        statement_spans(sql, engine.grammar())
             .into_iter()
             .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect())
             .collect()
@@ -1056,8 +1056,8 @@ fn grammar_facts_preserve_readings() {
         maintenance_statement("CREATE INDEX orders_by_state ON orders (state)", Engine::Clickhouse).unwrap(),
         None
     );
-    assert!(same_predicate(Engine::Postgres.sql_syntax(), "state IS NULL", "STATE is null"));
-    assert!(!same_predicate(Engine::Mssql.sql_syntax(), "state IS NULL", "STATE is null"));
+    assert!(same_predicate(Engine::Postgres.grammar(), "state IS NULL", "STATE is null"));
+    assert!(!same_predicate(Engine::Mssql.grammar(), "state IS NULL", "STATE is null"));
 
     let sql = "SELECT * FROM orders WHERE n = -7";
     assert_eq!(crate::fingerprint::fingerprint(sql, Engine::Postgres).display, "SELECT * FROM orders WHERE n = ?");

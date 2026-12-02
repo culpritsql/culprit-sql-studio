@@ -1,7 +1,7 @@
 //! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
 //! built on [`culprit_core::sql`] lexical primitives.
 
-use culprit_core::SqlSyntax;
+use culprit_core::dialect::GrammarProfile;
 use culprit_core::sql::dollar_tag;
 
 use super::unquote_ident;
@@ -24,8 +24,8 @@ pub(super) fn contains_identifier(sql_text: &str, ident: &str) -> bool {
     })
 }
 
-pub(super) fn split_statements(sql: &str, syntax: SqlSyntax) -> Vec<String> {
-    split_statement_spans(sql, syntax).into_iter().map(|span| span.statement).collect()
+pub(super) fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<String> {
+    split_statement_spans(sql, grammar).into_iter().map(|span| span.statement).collect()
 }
 
 fn parse_dollar_tag_str(sql: &str) -> Option<&str> {
@@ -33,9 +33,9 @@ fn parse_dollar_tag_str(sql: &str) -> Option<&str> {
     std::str::from_utf8(tag).ok()
 }
 
-fn single_quote_escapes(syntax: SqlSyntax, before_quote: &str) -> bool {
-    if syntax != SqlSyntax::Postgres {
-        return matches!(syntax, SqlSyntax::Mysql | SqlSyntax::Clickhouse);
+fn single_quote_escapes(grammar: &GrammarProfile, before_quote: &str) -> bool {
+    if !grammar.e_prefixed_string_escapes {
+        return grammar.default_string_backslash_escapes;
     }
     let mut preceding = before_quote.chars().rev();
     matches!(preceding.next(), Some('E' | 'e'))
@@ -68,7 +68,7 @@ pub(super) struct StatementSpan {
     pub segment_end: usize,
 }
 
-pub(super) fn split_statement_spans(sql: &str, syntax: SqlSyntax) -> Vec<StatementSpan> {
+pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<StatementSpan> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut stmt_start: Option<usize> = None;
@@ -163,7 +163,7 @@ pub(super) fn split_statement_spans(sql: &str, syntax: SqlSyntax) -> Vec<Stateme
             }
             in_single = !in_single;
             if in_single {
-                backslash_escapes = single_quote_escapes(syntax, &sql[..idx]);
+                backslash_escapes = single_quote_escapes(grammar, &sql[..idx]);
             }
         } else if c == '"' && !in_single && !in_backtick && !in_bracket {
             in_double = !in_double;

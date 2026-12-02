@@ -1,13 +1,13 @@
-use crate::SqlSyntax;
+use crate::dialect::GrammarProfile;
 
 use super::scanner::{RawSpan, ScanOptions, scan_spans};
 
 /// Compare native predicates by spelling. Unsupported or ambiguous token forms require exact text.
-pub fn same_predicate(syntax: SqlSyntax, a: &str, b: &str) -> bool {
+pub fn same_predicate(grammar: &GrammarProfile, a: &str, b: &str) -> bool {
     a == b
-        || tokens(syntax, a)
-            .zip(tokens(syntax, b))
-            .is_some_and(|(a, b)| a.len() == b.len() && (0..a.len()).all(|i| same_token(syntax, &a, &b, i)))
+        || tokens(grammar, a)
+            .zip(tokens(grammar, b))
+            .is_some_and(|(a, b)| a.len() == b.len() && (0..a.len()).all(|i| same_token(grammar, &a, &b, i)))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl Token<'_> {
     }
 }
 
-fn same_token(syntax: SqlSyntax, a: &[Token<'_>], b: &[Token<'_>], i: usize) -> bool {
+fn same_token(grammar: &GrammarProfile, a: &[Token<'_>], b: &[Token<'_>], i: usize) -> bool {
     if a[i] == b[i] {
         return true;
     }
@@ -36,36 +36,15 @@ fn same_token(syntax: SqlSyntax, a: &[Token<'_>], b: &[Token<'_>], i: usize) -> 
             let after = &tokens[i + 1..];
             let qualified =
                 before.last() == Some(&Token::Delimiter(".")) || after.first() == Some(&Token::Delimiter("."));
-            syntax.folds_bare_predicate_identifiers(qualified)
-                || !qualified && predicate_keyword(syntax, left, before, after)
+            grammar.folds_bare_predicate_identifiers(qualified)
+                || !qualified && predicate_keyword(grammar, left, before, after)
         })
 }
 
-fn predicate_keyword(syntax: SqlSyntax, word: &str, before: &[Token<'_>], after: &[Token<'_>]) -> bool {
+fn predicate_keyword(grammar: &GrammarProfile, word: &str, before: &[Token<'_>], after: &[Token<'_>]) -> bool {
     let word = word.to_ascii_lowercase();
-    if syntax == SqlSyntax::Mssql {
-        // These T-SQL predicate words cannot be used as bare identifiers.
-        return matches!(
-            word.as_str(),
-            "and"
-                | "or"
-                | "not"
-                | "is"
-                | "null"
-                | "in"
-                | "like"
-                | "between"
-                | "case"
-                | "when"
-                | "then"
-                | "else"
-                | "end"
-                | "as"
-                | "collate"
-                | "exists"
-                | "distinct"
-                | "from"
-        );
+    if !grammar.bare_predicate_keywords.is_empty() {
+        return grammar.bare_predicate_keywords.contains(&word.as_str());
     }
     // ClickHouse keywords are contextual. Recognize standard predicate operators in their operator positions;
     // a bare word such as `and` in an operand position can still be a case-sensitive column or function.
@@ -124,12 +103,12 @@ fn predicate_keyword(syntax: SqlSyntax, word: &str, before: &[Token<'_>], after:
     }
 }
 
-fn tokens(syntax: SqlSyntax, text: &str) -> Option<Vec<Token<'_>>> {
+fn tokens<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<Vec<Token<'a>>> {
     let mut tokens = Vec::new();
     let mut separated = true;
     let mut valid = true;
     let line_endings_agree = !text.match_indices('\r').any(|(i, _)| !text[i + 1..].starts_with('\n'));
-    scan_spans(text, ScanOptions::for_fingerprint(syntax), |span| {
+    scan_spans(text, ScanOptions::for_fingerprint(grammar), |span| {
         let token = match span {
             RawSpan::Whitespace(raw) if raw.is_ascii() => {
                 separated = true;
@@ -216,46 +195,55 @@ fn strip_outer_pairs(tokens: &mut Vec<Token<'_>>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Engine;
 
     #[test]
     fn identifier_case_follows_syntax_and_keywords_still_fold() {
-        for (syntax, same_identifier) in [
-            (SqlSyntax::Postgres, true),
-            (SqlSyntax::Sqlite, true),
-            (SqlSyntax::Mysql, true),
-            (SqlSyntax::Mssql, false),
-            (SqlSyntax::Clickhouse, false),
+        for (engine, same_identifier) in [
+            (Engine::Postgres, true),
+            (Engine::Sqlite, true),
+            (Engine::Mysql, true),
+            (Engine::Mssql, false),
+            (Engine::Clickhouse, false),
         ] {
-            assert_eq!(same_predicate(syntax, "Tag IS NOT NULL", "tag is not null"), same_identifier, "{syntax:?}");
-            assert!(same_predicate(syntax, "Tag > 1 AND Enabled IS NOT NULL", "Tag > 1 and Enabled is not null"));
+            assert_eq!(
+                same_predicate(engine.grammar(), "Tag IS NOT NULL", "tag is not null"),
+                same_identifier,
+                "{engine:?}"
+            );
+            assert!(same_predicate(
+                engine.grammar(),
+                "Tag > 1 AND Enabled IS NOT NULL",
+                "Tag > 1 and Enabled is not null"
+            ));
         }
-        assert!(!same_predicate(SqlSyntax::Mssql, "Tag = 1 AND [Enabled] = 1", "tag = 1 AND [Enabled] = 1"));
-        assert!(same_predicate(SqlSyntax::Sqlite, "amount IS NOT NULL", "AMOUNT is not null"));
-        assert!(!same_predicate(SqlSyntax::Mysql, "Orders.Tag = 1", "orders.Tag = 1"));
-        assert!(!same_predicate(SqlSyntax::Clickhouse, "tag = AND", "tag = and"));
-        assert!(!same_predicate(SqlSyntax::Clickhouse, "tag = and(1, 0)", "tag = AND(1, 0)"));
+        assert!(!same_predicate(Engine::Mssql.grammar(), "Tag = 1 AND [Enabled] = 1", "tag = 1 AND [Enabled] = 1"));
+        assert!(same_predicate(Engine::Sqlite.grammar(), "amount IS NOT NULL", "AMOUNT is not null"));
+        assert!(!same_predicate(Engine::Mysql.grammar(), "Orders.Tag = 1", "orders.Tag = 1"));
+        assert!(!same_predicate(Engine::Clickhouse.grammar(), "tag = AND", "tag = and"));
+        assert!(!same_predicate(Engine::Clickhouse.grammar(), "tag = and(1, 0)", "tag = AND(1, 0)"));
     }
 
     #[test]
     fn spelling_changes_keep_literals_and_inner_grouping_exact() {
-        assert!(same_predicate(SqlSyntax::Sqlite, "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
-        assert!(same_predicate(SqlSyntax::Mssql, "[Tag] = N'A'", "(([Tag]=N'A'))"));
-        assert!(!same_predicate(SqlSyntax::Sqlite, "\"Tag\" = 'A'", "\"tag\" = 'A'"));
-        assert!(!same_predicate(SqlSyntax::Sqlite, "a AND b", "(a) AND b"));
+        assert!(same_predicate(Engine::Sqlite.grammar(), "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
+        assert!(same_predicate(Engine::Mssql.grammar(), "[Tag] = N'A'", "(([Tag]=N'A'))"));
+        assert!(!same_predicate(Engine::Sqlite.grammar(), "\"Tag\" = 'A'", "\"tag\" = 'A'"));
+        assert!(!same_predicate(Engine::Sqlite.grammar(), "a AND b", "(a) AND b"));
     }
 
     #[test]
     fn ambiguous_boundaries_and_comments_require_exact_text() {
-        for (syntax, a, b) in [
-            (SqlSyntax::Postgres, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
-            (SqlSyntax::Postgres, "a * -b", "a *- b"),
-            (SqlSyntax::Postgres, "tag = e'a\\nb'", "tag=e 'a\\nb'"),
-            (SqlSyntax::Sqlite, "amount > 1 /* nested /* comment */ + 1 */", "amount > 1"),
-            (SqlSyntax::Sqlite, "amount > 1 -- note\rAND b", "amount > 1 AND b"),
-            (SqlSyntax::Mysql, "a > 1 /*! AND b */", "a > 1"),
-            (SqlSyntax::Mysql, "a > 1 /*m! AND b */", "a > 1"),
+        for (engine, a, b) in [
+            (Engine::Postgres, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
+            (Engine::Postgres, "a * -b", "a *- b"),
+            (Engine::Postgres, "tag = e'a\\nb'", "tag=e 'a\\nb'"),
+            (Engine::Sqlite, "amount > 1 /* nested /* comment */ + 1 */", "amount > 1"),
+            (Engine::Sqlite, "amount > 1 -- note\rAND b", "amount > 1 AND b"),
+            (Engine::Mysql, "a > 1 /*! AND b */", "a > 1"),
+            (Engine::Mysql, "a > 1 /*m! AND b */", "a > 1"),
         ] {
-            assert!(!same_predicate(syntax, a, b), "{a:?} and {b:?}");
+            assert!(!same_predicate(engine.grammar(), a, b), "{a:?} and {b:?}");
         }
     }
 }

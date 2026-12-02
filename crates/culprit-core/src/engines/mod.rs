@@ -18,7 +18,7 @@ mod mssql;
 mod mysql;
 mod native;
 pub use native::{NativeEngineSpec, native_spec};
-mod pg_identifiers;
+pub(crate) mod pg_identifiers;
 mod policy_values;
 mod postgres;
 mod presentation;
@@ -653,31 +653,8 @@ pub struct EngineFacts {
 
 impl SqlSyntax {
     fn setting_literal(self, value: &str) -> Option<String> {
-        if self == Self::Postgres && value.contains('\0') {
-            return None;
-        }
-        if is_unsigned_decimal(value) {
-            return Some(value.to_owned());
-        }
-        if self == Self::Mysql && value.contains(['\\', '\0', '\u{1a}']) {
-            // Hex text is independent of NO_BACKSLASH_ESCAPES and survives client NUL/EOF handling.
-            let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
-            return Some(format!("_utf8mb4 X'{hex}'"));
-        }
-        let quoted = value.replace('\'', "''");
-        Some(match self {
-            // E strings have the same meaning with either standard_conforming_strings setting.
-            Self::Postgres if value.contains('\\') => format!("E'{}'", quoted.replace('\\', "\\\\")),
-            Self::Clickhouse => format!("'{}'", quoted.replace('\\', "\\\\")),
-            Self::Mssql if !value.is_ascii() => format!("N'{quoted}'"),
-            Self::Mssql | Self::Sqlite | Self::Postgres | Self::Mysql => format!("'{quoted}'"),
-        })
+        crate::dialect::grammar_compat::for_syntax(self).setting_literal(value)
     }
-}
-
-fn is_unsigned_decimal(value: &str) -> bool {
-    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
-    !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
 }
 
 impl Engine {

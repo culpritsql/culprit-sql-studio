@@ -306,8 +306,8 @@ fn indexes(
     out: &mut Vec<ChangeEvent>,
 ) {
     let (ia, ib) = (index_map(p, common), index_map(c, common));
-    let syntax = c.server.engine.sql_syntax();
-    let compare = |a, b| compare_index_definition(syntax, a, b, RedactedFilterComparison::History);
+    let grammar = c.server.engine.grammar();
+    let compare = |a, b| compare_index_definition(grammar, a, b, RedactedFilterComparison::History);
     let created: Vec<&IndexStat> = ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, i)| *i).collect();
     let mut dropped: Vec<&IndexStat> = ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, i)| *i).collect();
     let event = |i: &IndexStat, title: Message, action: EventAction| {

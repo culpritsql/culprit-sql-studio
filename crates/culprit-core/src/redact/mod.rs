@@ -452,7 +452,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         missing.fix = None;
         missing.action = None;
     }
-    let ansi_quotes = engine.sql_syntax() == crate::SqlSyntax::Mysql
+    let ansi_quotes = engine.grammar().ansi_quotes_sql_mode
         && snapshot
             .setting("sql_mode")
             .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::lexer::{Token, readings};
-use crate::{Engine, Error, Result, ResultSet, SqlSyntax, t};
+use crate::{Engine, Error, Result, ResultSet, dialect::PreviewLimit, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -102,16 +102,12 @@ pub fn table_preview_sql(engine: Engine, options: &TablePreviewOptions) -> Resul
     }
     let limit = options.limit.clamp(1, crate::limits::MAX_RESULT_ROWS);
     // Always quote catalog names, including lowercase reserved words. The advice dialect may omit simple quotes.
-    let quote = |name: &str| match engine.sql_syntax() {
-        SqlSyntax::Clickhouse => engine.dialect().quote(name),
-        SqlSyntax::Mssql => format!("[{}]", name.replace(']', "]]")),
-        SqlSyntax::Mysql => format!("`{}`", name.replace('`', "``")),
-        SqlSyntax::Postgres | SqlSyntax::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
-    };
+    let grammar = engine.grammar();
+    let quote = |name| grammar.quote_strict(name);
     let name = format!("{}.{}", quote(&options.schema), quote(&options.table));
-    let mut sql = match engine.sql_syntax() {
-        SqlSyntax::Mssql => format!("SELECT TOP ({limit}) * FROM {name}"),
-        _ => format!("SELECT * FROM {name}"),
+    let mut sql = match grammar.preview_limit {
+        PreviewLimit::Top => format!("SELECT TOP ({limit}) * FROM {name}"),
+        PreviewLimit::TrailingLimit => format!("SELECT * FROM {name}"),
     };
     if let Some(filter) = options.filter.as_deref().filter(|filter| !filter.trim().is_empty()) {
         let filter = predicate(filter, engine)?;
@@ -125,7 +121,7 @@ pub fn table_preview_sql(engine: Engine, options: &TablePreviewOptions) -> Resul
         };
         sql.push_str(&format!(" ORDER BY {} {direction}", quote(&order.column)));
     }
-    if engine.sql_syntax() != SqlSyntax::Mssql {
+    if matches!(grammar.preview_limit, PreviewLimit::TrailingLimit) {
         sql.push_str(&format!(" LIMIT {limit}"));
     }
     Ok(sql)

@@ -1107,8 +1107,8 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     for engine in [Engine::Postgres, Engine::Yugabyte] {
         let sql = r"SELECT E'a\';still a literal'; SELECT $note$from orders;$note$;";
         let statements = [r"SELECT E'a\';still a literal'", "SELECT $note$from orders;$note$"];
-        assert_eq!(split_statements(sql, engine.sql_syntax()), statements);
-        let confirmed = confirmed_statement_spans(sql, engine.sql_syntax());
+        assert_eq!(split_statements(sql, engine.grammar()), statements);
+        let confirmed = confirmed_statement_spans(sql, engine.grammar());
         assert_eq!(
             confirmed.iter().map(|span| &sql[span.clone()]).collect::<Vec<_>>(),
             [r"SELECT E'a\';still a literal';", "SELECT $note$from orders;$note$;",]
@@ -1116,5 +1116,5 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     }
 
     let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
-    assert!(confirmed_statement_spans(sql, Engine::Mysql.sql_syntax()).is_empty());
+    assert!(confirmed_statement_spans(sql, Engine::Mysql.grammar()).is_empty());
 }

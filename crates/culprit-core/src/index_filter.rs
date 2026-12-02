@@ -112,7 +112,7 @@ pub fn compared_to(text: &str, table: &str, column: &str, wanted: impl Fn(&str) 
     let (plain, literals) = normalize_for_comparison(text);
     let column = column.to_ascii_lowercase();
     let table = table.to_ascii_lowercase();
-    let aliases = crate::sql::table_aliases_for_syntax(text, crate::SqlSyntax::Mssql);
+    let aliases = crate::sql::table_aliases_for_grammar(text, crate::dialect::grammar_compat::native_filter_grammar());
     let ours = |qualifier: &str| {
         qualifier == table
             || aliases.iter().any(|(alias, name)| alias == qualifier && name.rsplit('.').next() == Some(table.as_str()))

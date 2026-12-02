@@ -382,11 +382,11 @@ fn bounded_related_references_keep_exact_totals_and_do_not_choose_one_waiter() {
 #[test]
 fn all_source_grammars_use_the_same_directional_report_without_native_command_guessing() {
     for engine in Engine::ALL {
-        let sql = match engine.sql_syntax() {
-            culprit_core::SqlSyntax::Mssql => "ALTER INDEX ix ON orders REBUILD",
-            culprit_core::SqlSyntax::Postgres => "REINDEX INDEX ix",
-            culprit_core::SqlSyntax::Mysql | culprit_core::SqlSyntax::Clickhouse => "OPTIMIZE TABLE orders",
-            culprit_core::SqlSyntax::Sqlite => "REINDEX ix",
+        let sql = match engine {
+            Engine::Mssql => "ALTER INDEX ix ON orders REBUILD",
+            Engine::Postgres | Engine::Yugabyte => "REINDEX INDEX ix",
+            Engine::Mysql | Engine::Clickhouse => "OPTIMIZE TABLE orders",
+            Engine::Sqlite => "REINDEX ix",
         };
         let mut row = current("57", sql);
         row.statement = DefinitionPayload::sql(sql, engine);

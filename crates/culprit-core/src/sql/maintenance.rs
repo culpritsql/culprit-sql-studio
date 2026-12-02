@@ -1,11 +1,14 @@
 //! Classify the leading operation of one complete statement, never a keyword inside text or another command.
 use super::lexer::{Token, readings};
-use crate::{Engine, Error, Result, SqlSyntax, maintenance::MaintenanceKind};
+use crate::{
+    Engine, Error, Result,
+    dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind},
+};
 
 pub fn maintenance_statement(text: &str, engine: Engine) -> Result<Option<MaintenanceKind>> {
     let statement = super::single_statement(text, engine)?;
     let readings = readings(statement, engine)?;
-    let mut classifications = readings.iter().map(|tokens| classify(tokens, engine.sql_syntax()));
+    let mut classifications = readings.iter().map(|tokens| classify(tokens, &engine.grammar().maintenance));
     let first = classifications.next().ok_or_else(invalid)??;
     for classification in classifications {
         if classification? != first {
@@ -15,36 +18,23 @@ pub fn maintenance_statement(text: &str, engine: Engine) -> Result<Option<Mainte
     Ok(first)
 }
 
-fn classify(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<MaintenanceKind>> {
+fn classify(tokens: &[Token<'_>], grammar: &MaintenanceGrammar) -> Result<Option<MaintenanceKind>> {
     if !balanced(tokens) {
         return Err(invalid());
     }
-    if syntax != SqlSyntax::Clickhouse && word(tokens, 0, "CREATE") {
-        return create_index(tokens, syntax);
+    if let Some(create_index_grammar) = &grammar.create_index
+        && word(tokens, 0, "CREATE")
+    {
+        return create_index(tokens, create_index_grammar);
     }
-    match syntax {
-        SqlSyntax::Clickhouse => Ok((word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") && tokens.len() > 2)
-            .then_some(MaintenanceKind::TableOptimize)),
-        SqlSyntax::Mssql => mssql(tokens),
-        SqlSyntax::Postgres => postgres(tokens),
-        SqlSyntax::Mysql => mysql(tokens),
-        SqlSyntax::Sqlite => Ok(if word(tokens, 0, "REINDEX") {
-            Some(MaintenanceKind::IndexReindex)
-        } else if word(tokens, 0, "VACUUM") {
-            Some(MaintenanceKind::Vacuum)
-        } else if word(tokens, 0, "ANALYZE") {
-            Some(MaintenanceKind::Statistics)
-        } else {
-            None
-        }),
-    }
+    (grammar.classify_non_create)(tokens)
 }
 
-fn create_index(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<MaintenanceKind>> {
+fn create_index(tokens: &[Token<'_>], grammar: &CreateIndexGrammar) -> Result<Option<MaintenanceKind>> {
     let mut at = 1;
     let replacement = word(tokens, at, "OR") && word(tokens, at + 1, "REPLACE");
     if replacement {
-        if syntax != SqlSyntax::Mysql {
+        if !grammar.or_replace {
             return Ok(None);
         }
         at += 2;
@@ -53,14 +43,7 @@ fn create_index(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<Mainte
         .iter()
         .any(|modifier| word(tokens, at, modifier))
     {
-        let allowed = match syntax {
-            SqlSyntax::Clickhouse => false,
-            SqlSyntax::Mssql => ["UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE", "SPATIAL"]
-                .iter()
-                .any(|modifier| word(tokens, at, modifier)),
-            SqlSyntax::Postgres | SqlSyntax::Sqlite => word(tokens, at, "UNIQUE"),
-            SqlSyntax::Mysql => ["UNIQUE", "SPATIAL", "FULLTEXT"].iter().any(|modifier| word(tokens, at, modifier)),
-        };
+        let allowed = grammar.modifiers.iter().any(|modifier| word(tokens, at, modifier));
         if !allowed {
             return Err(invalid());
         }
@@ -71,26 +54,26 @@ fn create_index(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<Mainte
     }
     at += 1;
     if word(tokens, at, "CONCURRENTLY") {
-        if syntax != SqlSyntax::Postgres {
+        if !grammar.concurrently {
             return Err(invalid());
         }
         at += 1;
     }
     if word(tokens, at, "IF") && word(tokens, at + 1, "NOT") && word(tokens, at + 2, "EXISTS") {
-        if syntax == SqlSyntax::Mssql {
+        if !grammar.if_not_exists {
             return Err(invalid());
         }
         at += 3;
     }
     // PostgreSQL permits an omitted index name, taking the next keyword ON directly.
     if word(tokens, at, "ON") {
-        if syntax != SqlSyntax::Postgres {
+        if !grammar.omitted_name {
             return Err(invalid());
         }
     } else {
         at = name_end(tokens, at).ok_or_else(invalid)?;
     }
-    if syntax == SqlSyntax::Mysql && word(tokens, at, "USING") {
+    if grammar.using_before_on && word(tokens, at, "USING") {
         at = name_end(tokens, at + 1).ok_or_else(invalid)?;
     }
     if !word(tokens, at, "ON") {
@@ -98,7 +81,7 @@ fn create_index(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<Mainte
     }
     at += 1;
     if word(tokens, at, "ONLY") {
-        if syntax != SqlSyntax::Postgres {
+        if !grammar.only_after_on {
             return Err(invalid());
         }
         at += 1;
@@ -107,115 +90,11 @@ fn create_index(tokens: &[Token<'_>], syntax: SqlSyntax) -> Result<Option<Mainte
     Ok(Some(if replacement { MaintenanceKind::IndexReplace } else { MaintenanceKind::IndexCreate }))
 }
 
-fn mssql(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
-    if word(tokens, 0, "ALTER") && word(tokens, 1, "INDEX") {
-        let at = name_end(tokens, 2).ok_or_else(invalid)?;
-        if !word(tokens, at, "ON") {
-            return Err(invalid());
-        }
-        let at = name_end(tokens, at + 1).ok_or_else(invalid)?;
-        return Ok(if word(tokens, at, "REBUILD") {
-            Some(MaintenanceKind::IndexRebuild)
-        } else if word(tokens, at, "REORGANIZE") {
-            Some(MaintenanceKind::IndexReorganize)
-        } else {
-            None
-        });
-    }
-    if word(tokens, 0, "UPDATE") && word(tokens, 1, "STATISTICS") {
-        name_end(tokens, 2).ok_or_else(invalid)?;
-        return Ok(Some(MaintenanceKind::Statistics));
-    }
-    Ok(None)
-}
-
-fn postgres(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
-    if word(tokens, 0, "VACUUM") {
-        return Ok(Some(MaintenanceKind::Vacuum));
-    }
-    if word(tokens, 0, "ANALYZE") {
-        return Ok(Some(MaintenanceKind::Statistics));
-    }
-    if word(tokens, 0, "CLUSTER") {
-        return cluster(tokens);
-    }
-    if !word(tokens, 0, "REINDEX") {
-        return Ok(None);
-    }
-    let at = if tokens.get(1) == Some(&Token::Punct('(')) { group_end(tokens, 1).ok_or_else(invalid)? } else { 1 };
-    if !["INDEX", "TABLE", "SCHEMA", "DATABASE", "SYSTEM"].iter().any(|kind| word(tokens, at, kind)) {
-        return Err(invalid());
-    }
-    let at = at + 1 + usize::from(word(tokens, at + 1, "CONCURRENTLY"));
-    name_end(tokens, at).ok_or_else(invalid)?;
-    Ok(Some(MaintenanceKind::IndexReindex))
-}
-
-fn cluster(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
-    let at = if tokens.get(1) == Some(&Token::Punct('(')) {
-        group_end(tokens, 1).ok_or_else(invalid)?
-    } else {
-        1 + usize::from(word(tokens, 1, "VERBOSE"))
-    };
-    if at != tokens.len() {
-        let at = name_end(tokens, at).ok_or_else(invalid)?;
-        if word(tokens, at, "USING") {
-            name_end(tokens, at + 1).ok_or_else(invalid)?;
-        }
-    }
-    Ok(Some(MaintenanceKind::Cluster))
-}
-
-fn mysql(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
-    if word(tokens, 0, "ALTER") && word(tokens, 1, "TABLE") {
-        return added_index(tokens);
-    }
-    let kind = if word(tokens, 0, "OPTIMIZE") {
-        MaintenanceKind::TableOptimize
-    } else if word(tokens, 0, "REPAIR") {
-        MaintenanceKind::TableRepair
-    } else if word(tokens, 0, "ANALYZE") {
-        MaintenanceKind::Statistics
-    } else {
-        return Ok(None);
-    };
-    let at = 1 + usize::from(word(tokens, 1, "NO_WRITE_TO_BINLOG") || word(tokens, 1, "LOCAL"));
-    if !word(tokens, at, "TABLE") {
-        return Err(invalid());
-    }
-    name_end(tokens, at + 1).ok_or_else(invalid)?;
-    Ok(Some(kind))
-}
-
-fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
-    let at = name_end(tokens, 2).ok_or_else(invalid)?;
-    if !word(tokens, at, "ADD") {
-        return Ok(None);
-    }
-    let at = at + 1;
-    let at = at + usize::from(["UNIQUE", "FULLTEXT", "SPATIAL"].iter().any(|modifier| word(tokens, at, modifier)));
-    if !word(tokens, at, "INDEX") && !word(tokens, at, "KEY") {
-        return Ok(None);
-    }
-    let mut at = at + 1;
-    if word(tokens, at, "IF") && word(tokens, at + 1, "NOT") && word(tokens, at + 2, "EXISTS") {
-        at += 3;
-    }
-    if tokens.get(at) != Some(&Token::Punct('(')) {
-        at = name_end(tokens, at).ok_or_else(invalid)?;
-    }
-    if word(tokens, at, "USING") {
-        at = name_end(tokens, at + 1).ok_or_else(invalid)?;
-    }
-    group_end(tokens, at).ok_or_else(invalid)?;
-    Ok(Some(MaintenanceKind::IndexCreate))
-}
-
-fn word(tokens: &[Token<'_>], at: usize, value: &str) -> bool {
+pub(crate) fn word(tokens: &[Token<'_>], at: usize, value: &str) -> bool {
     matches!(tokens.get(at), Some(Token::Word(word)) if word.eq_ignore_ascii_case(value))
 }
 
-fn name_end(tokens: &[Token<'_>], at: usize) -> Option<usize> {
+pub(crate) fn name_end(tokens: &[Token<'_>], at: usize) -> Option<usize> {
     let identifier = |token: Option<&Token<'_>>| {
         matches!(token, Some(Token::Word(name)) if !name.starts_with('@')) || matches!(token, Some(Token::Quoted(_, _)))
     };
@@ -232,7 +111,7 @@ fn name_end(tokens: &[Token<'_>], at: usize) -> Option<usize> {
     Some(at)
 }
 
-fn group_end(tokens: &[Token<'_>], start: usize) -> Option<usize> {
+pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> Option<usize> {
     if tokens.get(start) != Some(&Token::Punct('(')) {
         return None;
     }
@@ -269,7 +148,7 @@ fn balanced(tokens: &[Token<'_>]) -> bool {
     depth == 0
 }
 
-fn invalid() -> Error {
+pub(crate) fn invalid() -> Error {
     Error::invalid(crate::t!("collection.invalid_source"))
 }
 

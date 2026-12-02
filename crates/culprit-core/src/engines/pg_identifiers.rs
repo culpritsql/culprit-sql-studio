@@ -4,7 +4,7 @@
 
 // PostgreSQL 15–18, Appendix C, PostgreSQL column (union across supported majors).
 // https://www.postgresql.org/docs/18/sql-keywords-appendix.html
-pub(super) const POSTGRES: &[&str] = &[
+pub(crate) const POSTGRES: &[&str] = &[
     "all",
     "analyse",
     "analyze",
@@ -111,7 +111,7 @@ pub(super) const POSTGRES: &[&str] = &[
 // YSQL documents the base keywords and the NONCONCURRENTLY index-build modifier separately.
 // https://docs.yugabyte.com/stable/api/ysql/keywords/
 // https://docs.yugabyte.com/stable/api/ysql/the-sql-language/statements/ddl_create_index/
-pub(super) const YSQL: &[&str] = &[
+pub(crate) const YSQL: &[&str] = &[
     "all",
     "analyse",
     "analyze",

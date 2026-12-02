@@ -5,17 +5,17 @@ use std::ops::Range;
 
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::sql::{LexError, block_comment_end, line_end, statement_spans};
-use culprit_core::{Engine, SqlSyntax};
+use culprit_core::{Engine, dialect::GrammarProfile};
 
 use super::lex::StatementSpan;
 
-pub(super) fn confirmed_statement_spans(sql: &str, syntax: SqlSyntax) -> Vec<Range<usize>> {
+pub(super) fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
     // Both lexers can treat a bare CR as ending a comment that still covers SQL on the server.
     if sql.match_indices('\r').any(|(offset, _)| sql.as_bytes().get(offset + 1) != Some(&b'\n')) {
         return Vec::new();
     }
-    let readings = statement_spans(sql, syntax);
-    let untrusted = if has_hash_comments(syntax) { glued_hash(sql, syntax, &readings) } else { None };
+    let readings = statement_spans(sql, grammar);
+    let untrusted = if grammar.hash_line_comments { glued_hash(sql, grammar, &readings) } else { None };
     let mut readings = readings.into_iter();
     let mut confirmed = readings.next().unwrap_or_default();
     let remaining = readings.as_slice();
@@ -30,11 +30,7 @@ fn has_span(spans: &[Range<usize>], start: usize, end: usize) -> bool {
     spans.binary_search_by_key(&start, |span| span.start).is_ok_and(|at| spans[at].end == end)
 }
 
-fn has_hash_comments(syntax: SqlSyntax) -> bool {
-    matches!(syntax, SqlSyntax::Mysql | SqlSyntax::Clickhouse)
-}
-
-fn glued_hash(sql: &str, syntax: SqlSyntax, readings: &[Vec<Range<usize>>]) -> Option<usize> {
+fn glued_hash(sql: &str, grammar: &GrammarProfile, readings: &[Vec<Range<usize>>]) -> Option<usize> {
     // Core can consume a hash glued to a bare word as part of the word. A prefix ending
     // at a hash inside a quote or comment cannot have that hash as its last SQL token.
     sql.match_indices('#').find_map(|(offset, _)| {
@@ -47,22 +43,22 @@ fn glued_hash(sql: &str, syntax: SqlSyntax, readings: &[Vec<Range<usize>>]) -> O
                     return false;
                 }
                 let prefix = &sql[span.start..=offset];
-                statement_spans(prefix, syntax)[mode].last().is_some_and(|span| span.end == prefix.len())
+                statement_spans(prefix, grammar)[mode].last().is_some_and(|span| span.end == prefix.len())
             })
             .then_some(offset)
     })
 }
 
-fn sql_comment(syntax: SqlSyntax, text: &str) -> Result<Option<&str>, LexError> {
+fn sql_comment<'a>(grammar: &GrammarProfile, text: &'a str) -> Result<Option<&'a str>, LexError> {
     let bytes = text.as_bytes();
     if text.starts_with("/*") {
-        if syntax == SqlSyntax::Mysql && (text.starts_with("/*!") || text.starts_with("/*M!")) {
+        if grammar.executable_comments && (text.starts_with("/*!") || text.starts_with("/*M!")) {
             return Err(LexError::ExecutableComment);
         }
-        return block_comment_end(bytes, 0, syntax != SqlSyntax::Mysql).map(|end| Some(&text[..end]));
+        return block_comment_end(bytes, 0, grammar.nested_block_comments).map(|end| Some(&text[..end]));
     }
-    let dash = text.starts_with("--") && (syntax != SqlSyntax::Mysql || bytes.get(2).is_none_or(|b| *b <= b' '));
-    let hash = text.starts_with('#') && has_hash_comments(syntax);
+    let dash = text.starts_with("--") && grammar.read_dash_comment.accepts(&text[2..]);
+    let hash = text.starts_with('#') && grammar.hash_line_comments;
     Ok((dash || hash).then(|| &text[..line_end(bytes, 0)]))
 }
 
@@ -200,7 +196,7 @@ impl<'a> Cursor<'a> {
         loop {
             let trimmed = self.source[self.pos..].trim_start_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c']);
             self.pos = self.source.len() - trimmed.len();
-            match sql_comment(self.engine.sql_syntax(), trimmed).ok()? {
+            match sql_comment(self.engine.grammar(), trimmed).ok()? {
                 Some(comment) => {
                     self.pos += comment.len();
                     self.comments += 1;

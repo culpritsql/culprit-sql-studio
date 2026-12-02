@@ -6,7 +6,6 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, comments, dollar-quoted strings, and dialect
 //! escapes agree across statement safety, redaction, and fingerprinting.
 
-use crate::SqlSyntax;
 use crate::model::Engine;
 use crate::sql::scanner::{RawSpan, ScanOptions, scan_spans};
 
@@ -19,7 +18,7 @@ pub struct Fingerprint {
 }
 
 pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
-    let syntax = engine.sql_syntax();
+    let grammar = engine.grammar();
     let mut tokens: Vec<String> = Vec::new();
     let mut display = String::with_capacity(sql.len());
     let space = |display: &mut String| {
@@ -32,7 +31,7 @@ pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
         display.push('?');
     };
 
-    scan_spans(sql, ScanOptions::for_fingerprint(syntax), |span| {
+    scan_spans(sql, ScanOptions::for_fingerprint(grammar), |span| {
         match span {
             RawSpan::Whitespace(_) => space(&mut display),
             RawSpan::LineComment { .. } | RawSpan::BlockComment { .. } | RawSpan::Semicolon => {}
@@ -52,7 +51,7 @@ pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
                 // `= -1` is one value, as `= 1` is: a sign right after an operator, a parenthesis, a comma, a keyword or
                 // the start is the number's own. MySQL keeps it a token of its own, so a logged statement still matches
                 // the digest it is compared with token for token.
-                if syntax != SqlSyntax::Mysql && unary_sign(&tokens) {
+                if grammar.fingerprint_fold_unary_sign && unary_sign(&tokens) {
                     tokens.pop();
                     let kept = display.trim_end().len();
                     display.truncate(kept);
@@ -66,10 +65,15 @@ pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
                     "true" | "false" => "?".to_string(),
                     "character" => "char".to_string(),
                     // The MySQL digest names interval units by their internal names (SQL_TSI_DAY).
-                    w if syntax == SqlSyntax::Mysql && w.starts_with("sql_tsi_") => {
-                        w.trim_start_matches("sql_tsi_").to_string()
+                    _ => {
+                        if let Some(prefix) = grammar.fingerprint_interval_unit_prefix
+                            && lower.starts_with(prefix)
+                        {
+                            lower.trim_start_matches(prefix).to_string()
+                        } else {
+                            lower
+                        }
                     }
-                    _ => lower,
                 };
                 if canonical == "?" {
                     display.push('?');

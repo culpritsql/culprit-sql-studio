@@ -1,17 +1,28 @@
 //! SQL grammar and catalog DDL for scripts Culprit presents to an operator.
 
 pub(crate) mod grammar;
+pub(crate) mod grammar_compat;
 mod identifiers;
+#[cfg(feature = "telemetry")]
+mod maintenance_kind;
 mod snapshot_ddl;
 #[cfg(test)]
 mod tests;
 
 #[cfg(feature = "telemetry")]
 pub(crate) use grammar::strip_asc_desc;
-pub use grammar::{Dialect, IndexKeys, NewIndex, Online, quote_strict};
+pub use grammar::{
+    Backslash, CompilationDirective, DashCommentRule, Dialect, DoubleQuote, GrammarProfile, IdentifierQuote,
+    ImplicitStatementBoundary, IndexKeys, NewIndex, Online, PredicateCase, PreviewLimit, ReadSafetyProfile,
+    SettingTextLiteral, SqlMode, SqlToken, quote_strict,
+};
+#[cfg(feature = "telemetry")]
+pub use grammar::{CreateIndexGrammar, MaintenanceGrammar};
 pub(crate) use grammar::{included, unique};
 pub use identifiers::CatalogIdentifier;
 pub(crate) use identifiers::identifier_token_end;
+#[cfg(feature = "telemetry")]
+pub use maintenance_kind::MaintenanceKind;
 pub use snapshot_ddl::{TableDdl, TableDdlItem};
 #[cfg(feature = "telemetry")]
 pub use snapshot_ddl::{snapshot_table_ddls, table_ddl};
