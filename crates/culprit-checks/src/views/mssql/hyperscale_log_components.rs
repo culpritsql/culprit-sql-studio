@@ -1,20 +1,20 @@
 //! A pure explanation of native per-component reports, independent of waits, throughput and statement causes.
 use culprit_core::{
-    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, Metric, Result, Snapshot, SourceState, format, t,
-    telemetry::*,
+    HyperscaleLogComponentEntry, HyperscaleLogComponentReport, Metric, Result, Snapshot, SourceState, format,
+    locate_error, t, telemetry::*,
 };
 pub const MAX_HYPERSCALE_LOG_COMPONENT_ENTRIES: usize = 256;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<HyperscaleLogComponentReport>> {
     let Some(read) = culprit_core::facts::mssql::hyperscale_log_components(snapshot) else { return Ok(None) };
     if !read.is_valid() || !read.description.target.matches_native_database(snapshot) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain_captured(read).map(Some)
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<HyperscaleLogComponentReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let input =
         HyperscaleLogComponentRead::from_source(&read.description, read.observations.clone(), read.read_complete)?;
@@ -22,7 +22,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<HyperscaleLogC
 }
 pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogComponentReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let context = read.context()?;
     let source = read.coverage()?;
@@ -59,7 +59,7 @@ pub fn explain(read: &HyperscaleLogComponentRead) -> Result<HyperscaleLogCompone
                 culprit_core::facts::MssqlFact::HyperscaleLogComponent(point),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             Ok(HyperscaleLogComponentEntry {
                 observation_key: row.key.clone(),

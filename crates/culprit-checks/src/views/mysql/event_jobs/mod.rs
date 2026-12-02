@@ -5,7 +5,7 @@ use culprit_core::{
     JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
     JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result, SourceState,
     facts::{EngineFact, MysqlFact},
-    t,
+    locate_error, t,
     telemetry::*,
 };
 
@@ -16,8 +16,8 @@ pub(crate) fn descriptor(fact: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
     let EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete }) = fact else {
         return None;
     };
-    let namespace_bytes =
-        serde_json::to_vec(&(MYSQL_SCHEDULED_EVENTS_SOURCE, snapshot.metadata.layout)).map_err(|_| invalid());
+    let namespace_bytes = serde_json::to_vec(&(MYSQL_SCHEDULED_EVENTS_SOURCE, snapshot.metadata.layout))
+        .map_err(|_| locate_error!(invalid()));
     Some(JobsReadDescriptor {
         primary_source: MYSQL_SCHEDULED_EVENTS_SOURCE,
         context: &snapshot.context,

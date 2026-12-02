@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 /// The storage owner authenticates these original rows. Pure validation also checks their canonical receipt binding.
 pub struct CompletedSpillRecord<'a> {
@@ -17,7 +18,7 @@ impl<'a> CompletedSpillRecord<'a> {
         let record = match record {
             TelemetryRecord::Operational(row) => NativeRow::Runtime(row),
             TelemetryRecord::ObjectDefinition(row) => NativeRow::Definition(row),
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         Ok(Self { reference: CompletedSpillReference::Captured { reference: Box::new(reference) }, record })
     }
@@ -99,6 +100,6 @@ impl NativeRow<'_> {
                 NativeRecordIdentity::ObjectDefinition { source: row.source.clone(), key: row.key.clone() }
             }
         };
-        serde_json::to_vec(&identity).map(|bytes| digest(&bytes)).map_err(|_| invalid())
+        serde_json::to_vec(&identity).map(|bytes| digest(&bytes)).map_err(|_| locate_error!(invalid()))
     }
 }

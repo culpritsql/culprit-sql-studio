@@ -1,5 +1,6 @@
 //! The original selected population is independent of a later scan's namespace, member and clocks.
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<PerformanceCounterReport> {
@@ -10,9 +11,10 @@ pub fn explain_database_captured(read: &CapturedOperationalRead) -> Result<Perfo
             .snapshot()
             .is_none_or(|header| header.dataset != SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let coverage = read.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).ok_or_else(invalid)?;
+    let coverage =
+        read.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().collect::<Vec<_>>();
     let mut report = explain_source(&read.description, coverage, &rows, read.read_complete)?;
     report.limitations.push(t!("view.performance_counters.limit.historical"));

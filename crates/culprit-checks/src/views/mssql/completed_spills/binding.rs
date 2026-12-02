@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 const STATEMENT_PREVIEW_CHARACTERS: usize = 512;
 type DefinitionIndex<'a> = BTreeMap<(u32, String), (&'a MssqlCachedPayload, &'a CompletedSpillReference)>;
@@ -19,7 +20,7 @@ impl Binding {
 pub(super) fn definitions<'a>(input: Option<&'a CompletedSpillEvidence<'a>>) -> Result<DefinitionIndex<'a>> {
     let mut index = BTreeMap::new();
     for row in input.into_iter().flat_map(|input| input.rows) {
-        let record = row.definition().ok_or_else(invalid)?;
+        let record = row.definition().ok_or_else(|| locate_error!(invalid()))?;
         let (context, statement) = match &record.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlCachedDefinition(definition),
@@ -27,11 +28,11 @@ pub(super) fn definitions<'a>(input: Option<&'a CompletedSpillEvidence<'a>>) -> 
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlRetainedPlan(definition),
             )) => (&definition.context, &definition.statement),
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
-        let key = (context.database_id, context.identity.key().map_err(|_| invalid())?);
+        let key = (context.database_id, context.identity.key().map_err(|_| locate_error!(invalid()))?);
         if index.insert(key, (statement, &row.reference)).is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     Ok(index)
@@ -46,8 +47,8 @@ pub(super) fn bind(
     let Some(definitions) = definitions else {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::NotRequested));
     };
-    if runtime.target.telemetry_id().map_err(|_| invalid())?
-        != definitions.target.telemetry_id().map_err(|_| invalid())?
+    if runtime.target.telemetry_id().map_err(|_| locate_error!(invalid()))?
+        != definitions.target.telemetry_id().map_err(|_| locate_error!(invalid()))?
         || (runtime.has_qualified_local_owner()
             && definitions.has_qualified_local_owner()
             && runtime.partition != definitions.partition)
@@ -65,7 +66,7 @@ pub(super) fn bind(
     if !sample.measured() || !sample.context.identity.has_sql_handle() {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::SourceUnverified));
     }
-    let key = (sample.context.database_id, sample.context.identity.key().map_err(|_| invalid())?);
+    let key = (sample.context.database_id, sample.context.identity.key().map_err(|_| locate_error!(invalid()))?);
     let Some((definition, reference)) = index.get(&key) else {
         return Ok(Binding::unavailable(CompletedSpillStatementBinding::DefinitionNotObserved));
     };

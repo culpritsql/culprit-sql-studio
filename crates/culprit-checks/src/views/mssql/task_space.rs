@@ -1,7 +1,7 @@
 //! Task counters establish allocation/deallocation activity, not current footprint, spill time or an allocator.
 use culprit_core::{
     Error, Result, SourceOutcome, SourceState, TaskAllocationActivity, TaskSpaceExplanation, TaskSpaceReport, format,
-    t,
+    locate_error, t,
     telemetry::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation},
 };
 use std::collections::BTreeSet;
@@ -18,7 +18,7 @@ pub fn explain(observations: &[&TaskSpaceObservation], source: Option<&SourceOut
         }
     });
     if observations.len() > MAX_TASK_SPACE_OBSERVATIONS || inconsistent {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let refused = culprit_core::telemetry::ActivityEvidence::observed_session_generation_refusals(
         observations.iter().filter_map(|row| row.request.as_ref()),
@@ -28,11 +28,11 @@ pub fn explain(observations: &[&TaskSpaceObservation], source: Option<&SourceOut
         .iter()
         .map(|row| {
             if !row.is_valid() || expected != Some(row.source.as_str()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let key = row.key()?;
             if !keys.insert(key.clone()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let activity = allocation_activity(row);
             Ok(TaskSpaceExplanation {

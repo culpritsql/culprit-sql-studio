@@ -1,6 +1,6 @@
 //! One interpretation of the existing capture recorder; no database access or server-cost inference.
 use culprit_core::{
-    Result, SourceOverheadEvidence, SourceOverheadReport, format, t,
+    Result, SourceOverheadEvidence, SourceOverheadReport, format, locate_error, t,
     telemetry::{CollectionStatus, DeliveryProblem, ObservationBounds},
 };
 
@@ -24,7 +24,7 @@ pub fn explain(evidence: &SourceOverheadEvidence) -> Result<SourceOverheadReport
 /// Saved sanitized metadata shares the same interpretation; it can never reconstruct native authority.
 pub fn explain_summary(evidence: &culprit_core::SourceOverheadCaptureSummary) -> Result<SourceOverheadReport> {
     if !evidence.is_valid() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let work = explain_work(evidence.read_metrics.as_ref(), WorkScope::Capture);
     let evidence = evidence.clone();
@@ -128,7 +128,7 @@ fn validate(evidence: &SourceOverheadEvidence) -> Result<()> {
                 })
         })
     {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     Ok(())
 }
@@ -136,7 +136,7 @@ fn validate(evidence: &SourceOverheadEvidence) -> Result<()> {
 /// Exact historical original. Current scan identity and clocks are deliberately not inputs.
 pub fn explain_recorded(original: &culprit_core::CapturedSourceAcquisition) -> Result<SourceOverheadReport> {
     if !original.is_valid() {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
     let mut report = explain_summary(&original.summary)?;
     report.limitations.push(t!("view.source_overhead.limit.local"));

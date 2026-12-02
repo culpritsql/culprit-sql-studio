@@ -2,7 +2,7 @@
 
 use culprit_core::{
     IncidentHistoryEntry, IncidentHistoryEvidence, IncidentHistoryProvenance, IncidentHistoryReport,
-    MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, format, t, telemetry::*,
+    MAX_INCIDENT_HISTORY_REVISIONS, Result, SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeMap;
 mod mssql;
@@ -27,9 +27,9 @@ pub fn explain(
     let mut revisions = BTreeMap::new();
     for item in selected {
         let revision = item.revision;
-        let number = revision.episode.revision.parse::<u64>().map_err(|_| invalid())?;
+        let number = revision.episode.revision.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
         if !revision.is_valid() || number == 0 || !receipt_matches(item, provenance) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let key = (revision.controller_version, &revision.episode.id, number);
         if let Some(previous) = revisions.insert(key, item)

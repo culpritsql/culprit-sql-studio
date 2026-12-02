@@ -1,4 +1,4 @@
-use culprit_core::{Result, Snapshot, operations::SpaceUsage, telemetry::*};
+use culprit_core::{Result, Snapshot, locate_error, operations::SpaceUsage, telemetry::*};
 use std::collections::BTreeMap;
 
 /// The active chart is a projection; an attached origin must still identify its original exact allocation.
@@ -11,7 +11,7 @@ impl<'a> AllocationEvidence<'a> {
         let mut spaces = BTreeMap::new();
         if let Some(read) = culprit_core::facts::mssql::storage_read(snapshot) {
             if !read.is_valid() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             for row in &read.observations {
                 if let culprit_core::ObservationBody::OperationalSpace(space) = &row.body {
@@ -24,7 +24,7 @@ impl<'a> AllocationEvidence<'a> {
             if projected.origin.is_some()
                 && evidence.space(projected).is_none_or(|native| !matches_projection(native, projected))
             {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
         }
         Ok(evidence)

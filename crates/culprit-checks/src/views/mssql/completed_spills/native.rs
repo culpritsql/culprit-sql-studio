@@ -1,10 +1,11 @@
 use super::*;
+use culprit_core::locate_error;
 
 /// Native and captured reads use the same classification. The native owner supplies its read identity;
 /// captured adapters authenticate each immutable receipt before entering `explain`.
 pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let read_complete = read.read_complete;
     let read_id = read.read_id()?;
@@ -19,11 +20,11 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
                 .get(index)
                 .cloned()
                 .map(|reference| CompletedSpillRecord::captured_runtime(reference, row))
-                .ok_or_else(invalid),
+                .ok_or_else(|| locate_error!(invalid())),
             None => CompletedSpillRecord::native_runtime(read_key.clone(), row),
         })
         .collect::<Result<Vec<_>>>()?;
-    let snapshot = read.description.observation.snapshot().ok_or_else(invalid)?;
+    let snapshot = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let mut counts = BTreeMap::<&str, usize>::new();
     for row in &read.observations {
         *counts.entry(&row.source).or_default() += 1;
@@ -65,7 +66,11 @@ pub fn explain_read(read: &CachedRuntimeRead) -> Result<CompletedSpillReport> {
 pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<CompletedSpillReport>> {
     let Some(read) = culprit_core::facts::mssql::cached_runtime(snapshot) else { return Ok(None) };
     if matches!(read.origin, CachedRuntimeReadOrigin::Captured { .. }) {
-        return if read.matches_native_database(snapshot) { explain_read(read).map(Some) } else { Err(invalid()) };
+        return if read.matches_native_database(snapshot) {
+            explain_read(read).map(Some)
+        } else {
+            Err(locate_error!(invalid()))
+        };
     }
     match read.description.target.snapshot_namespace_comparison(snapshot) {
         culprit_core::Comparison::Compatible => explain_read(read).map(Some),
@@ -74,6 +79,6 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Comp
                 report.limitations.push(t!("view.observations.limit.namespace"));
                 Some(report)
             }),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }

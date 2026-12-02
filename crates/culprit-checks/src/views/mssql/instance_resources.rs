@@ -1,8 +1,8 @@
 //! One interpretation of retained native shared-instance resource facts; no native access or pressure grading.
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, Result, Snapshot, SourceState, t,
-    telemetry::*,
+    InstanceResourceField, InstanceResourceGroup, InstanceResourceReport, Result, Snapshot, SourceState, locate_error,
+    t, telemetry::*,
 };
 mod numa_nodes;
 mod process_cpu;
@@ -33,9 +33,10 @@ pub fn explain_source(
     }
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
     let mut report = if let Some(authority) = pool {
-        let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        let snapshot =
+            source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
         if observations.iter().any(|row| !authority.accepts_operational(snapshot, row)) {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut report = unavailable();
         report.context =
@@ -95,11 +96,11 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceRe
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = explain_source(&read.description, &read.observations, read.read_complete)?;
     if cpu_profile_header_is_valid(&read.description) {
-        report.process_cpu.as_mut().ok_or_else(|| CollectionStop::InvalidPage.error())?.capture =
+        report.process_cpu.as_mut().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?.capture =
             Some(read.origin.capture.clone());
     }
     Ok(report)
@@ -107,7 +108,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResour
 
 pub fn explain(read: &InstanceResourceRead) -> Result<InstanceResourceReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = unavailable();
     report.context = Some(read.context.clone());
@@ -325,7 +326,7 @@ pub fn explain_numa_recorded(recorded: &RecordedOperationalRead) -> Result<Insta
     match recorded {
         RecordedOperationalRead::Captured { read } => {
             if !read.is_valid() || !numa_node_header_is_valid(&read.description) {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             explain_captured(read)
         }
@@ -338,7 +339,7 @@ pub fn explain_cpu_recorded(original: &RecordedOperationalRead) -> Result<culpri
     match original {
         RecordedOperationalRead::Captured { read } => {
             if !read.is_valid() {
-                return Err(CollectionStop::InvalidPage.error());
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             let mut report = process_cpu::explain_profile(&read.description, &read.observations, read.read_complete)?;
             report.capture = Some(read.origin.capture.clone());

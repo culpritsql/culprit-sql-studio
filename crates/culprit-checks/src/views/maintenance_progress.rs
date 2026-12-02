@@ -1,11 +1,11 @@
 //! A native maintenance point retains its actor and phase, without becoming completion or lock-owner history.
 use culprit_core::{
-    Error, MaintenanceProgressEntry, MaintenanceProgressReport, Metric, Result, format, t, telemetry::*,
+    Error, MaintenanceProgressEntry, MaintenanceProgressReport, Metric, Result, format, locate_error, t, telemetry::*,
 };
 
 pub fn explain(snapshot: &MaintenanceProgressSnapshot, read_complete: bool) -> Result<MaintenanceProgressReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(Error::invalid(t!("view.maintenance_progress.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))));
     }
     let mut limitations = vec![
         t!("view.maintenance_progress.limit.point"),
@@ -60,11 +60,11 @@ fn summary(snapshot: &MaintenanceProgressSnapshot) -> String {
 
 pub(crate) fn entry(row: &culprit_core::Observation) -> Result<MaintenanceProgressEntry> {
     if !row.is_valid() {
-        return Err(Error::invalid(t!("view.maintenance_progress.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))));
     }
     crate::views::postgres::maintenance_progress::try_entry(&row.body)
         .or_else(|| crate::views::yugabyte::maintenance_progress::try_entry(&row.body))
-        .ok_or_else(|| Error::invalid(t!("view.maintenance_progress.invalid")))?
+        .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?
 }
 
 pub(crate) fn fits_source_scope(row: &culprit_core::Observation, source: &CollectionDescription) -> bool {

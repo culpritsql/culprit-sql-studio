@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::{
     CounterTransition, MAX_DERIVED_CAPTURES, MeasurementContext, MeasurementPeriod, MeasurementScope,
-    MeasurementSource, ResetMarker,
+    MeasurementSource, ResetMarker, locate_error,
 };
 use std::collections::BTreeSet;
 
@@ -33,13 +33,13 @@ impl SlruOriginal<'_> {
             ..
         }) = self.record
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !point.fits_source_scope(self.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let context = SourceReadExecutionScope::context_from_source(self.source)?;
-        let state = self.source.observation.snapshot().ok_or_else(invalid)?.coverage_state()?;
+        let state = self.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.coverage_state()?;
         let from = canonical_time(&context.observed_from)?;
         let until = canonical_time(&context.observed_until)?;
         Ok(Point { original: self, context, point, state, from, until })
@@ -50,13 +50,13 @@ pub(super) fn compare(
     originals: &[SlruOriginal<'_>],
 ) -> Result<Vec<PostgresSlruChange>> {
     if originals.len() > MAX_DERIVED_CAPTURES {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut captures = BTreeSet::new();
     let mut points = Vec::new();
     for original in originals {
         if !captures.insert(original.reference.capture_ref().key()?) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         points.push(original.point()?);
     }
@@ -65,7 +65,7 @@ pub(super) fn compare(
         .as_ref()
         .and_then(|reference| points.iter().find(|point| point.original.reference == *reference));
     if current.is_some_and(|point| point.context != answer.result_context || point.state != answer.source_state) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok([PostgresSlruKind::Subtransaction, PostgresSlruKind::MultiXactMember, PostgresSlruKind::MultiXactOffset]
         .into_iter()

@@ -1,6 +1,6 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
 use super::*;
-use culprit_core::{CacheEntryPopulationComparison, CacheEntryRetainedChange};
+use culprit_core::{CacheEntryPopulationComparison, CacheEntryRetainedChange, locate_error};
 
 pub struct CacheEntryMemoryEvidence<'a> {
     pub context: &'a NativeReadContext,
@@ -132,7 +132,7 @@ fn retained_entries<'a>(before: &[Entry<'a>], after: &[Entry<'a>]) -> Result<Vec
 }
 
 fn native_count(value: &str) -> Result<u64> {
-    value.parse().map_err(|_| invalid())
+    value.parse().map_err(|_| locate_error!(invalid()))
 }
 
 fn same_incarnation(left: &MssqlCacheEntryMemory, right: &MssqlCacheEntryMemory) -> bool {
@@ -154,8 +154,8 @@ fn selected_bytes(entries: &[Entry<'_>]) -> Result<String> {
     entries
         .iter()
         .try_fold(0u128, |sum, (_, entry)| {
-            let bytes = entry.size_bytes.parse::<u64>().map_err(|_| invalid())?;
-            sum.checked_add(u128::from(bytes)).ok_or_else(invalid)
+            let bytes = entry.size_bytes.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
+            sum.checked_add(u128::from(bytes)).ok_or_else(|| locate_error!(invalid()))
         })
         .map(|bytes| bytes.to_string())
 }

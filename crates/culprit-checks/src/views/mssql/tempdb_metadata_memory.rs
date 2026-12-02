@@ -1,6 +1,7 @@
 //! Tempdb's native metadata-memory gauges distinguish reservation from usage without a pressure or query verdict.
 use culprit_core::{
-    ErrorCode, Result, SourceState, TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport, t, telemetry::*,
+    ErrorCode, Result, SourceState, TempdbMetadataMemoryEntry, TempdbMetadataMemoryReport, locate_error, t,
+    telemetry::*,
 };
 use std::collections::BTreeSet;
 
@@ -14,7 +15,7 @@ pub struct TempdbMetadataMemoryEvidence<'a> {
 /// A validated original body supplies both native scope and coverage; a current scan contributes no authority.
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TempdbMetadataMemoryReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let context = read.context()?;
     let coverage = read
@@ -38,7 +39,7 @@ pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadata
         || !input.observations.is_empty()
             && !matches!(input.coverage.state, SourceState::Collected | SourceState::Partial)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut seen = BTreeSet::new();
     let mut native_point = None;
@@ -47,18 +48,20 @@ pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadata
     let mut entries = Vec::new();
     for row in input.observations {
         if !row.is_valid() || row.source != input.coverage.source {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
+        let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
+            return Err(locate_error!(invalid()));
+        };
         if row.key != sample.key()? {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if !seen.insert(sample.identity.clone()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if sample.identity.qualifiers.get("kind").map(String::as_str) == Some(MSSQL_TEMPDB_METADATA_FEATURE_KIND) {
             if profile.is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             profile = Some(TempdbMetadataFeature::from_original(sample, input.context)?);
             continue;
@@ -67,21 +70,21 @@ pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadata
         if native_point.is_some_and(|at| at != native.observed_at())
             || database_created.is_some_and(|created| created != native.database_created())
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         native_point = Some(native.observed_at());
         database_created = Some(native.database_created());
         entries.push(entry(row, &native)?);
     }
     if input.read_complete && !input.observations.is_empty() && profile.is_none() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if let (Some(profile), Some(point), Some(created)) = (&profile, native_point, database_created)
         && (profile.enabled() != Some(true)
             || profile.database_created() != created
             || ObservationBounds::new(profile.observed_at(), point).is_none())
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let metadata_enabled =
         profile.as_ref().and_then(TempdbMetadataFeature::enabled).or_else(|| (!entries.is_empty()).then_some(true));
@@ -115,7 +118,7 @@ pub fn explain(input: TempdbMetadataMemoryEvidence<'_>) -> Result<TempdbMetadata
             .or(database_created)
             .map(str::to_owned),
         native_rows: input.coverage.records,
-        observed_rows: input.observations.len().try_into().map_err(|_| invalid())?,
+        observed_rows: input.observations.len().try_into().map_err(|_| locate_error!(invalid()))?,
         title: t!("view.tempdb_metadata_memory.title"),
         summary: if metadata_enabled == Some(false) {
             t!("view.tempdb_metadata_memory.summary.disabled")
@@ -147,8 +150,9 @@ fn entry(row: &culprit_core::Observation, native: &TempdbMetadataConsumer<'_>) -
     } else {
         match (native.allocated_bytes(), native.used_bytes()) {
             (Some(allocated), Some(used)) => {
-                let allocated = allocated.parse::<u64>().map_err(|_| CollectionStop::InvalidPage.error())?;
-                let used = used.parse::<u64>().map_err(|_| CollectionStop::InvalidPage.error())?;
+                let allocated =
+                    allocated.parse::<u64>().map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+                let used = used.parse::<u64>().map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
                 if used > allocated {
                     t!("view.tempdb_metadata_memory.usage.inconsistent")
                 } else if allocated == 0 {

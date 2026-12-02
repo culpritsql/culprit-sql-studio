@@ -1,7 +1,7 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
 use culprit_core::{
     Comparison, ComparisonReason, Engine, Error, MeasurementScope, Metric, ResetMarker, Result, Snapshot,
-    SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport, format, t,
+    SourceOutcome, SourceState, WaitCounterEntry, WaitCounterIssue, WaitCounterReport, format, locate_error, t,
     telemetry::{ObservationReadContext, StateSourceCoverage, WaitCounterObservation, WaitCounterSnapshot},
 };
 
@@ -23,7 +23,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
     let unknown = match comparison {
         None | Some(Comparison::Compatible) => false,
         Some(Comparison::Incompatible(ComparisonReason::UnknownIdentity)) => true,
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     let mut report = explain(read, snapshot.server.engine)?;
     if unknown {
@@ -34,7 +34,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
 
 pub fn explain(read: &WaitCounterSnapshot, engine: Engine) -> Result<WaitCounterReport> {
     if !read.is_valid_for(engine) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let entries = read.observations.iter().take(MAX_WAIT_COUNTER_ENTRIES).map(entry).collect::<Vec<_>>();
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();

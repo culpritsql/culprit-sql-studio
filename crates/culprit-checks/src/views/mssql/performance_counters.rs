@@ -2,7 +2,7 @@
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     Engine, Error, Metric, PerformanceCounterPopulation, PerformanceCounterReport, Result, Snapshot, SourceOutcome,
-    SourceState, format, t, telemetry::*,
+    SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 mod entries;
@@ -58,8 +58,8 @@ pub fn explain_source(
     observations: &[&culprit_core::Observation],
     read_complete: bool,
 ) -> Result<PerformanceCounterReport> {
-    let context = NativeReadContext::from_snapshot(source).map_err(|_| invalid())?;
-    let evidence = match source.observation.snapshot().ok_or_else(invalid)?.dataset {
+    let context = NativeReadContext::from_snapshot(source).map_err(|_| locate_error!(invalid()))?;
+    let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
         SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters) => {
             PerformanceCounterEvidence::Database { source, coverage, observations, read_complete }
         }
@@ -71,7 +71,7 @@ pub fn explain_source(
         SnapshotDataset::Operational => {
             PerformanceCounterEvidence::Captured { context: &context, coverage, observations, read_complete }
         }
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     explain(evidence)
 }
@@ -80,14 +80,14 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
     match evidence {
         PerformanceCounterEvidence::Pool { source, coverage, observations, read_complete } => {
             let Some(authority) = mssql_pool_current_authority(source)? else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
-            let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+            let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
             if authority.native.is_none()
                 || !snapshot.sources.contains(coverage)
                 || observations.iter().any(|row| !authority.accepts_operational(snapshot, row))
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let context = NativeReadContext::from_snapshot(source)?;
             let mut report = captured(
@@ -105,11 +105,11 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
             render(engine, samples, source, None, PerformanceCounterPopulation::SharedServer)
         }
         PerformanceCounterEvidence::Database { source, coverage, observations, read_complete } => {
-            let context = database_performance_context(source).map_err(|_| invalid())?;
-            let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+            let context = database_performance_context(source).map_err(|_| locate_error!(invalid()))?;
+            let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
             if snapshot.sources.as_slice() != [coverage.clone()]
                 || observations.iter().any(|row| !matches!(&row.body, culprit_core::ObservationBody::CounterSet(sample) if database_performance_sample_fits_source(sample,source))) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let mut report = captured(
                 &context,
@@ -128,10 +128,10 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
                 ..
             } = &source.observation
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             report.native_database_id = Some(native_database.id.clone());
-            report.database = Some(source.target.database().ok_or_else(invalid)?.database.clone());
+            report.database = Some(source.target.database().ok_or_else(|| locate_error!(invalid()))?.database.clone());
             Ok(report)
         }
         PerformanceCounterEvidence::Captured { context, coverage, observations, read_complete } => {
@@ -148,23 +148,24 @@ fn captured(
     population: PerformanceCounterPopulation,
     original: Option<&CollectionDescription>,
 ) -> Result<PerformanceCounterReport> {
-    let profile = context.target.engine().spec().performance_counters().ok_or_else(invalid)?;
+    let profile = context.target.engine().spec().performance_counters().ok_or_else(|| locate_error!(invalid()))?;
     if !context.is_valid()
         || !profile.source_is_valid(coverage)
         || observations.len() > coverage.records as usize
         || read_complete && observations.len() != coverage.records as usize
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
+    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let samples = observations
         .iter()
         .map(|row| {
             if !row.is_valid() || row.source != coverage.source {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if resource_governor_candidate(sample)
                 && !original.map_or_else(
@@ -174,7 +175,7 @@ fn captured(
                 || profile.observed_at(sample)?.is_some_and(|at| !bounds.contains(at))
                 || sample.ratios.iter().any(|ratio| ratio.observed_at.as_deref().is_some_and(|at| !bounds.contains(at)))
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(sample.as_ref())
         })
@@ -211,7 +212,7 @@ fn render(
     read_complete: Option<bool>,
     population: PerformanceCounterPopulation,
 ) -> Result<PerformanceCounterReport> {
-    let profile = engine.spec().performance_counters().ok_or_else(invalid)?;
+    let profile = engine.spec().performance_counters().ok_or_else(|| locate_error!(invalid()))?;
     if samples.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize
         || source.is_some_and(|source| source.source != culprit_core::source_id::PERFORMANCE_COUNTERS)
         || !super::source_coverage::consistent_source(
@@ -219,14 +220,14 @@ fn render(
             samples.iter().map(|_| culprit_core::source_id::PERFORMANCE_COUNTERS),
         )
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     let mut withheld = false;
     let mut native_rows = Some(0_u32);
     for sample in samples {
         if !sample.is_valid() || sample.scope != population.scope() || !keys.insert(sample.key()?) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if sample.properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).is_some_and(|value| value == "true") {
             withheld = true;

@@ -5,7 +5,7 @@ use culprit_core::{
     JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
     JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
     facts::{EngineFact, PostgresFact},
-    format, t,
+    format, locate_error, t,
     telemetry::*,
 };
 use std::collections::BTreeMap;
@@ -40,7 +40,7 @@ pub(crate) fn descriptor(fact: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
         snapshot.metadata.run_view,
         snapshot.metadata.run_view.and_then(|view| snapshot.metadata.view(view)),
     ))
-    .map_err(|_| invalid());
+    .map_err(|_| locate_error!(invalid()));
     Some(JobsReadDescriptor {
         primary_source: TIMESCALE_JOBS_SOURCE,
         context: &snapshot.context,
@@ -78,7 +78,7 @@ pub(crate) fn explain_bounded(
     executions: JobExecutionProjection,
 ) -> Result<JobsReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(Error::invalid(t!("view.jobs.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     let mut state_ids = BTreeMap::<&str, usize>::new();
     let mut counts = BTreeMap::<&str, usize>::new();
@@ -112,7 +112,7 @@ pub(crate) fn explain_bounded(
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                 culprit_core::facts::PostgresFact::TimescaleContinuousAggregate(point),
             )) => Ok(continuous_aggregates::entry(row, point)),
-            _ => Err(Error::invalid(t!("view.jobs.invalid"))),
+            _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
         })
         .collect::<Result<Vec<_>>>()?;
     let sources = snapshot

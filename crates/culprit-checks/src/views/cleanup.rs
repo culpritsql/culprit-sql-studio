@@ -1,7 +1,7 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 use super::source_coverage;
 use culprit_core::{
-    CleanupReference, CleanupReport, Error, Result, SourceOutcome, SourceState, format, t, telemetry::*,
+    CleanupReference, CleanupReport, Error, Result, SourceOutcome, SourceState, format, locate_error, t, telemetry::*,
 };
 use std::{
     borrow::Cow,
@@ -24,7 +24,7 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
         .collect::<Result<Vec<_>>>()?;
     for row in &validated.points {
         let Some(entry) = crate::views::mssql::cleanup_points::explain_point(row) else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         entries.push(entry);
     }
@@ -127,7 +127,7 @@ struct Validated<'a> {
 
 fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Result<Validated<'a>> {
     if evidence.native.len() > MAX_CLEANUP_OBSERVATIONS || sources.len() > 128 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut outcomes = BTreeMap::new();
     for source in sources {
@@ -136,7 +136,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
             || source.source.chars().any(char::is_control)
             || outcomes.insert(source.source.as_str(), source).is_some()
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let mut keys = BTreeSet::new();
@@ -144,11 +144,11 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     let mut holders = Vec::new();
     if let Some(population) = evidence.retention {
         if !population.is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         for holder in &population.holders {
             if !keys.insert((holder.source.clone(), holder.key()?)) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             *counts.entry(holder.source.clone()).or_default() += 1;
             holders.push(holder);
@@ -161,12 +161,12 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
     let mut metadata = None;
     for row in evidence.native {
         if !row.is_valid() || !keys.insert((row.source.to_string(), row.key.clone())) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         *counts.entry(row.source.to_string()).or_default() += 1;
         if let Some(holder) = crate::views::postgres::cleanup_retention::retention_holder(&row.body) {
             if evidence.retention.is_some() || holder.source != row.source {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             holders.push(holder);
         } else if let Some(coverage) = crate::views::postgres::cleanup_retention::retention_coverage(&row.body) {
@@ -174,22 +174,22 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
                 || row.source != RetentionCoverage::SOURCE
                 || metadata.replace(coverage).is_some()
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         } else if crate::views::mssql::cleanup_points::accepts_native_point(&row.body) {
             points.push(*row);
         } else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     if holders.len() > MAX_RETENTION_HOLDERS {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for source in sources {
         let native = evidence.native.iter().copied().filter(|row| row.source == source.source).collect::<Vec<_>>();
         if !native.is_empty() {
             if !native_source_is_consistent(Some(source), &native) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         } else if evidence
             .retention
@@ -197,7 +197,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
         {
             let selected = holders.iter().copied().filter(|holder| holder.source == source.source).collect::<Vec<_>>();
             if !retention_source_is_consistent(Some(source), &selected) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
     }
@@ -210,7 +210,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
         Some(Cow::Borrowed(population))
     } else if let Some(coverage) = metadata {
         if holders.iter().any(|holder| !coverage.native_sources.contains(&holder.source)) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let states = coverage
             .native_sources
@@ -228,7 +228,7 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
                 coverage: coverage.clone(),
             };
             if !population.is_valid() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Some(Cow::Owned(population))
         } else {

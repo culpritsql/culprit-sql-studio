@@ -1,11 +1,12 @@
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDataset) -> Result<NativeReadContext> {
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &input.source.observation else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
-    let context = NativeReadContext::from_snapshot(input.source).map_err(|_| invalid())?;
+    let context = NativeReadContext::from_snapshot(input.source).map_err(|_| locate_error!(invalid()))?;
     if !valid_digest(input.read_id)
         || snapshot.dataset != dataset
         || input.source.target.engine() != Engine::Mssql
@@ -13,7 +14,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
         || input.rows.len() > snapshot.records as usize
         || input.sources.len() != snapshot.sources.len()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if dataset == SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)
         && !CachedRuntimeRead::accepts_rows(
@@ -22,9 +23,9 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
             input.read_complete,
         )
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let read_key = cached_statement_read_key(input.read_id, input.source).map_err(|_| invalid())?;
+    let read_key = cached_statement_read_key(input.read_id, input.source).map_err(|_| locate_error!(invalid()))?;
     let mut counts = BTreeMap::<&str, usize>::new();
     let mut keys = BTreeSet::new();
     let mut origin = None;
@@ -35,34 +36,39 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
             || row.stream() != dataset.stream()
             || !keys.insert(row.native_key()?)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let captured = matches!(row.reference, CompletedSpillReference::Captured { .. });
         if origin.is_some_and(|original| original != captured) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         origin = Some(captured);
         match &row.reference {
             CompletedSpillReference::Captured { reference } => {
-                if input.read_id != cached_statement_read_id(&reference.capture).map_err(|_| invalid())?
+                if input.read_id
+                    != cached_statement_read_id(&reference.capture).map_err(|_| locate_error!(invalid()))?
                     || reference.row_ordinal >= snapshot.records
                     || capture.as_ref().is_some_and(|original| original != &reference.capture_ref())
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 capture = Some(reference.capture_ref());
-                reference.validate_canonical_record(input.source, &row.to_record()).map_err(|_| invalid())?;
+                reference
+                    .validate_canonical_record(input.source, &row.to_record())
+                    .map_err(|_| locate_error!(invalid()))?;
             }
             CompletedSpillReference::NativeRead { read_key: supplied, observation_key } => {
                 if row.runtime().is_none() || supplied != &read_key || *observation_key != row.native_key()? {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
             }
         }
         match dataset {
-            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) if row.runtime().is_none() => return Err(invalid()),
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime) if row.runtime().is_none() => {
+                return Err(locate_error!(invalid()));
+            }
             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans => {
-                let definition = row.definition().ok_or_else(invalid)?;
+                let definition = row.definition().ok_or_else(|| locate_error!(invalid()))?;
                 if !matches!(
                     (&definition.fact, dataset),
                     (
@@ -78,22 +84,26 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
                     )
                 ) || !definition.fact.native_plan_proofs_match(input.source)
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
             }
             _ => {}
         }
         if !snapshot.sources.iter().any(|coverage| coverage.source == row.source()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         *counts.entry(row.source()).or_default() += 1;
     }
     let mut declared = BTreeSet::new();
     for outcome in input.sources {
         if !declared.insert(&outcome.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let native = snapshot.sources.iter().find(|source| source.source == outcome.source).ok_or_else(invalid)?;
+        let native = snapshot
+            .sources
+            .iter()
+            .find(|source| source.source == outcome.source)
+            .ok_or_else(|| locate_error!(invalid()))?;
         let rows = counts.get(outcome.source.as_str()).copied().unwrap_or(0);
         if rows > native.records as usize
             || outcome.state != native.state
@@ -106,7 +116,7 @@ pub(super) fn capture(input: &CompletedSpillEvidence<'_>, dataset: SnapshotDatas
                 SourceState::Partial => false,
             }
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     Ok(context)

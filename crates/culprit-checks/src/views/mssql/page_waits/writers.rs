@@ -1,7 +1,7 @@
 //! A writer list is an observed original roster with selected native access proof, never a latch-owner list.
 use culprit_core::{
     MaintenanceClassification, MaintenanceClassificationIssue, PageWaitWriterExplanation, PageWaitWriterReport, Result,
-    SourceOutcome, SourceState, classify_maintenance, format, t, telemetry::*,
+    SourceOutcome, SourceState, classify_maintenance, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 mod insert_hotspot;
@@ -72,7 +72,7 @@ pub fn explain_writers(
                 matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
             })
     {
-        return Err(culprit_core::Error::invalid(t!("view.page_writers.invalid")));
+        return Err(locate_error!(culprit_core::Error::invalid(t!("view.page_writers.invalid"))));
     }
     let mut limitations = vec![
         t!("view.page_writers.limit.roster"),

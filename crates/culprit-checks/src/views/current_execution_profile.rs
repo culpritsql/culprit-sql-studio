@@ -1,5 +1,5 @@
 //! One pure explanation over the authenticated current-execution point. Uneven output is descriptive.
-use culprit_core::{Result, format, t, telemetry::*};
+use culprit_core::{Result, format, locate_error, t, telemetry::*};
 
 pub fn explain(
     answer: &CurrentExecutionProfileAnswer,
@@ -15,7 +15,7 @@ pub fn explain(
         || CurrentExecutionProfileEvidence::from_point(point)? != answer.evidence
         || answer.profiles != point.profiles.availability()
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut mechanisms = Vec::new();
     for node in &answer.evidence.nodes {

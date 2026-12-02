@@ -2,7 +2,7 @@
 use culprit_core::{
     ConnectionOutcomeAvailability, ConnectionOutcomeEntry, ConnectionOutcomeMetric, ConnectionOutcomeMetricKind,
     ConnectionOutcomeReference, ConnectionOutcomeReport, ConnectionOutcomeSnapshot, MeasurementScope, ResetMarker,
-    Result, SourceOutcome, SourceState, format, t,
+    Result, SourceOutcome, SourceState, format, locate_error, t,
 };
 
 pub const MAX_CONNECTION_OUTCOME_REPORT_ENTRIES: usize = 256;
@@ -20,13 +20,13 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Conn
                 report.limitations.push(t!("view.observations.limit.namespace"));
                 Some(report)
             }),
-        _ => Err(culprit_core::Error::invalid(t!("view.connection_outcomes.invalid"))),
+        _ => Err(locate_error!(culprit_core::Error::invalid(t!("view.connection_outcomes.invalid")))),
     }
 }
 
 pub fn explain(snapshot: &ConnectionOutcomeSnapshot, read_complete: bool) -> Result<ConnectionOutcomeReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(culprit_core::Error::invalid(t!("view.connection_outcomes.invalid")));
+        return Err(locate_error!(culprit_core::Error::invalid(t!("view.connection_outcomes.invalid"))));
     }
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
     let mut entries = Vec::new();

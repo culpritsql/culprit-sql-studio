@@ -1,5 +1,7 @@
 //! One informational interpretation for scan facts and independently authenticated native originals.
-use culprit_core::{Metric, Result, Snapshot, SourceState, SuspectPageHistoryReport, format, t, telemetry::*};
+use culprit_core::{
+    Metric, Result, Snapshot, SourceState, SuspectPageHistoryReport, format, locate_error, t, telemetry::*,
+};
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistoryReport>> {
     if let Some(read) = culprit_core::facts::mssql::suspect_pages(snapshot) {
@@ -10,7 +12,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistory
                     source.source == culprit_core::source_id::SUSPECT_PAGES && source.state == SourceState::Unavailable
                 }))
         {
-            return Err(CollectionStop::InvalidPage.error());
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         return explain(read).map(Some);
     }
@@ -29,7 +31,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistory
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<SuspectPageHistoryReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     explain(&SuspectPageHistoryRead::from_source(
         &read.description,
@@ -40,7 +42,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<SuspectPageHis
 
 pub fn explain(read: &SuspectPageHistoryRead) -> Result<SuspectPageHistoryReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = unavailable();
     report.context = Some(read.context.clone());

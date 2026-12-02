@@ -1,5 +1,6 @@
 //! Configured events and native last starts remain independent from execution outcomes.
 use super::*;
+use culprit_core::locate_error;
 pub(crate) fn explain(
     read: &MysqlEventsSnapshot,
     read_complete: bool,
@@ -7,7 +8,7 @@ pub(crate) fn explain(
     executions: JobExecutionProjection,
 ) -> Result<JobsReport> {
     if !read.is_valid_read(read_complete) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut rows = read.observations.iter().collect::<Vec<_>>();
     rows.sort_by_key(|row| &row.key);
@@ -70,7 +71,7 @@ fn entry(row: &culprit_core::Observation) -> Result<JobEntry> {
         culprit_core::facts::MysqlFact::MysqlScheduledEvent(event),
     )) = &row.body
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let unknown = t!("view.mysql_events.unknown");
     let event_type = match event.event_type {

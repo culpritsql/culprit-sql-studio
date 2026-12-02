@@ -1,7 +1,8 @@
 //! One interpreter for an authenticated observer's group view; no database/query cause or reset is inferred.
 use culprit_core::{
     GroupReplicationOrigin, GroupReplicationReport, MeasurementScope, ReplicationEntry, ReplicationField,
-    ReplicationFieldGroup, ReplicationReference, Result, SourceOutcome, SourceState, format, t, telemetry::*,
+    ReplicationFieldGroup, ReplicationReference, Result, SourceOutcome, SourceState, format, locate_error, t,
+    telemetry::*,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ pub struct GroupReplicationEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GroupReplicationReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(GroupReplicationEvidence {
         source: &read.description,
@@ -30,7 +31,7 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
             Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GroupReplicationScope { metadata })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut counts = BTreeMap::<&str, u32>::new();
     let mut keys = BTreeSet::new();
@@ -41,15 +42,19 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
             culprit_core::facts::MysqlFact::MysqlGroupReplication(point),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
-        let coverage = snapshot.sources.iter().find(|source| source.source == row.source).ok_or_else(invalid)?;
+        let coverage = snapshot
+            .sources
+            .iter()
+            .find(|source| source.source == row.source)
+            .ok_or_else(|| locate_error!(invalid()))?;
         if !row.is_valid()
             || !point.fits_source(evidence.source)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             || !keys.insert((&row.source, &row.key))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         *counts.entry(&row.source).or_default() += 1;
         let key = (point.channel(), point.member_id());
@@ -66,7 +71,7 @@ pub fn explain(evidence: GroupReplicationEvidence<'_>) -> Result<GroupReplicatio
     for source in &snapshot.sources {
         let count = counts.get(source.source.as_str()).copied().unwrap_or(0);
         if count > source.records || evidence.read_complete && count != source.records {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let missing = !evidence.read_complete || count != source.records;
         sources.push(SourceOutcome {
@@ -125,7 +130,7 @@ fn entry(
     let (row, member_id, channel) = member
         .map(|(row, member)| (row, member.member_id.as_str(), member.channel.as_str()))
         .or_else(|| stats.map(|(row, stats)| (row, stats.member_id.as_str(), stats.channel.as_str())))
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| locate_error!(invalid()))?;
     let member = member.map(|(_, member)| member);
     let stats = stats.map(|(_, stats)| stats);
     let explanation = match member.map(|member| member.state.as_str()) {

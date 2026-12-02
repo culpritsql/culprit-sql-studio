@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry, i18n};
+use culprit_core::{PerformanceCounterAvailability, PerformanceCounterEntry, i18n, locate_error};
 
 pub(super) fn append(
     profile: &PerformanceCounterProfile,
@@ -14,10 +14,10 @@ pub(super) fn append(
         }
         let field = profile
             .field_in_sample(sample, &row.native_object, &row.native_name, row.native_instance.as_deref())
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
         let raw = match &row.value {
             MeasurementValue::Integer(value) => value,
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         entries.push(PerformanceCounterEntry {
             resource_governor: if resource_governor_counter_set(sample) {
@@ -57,8 +57,9 @@ pub(super) fn append(
         if entries.len() >= MAX_PERFORMANCE_COUNTER_ENTRIES {
             break;
         }
-        let field =
-            profile.field(&gap.native_object, &gap.native_name, gap.native_instance.as_deref()).ok_or_else(invalid)?;
+        let field = profile
+            .field(&gap.native_object, &gap.native_name, gap.native_instance.as_deref())
+            .ok_or_else(|| locate_error!(invalid()))?;
         entries.push(PerformanceCounterEntry {
             resource_governor: None,
             observation_key: observation_key.clone(),

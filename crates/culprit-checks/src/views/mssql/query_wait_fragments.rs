@@ -1,6 +1,6 @@
 //! One canonical fragment view for authenticated local, warehouse and saved-original query-history reads.
 use culprit_core::{
-    Metric, Result, SourceState, format, key,
+    Metric, Result, SourceState, format, key, locate_error,
     query_wait_report::{QueryWaitFragmentEntry, QueryWaitFragmentReport},
     t,
     telemetry::*,
@@ -21,11 +21,13 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Quer
 
 pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryWaitFragmentReport> {
     if !read.is_valid() || read.stream() != Some(TelemetryStream::QueryWaits) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let observed = read.rows.len();
-    let selected =
-        read.read.captured_rows(TelemetryStream::QueryWaits).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let selected = read
+        .read
+        .captured_rows(TelemetryStream::QueryWaits)
+        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     let presentation_limited = observed > MAX_QUERY_WAIT_DETAIL_ENTRIES;
     let mut limitations = vec![
         t!("view.query_wait_fragments.limit.fragments"),
@@ -106,7 +108,7 @@ pub fn unavailable(reason: &culprit_core::i18n::Message) -> QueryWaitFragmentRep
 }
 
 fn entry(row: &CapturedQueryHistoryRow) -> Result<QueryWaitFragmentEntry> {
-    let wait = row.fragment.wait().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let wait = row.fragment.wait().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     Ok(QueryWaitFragmentEntry {
         reference: row.reference.clone(),
         native: wait.key.clone(),

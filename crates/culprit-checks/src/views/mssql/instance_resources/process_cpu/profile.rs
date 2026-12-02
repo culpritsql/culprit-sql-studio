@@ -1,6 +1,6 @@
 //! Three native populations preserve independent availability, counts and sample clocks.
 use super::*;
-use culprit_core::{InstanceResourceGroup, ProcessCpuPopulationReport, format};
+use culprit_core::{InstanceResourceGroup, ProcessCpuPopulationReport, format, locate_error};
 
 pub(crate) fn explain(
     source: &CollectionDescription,
@@ -8,18 +8,22 @@ pub(crate) fn explain(
     read_complete: bool,
 ) -> Result<ProcessCpuReport> {
     if !cpu_profile_header_is_valid(source) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let context = NativeReadContext::from_snapshot(source)?;
     let mut keys = std::collections::BTreeSet::new();
     for row in observations {
         if !cpu_profile_observation_fits(row, source) || !keys.insert((row.source.as_str(), row.key.as_str())) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let coverage = header.sources.iter().find(|coverage| coverage.source == row.source).ok_or_else(invalid)?;
+        let coverage = header
+            .sources
+            .iter()
+            .find(|coverage| coverage.source == row.source)
+            .ok_or_else(|| locate_error!(invalid()))?;
         if !matches!(coverage.state, SourceState::Collected | SourceState::Partial) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let mut report = empty(SourceState::Collected);
@@ -33,10 +37,11 @@ pub(crate) fn explain(
     }
     fill(&mut report, &totals)?;
     for name in [culprit_core::source_id::PROCESSOR_TOPOLOGY, MSSQL_CPU_POOLS_SOURCE, MSSQL_CPU_HISTORY_SOURCE] {
-        let coverage = header.sources.iter().find(|coverage| coverage.source == name).ok_or_else(invalid)?;
+        let coverage =
+            header.sources.iter().find(|coverage| coverage.source == name).ok_or_else(|| locate_error!(invalid()))?;
         let rows = observations.iter().filter(|row| row.source == name).collect::<Vec<_>>();
         if rows.len() > coverage.records as usize || read_complete && rows.len() != coverage.records as usize {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let state = if !read_complete && matches!(coverage.state, SourceState::Collected | SourceState::Partial) {
             SourceState::Partial
@@ -110,7 +115,7 @@ pub(crate) fn explain(
     Ok(report)
 }
 fn pool_entry(row: &culprit_core::Observation) -> Result<InstanceResourceGroup> {
-    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
+    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(locate_error!(invalid())) };
     let point = MssqlCpuPoolPoint::from_sample(sample)?;
     Ok(InstanceResourceGroup {
         key: row.key.clone(),
@@ -133,7 +138,7 @@ fn pool_entry(row: &culprit_core::Observation) -> Result<InstanceResourceGroup> 
     })
 }
 fn history_entry(row: &culprit_core::Observation) -> Result<InstanceResourceGroup> {
-    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
+    let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(locate_error!(invalid())) };
     let point = MssqlCpuHistoryPoint::from_sample(sample)?;
     let other_process = point.other_process_percent().map(|value| value.to_string());
     Ok(InstanceResourceGroup {

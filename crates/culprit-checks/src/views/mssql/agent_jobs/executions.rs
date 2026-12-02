@@ -1,5 +1,6 @@
 use super::*;
 use chrono::{NaiveDate, NaiveTime};
+use culprit_core::locate_error;
 
 pub(crate) struct QualifiedAgentWindow {
     pub agent_session_id: String,
@@ -113,7 +114,7 @@ pub(crate) fn entry(
             else {
                 return Ok(None);
             };
-            let observed_at = canonical_time(&point.observed_at).map_err(|_| invalid())?;
+            let observed_at = canonical_time(&point.observed_at).map_err(|_| locate_error!(invalid()))?;
             let qualified = qualified_window.filter(|window| {
                 window.agent_session_id == activity.agent_session_id
                     && ObservationBounds::new(&window.observed_from, &observed_at).is_some()

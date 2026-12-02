@@ -3,7 +3,7 @@ use super::query_store_definitions::{
     QueryStoreDefinitionEvidence, QueryStoreDefinitions, QueryStoreStatementScope, runtime_query_identity,
 };
 use culprit_core::{
-    Error, Metric, Result, SourceOutcome, SourceState, Workload, format, key,
+    Error, Metric, Result, SourceOutcome, SourceState, Workload, format, key, locate_error,
     page_server_read_report::*,
     t,
     telemetry::{
@@ -40,7 +40,7 @@ pub struct PageServerReadEvidence<'a> {
 pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerReadReport> {
     let PageServerReadEvidence { source, read, reference_coverage, rows, selected_rows, read_complete, definitions } =
         input;
-    source.captured_range().map_err(|_| invalid())?;
+    source.captured_range().map_err(|_| locate_error!(invalid()))?;
     let original = read.bind(source)?;
     if !matches!(source.target, CollectionTarget::Database(_))
         || source.partition != SourcePartition::Target
@@ -52,12 +52,12 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         || rows.len() > selected_rows as usize
         || read_complete && rows.len() != selected_rows as usize
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let availability = source
         .query_history()
         .and_then(|history| history.native_properties.get(PageServerReadAvailability::PROPERTY))
-        .map(|value| PageServerReadAvailability::from_native_property(value).ok_or_else(invalid))
+        .map(|value| PageServerReadAvailability::from_native_property(value).ok_or_else(|| locate_error!(invalid())))
         .transpose()?;
     let definitions = definitions
         .map(|input| QueryStoreDefinitions::new(QueryStoreStatementScope::CapturedHistory { source, read }, input))
@@ -69,7 +69,7 @@ pub fn explain_archive(input: PageServerReadEvidence<'_>) -> Result<PageServerRe
         if !physical_rows.insert(row.reference.row_ordinal())
             || row.reference.is_informational() && reference_coverage.complete
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let identity =
             definitions.as_ref().map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
@@ -172,7 +172,7 @@ pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> 
                     .zip(plan.native_identity.as_ref())
                     .is_some_and(|(query, plan)| query != &plan.query)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             observed_rows += 1;
             match availability {
@@ -181,7 +181,7 @@ pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> 
                 _ => (),
             }
             if observed_rows > MAX_RETAINED_ROWS {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let (native_fragment, native_fragments, execution_type, derived) = match summary {
                 PageServerReadSummary::NativeFragment { native, .. } => {
@@ -190,7 +190,7 @@ pub fn explain_workload(workload: &Workload, source: Option<&SourceOutcome>) -> 
                             .as_ref()
                             .is_none_or(|plan| native.qualifiers.get("plan_id") != Some(&plan.plan_id))
                     }) {
-                        return Err(invalid());
+                        return Err(locate_error!(invalid()));
                     }
                     (
                         native.clone(),
@@ -265,7 +265,7 @@ pub(crate) fn explain_statistics(
     derived: Option<(&str, bool)>,
 ) -> Result<PageServerReadExplanation> {
     if !statistics.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut limitations = common_limitations();
     let mut metrics = Vec::new();

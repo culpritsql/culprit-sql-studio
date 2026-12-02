@@ -1,7 +1,9 @@
 //! Native process totals and explicit original-pair CPU comparisons retain independent populations and clocks.
 pub(super) mod interval;
 mod profile;
-use culprit_core::{Engine, InstanceResourceField, ProcessCpuReport, Result, Snapshot, SourceState, t, telemetry::*};
+use culprit_core::{
+    Engine, InstanceResourceField, ProcessCpuReport, Result, Snapshot, SourceState, locate_error, t, telemetry::*,
+};
 pub(super) use interval::explain as compare_originals;
 pub(super) use profile::explain as explain_profile;
 
@@ -22,7 +24,7 @@ pub fn explain_source(
         || read_complete && observations.len() != coverage.records as usize
         || !observations.is_empty() && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = empty(coverage.state);
     report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
@@ -34,7 +36,7 @@ pub fn explain_source(
     let mut samples = Vec::new();
     for row in observations {
         if row.source != coverage.source || !row.is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         match &row.body {
             culprit_core::ObservationBody::CounterSet(sample) => {
@@ -42,7 +44,7 @@ pub fn explain_source(
                 samples.push(sample.as_ref());
             }
             culprit_core::ObservationBody::CounterSample(_) => (),
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         }
     }
     fill(&mut report, &samples)?;
@@ -64,12 +66,12 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<ProcessCpuR
         return Ok(None);
     }
     if snapshot.server.engine != Engine::Mssql {
-        return if samples.is_empty() { Ok(None) } else { Err(invalid()) };
+        return if samples.is_empty() { Ok(None) } else { Err(locate_error!(invalid())) };
     }
     if !samples.is_empty()
         && source.is_none_or(|source| !matches!(source.state, SourceState::Collected | SourceState::Partial))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = empty(source.map_or(SourceState::Unavailable, |source| source.state));
     fill(&mut report, &samples)?;
@@ -79,7 +81,7 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<ProcessCpuR
 
 fn fill(report: &mut ProcessCpuReport, samples: &[&NativeCounterSet]) -> Result<()> {
     if samples.len() > 1 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(sample) = samples.first() else { return Ok(()) };
     let point = MssqlProcessCpuPoint::from_sample(sample)?;

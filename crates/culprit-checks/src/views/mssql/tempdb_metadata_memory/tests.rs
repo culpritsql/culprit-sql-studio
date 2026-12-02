@@ -210,6 +210,28 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
 }
 
 #[test]
+fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_locators() {
+    let rows = rows(vec![consumer(Some(8192), Some(4096))]);
+    let [coverage_mismatch, missing_profile] = [2, 1].map(|count| {
+        explain(TempdbMetadataMemoryEvidence {
+            context: &context(),
+            coverage: &coverage(count, true),
+            observations: &[&rows[0]],
+            read_complete: true,
+        })
+        .unwrap_err()
+    });
+    for error in [&coverage_mismatch, &missing_profile] {
+        assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+    }
+    let [coverage_rule, profile_rule] =
+        [&coverage_mismatch, &missing_profile].map(|error| error.diagnostic().unwrap().locator().unwrap());
+    assert!(coverage_rule.starts_with("culprit_checks::views::mssql::tempdb_metadata_memory:"));
+    assert!(profile_rule.starts_with("culprit_checks::views::mssql::tempdb_metadata_memory:"));
+    assert_ne!(coverage_rule, profile_rule);
+}
+
+#[test]
 fn source_failures_explain_missing_consumers_without_erasing_an_independent_native_feature_point() {
     let native = rows(vec![feature(Some(true))]);
     for (error, expected) in [

@@ -2,7 +2,7 @@
 use culprit_core::{
     MemoryParticipantMechanism, Result, SourceOutcome,
     facts::{EngineFact, MssqlFact},
-    format,
+    format, locate_error,
     telemetry::*,
 };
 
@@ -15,16 +15,17 @@ pub fn explain(
         || !read.is_valid()
         || read.origin.capture != answer.result
         || RequestMemorySnapshot::acquisition_context(&read.description)? != answer.result_context
-        || read.description.observation.snapshot().ok_or_else(invalid)?.coverage_state()? != answer.source_state
+        || read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.coverage_state()?
+            != answer.source_state
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let references = read.captured_references()?;
     let expected = answer.subject.iter().chain(&answer.peers).collect::<Vec<_>>();
     if references.iter().any(|reference| !expected.contains(&reference))
         || read.read_complete && references.len() != expected.len()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let grants = read
         .observations
@@ -32,7 +33,7 @@ pub fn explain(
         .map(|row| {
             let culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             Ok(grant.as_ref())
         })
@@ -40,7 +41,7 @@ pub fn explain(
     let expected_state = if read.read_complete { answer.source_state } else { culprit_core::SourceState::Partial };
     let fallback = SourceOutcome { source: read.description.source.clone(), state: expected_state, reason: None };
     if source.is_some_and(|outcome| outcome.source != fallback.source || outcome.state != expected_state) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let source = source.or(Some(&fallback));
     let memory = super::request_memory::explain(
@@ -64,9 +65,9 @@ pub fn explain(
                 };
                 Some(grant.as_ref())
             })
-            .ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
         if !answer.matches_subject_wait(grant, read.description.target.engine()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
@@ -80,7 +81,7 @@ pub fn explain(
         OutputGrantRetentionStatus::ContextUnavailable
     };
     let (summary, investigation, verify) = if status == OutputGrantRetentionStatus::Observed {
-        let entry = entry.ok_or_else(invalid)?;
+        let entry = entry.ok_or_else(|| locate_error!(invalid()))?;
         (entry.explanation.clone(), entry.investigation.clone(), entry.verify.clone())
     } else {
         (

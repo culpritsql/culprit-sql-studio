@@ -1,6 +1,6 @@
 //! Native fraction inputs are aggregate context, never a pressure grade, interval rate or query culprit.
 use culprit_core::{
-    CounterRatioEntry, CounterRatioReport, Metric, Result, SourceOutcome, SourceState, format, t,
+    CounterRatioEntry, CounterRatioReport, Metric, Result, SourceOutcome, SourceState, format, locate_error, t,
     telemetry::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio, NativeCounterSet},
 };
 
@@ -27,12 +27,12 @@ pub(super) fn explain_borrowed(
             samples.iter().map(|_| culprit_core::source_id::PERFORMANCE_COUNTERS),
         )
     {
-        return Err(culprit_core::Error::invalid(t!("view.counter_ratios.invalid")));
+        return Err(locate_error!(culprit_core::Error::invalid(t!("view.counter_ratios.invalid"))));
     }
     let mut keys = std::collections::BTreeSet::new();
     for sample in samples {
         if !keys.insert(sample.key()?) {
-            return Err(culprit_core::Error::invalid(t!("view.counter_ratios.invalid")));
+            return Err(locate_error!(culprit_core::Error::invalid(t!("view.counter_ratios.invalid"))));
         }
     }
     let observed = samples.iter().map(|sample| sample.ratios.len()).sum::<usize>();

@@ -1,14 +1,14 @@
 //! Compare authenticated native compiler counters, independently of runtimes, pools and retained memory peaks.
 use super::*;
 use culprit_core::telemetry::{CompilationBaseline, compilation_namespace};
-use culprit_core::{CompilationChange, CompilationComparisonIssue as Issue, CompilationComparisonReport};
+use culprit_core::{CompilationChange, CompilationComparisonIssue as Issue, CompilationComparisonReport, locate_error};
 use std::collections::BTreeMap;
 mod elapsed_work;
 
 pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -> Result<CompilationComparisonReport> {
     validate_context(input.context)?;
     if !previous.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let definitions =
         input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
@@ -53,7 +53,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
             report.missing_before += 1;
             continue;
         };
-        let before_count = before_point.compilations.parse::<u64>().map_err(|_| invalid())?;
+        let before_count = before_point.compilations.parse::<u64>().map_err(|_| locate_error!(invalid()))?;
         let Some(delta) = case.count.checked_sub(before_count).filter(|_| before_point.reset == case.native.reset)
         else {
             add_issue(&mut report, Issue::CounterChanged);
@@ -96,7 +96,7 @@ fn readable(state: Option<SourceState>) -> bool {
 
 fn instant(value: &str) -> Result<String> {
     // The shared canonical form is UTC with nine fractional digits; comparisons preserve native nanoseconds.
-    culprit_core::telemetry::canonical_time(value).map_err(|_| invalid())
+    culprit_core::telemetry::canonical_time(value).map_err(|_| locate_error!(invalid()))
 }
 
 fn empty_report(previous: &CompilationBaseline) -> CompilationComparisonReport {

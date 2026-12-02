@@ -1,9 +1,11 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
-use culprit_core::{CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, t, telemetry::*};
+use culprit_core::{
+    CurrentRequestWorkEntry, CurrentRequestWorkReport, Error, Metric, Result, format, locate_error, t, telemetry::*,
+};
 
 pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Result<CurrentRequestWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(Error::invalid(t!("view.current_request_work.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
     }
     let entries: Vec<CurrentRequestWorkEntry> = snapshot.observations.iter().map(entry).collect::<Result<_>>()?;
     let mut limitations = vec![t!("view.current_request_work.limit.point")];
@@ -74,13 +76,13 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
 
 fn entry(row: &culprit_core::Observation) -> Result<CurrentRequestWorkEntry> {
     if !row.is_valid() {
-        return Err(Error::invalid(t!("view.current_request_work.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
     }
     crate::views::clickhouse::current_request_work::try_entry(&row.body)
         .or_else(|| crate::views::mysql::current_request_work::try_entry(&row.body))
         .or_else(|| crate::views::postgres::current_request_work::try_entry(&row.body))
         .or_else(|| crate::views::mssql::current_request_work::try_entry(&row.body))
-        .ok_or_else(|| Error::invalid(t!("view.current_request_work.invalid")))?
+        .ok_or_else(|| locate_error!(Error::invalid(t!("view.current_request_work.invalid"))))?
 }
 
 pub(crate) struct Details {

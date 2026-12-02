@@ -1,5 +1,5 @@
 //! One informational interpretation of the original six-field pool Settings source.
-use culprit_core::{PoolSettingField, PoolSettingsReport, Result, SourceState, format, t, telemetry::*};
+use culprit_core::{PoolSettingField, PoolSettingsReport, Result, SourceState, format, locate_error, t, telemetry::*};
 
 pub struct PoolSettingsEvidence<'a> {
     pub source: &'a CollectionDescription,
@@ -9,9 +9,9 @@ pub struct PoolSettingsEvidence<'a> {
 
 pub fn explain(evidence: PoolSettingsEvidence<'_>) -> Result<PoolSettingsReport> {
     let membership = validate_mssql_pool_settings_read(evidence.source, evidence.observations, evidence.read_complete)?;
-    let native = evidence.source.observation.snapshot().ok_or_else(invalid)?;
+    let native = evidence.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
 
-    let source = native.sources.first().ok_or_else(invalid)?;
+    let source = native.sources.first().ok_or_else(|| locate_error!(invalid()))?;
     let mut report = unavailable(&culprit_core::message!("view.pool_settings.unavailable"));
     report.target = Some(evidence.source.target.clone());
     report.elastic_pool = membership.elastic_pool.clone();
@@ -56,7 +56,7 @@ pub fn explain(evidence: PoolSettingsEvidence<'_>) -> Result<PoolSettingsReport>
 
 pub fn explain_captured(read: &CapturedPoolSettingsRead) -> Result<PoolSettingsReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(PoolSettingsEvidence {
         source: &read.description,
@@ -103,7 +103,7 @@ fn field(row: &SettingObservation) -> Result<PoolSettingField> {
         "min_memory" => (t!("view.pool_settings.field.min_memory"), t!("view.pool_settings.meaning.min_memory")),
         "max_memory" => (t!("view.pool_settings.field.max_memory"), t!("view.pool_settings.meaning.max_memory")),
         "pool_max_io" => (t!("view.pool_settings.field.pool_max_io"), t!("view.pool_settings.meaning.pool_max_io")),
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     let value = row
         .value
@@ -112,7 +112,10 @@ fn field(row: &SettingObservation) -> Result<PoolSettingField> {
             if row.name == "pool_max_io" {
                 Ok(t!("view.pool_settings.iops", value = format::digits(value.to_owned())))
             } else {
-                value.parse::<u32>().map(|value| format::percent_value(f64::from(value))).map_err(|_| invalid())
+                value
+                    .parse::<u32>()
+                    .map(|value| format::percent_value(f64::from(value)))
+                    .map_err(|_| locate_error!(invalid()))
             }
         })
         .transpose()?;
@@ -120,7 +123,7 @@ fn field(row: &SettingObservation) -> Result<PoolSettingField> {
         key: row.name.clone(),
         label,
         native_value: row.value.clone(),
-        unit: row.unit.clone().ok_or_else(invalid)?,
+        unit: row.unit.clone().ok_or_else(|| locate_error!(invalid()))?,
         value,
         explanation,
     })

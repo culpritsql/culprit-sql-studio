@@ -3,7 +3,7 @@ use super::*;
 use culprit_core::{
     ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecution, JobExecutionAssessment,
     JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
-    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES,
+    JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES, locate_error,
 };
 
 pub(crate) type JobExecutionBuilder<'a> = Box<dyn FnOnce(&JobAcquisitionReference) -> Result<Vec<JobExecution>> + 'a>;
@@ -29,7 +29,7 @@ fn invalid() -> Error {
 }
 
 pub(super) fn project(read: &EngineFact, maximum: usize) -> Result<JobExecutionProjection> {
-    let desc = descriptor(read).ok_or_else(invalid)?;
+    let desc = descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
     let acquisition = acquisition(&desc)?;
     let mut entries = (desc.collect_entries)(&acquisition)?;
     let mut identities = BTreeMap::new();
@@ -78,7 +78,7 @@ pub(super) fn project(read: &EngineFact, maximum: usize) -> Result<JobExecutionP
     }
     entries.truncate(maximum.min(MAX_JOB_EXECUTION_ENTRIES));
     if !assessment.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(JobExecutionProjection { assessment, entries, events })
 }
@@ -92,7 +92,7 @@ fn acquisition(desc: &JobsReadDescriptor<'_>) -> Result<JobAcquisitionReference>
             epoch.as_ref().map(|value| digest(value.as_bytes())),
         ),
     };
-    let namespace = desc.namespace_bytes.as_ref().map_err(|_| invalid())?;
+    let namespace = desc.namespace_bytes.as_ref().map_err(|_| locate_error!(invalid()))?;
     Ok(JobAcquisitionReference {
         target_id: context.target.telemetry_id()?,
         member_id,
@@ -120,7 +120,7 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
     match entry.placement {
         JobExecutionPlacement::Utc => {
             let JobExecutionTime::Utc { started_at, reported_until } = &entry.time else {
-                return Some(Err(invalid()));
+                return Some(Err(locate_error!(invalid())));
             };
             Some((|| {
                 let subject = entry.reference.key()?;
@@ -148,7 +148,7 @@ fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
             let Some((observed_from, observed_until)) =
                 crate::views::mssql::agent_jobs::executions::active_window_bounds(&entry.time)
             else {
-                return Some(Err(invalid()));
+                return Some(Err(locate_error!(invalid())));
             };
             Some((|| {
                 let subject = entry.reference.key()?;

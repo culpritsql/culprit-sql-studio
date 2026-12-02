@@ -3,7 +3,7 @@ use culprit_core::{
     AutomaticTuningOption, Error, Result, SourceOutcome, SourceState, TuningExplanation, TuningReport,
     facts::{EngineFact, MssqlFact},
     i18n::{Message, MessageValue},
-    message,
+    locate_error, message,
     telemetry::{
         CollectionBudget, NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningFact, TuningObservation,
     },
@@ -66,7 +66,7 @@ enum Detail<'a> {
 
 fn validate<'a>(rows: &[&'a TuningObservation], sources: &[SourceOutcome]) -> Result<Vec<Case<'a>>> {
     if rows.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut source_names = BTreeSet::new();
     for source in sources {
@@ -79,14 +79,14 @@ fn validate<'a>(rows: &[&'a TuningObservation], sources: &[SourceOutcome]) -> Re
                 rows.iter().filter(|row| row.source == source.source).map(|row| row.source.as_str()),
             )
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let mut keys = BTreeSet::new();
     rows.iter()
         .map(|&row| {
             if !row.is_valid() || !keys.insert((&row.source, row.fact.key())) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let detail = match &row.fact {
                 TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningAutomaticOption(value))) => {
@@ -96,12 +96,12 @@ fn validate<'a>(rows: &[&'a TuningObservation], sources: &[SourceOutcome]) -> Re
                     Detail::Recommendation(value)
                 }
                 TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningForcedPlan(native))) => {
-                    Detail::Forced { native, failures: native.failures.parse().map_err(|_| invalid())? }
+                    Detail::Forced { native, failures: native.failures.parse().map_err(|_| locate_error!(invalid()))? }
                 }
                 TuningFact::Engine(EngineFact::Mssql(MssqlFact::MssqlTuningQueryHint(native))) => {
-                    Detail::Hint { native, failures: native.failures.parse().map_err(|_| invalid())? }
+                    Detail::Hint { native, failures: native.failures.parse().map_err(|_| locate_error!(invalid()))? }
                 }
-                _ => return Err(invalid()),
+                _ => return Err(locate_error!(invalid())),
             };
             Ok(Case { row, detail })
         })

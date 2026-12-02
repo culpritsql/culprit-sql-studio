@@ -4,7 +4,7 @@
 use culprit_core::operations::MemoryFailureSnapshot;
 use culprit_core::telemetry::MssqlOutOfMemoryObservation;
 use culprit_core::{
-    Error, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, format, key, t,
+    Error, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, format, key, locate_error, t,
 };
 
 /// Scan and authenticated resource readback use the same native facts and source qualification. Capture bounds
@@ -62,7 +62,7 @@ fn validate_input(evidence: &MemoryFailureSnapshot, source: Option<&SourceOutcom
                 && matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable))
     });
     if !evidence.is_valid() || inconsistent_source {
-        return Err(Error::invalid(t!("view.memory_failures.invalid_capture")));
+        return Err(locate_error!(Error::invalid(t!("view.memory_failures.invalid_capture"))));
     }
     Ok(())
 }

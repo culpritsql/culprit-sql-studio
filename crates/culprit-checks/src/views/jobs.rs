@@ -1,7 +1,7 @@
 //! Native scheduler points and retained run outcomes share one explanation, without historical ownership joins.
 use culprit_core::{
     Error, JobEntry, JobEntryKind, JobExecutionProjection, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
-    SourceOutcome, SourceState, facts::EngineFact, t, telemetry::*,
+    SourceOutcome, SourceState, facts::EngineFact, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeMap;
 pub(crate) mod executions;
@@ -20,7 +20,7 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Jobs
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
-    let desc = executions::descriptor(read).ok_or_else(invalid)?;
+    let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
     match desc.context.target.snapshot_namespace_comparison(snapshot) {
         culprit_core::Comparison::Compatible => explain(read).map(Some),
         culprit_core::Comparison::Incompatible(culprit_core::ComparisonReason::UnknownIdentity) => {
@@ -29,7 +29,7 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Jobs
                 Some(report)
             })
         }
-        _ => Err(Error::invalid(t!("view.jobs.invalid"))),
+        _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
     }
 }
 
@@ -38,13 +38,13 @@ pub fn explain(fact: &EngineFact) -> Result<JobsReport> {
 }
 pub fn explain_bounded(fact: &EngineFact, max_entries: usize) -> Result<JobsReport> {
     if !fact.is_valid_jobs_read() {
-        return Err(Error::invalid(t!("view.jobs.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     let executions = executions::project(fact, max_entries)?;
     let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
         .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions))
         .or_else(|| crate::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
-        .ok_or_else(invalid)??;
+        .ok_or_else(|| locate_error!(invalid()))??;
     report.limitations.push(t!("view.jobs.execution.limit.records"));
     report.limitations.push(t!("view.jobs.execution.limit.cause"));
     report.limitations.push(t!(
@@ -57,7 +57,7 @@ pub fn explain_bounded(fact: &EngineFact, max_entries: usize) -> Result<JobsRepo
 /// Native records only. Read completion and native source coverage remain independent.
 pub fn execution_projection(read: &EngineFact) -> Result<JobExecutionProjection> {
     if !read.is_valid_jobs_read() {
-        return Err(Error::invalid(t!("view.jobs.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
     executions::project(read, MAX_JOB_EXECUTION_ENTRIES)
 }

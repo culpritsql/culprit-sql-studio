@@ -1,7 +1,7 @@
 //! One interpretation of the exact original runtime roster. Empty/partial rows never establish index health.
 use culprit_core::{
     FullTextPopulationEntry, FullTextPopulationOrigin, FullTextPopulationReport, Metric, Result, SourceOutcome,
-    SourceState, format, t, telemetry::*,
+    SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 
@@ -12,7 +12,7 @@ pub struct FullTextPopulationEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<FullTextPopulationReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(FullTextPopulationEvidence {
         source: &read.description,
@@ -33,10 +33,10 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
             })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let [coverage] = snapshot.sources.as_slice() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut keys = BTreeSet::new();
     let mut positions = BTreeSet::new();
@@ -46,7 +46,7 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
             culprit_core::facts::MssqlFact::MssqlFullTextPopulation(point),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !row.is_valid()
             || !point.fits_source(evidence.source)
@@ -54,12 +54,12 @@ pub fn explain(evidence: FullTextPopulationEvidence<'_>) -> Result<FullTextPopul
             || !positions.insert(point.position)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         points.push((*row, point.as_ref()));
     }
     if points.len() > coverage.records as usize || evidence.read_complete && points.len() != coverage.records as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let missing = !evidence.read_complete || points.len() != coverage.records as usize;
     let state = if missing {

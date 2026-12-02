@@ -1,5 +1,5 @@
 use culprit_core::{
-    Result,
+    Result, locate_error,
     telemetry::{StatementGrantSnapshot, StatementGrantStatistics},
 };
 
@@ -32,7 +32,7 @@ pub(crate) enum GrantUse {
 /// Keep every read separate. Even matching cache identities do not make overlapping reads additive.
 pub(crate) fn read_cases(snapshot: &StatementGrantSnapshot, read_complete: bool) -> Result<Vec<GrantCase<'_>>> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(super::invalid());
+        return Err(locate_error!(super::invalid()));
     }
     let snapshot_key = snapshot.key()?;
     snapshot

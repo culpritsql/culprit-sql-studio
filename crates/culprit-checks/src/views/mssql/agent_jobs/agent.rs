@@ -1,5 +1,6 @@
 //! A retained failure is historical; Agent service/session and reported job activity never identify a SQL owner.
 use super::*;
+use culprit_core::locate_error;
 
 pub(crate) fn explain(
     read: &MssqlAgentJobsSnapshot,
@@ -8,7 +9,7 @@ pub(crate) fn explain(
     executions: JobExecutionProjection,
 ) -> Result<JobsReport> {
     if !read.is_valid_read(read_complete) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut rows = read.observations.iter().collect::<Vec<_>>();
     rows.sort_by(|left, right| {
@@ -131,7 +132,7 @@ fn entry(row: &culprit_core::Observation) -> Result<JobEntry> {
             t!("view.mssql_agent_jobs.context.explanation"),
             context_metrics(point),
         ),
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     Ok(JobEntry {
         source: row.source.to_string(),

@@ -2,7 +2,8 @@
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CompletedSpillEntry, CompletedSpillReference, CompletedSpillReport, CompletedSpillState,
-    CompletedSpillStatementBinding, Engine, Metric, Result, SourceOutcome, SourceState, format, key, t, telemetry::*,
+    CompletedSpillStatementBinding, Engine, Metric, Result, SourceOutcome, SourceState, format, key, locate_error, t,
+    telemetry::*,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,7 +45,7 @@ pub fn explain(
                             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
                         )
                     })
-                    .ok_or_else(invalid)?
+                    .ok_or_else(|| locate_error!(invalid()))?
                     .dataset,
             )
         })
@@ -52,7 +53,7 @@ pub fn explain(
     let index = binding::definitions(definitions.as_ref())?;
     let mut entries = Vec::with_capacity(runtime.rows.len());
     for row in runtime.rows {
-        let sample = row.runtime().ok_or_else(invalid)?;
+        let sample = row.runtime().ok_or_else(|| locate_error!(invalid()))?;
         let pages = sample.counters.get(&CachedRuntimeMetric::SpilledPages);
         let state = match pages {
             None => CompletedSpillState::Unavailable,
@@ -151,8 +152,8 @@ pub fn explain(
         context,
         sources: runtime.sources.to_vec(),
         read_complete: runtime.read_complete,
-        native_rows: runtime.source.observation.snapshot().ok_or_else(invalid)?.records,
-        observed_rows: runtime.rows.len().try_into().map_err(|_| invalid())?,
+        native_rows: runtime.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.records,
+        observed_rows: runtime.rows.len().try_into().map_err(|_| locate_error!(invalid()))?,
         definition_context,
         definition_sources: definitions.as_ref().map(|input| input.sources.to_vec()).unwrap_or_default(),
         definition_read_complete: definitions.as_ref().map(|input| input.read_complete),

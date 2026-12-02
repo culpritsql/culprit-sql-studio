@@ -1,5 +1,6 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
 use super::*;
+use culprit_core::locate_error;
 pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipelineReport) -> Result<Vec<Frame<'a>>> {
     let mut frames = Vec::new();
     for original in originals {
@@ -16,10 +17,12 @@ pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipe
         let read = original.operational()?;
         for native_coverage in &header.sources {
             let native_source = native_coverage.source.as_str();
-            let coverage = read.source_coverage(native_source).cloned().ok_or_else(invalid)?;
+            let coverage = read.source_coverage(native_source).cloned().ok_or_else(|| locate_error!(invalid()))?;
             let mut points = Vec::new();
             for row in &original.rows {
-                let TelemetryRecord::Operational(observation) = row.record else { return Err(invalid()) };
+                let TelemetryRecord::Operational(observation) = row.record else {
+                    return Err(locate_error!(invalid()));
+                };
                 if observation.source != coverage.source {
                     continue;
                 }
@@ -50,7 +53,7 @@ pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipe
             }
             let key = digest(
                 &serde_json::to_vec(&(&original.source.target, &original.source.source, &coverage.source))
-                    .map_err(|_| invalid())?,
+                    .map_err(|_| locate_error!(invalid()))?,
             );
             frames.push(Frame {
                 original,

@@ -1,7 +1,8 @@
 //! Retained per-query compilation measurements are historical facts, not a current allocation or recompile cause.
 use super::source_coverage;
 use culprit_core::{
-    CompilationExplanation, CompilationReport, Error, Metric, Result, SourceOutcome, SourceState, format, key, t,
+    CompilationExplanation, CompilationReport, Error, Metric, Result, SourceOutcome, SourceState, format, key,
+    locate_error, t,
     telemetry::{MAX_QUERY_COMPILATION_OBSERVATIONS, MssqlQueryCompilation},
 };
 use std::collections::BTreeSet;
@@ -118,20 +119,20 @@ fn qualified_cases<'a>(
     if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     observations
         .iter()
         .map(|observation| {
             if !observation.is_valid() || !keys.insert(&observation.key) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlQueryCompilation(native),
             )) = &observation.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             let statement = definitions
                 .map(|definitions| definitions.resolve(native))
@@ -145,8 +146,8 @@ fn qualified_cases<'a>(
             Ok(QueryCompilation {
                 observation,
                 native,
-                count: native.compilations.parse().map_err(|_| invalid())?,
-                first_compile_at: native.first_compile_at().map_err(|_| invalid())?,
+                count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
+                first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
                 recompile,
                 statement,
             })
@@ -235,7 +236,7 @@ fn validate_context(context: Option<&culprit_core::telemetry::NativeReadContext>
             || context.target.database().is_none()
             || context.partition != culprit_core::telemetry::SourcePartition::Target
     }) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }

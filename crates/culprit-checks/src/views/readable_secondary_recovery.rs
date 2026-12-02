@@ -1,12 +1,12 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
-use culprit_core::{Result, telemetry::*};
+use culprit_core::{Result, locate_error, telemetry::*};
 
 pub fn explain(
     answer: &ReadableSecondaryRecoveryAnswer,
     observation: Option<&culprit_core::Observation>,
 ) -> Result<ReadableSecondaryRecoveryReport> {
     if !answer.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = ReadableSecondaryRecoveryReport {
         source_state: answer.source_state,
@@ -26,7 +26,7 @@ pub fn explain(
     }
     let Some(observation) = observation else { return Ok(report) };
     if !observation.is_valid() || !answer.matches_observation(observation) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let request_end = if let Some(result) =
         crate::views::postgres::readable_secondary_recovery::try_apply(answer, &observation.body, &mut report)
@@ -37,7 +37,7 @@ pub fn explain(
     {
         result?
     } else {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     if request_end != BlockingRequestState::SameStatement {
         report.limitations.push(culprit_core::t!("view.secondary_recovery.limit.request"));

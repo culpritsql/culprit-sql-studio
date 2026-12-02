@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::{
     NumaNodeEntry, NumaNodeField, NumaNodeFieldAvailability as Availability, NumaNodePopulationReport, NumaNodeReport,
-    ResetMarker,
+    ResetMarker, locate_error,
 };
 use std::collections::BTreeSet;
 const DISPLAY_NODES: usize = 256;
@@ -12,29 +12,35 @@ pub(super) fn explain_source(
     complete: bool,
 ) -> Result<InstanceResourceReport> {
     if !numa_node_header_is_valid(source) || rows.iter().any(|row| !row.is_valid()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if rows.len() > header.records as usize || complete && rows.len() != header.records as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut populations = Vec::new();
     for kind in MssqlNumaNodeKind::ALL {
-        let coverage = header.sources.iter().find(|coverage| coverage.source == kind.source()).ok_or_else(invalid)?;
+        let coverage = header
+            .sources
+            .iter()
+            .find(|coverage| coverage.source == kind.source())
+            .ok_or_else(|| locate_error!(invalid()))?;
         let native_rows = rows.iter().filter(|row| row.source == kind.source()).collect::<Vec<_>>();
         if native_rows.len() > coverage.records as usize
             || complete && native_rows.len() != coverage.records as usize
             || !native_rows.is_empty() && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut unique = BTreeSet::new();
         let mut entries = Vec::new();
         for row in &native_rows {
-            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
+            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
+                return Err(locate_error!(invalid()));
+            };
             let point = MssqlNumaNodePoint::from_sample(sample)?;
             if point.kind() != kind || !unique.insert(point.node_id()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             if entries.len() < DISPLAY_NODES {
                 entries.push(entry(&point)?)
@@ -62,7 +68,7 @@ pub(super) fn explain_source(
         });
     }
     if rows.iter().any(|row| !MssqlNumaNodeKind::ALL.into_iter().any(|kind| row.source == kind.source())) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = super::unavailable();
     report.title = t!("view.numa_nodes.title");
@@ -100,7 +106,7 @@ fn entry(point: &MssqlNumaNodePoint<'_>) -> Result<NumaNodeEntry> {
             MssqlNativeFieldValue::Observed(value) => (Some(value.into()), Availability::Observed),
             MssqlNativeFieldValue::NativeNull => (None, Availability::NativeNull),
             MssqlNativeFieldValue::ColumnUnavailable => (None, Availability::ColumnUnavailable),
-            MssqlNativeFieldValue::Unqualified { .. } => return Err(invalid()),
+            MssqlNativeFieldValue::Unqualified { .. } => return Err(locate_error!(invalid())),
         };
         let (unit, nature, reset) = match field.kind {
             MssqlNativeFieldKind::Counter { unit, nature } => (Some(unit), Some(nature), Some(ResetMarker::Unknown)),
@@ -176,7 +182,7 @@ fn label(name: &str) -> Result<String> {
         "shared_memory_committed_kb" => t!("view.numa_nodes.field.shared_memory_committed_kb"),
         "foreign_committed_kb" => t!("view.numa_nodes.field.foreign_committed_kb"),
         "target_kb" => t!("view.numa_nodes.field.target_kb"),
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     })
 }
 fn invalid() -> culprit_core::Error {

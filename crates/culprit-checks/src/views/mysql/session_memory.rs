@@ -1,7 +1,7 @@
 //! Tracked session allocations and independently observed statement context never establish an allocating query.
 use crate::views::{memory_participants, source_coverage};
 use culprit_core::{
-    Error, MemoryParticipantExplanation, MemoryParticipantsReport, Result, SourceOutcome, format, key, t,
+    Error, MemoryParticipantExplanation, MemoryParticipantsReport, Result, SourceOutcome, format, key, locate_error, t,
     telemetry::{MAX_SESSION_MEMORY_OBSERVATIONS, SessionMemoryObservation},
 };
 use std::collections::BTreeSet;
@@ -54,18 +54,18 @@ fn validate<'a>(
     if observations.len() > MAX_SESSION_MEMORY_OBSERVATIONS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     observations
         .iter()
         .map(|observation| {
             if !observation.is_valid() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let key = observation.key()?;
             if !keys.insert(key.clone()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(Participant { observation, key })
         })

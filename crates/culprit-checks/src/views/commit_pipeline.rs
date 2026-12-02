@@ -1,5 +1,5 @@
 //! One pure point interpretation over supplied originals. Source authentication and acquisition remain upstream.
-use culprit_core::{telemetry::*, *};
+use culprit_core::{locate_error, telemetry::*, *};
 use std::collections::BTreeSet;
 mod facts;
 mod increases;
@@ -23,14 +23,14 @@ impl Original<'_> {
             || !self.source.partition_is_consistent()
             || self.original.source_scope_id != self.source.captured_range()?.scope_id
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut ordinals = BTreeSet::new();
         for row in &self.rows {
             if row.reference.capture_ref() != *self.original
                 || !ordinals.insert((row.reference.batch_id.clone(), row.reference.row_ordinal))
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             row.reference.validate_canonical_record(self.source, row.record)?;
         }
@@ -56,7 +56,7 @@ impl Original<'_> {
             .iter()
             .map(|row| match row.record {
                 TelemetryRecord::Operational(point) => Ok(point.clone()),
-                _ => Err(invalid()),
+                _ => Err(locate_error!(invalid())),
             })
             .collect::<Result<Vec<_>>>()?;
         CapturedOperationalRead::captured(
@@ -72,19 +72,19 @@ impl Original<'_> {
 /// `primary` is one exact native Activity row, not a caller-selected display key or a SQL-text match.
 pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> Result<CommitPipelineReport> {
     if originals.len() > MAX_DERIVED_CAPTURES || !primary.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut captures = BTreeSet::new();
     for original in originals {
         original.validate()?;
         if !captures.insert(original.original.key()?) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let selected = originals.iter().filter(|original| *original.original == primary.capture_ref()).collect::<Vec<_>>();
-    let [original] = selected.as_slice() else { return Err(invalid()) };
-    let row = original.rows.iter().find(|row| row.reference == *primary).ok_or_else(invalid)?;
-    let TelemetryRecord::Activity(actor) = row.record else { return Err(invalid()) };
+    let [original] = selected.as_slice() else { return Err(locate_error!(invalid())) };
+    let row = original.rows.iter().find(|row| row.reference == *primary).ok_or_else(|| locate_error!(invalid()))?;
+    let TelemetryRecord::Activity(actor) = row.record else { return Err(locate_error!(invalid())) };
     let rows = original
         .rows
         .iter()
@@ -92,7 +92,7 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
             TelemetryRecord::Activity(observation) => {
                 Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
             }
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(original.source, &rows, original.read_complete)?;
@@ -129,7 +129,7 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
         source_state: frame.native().coverage.state,
         read_complete: original.read_complete,
         native_rows: frame.native().native_rows,
-        observed_rows: u32::try_from(rows.len()).map_err(|_| invalid())?,
+        observed_rows: u32::try_from(rows.len()).map_err(|_| locate_error!(invalid()))?,
         actor: actor.key.clone(),
         statement: actor.statement_identity.clone(),
         native_wait,

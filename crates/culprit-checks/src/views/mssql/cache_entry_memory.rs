@@ -6,7 +6,7 @@ pub use comparison::{CacheEntryMemoryEvidence, compare};
 use super::source_coverage;
 use culprit_core::{
     CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, Error, Metric, Result,
-    SourceOutcome, SourceState, format, key, t,
+    SourceOutcome, SourceState, format, key, locate_error, t,
     telemetry::{
         CacheEntryStatement, CollectionTarget, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemory, NativeReadContext,
         ObservationBounds, SourcePartition, canonical_time,
@@ -74,9 +74,10 @@ fn validate<'a>(
         || observations.len() > MAX_CACHE_ENTRY_STATEMENTS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
+    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let mut keys = BTreeSet::new();
     let mut handles = BTreeSet::new();
     let mut point = None;
@@ -86,7 +87,7 @@ fn validate<'a>(
             culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
         )) = &observation.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let at = canonical_time(&entry.observed_at)?;
         if !observation.is_valid()
@@ -95,7 +96,7 @@ fn validate<'a>(
             || !handles.insert(entry.plan_handle.to_ascii_lowercase())
             || point.as_ref().is_some_and(|point| point != &at)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         point = Some(at);
         entries.push((*observation, entry.as_ref()));

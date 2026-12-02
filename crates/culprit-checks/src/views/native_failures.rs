@@ -1,7 +1,7 @@
 //! Source-owned error identifiers explain retained diagnostics without assigning a current query or resource owner.
 use culprit_core::{
     Error, Result, RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact,
-    format, t,
+    format, locate_error, t,
 };
 
 pub(crate) struct NativeFailureDescriptor<'a> {
@@ -23,14 +23,15 @@ pub(crate) fn primary_source(fact: &EngineFact) -> Option<&str> {
 }
 
 pub fn explain(evidence: &EngineFact, source: Option<&SourceOutcome>) -> Result<RetainedFailureReport> {
-    let desc = descriptor(evidence).ok_or_else(|| Error::invalid(t!("view.native_failures.invalid_capture")))?;
+    let desc = descriptor(evidence)
+        .ok_or_else(|| locate_error!(Error::invalid(t!("view.native_failures.invalid_capture"))))?;
     let inconsistent_source = source.is_some_and(|source| {
         source.source != desc.source
             || (!desc.entries.is_empty()
                 && matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable))
     });
     if !desc.is_valid || inconsistent_source {
-        return Err(Error::invalid(t!("view.native_failures.invalid_capture")));
+        return Err(locate_error!(Error::invalid(t!("view.native_failures.invalid_capture"))));
     }
     let mut limitations = vec![
         t!("view.native_failures.limit.coverage"),

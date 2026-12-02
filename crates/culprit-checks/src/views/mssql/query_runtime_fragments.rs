@@ -1,6 +1,8 @@
 //! Source-free runtime details never reconstruct last values, pooled deviation, allocation owners or causes.
 use crate::views::native_statistics;
-use culprit_core::{Metric, Result, Snapshot, SourceState, format, key, query_runtime_report::*, t, telemetry::*};
+use culprit_core::{
+    Metric, Result, Snapshot, SourceState, format, key, locate_error, query_runtime_report::*, t, telemetry::*,
+};
 pub const MAX_QUERY_RUNTIME_DETAIL_ENTRIES: usize = 256;
 pub fn explain_recorded(original: &RecordedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     match original {
@@ -13,7 +15,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<QueryRuntimeFragme
 }
 pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryRuntimeFragmentReport> {
     if !read.is_valid() || read.stream() != Some(TelemetryStream::QueryRuntime) {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let observed = read.rows.len();
     let limited = observed > MAX_QUERY_RUNTIME_DETAIL_ENTRIES;
@@ -52,7 +54,7 @@ pub fn explain(read: &CapturedQueryHistoryRead) -> Result<QueryRuntimeFragmentRe
             selected = format::digits(
                 read.read
                     .captured_rows(TelemetryStream::QueryRuntime)
-                    .ok_or_else(|| CollectionStop::InvalidPage.error())?
+                    .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?
                     .to_string()
             )
         ),
@@ -90,7 +92,7 @@ pub fn unavailable(reason: &culprit_core::i18n::Message) -> QueryRuntimeFragment
     }
 }
 fn entry(row: &CapturedQueryHistoryRow) -> Result<QueryRuntimeFragmentEntry> {
-    let runtime = row.fragment.runtime().ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    let runtime = row.fragment.runtime().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     Ok(QueryRuntimeFragmentEntry {
         reference: row.reference.clone(),
         native: runtime.key.clone(),

@@ -1,7 +1,7 @@
 //! Pure original change-feed context. Errors are retained cache rows, never unique events or exclusive causes.
 use culprit_core::{
     ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ChangeFeedReport, ErrorCode, Result, SourceState,
-    format, t, telemetry::*,
+    format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 pub struct ChangeFeedEvidence<'a> {
@@ -11,7 +11,7 @@ pub struct ChangeFeedEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ChangeFeedReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     explain(ChangeFeedEvidence {
         source: &read.description,

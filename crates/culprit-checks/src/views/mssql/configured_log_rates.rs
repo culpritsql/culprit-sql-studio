@@ -1,7 +1,7 @@
 //! Configured rates retain separate native limits; no utilization, current limiter or query cause is inferred.
 use culprit_core::{
     Comparison, ComparisonReason, ConfiguredLogRateEntry, ConfiguredLogRateReport, ConfiguredLogRateScope, Metric,
-    Result, SourceState, format, t, telemetry::ConfiguredLogRateRead,
+    Result, SourceState, format, locate_error, t, telemetry::ConfiguredLogRateRead,
 };
 
 pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<ConfiguredLogRateReport>> {
@@ -14,13 +14,13 @@ pub fn explain_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Option<Conf
             report.limitations.push(t!("view.observations.limit.namespace"));
             Some(report)
         }),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }
 
 pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<ConfiguredLogRateReport> {
     if !read.is_valid_read(read_complete) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let point = read.observation.as_deref();
     let mut limitations = vec![

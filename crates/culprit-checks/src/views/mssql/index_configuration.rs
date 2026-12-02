@@ -2,7 +2,7 @@
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
     Engine, IndexConfigurationEntry, IndexConfigurationField, IndexConfigurationReport, PartitionConfigurationEntry,
-    Result, Snapshot, SourceOutcome, SourceState, format, key, source_id, t, telemetry::*,
+    Result, Snapshot, SourceOutcome, SourceState, format, key, locate_error, source_id, t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_PARTITIONS: usize = 16;
@@ -16,7 +16,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
             for index in &snapshot.indexes {
                 if let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) {
                     if !configuration.is_for_index(index) {
-                        return Err(invalid());
+                        return Err(locate_error!(invalid()));
                     }
                     configurations.push((configuration, None));
                 }
@@ -26,7 +26,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
             for table in &snapshot.tables {
                 if let Some(configuration) = table.mssql.as_ref().and_then(|m| m.heap_configuration.as_deref()) {
                     if !configuration.is_for_table(table) {
-                        return Err(invalid());
+                        return Err(locate_error!(invalid()));
                     }
                     configurations.push((configuration, None));
                 }
@@ -40,7 +40,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
     if snapshot.server.engine != Engine::Mssql
         || !super::source_coverage::consistent_source(source, configurations.iter().map(|_| expected_source))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = render(dataset, &configurations, source, None)?;
     report.observed_rows = configurations.len() as u32;
@@ -50,7 +50,7 @@ pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result
 pub fn explain_index(snapshot: &Snapshot, index: &culprit_core::IndexStat) -> Result<Option<IndexConfigurationReport>> {
     let Some(configuration) = index.mssql.as_ref().and_then(|m| m.configuration.as_deref()) else { return Ok(None) };
     if !configuration.is_for_index(index) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     selected(snapshot, SnapshotDataset::Indexes, configuration).map(Some)
 }
@@ -59,7 +59,7 @@ pub fn explain_heap(snapshot: &Snapshot, table: &culprit_core::TableStat) -> Res
         return Ok(None);
     };
     if !configuration.is_for_table(table) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     selected(snapshot, SnapshotDataset::Tables, configuration).map(Some)
 }
@@ -71,16 +71,16 @@ fn selected(
     let source_id = source_name(dataset)?;
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
     if snapshot.server.engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id]) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     render(dataset, &[(configuration, None)], source, None)
 }
 
 pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexConfigurationReport> {
-    let native = evidence.description.observation.snapshot().ok_or_else(invalid)?;
+    let native = evidence.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let dataset = native.dataset;
     let context = evidence.validate(dataset)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let mut configurations = Vec::new();
     let mut missing = 0;
     for row in evidence.observations {
@@ -94,7 +94,7 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexConfigurationR
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::MssqlTable(_),
             )) => continue,
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         if let Some(configuration) = configuration {
             configurations.push((configuration, Some(row.key.as_str())));
@@ -218,7 +218,7 @@ pub(super) fn entry(
     reference: Option<&str>,
 ) -> Result<IndexConfigurationEntry> {
     if !configuration.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut fields = Vec::new();
     if let Some(options) = &configuration.options {
@@ -356,7 +356,7 @@ fn source_name(dataset: SnapshotDataset) -> Result<&'static str> {
     match dataset {
         SnapshotDataset::Tables => Ok(source_id::TABLES),
         SnapshotDataset::Indexes => Ok(source_id::INDEXES),
-        _ => Err(invalid()),
+        _ => Err(locate_error!(invalid())),
     }
 }
 fn invalid() -> culprit_core::Error {

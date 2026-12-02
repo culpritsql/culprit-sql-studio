@@ -1,7 +1,7 @@
 //! Observed wait targets explain affected requests, never transient latch holders or an exclusive cause.
 use culprit_core::{
     Error, PageWaitActivityEvidence, PageWaitBlockingIssue, PageWaitBlockingParticipation, PageWaitExplanation,
-    PageWaitReport, Result, SourceOutcome, SourceState, WaitResourceKind, format, key,
+    PageWaitReport, Result, SourceOutcome, SourceState, WaitResourceKind, format, key, locate_error,
     page_wait_blocking_participation,
     page_wait_report::{PageWaitRecordedIncident, PageWaitRecordedRequest},
     t,
@@ -87,7 +87,7 @@ fn recorded_incident(activity: PageWaitActivityEvidence<'_>) -> Result<Option<Pa
 
 fn recorded_request(frame: &ActivityFrameEvidence<'_>, row: ActivityFrameRow<'_>) -> Result<PageWaitRecordedRequest> {
     // The evidence owner selected this actual canonical row. Neither a focus copy nor a later requester lends SQL.
-    let original = row.reference.ok_or_else(invalid)?.clone();
+    let original = row.reference.ok_or_else(|| locate_error!(invalid()))?.clone();
     let sql = match &row.observation.statement {
         DefinitionPayload::Available { text, .. } => DefinitionPayload::sql(text, frame.source().target.engine()),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
@@ -167,23 +167,23 @@ fn validate<'a>(
         }
     });
     if observations.len() > MAX_PAGE_WAIT_OBSERVATIONS || source_conflict {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     observations
         .iter()
         .map(|observation| {
             if !observation.is_valid() || expected_source != Some(observation.source.as_str()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let key = observation.key()?;
             if !keys.insert(key.clone()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let wait = match observation.observed_wait().resource.kind {
                 WaitResourceKind::MemoryPage => WaitKind::Memory,
                 WaitResourceKind::PageIo => WaitKind::Io,
-                _ => return Err(invalid()),
+                _ => return Err(locate_error!(invalid())),
             };
             let index = observation.index_operations.as_ref().map(|point| index_point(point, wait));
             let investigation = Investigation::for_observation(observation, wait);

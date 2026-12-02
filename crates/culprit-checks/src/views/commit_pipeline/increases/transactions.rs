@@ -1,5 +1,6 @@
 //! An increase belongs to one selected native transaction lifetime, never to its current or previous SQL.
 use super::*;
+use culprit_core::locate_error;
 struct Point<'a> {
     original: &'a Original<'a>,
     context: NativeReadContext,
@@ -148,7 +149,7 @@ fn actor(
                 TelemetryRecord::Activity(observation) => {
                     Ok(ActivityFrameRow { observation, reference: Some(&row.reference) })
                 }
-                _ => Err(invalid()),
+                _ => Err(locate_error!(invalid())),
             })
             .collect::<Result<Vec<_>>>()?;
         let frame = ActivityFrameEvidence::new(original.source, &rows, true)?;

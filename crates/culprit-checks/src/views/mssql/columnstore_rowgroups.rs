@@ -1,7 +1,7 @@
 //! The exact selected catalog population remains independent of index health, pressure and physical-stats claims.
 use culprit_core::{
-    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, Metric, Result, SourceOutcome, SourceState, format, t,
-    telemetry::*,
+    ColumnstoreRowgroupEntry, ColumnstoreRowgroupReport, Metric, Result, SourceOutcome, SourceState, format,
+    locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 
@@ -12,7 +12,7 @@ pub struct ColumnstoreRowgroupEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRowgroupReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(ColumnstoreRowgroupEvidence {
         source: &read.description,
@@ -32,9 +32,9 @@ pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreR
             })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
-    let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
+    let [coverage] = snapshot.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let mut keys = BTreeSet::new();
     let mut points = Vec::new();
     for row in evidence.observations {
@@ -42,19 +42,19 @@ pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreR
             culprit_core::facts::MssqlFact::MssqlColumnstoreRowgroup(point),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !row.is_valid()
             || !point.fits_source(evidence.source)
             || !keys.insert(&row.key)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         points.push((*row, point.as_ref()));
     }
     if points.len() > coverage.records as usize || evidence.read_complete && points.len() != coverage.records as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let missing = !evidence.read_complete || points.len() != coverage.records as usize;
     let state = if missing {

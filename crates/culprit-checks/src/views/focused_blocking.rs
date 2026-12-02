@@ -1,7 +1,7 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
 mod metadata_queue;
 mod output_retention;
-use culprit_core::{BlockingReport, Error, Result, SourceState, format, t, telemetry::*};
+use culprit_core::{BlockingReport, Result, SourceState, format, locate_error, t, telemetry::*};
 
 pub fn explain(
     source: &CollectionDescription,
@@ -18,7 +18,7 @@ pub fn explain(
     {
         (snapshot, &result.request)
     } else {
-        return Err(invalid());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
     let relationships = ActivityEvidence::blocking_observations(&observations)?;
@@ -119,10 +119,6 @@ fn summary(result: &ActivityBlockingFocusResult, observed: usize, native: u32, e
             }
         },
     }
-}
-
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
 }
 
 #[cfg(test)]

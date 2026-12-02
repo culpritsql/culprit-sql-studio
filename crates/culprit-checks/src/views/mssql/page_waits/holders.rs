@@ -1,5 +1,5 @@
 use culprit_core::{
-    Error, Result, SourceOutcome, SourceState,
+    Error, Result, SourceOutcome, SourceState, locate_error,
     page_wait_report::{PageTaskHolderBound, PageTaskHolderExplanation, PageTaskHolderReport},
     t,
     telemetry::*,
@@ -26,7 +26,7 @@ pub fn explain_task_holders(
                 matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
             })
     {
-        return Err(Error::invalid(t!("view.page_holders.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.page_holders.invalid"))));
     }
     let mut limitations = vec![
         t!("view.page_holders.limit.point"),

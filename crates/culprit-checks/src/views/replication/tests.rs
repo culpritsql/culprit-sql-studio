@@ -64,7 +64,12 @@ fn the_same_original_point_supplies_one_exact_reference_and_does_not_gain_a_sql_
 fn an_archive_gap_cannot_rewrite_native_membership_counts_or_permission_failure_as_empty() {
     let mut input = snapshot(vec![slot("consumer-a", "lost")]);
     input.observations.clear();
-    assert!(explain(&input, true).is_err());
+    let error = explain(&input, true).unwrap_err();
+    assert_eq!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()), Some("view.replication.read"));
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(Error::invalid(t!("view.replication.invalid"))).unwrap(),
+    );
     let report = explain(&input, false).unwrap();
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (1, 0, 0));
     assert_eq!(report.sources[0].state, SourceState::Partial);

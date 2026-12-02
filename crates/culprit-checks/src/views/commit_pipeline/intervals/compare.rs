@@ -1,9 +1,10 @@
 //! Unique source-capture brackets precede exact native population matching; no older agreeable fallback.
 use super::*;
 use CommitPipelineIntervalIssue as Issue;
+use culprit_core::locate_error;
 
 pub(super) fn append(frames: &[Frame<'_>], report: &mut CommitPipelineReport) -> Result<()> {
-    let at = instant(&report.observed_at).ok_or_else(invalid)?;
+    let at = instant(&report.observed_at).ok_or_else(|| locate_error!(invalid()))?;
     if frames.iter().any(|frame| {
         instant(frame.observed_from).is_some_and(|from| from < at)
             && instant(frame.observed_until).is_some_and(|until| until > at)

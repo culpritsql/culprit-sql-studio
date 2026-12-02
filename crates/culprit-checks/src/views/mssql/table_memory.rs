@@ -1,6 +1,7 @@
 //! One pure interpretation of the selected native table's current allocations, without pressure attribution.
 use culprit_core::{
-    Metric, Result, SourceOutcome, SourceState, TableMemoryOrigin, TableMemoryReport, format, t, telemetry::*,
+    Metric, Result, SourceOutcome, SourceState, TableMemoryOrigin, TableMemoryReport, format, locate_error, t,
+    telemetry::*,
 };
 
 pub struct TableMemoryEvidence<'a> {
@@ -10,7 +11,7 @@ pub struct TableMemoryEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<TableMemoryReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(TableMemoryEvidence {
         source: &read.description,
@@ -31,9 +32,9 @@ pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
             })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
-    let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
+    let [coverage] = snapshot.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let point = match evidence.observations {
         [] => None,
         [row] => {
@@ -41,21 +42,21 @@ pub fn explain(evidence: TableMemoryEvidence<'_>) -> Result<TableMemoryReport> {
                 culprit_core::facts::MssqlFact::MssqlTableMemory(point),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !row.is_valid()
                 || !point.fits_source(evidence.source)
                 || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Some(point.as_ref())
         }
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     let observed = u32::from(point.is_some());
     if observed > coverage.records || evidence.read_complete && observed != coverage.records {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let missing = !evidence.read_complete || observed != coverage.records;
     let state = if missing {

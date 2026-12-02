@@ -1,7 +1,7 @@
 //! One pure interpretation of original native Galera configuration and status; no database health grading.
 use culprit_core::{
     GaleraOrigin, GaleraReport, MeasurementScope, ReplicationEntry, ReplicationField, ReplicationFieldGroup,
-    ReplicationReference, Result, SourceOutcome, SourceState, format, t, telemetry::*,
+    ReplicationReference, Result, SourceOutcome, SourceState, format, locate_error, t, telemetry::*,
 };
 
 pub struct GaleraEvidence<'a> {
@@ -11,7 +11,7 @@ pub struct GaleraEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(GaleraEvidence {
         source: &read.description,
@@ -27,12 +27,12 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
         scope: Some(culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::GaleraScope { metadata })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if evidence.observations.len() > snapshot.records as usize
         || evidence.read_complete && evidence.observations.len() != snapshot.records as usize
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut entries = Vec::new();
     for row in evidence.observations {
@@ -40,10 +40,10 @@ pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
             culprit_core::facts::MysqlFact::MariadbGalera(point),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !row.is_valid() || !point.fits_source(evidence.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         entries.push(entry(row, point));
     }

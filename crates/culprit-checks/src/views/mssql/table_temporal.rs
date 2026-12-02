@@ -2,7 +2,7 @@
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
     Engine, Result, Snapshot, SourceOutcome, SourceState, TableStat, TableTemporalEntry, TableTemporalField,
-    TableTemporalReport, format, key, source_id, t, telemetry::*,
+    TableTemporalReport, format, key, locate_error, source_id, t, telemetry::*,
 };
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableTemporalReport>> {
@@ -31,14 +31,14 @@ fn qualified_table(
         return Ok(None);
     };
     if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     entry(&table.schema, &table.name, None, configuration).map(Some)
 }
 pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<TableTemporalReport> {
     let context = evidence.validate(SnapshotDataset::Tables)?;
-    let native = evidence.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let native = evidence.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let entries = evidence
         .observations
         .iter()
@@ -47,7 +47,7 @@ pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<TableTemporalReport
                 culprit_core::facts::MssqlFact::MssqlTable(table),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             entry(&table.schema, &table.name, Some(row.key.clone()), &table.temporal_configuration)
         })
@@ -76,7 +76,7 @@ fn entry(
 /// Both current-snapshot and authenticated-original entries call this same interpretation.
 pub fn configuration_fields(configuration: &MssqlTableTemporalConfiguration) -> Result<Vec<TableTemporalField>> {
     if !configuration.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(vec![
         field(

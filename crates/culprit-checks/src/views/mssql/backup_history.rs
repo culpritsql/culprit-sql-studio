@@ -1,5 +1,7 @@
 //! One original-source backup interpretation. Retained records establish neither recovery readiness nor query cause.
-use culprit_core::{BackupHistoryEntry, BackupHistoryReport, ErrorCode, Result, SourceState, format, t, telemetry::*};
+use culprit_core::{
+    BackupHistoryEntry, BackupHistoryReport, ErrorCode, Result, SourceState, format, locate_error, t, telemetry::*,
+};
 use std::collections::BTreeSet;
 
 pub struct BackupHistoryEvidence<'a> {
@@ -9,7 +11,7 @@ pub struct BackupHistoryEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<BackupHistoryReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(BackupHistoryEvidence {
         source: &read.description,
@@ -62,10 +64,10 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
             })),
     } = &evidence.source.observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let [coverage] = snapshot.sources.as_slice() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut points = Vec::new();
     let mut keys = BTreeSet::new();
@@ -75,7 +77,7 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
             culprit_core::facts::MssqlFact::MssqlBackupHistory(point),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !row.is_valid()
             || !point.fits_source(evidence.source)
@@ -83,7 +85,7 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
             || !keys.insert(&row.key)
             || !positions.insert(point.position)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         points.push((*row, point.as_ref()));
     }
@@ -91,7 +93,7 @@ fn validate<'a>(evidence: &BackupHistoryEvidence<'a>) -> Result<QualifiedEvidenc
         || evidence.read_complete && points.len() != coverage.records as usize
         || !backup_history_roster_is_unique(points.iter().map(|(_, point)| &point.record))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     points.sort_by_key(|(_, point)| point.position);
     Ok(QualifiedEvidence { context, scope, coverage, points })

@@ -1,5 +1,6 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::*;
+use culprit_core::locate_error;
 pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineReport) -> Result<()> {
     for original in originals {
         if !relevant_target(&original.source.target, &report.context) {
@@ -7,8 +8,8 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
         }
         report.examined_rows = report
             .examined_rows
-            .checked_add(u32::try_from(original.rows.len()).map_err(|_| invalid())?)
-            .ok_or_else(invalid)?;
+            .checked_add(u32::try_from(original.rows.len()).map_err(|_| locate_error!(invalid()))?)
+            .ok_or_else(|| locate_error!(invalid()))?;
         let Some(header) = original.source.observation.snapshot() else { continue };
         let context = original.context().ok();
         let binding = context
@@ -42,7 +43,7 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
         let read = original.operational()?;
         let references = read.captured_references()?;
         for (row, reference) in read.observations.iter().zip(references) {
-            let coverage = read.source_coverage(&row.source).ok_or_else(invalid)?;
+            let coverage = read.source_coverage(&row.source).ok_or_else(|| locate_error!(invalid()))?;
             let origin = CommitPipelineOriginal {
                 reference,
                 context: context.clone(),
@@ -77,7 +78,7 @@ fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut Co
         .iter()
         .map(|row| match row.record {
             TelemetryRecord::Replication(point) => Ok(point.clone()),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
     let snapshot = ReplicationSnapshot::from_source(original.source, observations)?;
@@ -93,9 +94,12 @@ fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut Co
                         if point.source == entry.reference.source && point.fact.key() == entry.reference.observation_key
                 )
             })
-            .ok_or_else(invalid)?;
-        let coverage =
-            snapshot.sources.iter().find(|source| source.source == entry.reference.source).ok_or_else(invalid)?;
+            .ok_or_else(|| locate_error!(invalid()))?;
+        let coverage = snapshot
+            .sources
+            .iter()
+            .find(|source| source.source == entry.reference.source)
+            .ok_or_else(|| locate_error!(invalid()))?;
         admit(
             report,
             CommitPipelineFact::Replica {

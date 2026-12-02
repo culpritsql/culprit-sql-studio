@@ -1,7 +1,7 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 use culprit_core::{
-    Error, ReplicationCondition, ReplicationEntry, ReplicationReport, Result, SourceOutcome, SourceState, format, t,
-    telemetry::*,
+    Error, ReplicationCondition, ReplicationEntry, ReplicationReport, Result, SourceOutcome, SourceState, format,
+    locate_error, t, telemetry::*,
 };
 
 pub(crate) mod support;
@@ -19,7 +19,7 @@ pub fn explain_bounded(
     max_entries: usize,
 ) -> Result<ReplicationReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(Error::invalid(t!("view.replication.invalid")));
+        return Err(locate_error!(Error::invalid(t!("view.replication.invalid")), "view.replication.read"));
     }
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
     let mut selected = snapshot

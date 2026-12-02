@@ -1,7 +1,7 @@
 use culprit_core::{
     ObservationBody, Result,
     facts::{EngineFact, MssqlFact},
-    t,
+    locate_error, t,
     telemetry::*,
 };
 
@@ -14,7 +14,7 @@ pub(crate) fn try_apply(
         return None;
     };
     if !point.matches_answer(answer) {
-        return Some(Err(CollectionStop::InvalidPage.error()));
+        return Some(Err(locate_error!(CollectionStop::InvalidPage.error())));
     }
     report.readers = point.native_blocking_readers();
     if point.before.is_some() && point.after.is_some() {

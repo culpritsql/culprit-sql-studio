@@ -1,6 +1,6 @@
 //! Compare complete authenticated originals only; matching reset/capacity endpoints do not prove continuity.
 use super::*;
-use culprit_core::{ProcessCpuIntervalReport, format};
+use culprit_core::{ProcessCpuIntervalReport, format, locate_error};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ pub(crate) fn explain(
         || !cpu_profile_header_is_valid(&first.description)
         || !cpu_profile_header_is_valid(&second.description)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let a = first.context()?;
     let b = second.context()?;
@@ -139,34 +139,36 @@ struct Pools<'a> {
 }
 impl<'a> Pools<'a> {
     fn from_original(read: &'a CapturedOperationalRead) -> Result<Self> {
-        let coverage = read.source_coverage(MSSQL_CPU_POOLS_SOURCE).ok_or_else(invalid)?;
+        let coverage = read.source_coverage(MSSQL_CPU_POOLS_SOURCE).ok_or_else(|| locate_error!(invalid()))?;
         if !read.read_complete
             || coverage.state != SourceState::Collected
             || !coverage.complete_scope
             || coverage.records == 0
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let context = read.context()?;
         let mut points = BTreeMap::new();
         let mut cohort = None;
         for row in read.observations.iter().filter(|row| row.source == MSSQL_CPU_POOLS_SOURCE) {
-            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else { return Err(invalid()) };
+            let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
+                return Err(locate_error!(invalid()));
+            };
             let point = MssqlCpuPoolPoint::from_original(sample, &context)?;
             let sampled = (point.sample_ticks(), point.host_processors(), point.observed_at());
             if cohort.replace(sampled).is_some_and(|prior| prior != sampled) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             if points.insert(point.pool_id(), point).is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         if points.len() != coverage.records as usize {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let (ticks, processors, _) = cohort.ok_or_else(invalid)?;
-        let ticks = native(ticks).ok_or_else(invalid)?;
-        let processors = native(processors).filter(|n| *n > 0).ok_or_else(invalid)?;
+        let (ticks, processors, _) = cohort.ok_or_else(|| locate_error!(invalid()))?;
+        let ticks = native(ticks).ok_or_else(|| locate_error!(invalid()))?;
+        let processors = native(processors).filter(|n| *n > 0).ok_or_else(|| locate_error!(invalid()))?;
         Ok(Self { points, ticks, processors })
     }
 }

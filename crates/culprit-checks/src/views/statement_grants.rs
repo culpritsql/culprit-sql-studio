@@ -3,7 +3,7 @@ use culprit_core::{
     Error, Metric, Result, SourceOutcome, SourceState, StatementGrantExplanation, StatementGrantRead,
     StatementGrantReport, Unit, format,
     i18n::{Message, MessageValue},
-    key, message, t,
+    key, locate_error, message, t,
     telemetry::{CollectionBudget, DefinitionPayload, SourceObservation, StatementGrantSnapshot},
 };
 use std::collections::BTreeSet;
@@ -32,12 +32,12 @@ pub fn explain_read(
         if !keys.insert(snapshot_key.clone())
             || entries.len().saturating_add(cases.len()) > CollectionBudget::upper_limits().max_snapshot_rows as usize
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let SourceObservation::Snapshot { snapshot: description, header: None, scope: None } =
             &snapshot.description.observation
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         reads.push(StatementGrantRead {
             snapshot_key,

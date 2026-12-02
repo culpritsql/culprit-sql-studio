@@ -1,7 +1,7 @@
 //! One interpretation for authenticated history, saved reports and every display surface.
 use culprit_core::{
     ManagedInstanceResourceField, ManagedInstanceResourceInterval, ManagedInstanceResourceReport, Result, SourceState,
-    format, t, telemetry::*,
+    format, locate_error, t, telemetry::*,
 };
 pub struct ManagedInstanceResourceEvidence<'a> {
     pub source: &'a CollectionDescription,
@@ -53,14 +53,14 @@ pub fn explain(evidence: ManagedInstanceResourceEvidence<'_>) -> Result<ManagedI
         report.limitations.push(stop.error().message);
     }
     for row in evidence.observations {
-        let native = row.mssql_managed_instance.as_ref().ok_or_else(invalid)?;
+        let native = row.mssql_managed_instance.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         report.intervals.push(interval(native, &history.layout));
     }
     Ok(report)
 }
 pub fn explain_captured(read: &CapturedManagedInstanceResourceRead) -> Result<ManagedInstanceResourceReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     explain(ManagedInstanceResourceEvidence {
         source: &read.description,

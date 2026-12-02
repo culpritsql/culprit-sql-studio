@@ -1,6 +1,7 @@
 //! One informational interpretation of recorded selected-database properties; no configuration advice is inferred.
 use culprit_core::{
-    DatabasePropertiesReport, DatabasePropertyField, Result, Snapshot, SourceState, format, t, telemetry::*,
+    DatabasePropertiesReport, DatabasePropertyField, Result, Snapshot, SourceState, format, locate_error, t,
+    telemetry::*,
 };
 
 mod origin;
@@ -22,7 +23,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<DatabaseProperties
 
 pub fn explain(read: &DatabasePropertiesRead) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = unavailable();
     report.target = Some(read.target.clone());

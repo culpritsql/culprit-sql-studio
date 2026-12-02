@@ -1,7 +1,7 @@
 //! Per-scheduler context is independent of the aggregate resource point and identifies no database cause.
 use culprit_core::{
     Engine, ResetMarker, Result, SchedulerEntry, SchedulerField, SchedulerFieldAvailability, SchedulerReport,
-    SchedulerUnqualifiedValue, Snapshot, SourceState, format, t, telemetry::*,
+    SchedulerUnqualifiedValue, Snapshot, SourceState, format, locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 
@@ -15,7 +15,7 @@ pub(super) fn explain_source(
 ) -> Result<SchedulerReport> {
     let context = NativeReadContext::from_snapshot(source)?;
     let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
-    let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+    let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !valid_owner(&context) && pool.is_none()
         || snapshot.dataset != SnapshotDataset::Operational
         || !snapshot.sources.iter().any(|value| value == coverage)
@@ -25,18 +25,18 @@ pub(super) fn explain_source(
         || read_complete && observations.len() != coverage.records as usize
         || !observations.is_empty() && !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut samples = Vec::with_capacity(observations.len());
     for row in observations {
         if !row.is_valid() || row.source != coverage.source {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if pool.is_some_and(|authority| !authority.accepts_operational(snapshot, row)) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         samples.push(sample.as_ref());
     }
@@ -74,13 +74,13 @@ pub(super) fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SchedulerRe
         return Ok(None);
     }
     if snapshot.server.engine != Engine::Mssql {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if !super::super::source_coverage::consistent_source(
         source,
         samples.iter().map(|_| culprit_core::source_id::SCHEDULERS),
     ) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = render(&samples, source.map_or(SourceState::Unavailable, |source| source.state))?;
     report.source_reason = source.and_then(|source| source.reason_text().map(str::to_owned));
@@ -100,7 +100,7 @@ fn valid_owner(context: &NativeReadContext) -> bool {
 }
 fn render(samples: &[&NativeCounterSet], state: SourceState) -> Result<SchedulerReport> {
     if samples.len() > MAX_MSSQL_SCHEDULERS {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     // Validate ALL retained rows before presentation; an invalid/duplicate tail cannot hide beyond the cap.
@@ -109,7 +109,7 @@ fn render(samples: &[&NativeCounterSet], state: SourceState) -> Result<Scheduler
         let point = MssqlSchedulerPoint::from_sample(sample)?;
         let key = point.sample().key()?;
         if !keys.insert(key.clone()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         keyed_points.push((point, key));
     }
@@ -241,7 +241,7 @@ fn label(name: &str) -> Result<String> {
         "spinlock_wait_time_ms" => t!("view.schedulers.field.spinlock_wait_time_ms"),
         "spinlock_max_wait_time_ms" => t!("view.schedulers.field.spinlock_max_wait_time_ms"),
         "spinlock_wait_count" => t!("view.schedulers.field.spinlock_wait_count"),
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     })
 }
 fn qualify(report: &mut SchedulerReport) {

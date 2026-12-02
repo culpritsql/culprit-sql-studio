@@ -1,5 +1,5 @@
 //! Explain one authenticated native point. Assignment is a narrower role than harmful SQL or exclusive cause.
-use culprit_core::{Result, format, t, telemetry::*};
+use culprit_core::{Result, format, locate_error, t, telemetry::*};
 
 pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoint) -> Result<WorkerStarvationReport> {
     if !answer.is_valid()
@@ -9,7 +9,7 @@ pub fn explain(answer: &WorkerStarvationAnswer, point: &MssqlWorkerStarvationPoi
         || point.observed_at != answer.observed_at
         || WorkerStarvationEvidence::from_point(point)? != answer.evidence
     {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let evidence = &answer.evidence;
     let mut mechanisms = Vec::new();

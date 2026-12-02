@@ -1,7 +1,7 @@
 //! Recorded quantiles describe their own populations, never a parameter cause, complete workload or safe delta.
 use culprit_core::{
     Error, MeasurementScope, Metric, Result, RuntimeDistributionExplanation, RuntimeDistributionReport,
-    RuntimeQuantile, SourceOutcome, SourceState, format, key, t,
+    RuntimeQuantile, SourceOutcome, SourceState, format, key, locate_error, t,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,12 +12,12 @@ pub fn explain(
     sources: &[SourceOutcome],
 ) -> Result<RuntimeDistributionReport> {
     if observations.len() > MAX_OBSERVATIONS || sources.is_empty() || sources.len() > 128 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut declared = BTreeMap::new();
     for source in sources {
         if declared.insert(source.source.as_str(), source).is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let count = observations.iter().filter(|row| row.source == source.source).count();
         if match source.state {
@@ -25,18 +25,20 @@ pub fn explain(
             SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => count > 0,
             SourceState::Partial => false,
         } {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let mut keys = BTreeSet::new();
     let mut entries = Vec::with_capacity(observations.len());
     for row in observations {
         if !row.is_valid() || !declared.contains_key(row.source.as_str()) || !keys.insert(&row.key) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
-        let culprit_core::ObservationBody::RuntimeDistribution(point) = &row.body else { return Err(invalid()) };
+        let culprit_core::ObservationBody::RuntimeDistribution(point) = &row.body else {
+            return Err(locate_error!(invalid()));
+        };
         if point.scope != MeasurementScope::Database {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let distribution = &point.distribution;
         let mut metrics = Vec::new();
@@ -58,7 +60,7 @@ pub fn explain(
             ),
         ] {
             if let Some(quantile) = quantile {
-                let value = format::duration(quantile.upper_ms().ok_or_else(invalid)?);
+                let value = format::duration(quantile.upper_ms().ok_or_else(|| locate_error!(invalid()))?);
                 let label = if matches!(quantile, RuntimeQuantile::SampleValue { .. }) { sample } else { upper };
                 metrics.push(Metric::said_text(label, value));
             }

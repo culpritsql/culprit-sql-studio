@@ -1,7 +1,7 @@
 //! One catalog explanation serves scan tables and original retained table rows. It never diagnoses search health.
 use culprit_core::{
     Engine, Metric, Result, Snapshot, SourceOutcome, SourceState, TableFullTextEntry, TableFullTextReport, TableStat,
-    format, source_id, t, telemetry::*,
+    format, locate_error, source_id, t, telemetry::*,
 };
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<TableFullTextReport>> {
@@ -31,15 +31,15 @@ fn qualified_table(
 ) -> Result<Option<TableFullTextEntry>> {
     let Some(state) = table.mssql.as_ref().and_then(|m| m.full_text.as_ref()) else { return Ok(None) };
     if engine != Engine::Mssql || !super::source_coverage::consistent_source(source, [source_id::TABLES]) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     entry(&table.schema, &table.name, None, state).map(Some)
 }
 
 pub fn explain(evidence: super::table_catalog::MssqlCatalogEvidence<'_>) -> Result<TableFullTextReport> {
     let context = evidence.validate(SnapshotDataset::Tables)?;
-    let native = evidence.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let native = evidence.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let entries = evidence
         .observations
         .iter()
@@ -48,7 +48,7 @@ pub fn explain(evidence: super::table_catalog::MssqlCatalogEvidence<'_>) -> Resu
                 culprit_core::facts::MssqlFact::MssqlTable(table),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             entry(&table.schema, &table.name, Some(row.key.clone()), &table.full_text)
         })
@@ -67,7 +67,7 @@ fn entry(
     state: &MssqlTableFullText,
 ) -> Result<TableFullTextEntry> {
     if !state.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let summary = match state.availability {
         MssqlCatalogAvailability::Unsupported => t!("view.table_full_text.unsupported"),

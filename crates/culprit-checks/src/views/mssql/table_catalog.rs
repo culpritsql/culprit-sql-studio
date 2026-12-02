@@ -1,5 +1,5 @@
 //! One admission owner for original table and index catalog interpretations; it never reads a connection.
-use culprit_core::{Result, SourceOutcome, source_id, telemetry::*};
+use culprit_core::{Result, SourceOutcome, locate_error, source_id, telemetry::*};
 pub struct MssqlCatalogEvidence<'a> {
     pub description: &'a CollectionDescription,
     pub observations: &'a [&'a culprit_core::Observation],
@@ -11,11 +11,11 @@ impl MssqlCatalogEvidence<'_> {
         let expected_source = match expected {
             SnapshotDataset::Tables => source_id::TABLES,
             SnapshotDataset::Indexes => source_id::INDEXES,
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
-        let native = self.description.observation.snapshot().ok_or_else(invalid)?;
+        let native = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         let context = NativeReadContext::from_snapshot(self.description)?;
-        let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+        let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
         if native.dataset != expected
             || context.target.engine() != culprit_core::Engine::Mssql
             || context.target.database().is_none()
@@ -29,7 +29,7 @@ impl MssqlCatalogEvidence<'_> {
                 self.observations.iter().map(|row| row.source.as_str()),
             )
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut database_id = None;
         let mut keys = std::collections::BTreeSet::new();
@@ -57,12 +57,12 @@ impl MssqlCatalogEvidence<'_> {
                 )) => Some(index.parent_object.database_id),
                 _ => None,
             };
-            let Some(row_database) = row_database else { return Err(invalid()) };
+            let Some(row_database) = row_database else { return Err(locate_error!(invalid())) };
             if database_id.replace(row_database).is_some_and(|before| before != row_database) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             if !typed || !row.is_valid() || !keys.insert(&row.key) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         if expected == SnapshotDataset::Indexes
@@ -73,7 +73,7 @@ impl MssqlCatalogEvidence<'_> {
                 _ => None,
             }))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(context)
     }
@@ -89,10 +89,10 @@ pub(super) fn original_outcome(
     error: impl Fn(culprit_core::ErrorCode) -> culprit_core::i18n::Message,
 ) -> Result<SourceOutcome> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let native = read.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let native = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let missing = !read.read_complete || read.observations.len() != coverage.records as usize;
     Ok(SourceOutcome {
         source: coverage.source.clone(),

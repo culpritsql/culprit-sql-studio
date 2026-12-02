@@ -1,7 +1,7 @@
 //! Grouped native allocations provide context, not grants, memory pressure, a leak or a query owner.
 use culprit_core::{
     Error, MeasurementScope, MemoryClerkEntry, MemoryClerkField, MemoryClerkReport, Result, Snapshot, SourceOutcome,
-    SourceState, format, t,
+    SourceState, format, locate_error, t,
     telemetry::{
         CapturedOperationalRead, CollectionBudget, CounterNature, CounterUnit, MEMORY_CLERK_NATIVE_OBJECT,
         MeasurementValue, NativeCounterSet, NativeReadContext, ObservationReadContext, StateSourceCoverage, digest,
@@ -32,7 +32,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<MemoryClerkReport>
     let samples = samples.iter().filter(|sample| memory_clerk_candidate(sample)).collect::<Vec<_>>();
     if let Some(captured) = culprit_core::facts::mssql::memory_clerks(snapshot) {
         if !samples.is_empty() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         return explain_captured(captured).map(Some);
     }
@@ -62,13 +62,13 @@ pub fn explain_source(
             if resource.kind == culprit_core::telemetry::SharedResourceKind::Instance)
         && pool.is_none()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let snapshot = source.observation.snapshot().ok_or_else(invalid)?;
+    let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !snapshot.sources.contains(coverage)
         || pool.is_some_and(|authority| observations.iter().any(|row| !authority.accepts_operational(snapshot, row)))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let context = NativeReadContext::from_snapshot(source)?;
     let mut report =
@@ -85,15 +85,15 @@ pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
                 || observations.len() > coverage.records as usize
                 || read_complete && observations.len() != coverage.records as usize
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let mut samples = Vec::with_capacity(observations.len());
             for observation in observations {
                 if !observation.is_valid() || observation.source != coverage.source {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 let culprit_core::ObservationBody::CounterSet(sample) = &observation.body else {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 };
                 samples.push(sample.as_ref());
             }
@@ -134,13 +134,13 @@ fn render(
             samples.iter().map(|_| culprit_core::source_id::MEMORY_CLERKS),
         )
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
     let groups = samples.iter().map(|sample| validate(sample)).collect::<Result<Vec<_>>>()?;
     for group in &groups {
         if !keys.insert(&group.observation_key) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let entries = groups.iter().take(MAX_MEMORY_CLERK_ENTRIES).map(entry).collect::<Vec<_>>();
@@ -268,7 +268,7 @@ struct Group<'a> {
 }
 
 fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
-    let get = |key: &str| sample.properties.get(key).map(String::as_str).ok_or_else(invalid);
+    let get = |key: &str| sample.properties.get(key).map(String::as_str).ok_or_else(|| locate_error!(invalid()));
     let kind = get("type")?;
     let name = get("name")?;
     let node = get("memory_node_id")?;
@@ -291,10 +291,12 @@ fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
         || get("aggregation")? != "clerk-type-name-and-memory-node"
         || count.is_none_or(|value| value == 0)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for counter in &sample.counters {
-        let Some(field) = FIELDS.iter().find(|field| field.key == counter.key) else { return Err(invalid()) };
+        let Some(field) = FIELDS.iter().find(|field| field.key == counter.key) else {
+            return Err(locate_error!(invalid()));
+        };
         if counter.unit != field.unit
             || counter.nature != CounterNature::Gauge
             || counter.scope != MeasurementScope::Server
@@ -305,7 +307,7 @@ fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
             || counter.native_type.is_some()
             || counter.reset != culprit_core::ResetMarker::Unknown
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let value = |key: &str| {
@@ -315,7 +317,7 @@ fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
         .zip(value("maximum_page_size_in_bytes"))
         .is_some_and(|(minimum, maximum)| minimum > maximum)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(Group { sample, observation_key: sample.key()?, clerk_type: kind, name, node })
 }

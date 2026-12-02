@@ -1,5 +1,5 @@
 //! One original Query Store definition index; source receipts and logical namespace are independent of time windows.
-use culprit_core::{Error, Result, query_store_statement_report::*, telemetry::*};
+use culprit_core::{Error, Result, locate_error, query_store_statement_report::*, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
@@ -32,7 +32,7 @@ impl QueryStoreStatementScope<'_> {
             Self::NativeRead(None) => Ok(None),
             Self::NativeRead(Some(context)) => {
                 if !context.is_valid() {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 namespace(&context.target, &context.partition)
             }
@@ -53,7 +53,7 @@ impl QueryStoreStatementScope<'_> {
             || read.source_sha256 != input.read.source_sha256
             || *source != input.source
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(true)
     }
@@ -75,7 +75,7 @@ impl<'a> QueryStoreDefinitions<'a> {
             || input.rows.len() > input.selected_rows as usize
             || input.read_complete && input.rows.len() != input.selected_rows as usize
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut rows = BTreeMap::new();
         let mut records = BTreeSet::new();
@@ -85,20 +85,22 @@ impl<'a> QueryStoreDefinitions<'a> {
             if row.reference.stream != TelemetryStream::QueryDefinitions
                 || row.reference.row_ordinal >= input.selected_rows
                 || !native.is_valid()
-                || row.definition.identity.definition_id(input.source).map_err(|_| invalid())? != row.definition.id
+                || row.definition.identity.definition_id(input.source).map_err(|_| locate_error!(invalid()))?
+                    != row.definition.id
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             original_definitions.validate_canonical_record(
                 &CapturedRecordReference::Diagnostic { reference: Box::new(row.reference.clone()) },
                 &native,
             )?;
             if !records.insert(&row.reference.record_id) || !ordinals.insert(row.reference.row_ordinal) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
-            let key = query_store_query_incarnation_key(&row.definition.identity).map_err(|_| invalid())?;
+            let key =
+                query_store_query_incarnation_key(&row.definition.identity).map_err(|_| locate_error!(invalid()))?;
             if rows.insert(key, row).is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         let namespace = match (original.namespace()?, namespace(&input.source.target, &input.source.partition)?) {
@@ -148,7 +150,7 @@ impl<'a> QueryStoreDefinitions<'a> {
         Ok(match self.rows.get(&key) {
             Some(row) if self.same_capture => {
                 if recorded_definition_id != Some(row.definition.id.as_str()) {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 QueryStoreDefinitionBinding::Captured(row)
             }
@@ -216,14 +218,14 @@ fn namespace(target: &CollectionTarget, partition: &SourcePartition) -> Result<O
         || target.database().is_none()
         || *partition != SourcePartition::Target
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(query_store_database_namespace(target, partition))
 }
 fn validate_history(source: &CollectionDescription) -> Result<()> {
-    source.captured_range().map_err(|_| invalid())?;
+    source.captured_range().map_err(|_| locate_error!(invalid()))?;
     if !source.is_partition_qualified() || source.query_history().is_none_or(|history| !history.is_valid()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     namespace(&source.target, &source.partition)?;
     Ok(())
@@ -241,7 +243,7 @@ pub(crate) fn runtime_query_identity(
     if let Some(plan) = &key.references.plan
         && key.native.qualifiers.get("plan_id").is_some_and(|actual| actual != &plan.native.id)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(reference) = &key.references.query else { return Ok(None) };
     let identity =
@@ -251,7 +253,7 @@ pub(crate) fn runtime_query_identity(
         .as_ref()
         .is_some_and(|actual| !identity.definition_id(source).is_ok_and(|expected| &expected == actual))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if let Some(plan) = &key.references.plan {
         let original = NativePlanIdentity {
@@ -264,7 +266,7 @@ pub(crate) fn runtime_query_identity(
             .as_ref()
             .is_some_and(|actual| !original.definition_id(source).is_ok_and(|expected| &expected == actual))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     Ok(query_store_query_identity_is_complete(&identity).then_some(identity))

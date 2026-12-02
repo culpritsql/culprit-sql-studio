@@ -1,5 +1,5 @@
 //! One immutable source/coverage/position policy for the two native log-capture families.
-use culprit_core::{Result, SourceState, telemetry::*};
+use culprit_core::{Result, SourceState, locate_error, telemetry::*};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct QualifiedCapture<'a> {
     pub context: NativeReadContext,
@@ -12,36 +12,38 @@ pub(super) fn qualify<'a>(
     observations: &[&'a culprit_core::Observation],
     read_complete: bool,
 ) -> Result<QualifiedCapture<'a>> {
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let fallback = NativeReadContext::from_snapshot(source)?;
     if !family.valid_header(header)
         || source.target.engine() != culprit_core::Engine::Mssql
         || !fallback.has_qualified_local_owner()
         || source.continuity != SourceContinuity::Unverified
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut sources = header.sources.iter().map(|s| (s.source.as_str(), (s, 0usize))).collect::<BTreeMap<_, _>>();
     let mut points = Vec::new();
     let mut keys = BTreeSet::new();
     let mut original: Option<(u32, &NativeReadContext)> = None;
     for row in observations {
-        let point = MssqlChangeCapturePoint::from_row(row, family).ok_or_else(invalid)?;
-        let Some((coverage, count)) = sources.get_mut(row.source.as_str()) else { return Err(invalid()) };
+        let point = MssqlChangeCapturePoint::from_row(row, family).ok_or_else(|| locate_error!(invalid()))?;
+        let Some((coverage, count)) = sources.get_mut(row.source.as_str()) else {
+            return Err(locate_error!(invalid()));
+        };
         if !point.fits_source(source)
             || !matches!(coverage.state, SourceState::Collected | SourceState::Partial)
             || point.position() > coverage.records
             || !keys.insert((row.source.as_str(), row.key.as_str()))
             || original.is_some_and(|(id, context)| id != point.database_id() || context != point.context())
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         original = Some((point.database_id(), point.context()));
         *count += 1;
         points.push((*row, point));
     }
     if sources.values().any(|(s, count)| *count > s.records as usize || read_complete && *count != s.records as usize) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(QualifiedCapture {
         context: original.map(|(_, context)| context.clone()).unwrap_or(fallback),

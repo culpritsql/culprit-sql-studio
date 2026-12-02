@@ -1,7 +1,7 @@
 //! One pure interpretation of original CDC snapshots. No event deduplication, cross-capture delta or health zero.
 use culprit_core::{
     CdcReport, ChangeCaptureEntry, ChangeCaptureEntryKind, ChangeCaptureField, ErrorCode, Result, SourceState, format,
-    t, telemetry::*,
+    locate_error, t, telemetry::*,
 };
 use std::collections::BTreeSet;
 
@@ -12,7 +12,7 @@ pub struct CdcEvidence<'a> {
 }
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<CdcReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     explain(CdcEvidence {
         source: &read.description,
@@ -169,9 +169,6 @@ fn entry(row: &culprit_core::Observation, point: &MssqlCdcObservation) -> Change
 }
 fn field(key: &str, label: String, value: Option<String>) -> ChangeCaptureField {
     ChangeCaptureField { key: key.into(), label, value }
-}
-fn invalid() -> culprit_core::Error {
-    CollectionStop::InvalidPage.error()
 }
 #[cfg(test)]
 mod tests;

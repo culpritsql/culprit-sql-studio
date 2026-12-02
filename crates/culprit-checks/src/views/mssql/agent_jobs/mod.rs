@@ -5,7 +5,7 @@ use culprit_core::{
     JobExecutionIdentity, JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionPlacement, JobExecutionProjection,
     JobExecutionStatus, JobExecutionTime, JobsReport, MAX_JOB_EXECUTION_ENTRIES, Metric, Result,
     facts::{EngineFact, MssqlFact},
-    format, t,
+    format, locate_error, t,
     telemetry::*,
 };
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub(crate) fn descriptor(fact: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
     let read_complete = *read_complete;
     let namespace_bytes =
         serde_json::to_vec(&(MSSQL_AGENT_JOBS_SOURCE, snapshot.metadata.capability(MssqlAgentObject::History)))
-            .map_err(|_| invalid());
+            .map_err(|_| locate_error!(invalid()));
     Some(JobsReadDescriptor {
         primary_source: MSSQL_AGENT_JOBS_SOURCE,
         context: &snapshot.context,

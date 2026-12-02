@@ -1,6 +1,7 @@
 //! The source's allocation populations and visible files remain separate, exact and bounded in every consumer.
 use culprit_core::{
-    Result, Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, format, t, telemetry::*,
+    Result, Snapshot, SourceOutcome, SourceState, StorageEntry, StorageField, StorageReport, format, locate_error, t,
+    telemetry::*,
 };
 pub const MAX_STORAGE_ENTRIES: usize = 256;
 mod allocations;
@@ -18,19 +19,19 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<StorageReport>
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     explain(&StorageRead::from_source(&read.description, read.observations.clone(), read.read_complete)?)
 }
 pub fn explain(read: &StorageRead) -> Result<StorageReport> {
     if !read.is_valid() {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let native_rows = read
         .sources
         .iter()
         .try_fold(0u32, |total, source| total.checked_add(source.records))
-        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+        .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     let observed_rows = read.observations.len() as u32;
     let entries = read.observations.iter().take(MAX_STORAGE_ENTRIES).map(entry).collect::<Result<Vec<_>>>()?;
     let entries_limited = read.observations.len() > entries.len();
@@ -144,7 +145,7 @@ fn entry(row: &culprit_core::Observation) -> Result<StorageEntry> {
         return Ok(entry);
     }
     let culprit_core::ObservationBody::OperationalSpace(space) = &row.body else {
-        return Err(CollectionStop::InvalidPage.error());
+        return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
     let (scope, title, explanation, fields) = (
         space.scope,

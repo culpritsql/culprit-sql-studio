@@ -3,7 +3,7 @@ use super::*;
 use crate::views::query_store_definitions::{
     QueryStoreDefinitionBinding, QueryStoreDefinitions, QueryStoreStatementScope, StatementEvidence,
 };
-use culprit_core::{query_store_statement_report::*, telemetry::*};
+use culprit_core::{locate_error, query_store_statement_report::*, telemetry::*};
 
 pub(super) struct Definitions<'a> {
     index: QueryStoreDefinitions<'a>,
@@ -42,7 +42,7 @@ impl<'a> Definitions<'a> {
                 && definition.origin != StatementOrigin::Unknown
                 && native.origin != definition.origin
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if native.statement.is_available() {
             return Ok(Statement::captured(native));

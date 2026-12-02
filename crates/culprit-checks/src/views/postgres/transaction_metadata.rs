@@ -1,5 +1,5 @@
 //! Pure interpretation of the closed original answer. Neither shared counters nor overflow proves a culprit.
-use culprit_core::{Error, Result, SourceState, telemetry::*};
+use culprit_core::{Error, Result, SourceState, locate_error, telemetry::*};
 mod comparison;
 mod words;
 pub use comparison::SlruOriginal;
@@ -10,7 +10,7 @@ pub fn explain(
     originals: &[SlruOriginal<'_>],
 ) -> Result<TransactionMetadataReport> {
     if !answer.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let (summary, investigation) = match answer.mechanism {
         TransactionMetadataWait::Subtransaction => (
@@ -49,17 +49,17 @@ pub fn explain(
         return Ok(report);
     };
     let Some(reference) = &answer.observation else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let NativeRecordIdentity::Activity(key) = &answer.basis.native_key else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let expected =
         NativeRecordIdentity::Operational { source: POSTGRES_TRANSACTION_METADATA_SOURCE.into(), key: point.key()? };
     let Some(bounds) =
         ObservationBounds::new(&answer.result_context.observed_from, &answer.result_context.observed_until)
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if !point.is_valid()
         || reference.native_key != expected
@@ -70,7 +70,7 @@ pub fn explain(
         || point.retention.holders.iter().any(|holder| !bounds.contains(&holder.observed_at))
         || point.slrus.iter().any(|row| !bounds.contains(&row.observed_at))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let overflows = point
         .caches
@@ -79,7 +79,7 @@ pub fn explain(
         .map(|cache| cache.actor.key.session.clone())
         .collect::<Vec<_>>();
     if overflows != answer.overflowed_backends {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     report.observed_overflows = overflows;
     report.observed_xmin_sources = point.retention.oldest_observed(CleanupHorizon::Data).into_iter().cloned().collect();

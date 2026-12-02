@@ -1,8 +1,8 @@
 //! One informational interpretation of current and independently authenticated original indexed-view catalogs.
 use super::table_catalog::MssqlCatalogEvidence;
 use culprit_core::{
-    Engine, IndexedViewIndexEntry, IndexedViewsReport, Result, Snapshot, SourceOutcome, SourceState, source_id, t,
-    telemetry::*,
+    Engine, IndexedViewIndexEntry, IndexedViewsReport, Result, Snapshot, SourceOutcome, SourceState, locate_error,
+    source_id, t, telemetry::*,
 };
 const MAX_ENTRIES: usize = 64;
 const MAX_COLUMNS: usize = 32;
@@ -15,7 +15,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport
         || sources.next() != Some(&catalog.source)
         || sources.next().is_some()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut report = render(&catalog.indexes, catalog.source.clone(), None)?;
     report.native_index_rows = catalog.retained_index_rows;
@@ -28,8 +28,8 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<IndexedViewsReport
 }
 pub fn explain(evidence: MssqlCatalogEvidence<'_>) -> Result<IndexedViewsReport> {
     let context = evidence.validate(SnapshotDataset::Indexes)?;
-    let native = evidence.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let native = evidence.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     let indexes = evidence
         .observations
         .iter()
@@ -145,7 +145,7 @@ fn report(
 }
 fn entry(index: &MssqlIndexSnapshot, reference: Option<&str>) -> Result<IndexedViewIndexEntry> {
     if !index.is_valid() || index.parent_kind != MssqlIndexParentKind::IndexedView {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(IndexedViewIndexEntry {
         observation_key: reference.map(str::to_owned),

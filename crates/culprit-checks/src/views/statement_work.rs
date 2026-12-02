@@ -1,24 +1,28 @@
 //! Native statement points describe exact recorded work and outcomes, without an inferred interval or cause.
 use super::temporary_work;
 use culprit_core::{
-    Error, Metric, Result, SourceState, StatementWorkEntry, StatementWorkReport, format, key, t,
+    Error, Metric, Result, SourceState, StatementWorkEntry, StatementWorkReport, format, key, locate_error, t,
     telemetry::StatementCounterSnapshot,
 };
 
 pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Result<StatementWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut entries = Vec::with_capacity(snapshot.observations.len());
     for observation in &snapshot.observations {
-        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else { return Err(invalid()) };
-        let work =
-            culprit_core::telemetry::statement_temporary_work(sample, &observation.source).map_err(|_| invalid())?;
+        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
+            return Err(locate_error!(invalid()));
+        };
+        let work = culprit_core::telemetry::statement_temporary_work(sample, &observation.source)
+            .map_err(|_| locate_error!(invalid()))?;
         let work = work
             .iter()
-            .map(|work| temporary_work::evidence(work).map(temporary_work::explain).ok_or_else(invalid))
+            .map(|work| {
+                temporary_work::evidence(work).map(temporary_work::explain).ok_or_else(|| locate_error!(invalid()))
+            })
             .collect::<Result<Vec<_>>>()?;
-        let mut outcomes = sample.outcomes().map_err(|_| invalid())?;
+        let mut outcomes = sample.outcomes().map_err(|_| locate_error!(invalid()))?;
         outcomes.retries = snapshot
             .context
             .as_ref()

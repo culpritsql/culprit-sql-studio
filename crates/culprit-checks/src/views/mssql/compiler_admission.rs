@@ -1,7 +1,8 @@
 //! Native optimizer admission delays affected requests. Shared gateway activity does not identify their pool or owners.
 use super::source_coverage;
 use culprit_core::{
-    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, Result, SourceOutcome, format, t,
+    CompilerAdmissionReport, CompilerGatewayExplanation, CompilerWaiterExplanation, Result, SourceOutcome, format,
+    locate_error, t,
     telemetry::{CompilerAdmissionSnapshot, CompilerGatewayFacts},
 };
 
@@ -12,7 +13,7 @@ pub fn explain(
     if !snapshot.is_valid()
         || !source_coverage::consistent_source(source, snapshot.observations.iter().map(|row| row.source.as_str()))
     {
-        return Err(culprit_core::Error::invalid(t!("view.compiler_admission.invalid")));
+        return Err(locate_error!(culprit_core::Error::invalid(t!("view.compiler_admission.invalid"))));
     }
     let mut waiters = Vec::new();
     let mut gateways = Vec::new();
@@ -30,7 +31,9 @@ pub fn explain(
                         .key
                         .request
                         .as_ref()
-                        .ok_or_else(|| culprit_core::Error::invalid(t!("view.compiler_admission.invalid")))?
+                        .ok_or_else(|| locate_error!(culprit_core::Error::invalid(t!(
+                            "view.compiler_admission.invalid"
+                        ))))?
                         .id
                 ),
                 explanation: t!("view.compiler_admission.waiter.explanation"),
@@ -61,7 +64,7 @@ pub fn explain(
                     explanation: explanation.join(" "),
                 });
             }
-            _ => return Err(culprit_core::Error::invalid(t!("view.compiler_admission.invalid"))),
+            _ => return Err(locate_error!(culprit_core::Error::invalid(t!("view.compiler_admission.invalid")))),
         }
     }
     let mut limitations = vec![
