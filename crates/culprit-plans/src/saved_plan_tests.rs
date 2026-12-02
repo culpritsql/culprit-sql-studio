@@ -63,28 +63,6 @@ fn the_model_reader_keeps_the_json_nesting_limit_on_a_512_kib_stack() {
         .unwrap();
 }
 
-#[cfg(feature = "telemetry")]
-#[test]
-fn a_plan_embedded_in_a_saved_report_decodes_on_a_worker_stack() {
-    let mut report: serde_json::Value =
-        serde_json::from_str(include_str!("../../../fixtures/mysql-demo.report.json")).unwrap();
-    report["snapshot"]["workload"]["queries"][0]["plan"] = serde_json::to_value(unary_plan(MAX_PLAN_DEPTH)).unwrap();
-    let bytes = serde_json::to_vec(&report).unwrap();
-    std::thread::Builder::new()
-        .stack_size(2 * 1024 * 1024)
-        .spawn(move || {
-            // Snapshot/history readers use the streaming decoder; report storage expands a JSON
-            // value before decoding the same model.
-            for read in [serde_json::from_slice::<culprit_core::Report>(&bytes), serde_json::from_value(report)] {
-                let report = read.unwrap();
-                assert_eq!(report.snapshot.queries()[0].plan.as_ref().unwrap().depth(), MAX_PLAN_DEPTH);
-            }
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
 #[test]
 fn unknown_fields_in_a_saved_plan_and_its_operators_are_ignored() {
     let mut saved = serde_json::to_value(unary_plan(2)).unwrap();

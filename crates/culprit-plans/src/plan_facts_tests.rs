@@ -1,11 +1,10 @@
 use culprit_core::{
-    NodeKind, Plan, PlanExecutionMode, PlanFacts, PlanNode, PlanNodeFacts, Snapshot,
+    NodeKind, Plan, PlanExecutionMode, PlanFacts, PlanNode, PlanNodeFacts,
     plan::{MEASURED_KEPT, PARALLEL_THREADS},
 };
 
 fn plan() -> Plan {
-    let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    let mut p = s.queries()[0].plan.as_ref().unwrap().clone();
+    let mut p = base_plan();
     p.kind = culprit_core::PlanKind::Actual;
     p.facts = PlanFacts::default();
     p.props.clear();
@@ -117,65 +116,6 @@ fn spill_sizes_keep_native_precision_and_do_not_use_stale_property_fallbacks() {
 }
 
 #[test]
-fn index_methods_require_one_catalog_identity_and_stale_marks_are_withdrawn() {
-    let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
-    let mut index = s.indexes[0].clone();
-    index.schema = "public".into();
-    index.table = "events".into();
-    index.name = "same_name".into();
-    index.kind = "brin".into();
-    let mut other = index.clone();
-    other.schema = "archive".into();
-    other.kind = "btree".into();
-    s.indexes = vec![index, other];
-    let mut root = scan();
-    root.op = "Bitmap Heap Scan".into();
-    root.object = Some("public.events".into());
-    let mut child = scan();
-    child.op = "Bitmap Index Scan".into();
-    child.kind = NodeKind::Seek;
-    child.object = None;
-    child.index = Some("same_name".into());
-    root.children = vec![child];
-    s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root = root;
-    crate::insights::mark_snapshot_index_kinds(&mut s);
-    assert!(s.queries()[0].plan.as_ref().unwrap().root.children[0].reads_brin());
-    s.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().root.object = None;
-    crate::insights::mark_snapshot_index_kinds(&mut s);
-    let child = &s.queries()[0].plan.as_ref().unwrap().root.children[0];
-    assert_eq!(child.facts().index_method, None);
-    assert!(!child.props.contains_key(culprit_core::plan::INDEX_KIND));
-    s.indexes.clear();
-    crate::insights::mark_snapshot_index_kinds(&mut s);
-    assert_eq!(s.queries()[0].plan.as_ref().unwrap().root.children[0].facts().index_method, None);
-}
-
-#[test]
-fn candidate_index_columns_are_qualified_and_refresh_removes_obsolete_evidence() {
-    let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
-    let mut index = s.indexes[0].clone();
-    index.schema = "shop".into();
-    index.table = "orders".into();
-    index.name = "same_name".into();
-    index.columns = vec!["wanted".into()];
-    let mut other = index.clone();
-    other.schema = "archive".into();
-    other.columns = vec!["unrelated".into()];
-    let mut p = plan();
-    p.engine = culprit_core::Engine::Mysql;
-    p.root.object = Some("shop.orders".into());
-    p.root.facts = PlanNodeFacts { possible_index_names: vec!["same_name".into()], ..Default::default() };
-    crate::insights::mark_possible_keys(&mut p, &[index.clone(), other.clone()]);
-    assert_eq!(p.root.facts().possible_index_columns.as_ref().unwrap()[0].columns, vec!["wanted"]);
-    p.root.object = Some("orders".into());
-    crate::insights::mark_possible_keys(&mut p, &[index, other]);
-    assert_eq!(p.root.facts().possible_index_columns, None);
-    assert!(!p.root.props.contains_key("possible_keys_columns"));
-    crate::insights::mark_possible_keys(&mut p, &[]);
-    assert_eq!(p.root.facts().possible_index_columns, None);
-}
-
-#[test]
 fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
     let mut p = plan();
     let expr = |schema| format!("CONVERT_IMPLICIT(nvarchar(64),[db].[{schema}].[jobs].[name],0)=[@p1]");
@@ -188,17 +128,8 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
         }],
         ..Default::default()
     };
-    let column = |schema: &str, ty: &str| culprit_core::ColumnInfo {
-        schema: schema.into(),
-        table: "jobs".into(),
-        name: "name".into(),
-        data_type: ty.into(),
-        nullable: false,
-        default: None,
-        generated: false,
-        ordinal: 1,
-    };
-    crate::insights::mark_changed_columns(
+    let column = |schema, ty| crate::insights::CatalogColumn { schema, table: "jobs", name: "name", data_type: ty };
+    crate::insights::apply_changed_columns(
         &mut p,
         &[column("current", "nvarchar(64)"), column("archive", "varchar(64)")],
     );
@@ -206,7 +137,7 @@ fn changed_columns_keep_schema_and_target_type_and_can_be_withdrawn() {
     assert_eq!(crate::insights::current_conversions(&p, &b).len(), 1);
     let another_target = "CONVERT_IMPLICIT(varbinary(64),[db].[current].[jobs].[name],0)=[@p1]";
     assert_eq!(crate::insights::current_conversions(&p, another_target).len(), 1);
-    crate::insights::mark_changed_columns(&mut p, &[]);
+    crate::insights::apply_changed_columns(&mut p, &[]);
     assert_eq!(crate::insights::current_conversions(&p, &a).len(), 1);
     assert!(!p.props.contains_key(crate::insights::CHANGED_SINCE_CAPTURE));
 }
@@ -226,42 +157,26 @@ fn conversion_context_resolves_native_aliases_and_refuses_aliases_shared_by_diff
         }],
         ..Default::default()
     };
-    let column = culprit_core::ColumnInfo {
-        schema: "current".into(),
-        table: "jobs".into(),
-        name: "name".into(),
-        data_type: "nvarchar(64)".into(),
-        nullable: false,
-        default: None,
-        generated: false,
-        ordinal: 1,
-    };
-    crate::insights::mark_changed_columns(&mut p, std::slice::from_ref(&column));
+    let column =
+        crate::insights::CatalogColumn { schema: "current", table: "jobs", name: "name", data_type: "nvarchar(64)" };
+    crate::insights::apply_changed_columns(&mut p, std::slice::from_ref(&column));
     assert!(crate::insights::current_conversions(&p, aliased).is_empty());
     assert!(crate::insights::current_conversions(&p, physical).is_empty());
     let mut other = p.root.clone();
     other.object = Some("archive.jobs".into());
     other.children.clear();
     p.root.children = vec![other];
-    crate::insights::mark_changed_columns(&mut p, &[column]);
+    crate::insights::apply_changed_columns(&mut p, &[column]);
     assert_eq!(crate::insights::current_conversions(&p, aliased).len(), 1);
     assert!(crate::insights::current_conversions(&p, physical).is_empty());
     p.root.children[0].object = None;
-    crate::insights::mark_changed_columns(&mut p, &[]);
+    crate::insights::apply_changed_columns(&mut p, &[]);
     assert_eq!(crate::insights::current_conversions(&p, physical)[0].0, "jobs.name");
     let quoted_as = "CONVERT_IMPLICIT(nvarchar(64),[db].[current].[jobs as old].[name],0)=[@p1]";
     assert_eq!(crate::insights::current_conversions(&p, quoted_as)[0].0, "jobs as old.name");
-    let column = culprit_core::ColumnInfo {
-        schema: "current".into(),
-        table: "jobs".into(),
-        name: "name".into(),
-        data_type: "nvarchar(64)".into(),
-        nullable: false,
-        default: None,
-        generated: false,
-        ordinal: 1,
-    };
-    crate::insights::mark_changed_columns(&mut p, &[column]);
+    let column =
+        crate::insights::CatalogColumn { schema: "current", table: "jobs", name: "name", data_type: "nvarchar(64)" };
+    crate::insights::apply_changed_columns(&mut p, &[column]);
     assert_eq!(crate::insights::current_conversions(&p, aliased).len(), 1);
 }
 
@@ -358,8 +273,7 @@ fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
 }
 
 fn scan() -> PlanNode {
-    let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    let mut n = s.queries()[0].plan.as_ref().unwrap().root.clone();
+    let mut n = base_plan().root;
     n.kind = NodeKind::Scan;
     n.op = "Table Scan".into();
     n.object = Some("shop.orders".into());
@@ -443,8 +357,7 @@ fn execution_mode_facts_control_own_time_without_reading_display_labels() {
     root.children = vec![child];
     root.facts = PlanNodeFacts { actual_execution_mode: Some(PlanExecutionMode::Batch), ..Default::default() };
     root.props.insert("ActualExecutionMode".into(), "Row".into());
-    let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    let mut p = s.queries()[0].plan.as_ref().unwrap().clone();
+    let mut p = base_plan();
     p.kind = culprit_core::PlanKind::Actual;
     p.root = root;
     assert_eq!(culprit_core::actual::self_times(&p).unwrap()[&1], 10.0);
@@ -473,4 +386,13 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
     assert_eq!(p.facts().sample_limit_rows, Some(25.0));
     assert_eq!(p.facts().virtual_indexes, vec!["hypo_only"]);
     assert_eq!(p.root.facts().used_key_parts, vec!["status"]);
+}
+
+fn base_plan() -> Plan {
+    crate::mssql::parse(
+        r#"<ShowPlanXML><StmtSimple StatementText="SELECT id FROM shop.orders"><QueryPlan>
+        <RelOp NodeId="1" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1"/>
+        </QueryPlan></StmtSimple></ShowPlanXML>"#,
+    )
+    .unwrap()
 }

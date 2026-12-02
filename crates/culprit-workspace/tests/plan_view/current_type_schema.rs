@@ -1,8 +1,9 @@
-use super::*;
 use culprit_core::telemetry::MssqlCurrentTypeSchema;
+use culprit_core::{Plan, t, telemetry::MssqlCurrentTypeSchemaStatus};
+use culprit_plans::view::plan_type_schema as explain;
 
 fn plan() -> Plan {
-    crate::view::fixture_plan()
+    super::fixture_plan()
 }
 
 fn schema() -> MssqlCurrentTypeSchema {
@@ -28,13 +29,13 @@ fn schema() -> MssqlCurrentTypeSchema {
 #[test]
 fn current_type_context_has_its_own_clock_without_changing_native_plan_advice() {
     let mut plan = plan();
-    let before = serde_json::to_value(crate::insights::insights(&plan)).unwrap();
+    let before = serde_json::to_value(culprit_plans::insights::insights(&plan)).unwrap();
     plan.facts_mut().current_type_schema = Some(Box::new(schema()));
     let view = explain(&plan).unwrap();
     assert_eq!(view.summary, t!("view.plan_type_schema.available", n = 1, count = "1", at = "2026-11-19T12:00:00Z"));
     assert_eq!(view.limitations, [t!("view.plan_type_schema.limit.current")]);
-    assert_eq!(serde_json::to_value(crate::insights::insights(&plan)).unwrap(), before);
-    assert_eq!(super::super::plan_view(&plan, None).current_type_schema.unwrap().summary, view.summary);
+    assert_eq!(serde_json::to_value(culprit_plans::insights::insights(&plan)).unwrap(), before);
+    assert_eq!(culprit_plans::view::plan_view(&plan, None).current_type_schema.unwrap().summary, view.summary);
 }
 
 #[test]

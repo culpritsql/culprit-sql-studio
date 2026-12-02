@@ -1,27 +1,19 @@
 use super::*;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
-#[cfg(feature = "telemetry")]
 #[test]
-fn comparison_exports_rebuild_scenarios_from_redacted_plans() {
-    let snapshot: culprit_core::Snapshot =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut a = snapshot.queries().iter().find_map(|q| q.plan.clone()).unwrap();
-    let mut b = a.clone();
-    a.facts_mut().compiled_parameters = Some("@p0 = N'private-first-canary'".into());
-    b.facts_mut().compiled_parameters = Some("@p0 = N'private-second-canary'".into());
-    let diff = crate::plan_diff_named(&a, "A", &b, "B");
-    assert!(serde_json::to_string(&diff).unwrap().contains("private-first-canary"));
-    for redacted in [true, false] {
-        let options = ExportOptions { redact: redacted, ..Default::default() };
-        for output in [
-            diff_html(&a, &b, &diff, "A", "B", &options, EXPORTED_AT),
-            diff_markdown(&a, &b, &diff, "A", "B", &options, EXPORTED_AT),
-        ] {
-            assert_eq!(output.contains("private-first-canary"), !redacted);
-            assert_eq!(output.contains("private-second-canary"), !redacted);
-        }
-    }
+fn landing_two_pin_standalone_share_export_uses_only_the_plan() {
+    let plan = crate::parse_plan(
+        r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":0.001}}]"#,
+    )
+    .unwrap();
+    let markdown = plan_markdown(&plan, "Items", &ExportOptions::default(), EXPORTED_AT);
+    assert!(
+        markdown
+            .lines()
+            .any(|line| { line == "_The plan as a whole is cheap, so no share of its cost is put on one step._" }),
+        "{markdown}"
+    );
 }
 
 #[test]
@@ -64,58 +56,4 @@ fn redaction_is_on_unless_asked() {
     assert!(ExportOptions::default().redact);
     let parsed: ExportOptions = serde_json::from_str("{}").unwrap();
     assert!(parsed.redact && parsed.notes.is_empty());
-}
-
-#[test]
-fn a_plan_file_never_puts_markup_into_an_html_page() {
-    let text = include_str!("../../../culprit-workspace/tests/plans/mariadb-index.json");
-    let mut plan = crate::parse_plan(text).unwrap();
-    assert_eq!(plan_engine_label(&plan), "MariaDB");
-    // A plan opened from a saved JSON file can carry any properties.
-    for key in ["flavor", "server_version", "query_cost", "dop"] {
-        plan.props.insert(key.into(), "<img src=x onerror=alert(1)>".into());
-    }
-    plan.facts_mut().flavor = Some("<img src=x onerror=alert(1)>".into());
-    plan.facts_mut().server_version = Some("<img src=x onerror=alert(1)>".into());
-    assert_eq!(plan_engine_label(&plan), "MySQL");
-    let options = ExportOptions::default();
-    let page = plan_html(&plan, "Plan", &options, EXPORTED_AT);
-    assert!(!page.contains("onerror"), "plan page");
-    let diff = crate::plan_diff_named(&plan, "A", &plan, "B");
-    assert!(!diff_html(&plan, &plan, &diff, "A", "B", &options, EXPORTED_AT).contains("onerror"), "diff page");
-}
-
-#[test]
-fn caller_owned_clock_makes_plan_and_comparison_exports_deterministic_without_touching_native_text() {
-    let plan = crate::parse_plan(include_str!("../../../culprit-workspace/tests/plans/pg-index.json")).unwrap();
-    let options = ExportOptions::default();
-    let difference = crate::plan_diff_named(&plan, "Before", &plan, "After");
-    let comparison =
-        DiffExport { before: &plan, after: &plan, difference: &difference, before_name: "Before", after_name: "After" };
-    for format in [ExportFormat::Markdown, ExportFormat::Html] {
-        let first = export_plan(&plan, "Plan", format, &options, EXPORTED_AT).unwrap();
-        let second = export_plan(&plan, "Plan", format, &options, EXPORTED_AT).unwrap();
-        assert_eq!(first.contents, second.contents);
-        assert!(first.contents.contains(EXPORTED_AT));
-        let first = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
-        let second = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
-        assert_eq!(first.contents, second.contents);
-        assert!(first.contents.contains(EXPORTED_AT));
-    }
-    let native = export_plan(&plan, "Plan", ExportFormat::Native, &options, EXPORTED_AT).unwrap();
-    assert_eq!(native.contents, plan_native(&plan, &options).unwrap());
-    assert!(!native.contents.contains(EXPORTED_AT));
-}
-
-#[test]
-fn an_explicit_footer_clock_is_text_in_html_and_markdown() {
-    let plan = crate::parse_plan(include_str!("../../../culprit-workspace/tests/plans/pg-index.json")).unwrap();
-    let supplied_time = "<script>alert(1)</script> & caller label";
-    for output in [
-        plan_html(&plan, "Plan", &ExportOptions::default(), supplied_time),
-        plan_markdown(&plan, "Plan", &ExportOptions::default(), supplied_time),
-    ] {
-        assert!(!output.contains("<script>"));
-        assert!(output.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; caller label"));
-    }
 }

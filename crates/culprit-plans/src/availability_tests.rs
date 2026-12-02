@@ -1,21 +1,29 @@
 use super::*;
 
 fn portable_plan() -> String {
-    let scan: culprit_core::Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-    let plan = scan.workload.as_ref().unwrap().queries.iter().find_map(|query| query.plan.as_ref()).unwrap();
-    serde_json::to_string(plan).unwrap()
+    serde_json::to_string(&parse_plan(SHOWPLAN).unwrap()).unwrap()
 }
+
+const SHOWPLAN: &str = r#"<ShowPlanXML><StmtSimple><QueryPlan>
+    <RelOp NodeId="1" PhysicalOp="Index Seek" EstimateRows="1" EstimatedTotalSubtreeCost="0.001"/>
+    </QueryPlan></StmtSimple></ShowPlanXML>"#;
 
 #[test]
 fn every_native_format_parses_without_database_provider_features() {
     let portable = portable_plan();
     let inputs = [
-        (PlanFormat::ShowplanXml, include_str!("../../culprit-workspace/tests/plans/mssql-seek.sqlplan")),
-        (PlanFormat::PostgresJson, include_str!("../../culprit-workspace/tests/plans/pg-index.json")),
+        (PlanFormat::ShowplanXml, SHOWPLAN),
+        (
+            PlanFormat::PostgresJson,
+            r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
+        ),
         (PlanFormat::YugabyteJson, include_str!("../../providers/culprit-yugabyte/tests/data/loops.json")),
-        (PlanFormat::PostgresText, include_str!("../../culprit-workspace/tests/plans/pg-analyze.txt")),
-        (PlanFormat::MysqlJson, include_str!("../../culprit-workspace/tests/plans/mysql-v2.json")),
-        (PlanFormat::MysqlTree, include_str!("../../culprit-workspace/tests/plans/mysql-tree-g.txt")),
+        (PlanFormat::PostgresText, "Seq Scan on items  (cost=0.00..1.00 rows=1 width=4)"),
+        (
+            PlanFormat::MysqlJson,
+            r#"{"query_block":{"select_id":1,"table":{"table_name":"items","access_type":"ALL","rows_examined_per_scan":1,"rows_produced_per_join":1,"cost_info":{"prefix_cost":"1.0"}}}}"#,
+        ),
+        (PlanFormat::MysqlTree, "-> Table scan on items  (cost=1 rows=1)"),
         (PlanFormat::SqliteText, "QUERY PLAN\n|--SCAN o\n`--USE TEMP B-TREE FOR ORDER BY\n"),
         (PlanFormat::Culprit, portable.as_str()),
     ];

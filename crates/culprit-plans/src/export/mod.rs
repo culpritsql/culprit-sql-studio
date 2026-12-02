@@ -12,7 +12,10 @@ pub use html::{diff_html, plan_html};
 pub use markdown::{diff_markdown, plan_markdown};
 #[cfg(feature = "telemetry")]
 pub use shares::{finding_no_share_reason, no_share_reason, shares_note};
-pub use shares::{finding_no_share_reason_standalone, no_share_reason_standalone, shares_note_standalone};
+pub use shares::{
+    finding_no_share_reason_standalone, finding_no_share_reason_with, no_share_reason_standalone, no_share_reason_with,
+    shares_note_standalone, shares_note_with,
+};
 use std::borrow::Cow;
 
 pub fn plan_native(plan: &Plan, options: &ExportOptions) -> Option<String> {

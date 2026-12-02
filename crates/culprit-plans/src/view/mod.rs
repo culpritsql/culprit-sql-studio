@@ -4,6 +4,8 @@ use culprit_core::QueryStat;
 use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
 use std::collections::{BTreeMap, HashMap};
 
+use crate::insights::{PlanInsights, PlanRunContext};
+
 mod current_type_schema;
 mod page_server_io;
 pub use current_type_schema::explain as plan_type_schema;
@@ -46,15 +48,15 @@ fn hottest_timed_node<'a>(nodes: &[&'a PlanNode], times: &HashMap<u32, f64>) -> 
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// Measurements and advice admitted by the caller for this presentation of the plan.
+pub struct PlanViewContext<'a> {
+    pub measurement: Option<culprit_core::plan_view::PlanMeasurementRef>,
+    pub runs: Option<&'a PlanRunContext>,
+    pub insights: Option<&'a PlanInsights>,
+}
+
 pub fn plan_view_standalone(plan: &Plan) -> PlanView {
-    build_plan_view(
-        plan,
-        None,
-        plan.insights.as_ref(),
-        |n| crate::export::no_share_reason_standalone(plan, n),
-        |n| crate::export::finding_no_share_reason_standalone(plan, n),
-        || crate::export::shares_note_standalone(plan),
-    )
+    plan_view_with(plan, PlanViewContext { measurement: None, runs: None, insights: plan.insights.as_ref() })
 }
 
 #[cfg(feature = "telemetry")]
@@ -63,31 +65,15 @@ pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
 }
 
 #[cfg(feature = "telemetry")]
-pub fn with_insights(
-    plan: &Plan,
-    query: Option<&QueryStat>,
-    insights: Option<&crate::insights::PlanInsights>,
-) -> PlanView {
-    let query_ref = query
+pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
+    let measurement = query
         .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
-    build_plan_view(
-        plan,
-        query_ref,
-        insights,
-        |n| crate::export::no_share_reason(plan, n, query),
-        |n| crate::export::finding_no_share_reason(plan, n, query),
-        || crate::export::shares_note(plan, query),
-    )
+    let runs = query.map(|q| PlanRunContext::from_query(plan, q));
+    plan_view_with(plan, PlanViewContext { measurement, runs: runs.as_ref(), insights })
 }
 
-fn build_plan_view(
-    plan: &Plan,
-    query: Option<culprit_core::plan_view::PlanMeasurementRef>,
-    insights: Option<&crate::insights::PlanInsights>,
-    no_share: impl Fn(&PlanNode) -> Option<String>,
-    finding_no_share: impl Fn(&PlanNode) -> Option<String>,
-    cost_note: impl FnOnce() -> Option<String>,
-) -> PlanView {
+pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
+    let PlanViewContext { measurement, runs, insights } = context;
     let nodes = plan.nodes();
     let weighed = plan.weighed();
     let cost_basis = if weighed { crate::plan_cost_basis(plan) } else { 1.0 };
@@ -148,15 +134,15 @@ fn build_plan_view(
                     .filter(|(_, complete)| *complete)
                     .zip(timed_total_ms)
                     .map(|((ms, _), total)| ms / total),
-                no_share_reason: no_share(n),
-                finding_no_share_reason: finding_no_share(n),
+                no_share_reason: crate::export::no_share_reason_with(plan, n, runs),
+                finding_no_share_reason: crate::export::finding_no_share_reason_with(plan, n, runs),
             }
         })
         .collect();
     PlanView {
         current_type_schema: plan_type_schema(plan),
         kind: plan.kind,
-        query,
+        query: measurement,
         focus_checks: culprit_core::plan_view::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
         cost_basis,
         weighed,
@@ -165,7 +151,7 @@ fn build_plan_view(
         hottest_cost,
         hottest_time,
         timed_total_ms,
-        cost_note: cost_note(),
+        cost_note: crate::export::shares_note_with(plan, runs),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
             .then(|| culprit_core::t!("view.plan_view.time_note")),
         actual,
@@ -197,11 +183,4 @@ pub fn present_progress_plan(plan: &mut Plan) {
     estimated.kind = PlanKind::Estimated;
     estimated.view = None;
     plan.view = Some(plan_view_standalone(&estimated));
-}
-
-#[cfg(all(test, feature = "telemetry"))]
-fn fixture_plan() -> Plan {
-    let snapshot: culprit_core::Snapshot =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()
 }

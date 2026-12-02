@@ -8,12 +8,12 @@ use culprit_core::{Engine, Error, Plan, PlanNode, Result, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod availability_tests;
 mod compare;
 pub(crate) use compare::compare_redacted;
 mod deadlocks;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod plan_facts_tests;
 pub use culprit_core::PlanFormat;
 pub use deadlocks::parse_deadlocks;
@@ -576,47 +576,6 @@ mod mysql_v2 {
             for (input, child) in inputs.iter().zip(node.children.iter_mut()) {
                 fill_objects(input, child);
             }
-        }
-    }
-}
-
-#[cfg(all(test, feature = "telemetry"))]
-mod redact_plan_tests {
-    use super::*;
-
-    #[test]
-    fn plan_redaction_keeps_scan_restrictions_from_facts_even_when_the_prose_matches() {
-        let snapshot: culprit_core::Snapshot =
-            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-        let mut plan = snapshot
-            .queries()
-            .iter()
-            .filter_map(|q| q.plan.clone())
-            .find(|p| crate::insights::insights(p).iter().any(|i| i.area == culprit_core::InsightArea::Index))
-            .expect("a plan with index advice");
-        crate::insights::annotate(&mut plan);
-        let source = plan.insights.as_mut().unwrap();
-        source.scan_context = Some(true);
-        for item in &mut source.items {
-            item.scan_context = Some(true);
-            item.severity = culprit_core::Severity::Low;
-            item.fix_sql = None;
-        }
-        for language in ["en", "fr", "de"] {
-            culprit_core::i18n::scope(language, || {
-                let redacted = redact_plan(&plan);
-                let insights = redacted.insights.unwrap();
-                assert_eq!(insights.scan_context, Some(true));
-                assert!(insights.note.unwrap().contains(&t!("core.redact.plan.scan_context")));
-                for item in &insights.items {
-                    assert_eq!(item.severity, culprit_core::Severity::Low);
-                    assert!(item.fix_sql.is_none());
-                    assert_eq!(item.verify, t!("core.redact.plan.verify_context"));
-                    if item.area == culprit_core::InsightArea::Index {
-                        assert_eq!(item.fix, t!("core.redact.plan.index_context"));
-                    }
-                }
-            });
         }
     }
 }

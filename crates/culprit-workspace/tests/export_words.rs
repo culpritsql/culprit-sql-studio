@@ -222,6 +222,22 @@ fn finding_exports_with_their_values_say_what_they_said() {
 }
 
 #[test]
+fn landing_two_pin_finding_share_export_uses_the_selected_variant() {
+    let mut report = report("mssql-demo.report.json");
+    let mut finding = finding_samples(&report, &["heavy-query:138"])[0].clone();
+    let case = crate::plan_view::inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();
+    let mut query = case.query.unwrap();
+    finding.queries[0].id = query.id.clone();
+    finding.queries[0].plan_node = Some(case.plan.root.id);
+    query.plan = Some(case.plan);
+    report.snapshot.workload.as_mut().unwrap().queries = vec![query];
+    let markdown = export::finding_markdown(&report, &finding, &ExportOptions { redact: false, ..Default::default() });
+    assert!(markdown.contains(
+        "Its runs read 322 pages a run; the plan's estimated cost is too small to say where that reading happens, so no share of it is put on one step."
+    ), "{markdown}");
+}
+
+#[test]
 fn digest_details_say_what_they_said() {
     let mut out = Vec::new();
     let samples: &[(&str, &[&str])] = &[
@@ -298,3 +314,5 @@ fn verification_markdown_says_what_it_said() {
     }
     pin("verification", &out.join("\n"));
 }
+
+mod plan_exports;

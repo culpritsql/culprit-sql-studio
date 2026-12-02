@@ -1,13 +1,16 @@
 //! Test-only structural observations while the original native SQL slice and selected XML attribute still
 //! coexist. Character classes and lengths are retained; original text and value fingerprints are never emitted.
-use super::*;
-use culprit_core::telemetry::{MssqlParameterContextProof, StatementOrigin};
+use culprit_core::telemetry::StatementOrigin;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 const MAX_DIAGNOSTIC_BYTES: usize = 4096;
 
-pub(super) fn report(statement: Node<'_, '_>, context: &CachedInputContext<'_>) {
+#[cfg(feature = "telemetry")]
+pub(super) fn report(statement: roxmltree::Node<'_, '_>, context: &super::CachedInputContext<'_>) {
+    use super::PlanInputOrigin;
+    use culprit_core::telemetry::MssqlParameterContextProof;
+
     let PlanInputOrigin::OriginalCapture { source } = &context.origin else {
         return;
     };

@@ -29,8 +29,11 @@ fn localized_complete_sentences_keep_timing_units_and_the_native_read_unit_fact(
             let native_plan = plan(Engine::Mssql, 0.01);
             assert_eq!(cheap_plan_reason(&native_plan, None), cheap);
             assert_eq!(cheap_plan_reason(&native_plan, Some(&slow_query(1.0, 1500.0, 1500.0, None))), slow);
-            assert_eq!(read_unit_for_message(&native_plan), "pages");
-            assert_eq!(read_unit_for_message(&plan(Engine::Mysql, 0.01)), "rows_examined");
+            assert_eq!(runs().read_unit_for_message(), "pages");
+            assert_eq!(
+                PlanRunContext { read_unit: ReadUnit::RowsExamined, ..runs() }.read_unit_for_message(),
+                "rows_examined"
+            );
         });
     }
 }

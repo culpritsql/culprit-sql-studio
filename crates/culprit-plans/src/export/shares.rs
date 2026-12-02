@@ -3,19 +3,22 @@
 use culprit_core::QueryStat;
 use culprit_core::{Plan, PlanNode, format, t};
 
+use crate::insights::{CheapPlanRuns, PlanRunContext, PlanRunTimes, cheap_plan_runs_with};
+
 /// Standalone portable variant of `no_share_reason` without workload counters.
 pub fn no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
-    no_share_reason_with(plan, node, || cheap_plan_reason_standalone(plan))
+    no_share_reason_with(plan, node, None)
 }
 
 /// Why a plan that weighs its steps states no share of its cost for step `node` (`Plan::step_share`), as a sentence to
 /// follow the step's name; `None` where it states one, or on a plan without costs (which has no shares to explain).
 #[cfg(feature = "telemetry")]
 pub fn no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> Option<String> {
-    no_share_reason_with(plan, node, || cheap_plan_reason(plan, q))
+    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
+    no_share_reason_with(plan, node, runs.as_ref())
 }
 
-fn no_share_reason_with(plan: &Plan, node: &PlanNode, cheap_reason: impl FnOnce() -> String) -> Option<String> {
+pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
     if !plan.weighed() || plan.step_share(node).is_some() {
         return None;
     }
@@ -30,35 +33,32 @@ fn no_share_reason_with(plan: &Plan, node: &PlanNode, cheap_reason: impl FnOnce(
         None => {}
     }
     if !crate::insights::does_real_work(plan) {
-        return Some(cheap_reason());
+        return Some(cheap_plan_reason(plan, runs));
     }
     Some(t!("view.plan_shares.uncosted_step", step = step_name(node)))
 }
 
 /// Standalone portable variant of `finding_no_share_reason` without workload counters.
 pub fn finding_no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
-    let why = no_share_reason_standalone(plan, node)?;
-    let cheap = plan.uncosted_steps().is_empty()
-        && !plan.has_guess()
-        && !crate::insights::does_real_work(plan)
-        && crate::insights::estimated_work_threshold(plan).is_some();
-    Some(if cheap && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
+    finding_no_share_reason_with(plan, node, None)
 }
 
 /// Why a finding's step states no share ([`finding_step_share`]): [`no_share_reason`], except that a step the finding
 /// is about which reads its table whole on a cheap plan is said as that read, whatever the table's size.
 #[cfg(feature = "telemetry")]
 pub fn finding_no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> Option<String> {
-    use crate::insights::CheapPlanRuns;
-    let why = no_share_reason(plan, node, q)?;
+    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
+    finding_no_share_reason_with(plan, node, runs.as_ref())
+}
+
+pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
+    let why = no_share_reason_with(plan, node, runs)?;
     let cheap = plan.uncosted_steps().is_empty()
         && !plan.has_guess()
         && !crate::insights::does_real_work(plan)
         && crate::insights::estimated_work_threshold(plan).is_some();
-    let misestimated = matches!(
-        crate::insights::cheap_plan_runs(plan, q),
-        CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. }
-    );
+    let misestimated =
+        matches!(cheap_plan_runs_with(plan, runs), CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. });
     Some(if cheap && !misestimated && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
 }
 
@@ -89,29 +89,26 @@ fn whole_read_reason(plan: &Plan, scan: &PlanNode) -> String {
 
 /// Standalone portable variant of `shares_note` without workload counters.
 pub fn shares_note_standalone(plan: &Plan) -> Option<String> {
-    shares_note_with(plan, || no_share_reason_standalone(plan, &plan.root), || cheap_plan_reason_standalone(plan))
+    shares_note_with(plan, None)
 }
 
 /// Why no step of a plan that weighs its steps shows a share of its cost, said once under the plan wherever its steps
 /// are listed.
 #[cfg(feature = "telemetry")]
 pub fn shares_note(plan: &Plan, q: Option<&QueryStat>) -> Option<String> {
-    shares_note_with(plan, || no_share_reason(plan, &plan.root, q), || cheap_plan_reason(plan, q))
+    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
+    shares_note_with(plan, runs.as_ref())
 }
 
-fn shares_note_with(
-    plan: &Plan,
-    root_no_share: impl FnOnce() -> Option<String>,
-    cheap_reason: impl FnOnce() -> String,
-) -> Option<String> {
+pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<String> {
     if !plan.weighed() {
         return None;
     }
     if !plan.uncosted_steps().is_empty() {
-        return root_no_share();
+        return no_share_reason_with(plan, &plan.root, runs);
     }
     if !crate::insights::does_real_work(plan) {
-        return Some(cheap_reason());
+        return Some(cheap_plan_reason(plan, runs));
     }
     let guesses = plan.guesses();
     if guesses.is_empty() {
@@ -124,28 +121,7 @@ fn shares_note_with(
     })
 }
 
-fn cheap_plan_reason_standalone(plan: &Plan) -> String {
-    use crate::insights::CheapPlanRuns;
-    if crate::insights::estimated_work_threshold(plan).is_none() {
-        return t!("view.plan_shares.uncalibrated");
-    }
-    if plan.has_guess() {
-        return t!("view.plan_shares.guessed_costs");
-    }
-    match crate::insights::cheap_plan_runs_standalone(plan) {
-        CheapPlanRuns::ScansTable(id) => match plan.nodes().into_iter().find(|node| node.id == id) {
-            Some(scan) => whole_read_reason(plan, scan),
-            None => {
-                t!("view.plan_shares.whole_missing_step", cost = cost_text(plan.total_cost.max(plan.root.subtree_cost)))
-            }
-        },
-        _ => t!("view.plan_shares.cheap"),
-    }
-}
-
-#[cfg(feature = "telemetry")]
-fn cheap_plan_reason(plan: &Plan, q: Option<&QueryStat>) -> String {
-    use crate::insights::CheapPlanRuns;
+fn cheap_plan_reason(plan: &Plan, runs: Option<&PlanRunContext>) -> String {
     if crate::insights::estimated_work_threshold(plan).is_none() {
         return t!("view.plan_shares.uncalibrated");
     }
@@ -153,12 +129,12 @@ fn cheap_plan_reason(plan: &Plan, q: Option<&QueryStat>) -> String {
     if plan.has_guess() {
         return t!("view.plan_shares.guessed_costs");
     }
-    match crate::insights::cheap_plan_runs(plan, q) {
+    match cheap_plan_runs_with(plan, runs) {
         CheapPlanRuns::MoreRows { expected, rows: actual } => t!(
             "view.plan_shares.more_rows",
             expected_n = expected,
             expected = format::count(expected),
-            action = if q.is_some_and(QueryStat::writes_rows) { "write" } else { "read" },
+            action = if runs.is_some_and(|runs| runs.writes_rows) { "write" } else { "read" },
             actual_n = actual,
             actual = format::count(actual)
         ),
@@ -166,7 +142,7 @@ fn cheap_plan_reason(plan: &Plan, q: Option<&QueryStat>) -> String {
             "view.plan_shares.more_reads",
             n = reads.round(),
             reads = format::count(reads.round()),
-            unit = read_unit_for_message(plan)
+            unit = runs.expect("measured reads have a run context").read_unit_for_message()
         ),
         CheapPlanRuns::ScansTable(id) => match plan.nodes().into_iter().find(|node| node.id == id) {
             Some(scan) => whole_read_reason(plan, scan),
@@ -174,28 +150,15 @@ fn cheap_plan_reason(plan: &Plan, q: Option<&QueryStat>) -> String {
                 t!("view.plan_shares.whole_missing_step", cost = cost_text(plan.total_cost.max(plan.root.subtree_cost)))
             }
         },
-        CheapPlanRuns::Slow(ms) => slow_plan_reason(q, ms),
+        CheapPlanRuns::Slow(ms) => slow_plan_reason(runs.and_then(|runs| runs.times.as_ref()), ms),
         CheapPlanRuns::Cheap | CheapPlanRuns::Unmeasured | CheapPlanRuns::NotCheap => t!("view.plan_shares.cheap"),
     }
 }
 
-/// Protocol selectors come from the existing native metric facts, never translated unit labels.
-#[cfg(feature = "telemetry")]
-fn read_unit_for_message(plan: &Plan) -> &'static str {
-    match plan.engine.spec().statement_metrics().reads {
-        culprit_core::engines::ReadUnit::Pages => "pages",
-        culprit_core::engines::ReadUnit::RowsExamined => "rows_examined",
-        culprit_core::engines::ReadUnit::RowsRead => "rows_read",
-    }
-}
-
-#[cfg(feature = "telemetry")]
-fn slow_plan_reason(q: Option<&QueryStat>, mean: f64) -> String {
+fn slow_plan_reason(times: Option<&PlanRunTimes>, mean: f64) -> String {
     let average = || t!("view.plan_shares.slow_average", duration = format::duration(mean));
-    let Some(q) = q else { return average() };
-    let (runs, total, max) = match q.captured_plan_variant() {
-        Some(plan) => (plan.executions, plan.total_time_ms, plan.max_time_ms),
-        None => (q.executions, q.total_time_ms, q.max_time_ms),
+    let Some(&PlanRunTimes { executions: runs, total_time_ms: total, max_time_ms: max, .. }) = times else {
+        return average();
     };
     if runs == 1.0 {
         return t!("view.plan_shares.slow_one", duration = format::duration(total));
@@ -240,5 +203,5 @@ fn step_name(node: &PlanNode) -> String {
     }
 }
 
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;

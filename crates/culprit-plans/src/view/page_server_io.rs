@@ -31,6 +31,3 @@ fn metric(io: &PlanPageServerIo, metric: PlanPageServerMetric, key: culprit_core
         io.value(metric).map_or_else(|| t!("view.plan_page_server_io.unknown"), |value| format::digits(value.into())),
     )
 }
-
-#[cfg(all(test, feature = "telemetry"))]
-mod tests;

@@ -1,5 +1,61 @@
 #[path = "support/plan_view_cases.rs"]
-mod inputs;
+pub(super) mod inputs;
+
+#[test]
+fn landing_two_pin_current_view_uses_qualified_measurements_original_view_does_not() {
+    let mut case = inputs::cases().into_iter().find(|case| case.name == "slow-variant").unwrap();
+    let query = case.query.as_mut().unwrap();
+    let current = culprit_plans::view::plan_view(&case.plan, Some(query));
+    let original = culprit_plans::view::plan_view(&case.plan, None);
+    assert_eq!(current.query.unwrap().plan_id.as_deref(), Some("slow"));
+    assert!(original.query.is_none());
+    assert_eq!(
+        current.cost_note.as_deref(),
+        Some(
+            "Its runs read 322 pages a run; the plan's estimated cost is too small to say where that reading happens, so no share of it is put on one step."
+        )
+    );
+    let without_metrics = "The plan as a whole is cheap, so no share of its cost is put on one step.";
+    assert_eq!(original.cost_note.as_deref(), Some(without_metrics));
+    query.plan_id = Some("unmatched".into());
+    assert_eq!(
+        culprit_plans::insights::cheap_plan_runs(&case.plan, Some(query)),
+        culprit_plans::insights::CheapPlanRuns::Unmeasured,
+    );
+    assert_eq!(culprit_plans::view::plan_view(&case.plan, Some(query)).cost_note.as_deref(), Some(without_metrics));
+}
+
+#[test]
+fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    let mut case = inputs::cases().into_iter().find(|case| case.name == "small-scan").unwrap();
+    let mut query = case.query.take().unwrap();
+    query.last_seen = Some("2026-11-20T00:00:00Z".into());
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.window_end = Some("2026-11-21T00:00:00Z".into());
+    workload.queries = vec![query];
+    let mut first = snapshot.tables[0].clone();
+    first.schema = "shop".into();
+    first.name = "widgets".into();
+    let mut second = first.clone();
+    second.schema = "archive".into();
+    snapshot.tables = vec![first, second];
+    let inspect = |snapshot: &mut Snapshot, mut plan: Plan, object: &str| {
+        plan.root.object = Some(object.into());
+        snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+        culprit_plans::insights::mark_snapshot(snapshot);
+        let facts = snapshot.queries()[0].plan.as_ref().unwrap().root.facts();
+        (facts.table_indexes.clone(), facts.table_missing.clone())
+    };
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "widgets"), (None, None));
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.widgets"), (Some(Vec::new()), None));
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.removed"), (None, Some("shop.removed".into())),);
+    snapshot.workload.as_mut().unwrap().queries[0].last_seen = None;
+    assert_eq!(inspect(&mut snapshot, case.plan.clone(), "shop.removed"), (None, None));
+    snapshot.workload.as_mut().unwrap().queries[0].last_seen = Some("2026-11-20T00:00:00Z".into());
+    snapshot.indexes.clear();
+    assert_eq!(inspect(&mut snapshot, case.plan, "shop.removed"), (None, None));
+}
 
 use async_trait::async_trait;
 use culprit_core::{
@@ -456,4 +512,14 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
             );
         }
     }
+}
+
+mod current_type_schema;
+mod native_presentation;
+mod page_server_io;
+
+fn fixture_plan() -> culprit_core::Plan {
+    let snapshot: culprit_core::Snapshot =
+        serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()
 }

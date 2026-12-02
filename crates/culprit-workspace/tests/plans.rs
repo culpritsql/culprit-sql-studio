@@ -316,3 +316,5 @@ fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
     );
     let _ = std::fs::remove_dir_all(home);
 }
+
+mod reopen;

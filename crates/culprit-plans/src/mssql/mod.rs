@@ -18,7 +18,7 @@ mod hash_join;
 mod memory_feedback;
 #[cfg(all(test, feature = "telemetry"))]
 mod original_batch;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod original_statement_diagnostics;
 mod page_server_io;
 mod parameters;

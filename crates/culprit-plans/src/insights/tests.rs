@@ -9,49 +9,6 @@ mod spills;
 mod temporary;
 
 #[test]
-fn timescale_chunk_advice_targets_the_hypertable_with_native_ddl() {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let table = &mut snapshot.tables[0];
-    let owner = table.qualified();
-    table.kind = Some("hypertable".into());
-    table.storage = Some(culprit_core::TableStorage {
-        hypertable: Some(culprit_core::signals::HypertableStorage {
-            chunk_details: Some(vec![culprit_core::signals::HypertableChunk {
-                schema: "_timescaledb_internal".into(),
-                name: "_hyper_1_1_chunk".into(),
-                rows: Some(100000.0),
-                total_bytes: None,
-                compressed: false,
-            }]),
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
-    let mut scan = node(1, "Seq Scan", NodeKind::Scan);
-    scan.object = Some("_timescaledb_internal._hyper_1_1_chunk".into());
-    scan.predicate = Some("device_id = 42".into());
-    scan.est_rows = 100.0;
-    scan.act_rows = Some(100.0);
-    scan.act_executions = Some(1.0);
-    scan.rows_read = Some(100000.0);
-    scan.self_cost = 100.0;
-    let mut p = plan(Engine::Postgres, scan);
-    p.kind = PlanKind::Actual;
-    mark_plan(&mut p, &snapshot);
-    assert_eq!(p.root.facts().partition_parent.as_deref(), Some(owner.as_str()));
-    assert_eq!(p.root.facts().table_kind.as_deref(), Some("timescale-chunk"));
-    let found = insights(&p);
-    let advice = found.iter().find(|i| i.rule == "scan-filter").expect("selective chunk scan is actionable");
-    let sql = advice.fix_sql.as_ref().expect("known chunk owner can be indexed");
-    assert!(sql.contains("transaction_per_chunk") && !sql.contains("CONCURRENTLY"), "{sql}");
-    assert!(!sql.contains("_timescaledb_internal"), "{sql}");
-    assert!(advice.title.contains(&owner), "{}", advice.title);
-    snapshot.tables[0].storage.as_mut().unwrap().hypertable.as_mut().unwrap().chunk_details = None;
-    mark_plan(&mut p, &snapshot);
-    assert!(!insights(&p).iter().any(|i| i.fix_sql.is_some()), "an unknown managed chunk must not receive DDL");
-}
-
-#[test]
 fn pagination_observations_require_literal_offsets_and_preserve_page_semantics() {
     let mut p = plan(Engine::Postgres, node(1, "Limit", NodeKind::Other));
     p.statement = Some("SELECT * FROM items ORDER BY id LIMIT 20 OFFSET 10000".into());
@@ -167,49 +124,6 @@ fn native_nested_loops_detect_cartesian_products_and_rules_advertise_ysql_suppor
     assert!(!rules(&p).contains(&"no-join-predicate".into()));
     for rule in ["scan-filter", "leading-wildcard", "slow-compile", "correlated-subquery", "no-join-predicate"] {
         assert!(RULES.iter().find(|(id, _, _)| *id == rule).unwrap().1.contains(&Engine::Yugabyte), "{rule}");
-    }
-}
-
-#[test]
-fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
-    for engine in [Engine::Mssql, Engine::Mysql] {
-        let mut snapshot: culprit_core::Snapshot =
-            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.server.engine = engine;
-        let index = snapshot
-            .indexes
-            .iter_mut()
-            .find(|i| i.table == "orders" && i.columns.first().is_some_and(|c| c == "status"))
-            .unwrap();
-        index.kind = "BTREE".into();
-        let index_name = index.name.clone();
-        snapshot.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap().data_type =
-            "nvarchar(64)".into();
-        let mut root = node(400, "Index Scan", NodeKind::Scan);
-        root.object = Some("shop.orders".into());
-        root.index = Some(index_name.clone());
-        root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
-        root.facts_mut().possible_index_names = vec![index_name];
-        let mut standalone = plan(engine, root);
-        standalone.statement = Some("SELECT status FROM shop.orders WHERE status = @p1".into());
-        let w = snapshot.workload.as_mut().unwrap();
-        w.queries.truncate(1);
-        w.queries[0].text = standalone.statement.clone().unwrap();
-        w.queries[0].last_seen = None;
-        w.queries[0].plan = Some(standalone.clone());
-        mark_plan(&mut standalone, &snapshot);
-        mark_snapshot(&mut snapshot);
-        mark_snapshot_keys(&mut snapshot);
-        mark_snapshot_index_kinds(&mut snapshot);
-        let captured = snapshot.queries()[0].plan.as_ref().unwrap();
-        assert_eq!(standalone.root.facts(), captured.root.facts());
-        assert_eq!(standalone.facts(), captured.facts());
-        assert_eq!(standalone.root.facts().index_method.as_deref(), Some("btree"));
-        if engine == Engine::Mssql {
-            assert!(!standalone.facts().changed_columns.is_empty());
-        } else {
-            assert!(standalone.root.facts().possible_index_columns.is_some());
-        }
     }
 }
 
@@ -514,23 +428,14 @@ fn a_plan_captured_before_the_column_changed_type_has_no_mismatch() {
         issue: culprit_core::PlanConversionIssue::SeekPlan,
         expression: "CONVERT_IMPLICIT(nvarchar(64),[db].[shop].[jobs].[name],0)=[@p1]".into(),
     }];
-    let column = |data_type: &str| ColumnInfo {
-        schema: "shop".into(),
-        table: "jobs".into(),
-        name: "name".into(),
-        data_type: data_type.into(),
-        nullable: false,
-        default: None,
-        generated: false,
-        ordinal: 2,
-    };
+    let column = |data_type| CatalogColumn { schema: "shop", table: "jobs", name: "name", data_type };
     let mut still_varchar = p.clone();
-    mark_changed_columns(&mut still_varchar, &[column("varchar(64)")]);
+    apply_changed_columns(&mut still_varchar, &[column("varchar(64)")]);
     let found = insights(&still_varchar).into_iter().find(|i| i.rule == "implicit-conversion").expect("still varchar");
     assert!(found.severity >= Severity::Medium, "{:?}", found.severity);
     assert!(found.fix.contains("change jobs.name to nvarchar(64)"), "{}", found.fix);
 
-    mark_changed_columns(&mut p, &[column("nvarchar(64)")]);
+    apply_changed_columns(&mut p, &[column("nvarchar(64)")]);
     assert_eq!(p.props.get(CHANGED_SINCE_CAPTURE).map(String::as_str), Some("jobs.name nvarchar(64)"));
     assert!(!rules(&p).contains(&"implicit-conversion".to_string()));
 }
@@ -1033,20 +938,19 @@ fn mysql_guesses_are_not_evidence() {
     join.children[0] = scan("0.50", Some("fk_orders_customer, ix_orders_promo_code"));
     assert!(rules(&plan(Engine::Mysql, join.clone())).contains(&"index-ignored".to_string()));
     // With the catalog, a key counts by the column it leads with, whatever its name.
-    let index = |name: &str, columns: &[&str]| {
-        serde_json::from_value::<IndexStat>(serde_json::json!({
-            "schema": "shop", "table": "orders", "name": name, "kind": "BTREE",
-            "columns": columns, "include": [], "filter": null, "is_unique": false, "is_primary_key": false,
-            "is_clustered": false, "is_disabled": false, "size_bytes": null, "reads": null, "writes": null,
-            "seeks": null, "scans": null, "lookups": null, "last_read": null, "definition": null
-        }))
-        .unwrap()
+    let index = |name, columns: &[&'static str]| CatalogIndex {
+        schema: "shop",
+        table: "orders",
+        name,
+        kind: "BTREE",
+        enabled: true,
+        columns: columns.to_vec(),
     };
-    let marked = |keys: &str, catalog: &[IndexStat]| {
+    let marked = |keys: &str, catalog: &[CatalogIndex<'_>]| {
         let mut j = join.clone();
         j.children[0] = scan("0.50", Some(keys));
         let mut p = plan(Engine::Mysql, j);
-        mark_possible_keys(&mut p, catalog);
+        apply_possible_keys(&mut p, catalog);
         rules(&p)
     };
     let promo = [index("idx_a", &["promo_code", "created_at"]), index("fk_orders_customer", &["customer_id"])];
@@ -1577,17 +1481,19 @@ fn a_brin_bitmap_scan_is_no_misestimate() {
     let mut btree = scan.clone();
     btree.index = Some("events_at".into());
     assert!(scan.misestimate().is_some());
-    let mut catalog: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let mut index = catalog.indexes.remove(0);
-    index.schema = "public".into();
-    index.table = "events".into();
-    index.name = "events_at_brin".into();
-    index.kind = "brin".into();
-    mark_index_kinds(&mut scan, &[index.clone()], None);
+
+    let index = CatalogIndex {
+        schema: "public",
+        table: "events",
+        name: "events_at_brin",
+        kind: "brin",
+        enabled: true,
+        columns: Vec::new(),
+    };
+    apply_index_methods(&mut scan, std::slice::from_ref(&index));
     assert_eq!(scan.misestimate(), None);
-    index.name = "events_at".into();
-    index.kind = "btree".into();
-    mark_index_kinds(&mut btree, &[index], None);
+    let btree_index = CatalogIndex { name: "events_at", kind: "btree", ..index };
+    apply_index_methods(&mut btree, &[btree_index]);
     assert!(btree.misestimate().is_some());
 }
 
@@ -2037,105 +1943,6 @@ fn a_cheap_plan_states_no_share() {
     let p = plan(Engine::Mssql, aggregate);
     assert!(p.uncosted_steps().is_empty());
     assert!(p.step_share(&p.root.children[0]).is_some());
-}
-
-#[test]
-fn native_costs_remain_uncalibrated_while_logical_catalog_rows_explain_scans() {
-    let mut snapshot: culprit_core::Snapshot =
-        serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
-    mark_snapshot(&mut snapshot);
-    let query = snapshot.queries().iter().find(|query| query.text.contains("WHERE customer_id")).unwrap();
-    let plan = query.plan.as_ref().unwrap();
-    let scan = plan.nodes().into_iter().find(|node| node.kind == NodeKind::Scan).unwrap();
-    assert_eq!(scan.table_rows, Some(20_000.0));
-    assert_eq!(estimated_work_threshold(plan), None);
-    assert!(!does_real_work(plan));
-    assert_eq!(cheap_plan_runs(plan, Some(query)), CheapPlanRuns::Unmeasured);
-    assert!(insights(plan).iter().any(|item| item.rule == "scan-filter" && item.nodes.contains(&scan.id)));
-    assert!(!plan.states_shares());
-}
-
-// Why a cheap plan's runs aren't cheap, as measured: an estimate its runs far exceed is no cheap plan, nor is a scan of
-// a whole table; a scan under a TOP that stops at its first row reads no table whole.
-#[test]
-fn a_cheap_plans_runs_say_why_they_are_not_cheap() {
-    let mut seek = node(1, "Index Seek", NodeKind::Seek);
-    seek.self_cost = 0.0033;
-    let p = plan(Engine::Mssql, seek);
-    let mut q: culprit_core::model::QueryStat = serde_json::from_value(serde_json::json!({
-        "id": "36649", "query_hash": null, "text": "SELECT id FROM app.call_sessions WHERE tenant_id = @p0",
-        "parameters": null, "object_name": null, "executions": 2026.0, "total_time_ms": 2026.0, "mean_time_ms": 1.0,
-        "max_time_ms": null, "stddev_time_ms": null, "cpu_time_ms": null, "rows": 2026.0,
-        "logical_reads": 2026.0 * 750.0, "physical_reads": null, "temporary_work": null, "first_seen": null,
-        "last_seen": null, "plans": [], "plan": null, "waits": []
-    }))
-    .unwrap();
-    assert!(matches!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::MoreReads { .. }));
-    q.logical_reads = Some(2026.0 * 4.0);
-    assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::Cheap);
-    let mut variants = q.clone();
-    variants.plans = serde_json::from_value(serde_json::json!([
-        { "id": "fast", "executions": 2000.0, "total_time_ms": 2000.0, "mean_time_ms": 1.0, "logical_reads": 4000.0, "is_forced": false },
-        { "id": "slow", "executions": 26.0, "total_time_ms": 520.0, "mean_time_ms": 20.0, "logical_reads": 520.0, "is_forced": false }
-    ])).unwrap();
-    variants.plan_id = Some("slow".into());
-    assert_eq!(
-        cheap_plan_runs(&p, Some(&variants)),
-        CheapPlanRuns::Slow(20.0),
-        "the slow plan isn't hidden by the statement's average"
-    );
-    variants.plans[1].logical_reads = Some(26.0 * 322.0);
-    assert_eq!(cheap_plan_runs(&p, Some(&variants)), CheapPlanRuns::MoreReads { reads: 322.0 });
-    variants.plan_id = Some("fast".into());
-    assert!(
-        !matches!(cheap_plan_runs(&p, Some(&variants)), CheapPlanRuns::MoreReads { .. } | CheapPlanRuns::Slow(_)),
-        "the fast plan doesn't inherit the other plan's reading"
-    );
-    let mut scan = node(1, "Index Scan", NodeKind::Scan);
-    scan.object = Some("app.call_dispatch_intents".into());
-    scan.table_rows = Some(12_621.0);
-    scan.rows_read = Some(1.0);
-    scan.self_cost = 0.0033;
-    assert!(!scan.reads_table_whole(), "a scan under a TOP that stops at its first row");
-    scan.rows_read = Some(12_621.0);
-    assert!(scan.reads_table_whole());
-    let p = plan(Engine::Mssql, scan.clone());
-    assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::ScansTable(1));
-    assert!(!runs_cheaply(&p, &q));
-    // A whole read that can't weigh on a run is no reason: all 13 rows of a small table, or the catalog's rows, are
-    // read as if the scan weren't there (cheap runs are cheap, slow ones slow). The runs aren't "cheap" to heavy-query
-    // all the same: what the scan reads grows with its table.
-    let mut small = scan.clone();
-    small.table_rows = Some(13.0);
-    small.rows_read = Some(13.0);
-    let p = plan(Engine::Mssql, small.clone());
-    assert!(!whole_read_matters(&p, &p.root));
-    assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::Cheap);
-    assert!(!runs_cheaply(&p, &q));
-    let mut slow = q.clone();
-    slow.total_time_ms = 2026.0 * 25.0;
-    slow.mean_time_ms = 25.0;
-    assert_eq!(cheap_plan_runs(&p, Some(&slow)), CheapPlanRuns::Slow(25.0));
-    for catalog in ["sys.filetable_updates_2105058535", "pg_catalog.pg_database", "[sys].[objects]"] {
-        let mut read = scan.clone();
-        read.object = Some(catalog.into());
-        read.table_rows = Some(50_000.0);
-        read.rows_read = Some(50_000.0);
-        let p = plan(Engine::Postgres, read);
-        assert!(!whole_read_matters(&p, &p.root), "{catalog}");
-        assert_eq!(cheap_plan_runs(&p, Some(&q)), CheapPlanRuns::Cheap, "{catalog}");
-    }
-    // A small table read whole once for each of a loop's rows reads many rows on a run: that can matter.
-    small.est_executions = 1_000.0;
-    small.rows_read = Some(13_000.0);
-    let p = plan(Engine::Mssql, small);
-    assert!(whole_read_matters(&p, &p.root));
-    // Of unknown size, a whole read isn't said to matter either.
-    let mut unknown = scan;
-    (unknown.table_rows, unknown.rows_read) = (None, None);
-    let p = plan(Engine::Mssql, unknown);
-    assert!(!whole_read_matters(&p, &p.root));
-    assert_eq!(cheap_plan_runs(&p, None), CheapPlanRuns::Cheap);
 }
 
 // MY-11: what a statement's runs measured of a scan's filter is what the plan's rules judge it by, where the analysis

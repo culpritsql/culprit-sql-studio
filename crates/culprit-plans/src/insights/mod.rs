@@ -11,8 +11,6 @@ use std::collections::HashMap;
 use culprit_core::finding::Severity;
 use culprit_core::format;
 use culprit_core::model::Engine;
-#[cfg(all(test, feature = "telemetry"))]
-use culprit_core::model::{ColumnInfo, IndexStat, Snapshot};
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{catalog_key, t};
@@ -30,17 +28,20 @@ mod predicates;
 mod query;
 mod relational_inputs;
 mod relational_loops;
+mod runs;
+pub use runs::{PlanRunContext, PlanRunTimes};
 mod server;
 mod statistics;
-#[cfg(all(test, feature = "telemetry"))]
+#[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+use catalog::mark_table_indexes;
 pub use catalog::{
-    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
-    catalog_table_matches, mark_parallel_settings, mark_query, statistics_maintenance_note,
+    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, DATABASE_MAXDOP,
+    LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_catalog, apply_changed_columns, apply_index_methods,
+    apply_possible_keys, catalog_table_matches, mark_parallel_settings, mark_query, statistics_maintenance_note,
 };
-#[cfg(all(test, feature = "telemetry"))]
-use catalog::{CatalogTable, mark_index_kinds, mark_table_indexes};
 #[cfg(feature = "telemetry")]
 pub use catalog::{
     mark_changed_columns, mark_plan, mark_possible_keys, mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys,
@@ -593,28 +594,18 @@ pub enum CheapPlanRuns {
 /// How a statement's runs compare with a plan that does no real work ([`CheapPlanRuns`]), without a statement's
 /// workload counters (portable plan analysis).
 pub fn cheap_plan_runs_standalone(plan: &Plan) -> CheapPlanRuns {
-    if !plan.weighed() || does_real_work(plan) {
-        return CheapPlanRuns::NotCheap;
-    }
-    if estimated_work_threshold(plan).is_none() {
-        return CheapPlanRuns::Unmeasured;
-    }
-    let scan = plan
-        .nodes()
-        .into_iter()
-        .filter(|n| whole_read_matters(plan, n))
-        .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
-        .map(|n| n.id);
-    match scan {
-        Some(id) => CheapPlanRuns::ScansTable(id),
-        None => CheapPlanRuns::Cheap,
-    }
+    cheap_plan_runs_with(plan, None)
 }
 
-/// How a statement's runs compare with a plan that does no real work ([`CheapPlanRuns`]). Without the statement, only
-/// what the plan itself shows: a whole table read.
+/// Native convenience entry point. The projected counters determine what may be compared with the plan.
 #[cfg(feature = "telemetry")]
-pub fn cheap_plan_runs(plan: &Plan, q: Option<&culprit_core::model::QueryStat>) -> CheapPlanRuns {
+pub fn cheap_plan_runs(plan: &Plan, query: Option<&culprit_core::QueryStat>) -> CheapPlanRuns {
+    let runs = query.map(|query| PlanRunContext::from_query(plan, query));
+    cheap_plan_runs_with(plan, runs.as_ref())
+}
+
+/// Compare estimated work with the measured runs admitted for this plan.
+pub fn cheap_plan_runs_with(plan: &Plan, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
     if !plan.weighed() || does_real_work(plan) {
         return CheapPlanRuns::NotCheap;
     }
@@ -634,16 +625,9 @@ pub fn cheap_plan_runs(plan: &Plan, q: Option<&culprit_core::model::QueryStat>) 
     let root = &plan.root;
     let fed = root.children.first().filter(|_| root.kind == NodeKind::Modify).map_or(0.0, |c| c.est_rows);
     let expected = root.est_rows.max(fed).max(1.0);
-    let variant = q.and_then(|q| q.captured_plan_variant());
-    let ambiguous = variant.is_none() && q.is_some_and(|q| q.workload_plans().len() > 1);
-    let reads = match variant {
-        Some(p) => p.logical_reads.filter(|_| p.executions > 0.0).map(|r| r / p.executions),
-        None if ambiguous => None,
-        None => q.and_then(|q| q.reads_per_execution()),
-    };
-    // Query Store keeps no rows per variant in this model. Never compare a plan with rows measured over other plans.
-    let rows = q.filter(|q| q.workload_plans().len() <= 1).and_then(|q| q.rows_handled_per_execution());
-    let mean = variant.map(|p| p.mean_time_ms).or_else(|| q.filter(|_| !ambiguous).map(|q| q.mean_time_ms));
+    let reads = runs.and_then(|runs| runs.reads_per_execution);
+    let rows = runs.and_then(|runs| runs.rows_handled_per_execution);
+    let mean = runs.and_then(|runs| runs.times.as_ref()).map(|times| times.mean_time_ms);
     if let Some(rows) =
         rows.filter(|rows| *rows >= expected * MISESTIMATE_FACTOR && *rows >= culprit_core::plan::MISESTIMATE_MIN_ROWS)
     {
@@ -658,14 +642,13 @@ pub fn cheap_plan_runs(plan: &Plan, q: Option<&culprit_core::model::QueryStat>) 
     if let Some(ms) = mean.filter(|ms| *ms >= MATERIAL_MS) {
         return CheapPlanRuns::Slow(ms);
     }
-    if q.is_some() && (reads.is_none() || rows.is_none()) { CheapPlanRuns::Unmeasured } else { CheapPlanRuns::Cheap }
+    if runs.is_some() && (reads.is_none() || rows.is_none()) { CheapPlanRuns::Unmeasured } else { CheapPlanRuns::Cheap }
 }
 
 /// Pages a run may read for each row it returns or changes and still be finding its rows through indexes: a descent of
 /// a B-tree is three or four pages, and a run makes one or two per row it reads (a seek, then a lookup) or, for a
 /// write, one per index it maintains and per foreign key it checks. MySQL counts rows examined instead, about one per
 /// row for a lookup, so the bar is generous there.
-#[cfg(feature = "telemetry")]
 const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 
 /// Whether a statement's runs are cheap, as measured: its plan does no real work ([`does_real_work`]), its runs take
@@ -680,7 +663,12 @@ const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 /// ([`cheap_plan_runs`]) leaves out one that can't matter yet ([`whole_read_matters`]).
 #[cfg(feature = "telemetry")]
 pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
-    cheap_plan_runs(plan, Some(q)) == CheapPlanRuns::Cheap && !plan.nodes().iter().any(|n| n.reads_table_whole())
+    runs_cheaply_with(plan, &PlanRunContext::from_query(plan, q))
+}
+
+pub fn runs_cheaply_with(plan: &Plan, runs: &PlanRunContext) -> bool {
+    cheap_plan_runs_with(plan, Some(runs)) == CheapPlanRuns::Cheap
+        && !plan.nodes().iter().any(|n| n.reads_table_whole())
 }
 
 /// Whether the plan's own rule `rule` (`key-lookups`, `big-sort`…) speaks about `node`: what a check asks before

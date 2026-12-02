@@ -43,24 +43,6 @@ fn another_original_schema_or_join_branch_cannot_lend_the_view_kind_to_a_table()
     assert_eq!(hint.nodes, vec![1]);
     assert_eq!(hint.index_hint.as_ref().unwrap().table, "dbo.Revenue");
 }
-#[test]
-fn current_catalog_enrichment_never_promotes_or_rewrites_original_native_parent_kind() {
-    let mut original = plan(Engine::Mssql, filtered_scan(1, "Clustered Index Scan", "dbo.Revenue", "customer_id = 42"));
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    snapshot.tables.truncate(1);
-    snapshot.tables[0].schema = "dbo".into();
-    snapshot.tables[0].name = "Revenue".into();
-    mark_plan(&mut original, &snapshot);
-    assert_eq!(
-        original.root.facts().mssql_index_parent_kind,
-        None,
-        "a current table is not original native object-kind proof"
-    );
-    original.root.facts_mut().mssql_index_parent_kind = Some(MssqlIndexParentKind::IndexedView);
-    mark_plan(&mut original, &snapshot);
-    assert_eq!(original.root.facts().mssql_index_parent_kind, Some(MssqlIndexParentKind::IndexedView));
-    assert!(!insights(&original).iter().any(|item| item.area == InsightArea::Index));
-}
 
 #[test]
 fn an_objectless_spool_keeps_its_actual_original_subject_without_borrowing_a_sibling_view() {

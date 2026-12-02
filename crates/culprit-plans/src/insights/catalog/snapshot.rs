@@ -1,0 +1,221 @@
+//! Project the workload and catalog facts read by the native snapshot into plan inputs.
+
+use culprit_core::{ColumnInfo, IndexStat, Snapshot, format};
+
+use super::*;
+
+struct SnapshotCatalog<'a> {
+    columns: Vec<CatalogColumn<'a>>,
+    tables: Vec<CatalogTable>,
+    partitions: HashMap<String, Option<String>>,
+    kinds: HashMap<String, Option<String>>,
+    rows: Option<HashMap<String, Option<f64>>>,
+    parallel: Vec<(&'static str, String)>,
+}
+
+impl<'a> SnapshotCatalog<'a> {
+    fn new(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], include_logical_rows: bool) -> Self {
+        Self {
+            columns: columns(catalog_columns),
+            tables: scanned_table_indexes(snapshot),
+            partitions: partition_parents(&snapshot.tables),
+            kinds: table_kinds(&snapshot.tables),
+            rows: include_logical_rows.then(|| logical_rows(&snapshot.tables)),
+            parallel: parallel_settings(snapshot),
+        }
+    }
+
+    fn apply(&self, plan: &mut Plan, stopped: bool) {
+        apply_catalog(
+            plan,
+            CatalogContext {
+                columns: &self.columns,
+                tables: &self.tables,
+                partition_parents: &self.partitions,
+                table_kinds: &self.kinds,
+                logical_rows: self.rows.as_ref().filter(|_| plan.engine == Engine::Yugabyte),
+                parallel_settings: (plan.engine == Engine::Mssql).then_some(self.parallel.as_slice()),
+                stopped,
+            },
+        );
+    }
+}
+
+/// Update each workload plan using the snapshot's own catalog and clock.
+pub fn mark_snapshot(snapshot: &mut Snapshot) {
+    // Borrow catalog fields separately from the workload we are about to modify.
+    let catalog = SnapshotCatalog::new(snapshot, &snapshot.columns, snapshot.server.engine == Engine::Yugabyte);
+    if let Some(workload) = snapshot.workload.as_mut() {
+        let end = workload.window_end.as_deref().and_then(format::epoch_seconds);
+        for query in &mut workload.queries {
+            let Some(plan) = query.plan.as_mut() else { continue };
+            let stopped = end
+                .zip(query.last_seen.as_deref().and_then(format::epoch_seconds))
+                .is_some_and(|(end, last)| end - last >= 86_400.0);
+            mark_query(plan, &query.text);
+            catalog.apply(plan, stopped);
+        }
+    }
+}
+
+/// Mark an independently opened plan. Its own SQL is known, but its last execution time is not.
+pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
+    if let Some(statement) = plan.statement.clone() {
+        mark_query(plan, &statement);
+    }
+    SnapshotCatalog::new(snapshot, &snapshot.columns, plan.engine == Engine::Yugabyte).apply(plan, false);
+    let indexes = indexes(&snapshot.indexes);
+    apply_possible_keys(plan, &indexes);
+    apply_index_methods(&mut plan.root, &indexes);
+}
+
+pub fn mark_changed_columns(plan: &mut Plan, catalog: &[ColumnInfo]) {
+    apply_changed_columns(plan, &columns(catalog));
+}
+
+pub fn mark_possible_keys(plan: &mut Plan, catalog: &[IndexStat]) {
+    apply_possible_keys(plan, &indexes(catalog));
+}
+
+pub fn mark_snapshot_index_kinds(snapshot: &mut Snapshot) {
+    let Some(workload) = snapshot.workload.as_mut() else { return };
+    let indexes = indexes(&snapshot.indexes);
+    for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+        apply_index_methods(&mut plan.root, &indexes);
+    }
+}
+
+pub fn mark_snapshot_keys(snapshot: &mut Snapshot) {
+    let Some(workload) = snapshot.workload.as_mut() else { return };
+    let indexes = indexes(&snapshot.indexes);
+    for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+        apply_possible_keys(plan, &indexes);
+    }
+}
+
+fn columns(columns: &[ColumnInfo]) -> Vec<CatalogColumn<'_>> {
+    columns
+        .iter()
+        .map(|column| CatalogColumn {
+            schema: &column.schema,
+            table: &column.table,
+            name: &column.name,
+            data_type: &column.data_type,
+        })
+        .collect()
+}
+
+fn indexes(indexes: &[IndexStat]) -> Vec<CatalogIndex<'_>> {
+    indexes
+        .iter()
+        .map(|index| CatalogIndex {
+            schema: &index.schema,
+            table: &index.table,
+            name: &index.name,
+            kind: &index.kind,
+            enabled: !index.is_disabled,
+            columns: index.key_names(),
+        })
+        .collect()
+}
+
+// YSQL's reltuples is a logical optimizer estimate, independent of heap pages. Bind only unambiguous catalog objects;
+// never infer DocDB rows from pg_class.relpages or charge index/table storage entries as distinct SQL rows.
+fn logical_rows(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<f64>> {
+    let mut rows = HashMap::new();
+    for table in tables {
+        rows.entry(table.qualified())
+            .and_modify(|value| *value = None)
+            .or_insert(table.rows.filter(|value| value.is_finite() && *value >= 0.0));
+    }
+    rows
+}
+
+fn partition_parents(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<String>> {
+    let mut parents = HashMap::new();
+    for t in tables {
+        // An unquoted display name can be ambiguous when an identifier itself contains a dot.
+        // Do not attribute such an operator to either of two different catalog objects.
+        parents.entry(t.qualified()).and_modify(|parent| *parent = None).or_insert_with(|| t.partition_of.clone());
+        for chunk in t
+            .storage
+            .as_ref()
+            .and_then(|s| s.hypertable.as_ref())
+            .and_then(|h| h.chunk_details.as_ref())
+            .into_iter()
+            .flatten()
+        {
+            parents
+                .entry(format!("{}.{}", chunk.schema, chunk.name))
+                .and_modify(|parent| *parent = None)
+                .or_insert_with(|| Some(t.qualified()));
+        }
+    }
+    parents
+}
+
+fn table_kinds(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<String>> {
+    let mut kinds = HashMap::new();
+    for table in tables {
+        kinds.entry(table.qualified()).and_modify(|kind| *kind = None).or_insert_with(|| table.kind.clone());
+        for chunk in table
+            .storage
+            .as_ref()
+            .and_then(|s| s.hypertable.as_ref())
+            .and_then(|h| h.chunk_details.as_ref())
+            .into_iter()
+            .flatten()
+        {
+            kinds
+                .entry(format!("{}.{}", chunk.schema, chunk.name))
+                .and_modify(|kind| *kind = None)
+                .or_insert_with(|| Some("timescale-chunk".into()));
+        }
+    }
+    kinds
+}
+
+fn parallel_settings(snapshot: &Snapshot) -> Vec<(&'static str, String)> {
+    let setting = |name: &str, scope: &str| {
+        snapshot
+            .settings
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name) && s.scope.eq_ignore_ascii_case(scope))
+            .map(|s| s.value.trim().to_string())
+            .filter(|v| v.parse::<f64>().is_ok())
+    };
+    [
+        (COST_THRESHOLD, setting("cost threshold for parallelism", "server")),
+        (SERVER_MAXDOP, setting("max degree of parallelism", "server")),
+        (DATABASE_MAXDOP, setting("MAXDOP", "database")),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect()
+}
+
+fn scanned_table_indexes(snapshot: &Snapshot) -> Vec<CatalogTable> {
+    if snapshot.indexes.is_empty() {
+        return Vec::new();
+    }
+    snapshot
+        .tables
+        .iter()
+        .map(|t| CatalogTable {
+            schema: t.schema.clone(),
+            name: t.name.clone(),
+            indexes: snapshot
+                .indexes
+                .iter()
+                .filter(|i| {
+                    i.schema.eq_ignore_ascii_case(&t.schema) && i.table.eq_ignore_ascii_case(&t.name) && !i.is_disabled
+                })
+                .map(|i| culprit_core::PlanIndexColumns {
+                    name: i.name.clone(),
+                    hash_columns: i.docdb.as_ref().map(|d| d.hash_columns.clone()),
+                    columns: i.key_names().into_iter().map(str::to_string).collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}

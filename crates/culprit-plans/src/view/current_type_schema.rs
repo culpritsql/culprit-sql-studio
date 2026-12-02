@@ -21,6 +21,3 @@ pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
         limitations: vec![t!("view.plan_type_schema.limit.current")],
     })
 }
-
-#[cfg(all(test, feature = "telemetry"))]
-mod tests;
