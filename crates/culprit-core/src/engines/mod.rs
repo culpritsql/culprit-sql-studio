@@ -930,6 +930,17 @@ pub enum SqlSyntax {
     Sqlite,
 }
 impl SqlSyntax {
+    pub(crate) fn folds_bare_predicate_identifiers(self, qualified: bool) -> bool {
+        match self {
+            // PostgreSQL folds unquoted names. SQLite compares names case-insensitively.
+            Self::Postgres | Self::Sqlite => true,
+            // MySQL column names are case-insensitive, but database and table qualifiers depend on server settings.
+            Self::Mysql => !qualified,
+            // SQL Server follows the catalog collation. ClickHouse resolves identifiers by their spelling.
+            Self::Mssql | Self::Clickhouse => false,
+        }
+    }
+
     pub(crate) fn dollar_quoted_strings(self) -> bool {
         matches!(self, Self::Postgres | Self::Clickhouse)
     }

@@ -1,0 +1,261 @@
+use crate::SqlSyntax;
+
+use super::scanner::{RawSpan, ScanOptions, scan_spans};
+
+/// Compare native predicates by spelling. Unsupported or ambiguous token forms require exact text.
+pub fn same_predicate(syntax: SqlSyntax, a: &str, b: &str) -> bool {
+    a == b
+        || tokens(syntax, a)
+            .zip(tokens(syntax, b))
+            .is_some_and(|(a, b)| a.len() == b.len() && (0..a.len()).all(|i| same_token(syntax, &a, &b, i)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Token<'a> {
+    Word(&'a str),
+    Quoted(&'a str),
+    Number(&'a str),
+    Operator(&'a str),
+    Delimiter(&'a str),
+}
+
+impl Token<'_> {
+    fn atom(self) -> bool {
+        matches!(self, Self::Word(_) | Self::Quoted(_) | Self::Number(_))
+    }
+}
+
+fn same_token(syntax: SqlSyntax, a: &[Token<'_>], b: &[Token<'_>], i: usize) -> bool {
+    if a[i] == b[i] {
+        return true;
+    }
+    let (Token::Word(left), Token::Word(right)) = (a[i], b[i]) else { return false };
+    left.eq_ignore_ascii_case(right)
+        && [a, b].into_iter().all(|tokens| {
+            let before = &tokens[..i];
+            let after = &tokens[i + 1..];
+            let qualified =
+                before.last() == Some(&Token::Delimiter(".")) || after.first() == Some(&Token::Delimiter("."));
+            syntax.folds_bare_predicate_identifiers(qualified)
+                || !qualified && predicate_keyword(syntax, left, before, after)
+        })
+}
+
+fn predicate_keyword(syntax: SqlSyntax, word: &str, before: &[Token<'_>], after: &[Token<'_>]) -> bool {
+    let word = word.to_ascii_lowercase();
+    if syntax == SqlSyntax::Mssql {
+        // These T-SQL predicate words cannot be used as bare identifiers.
+        return matches!(
+            word.as_str(),
+            "and"
+                | "or"
+                | "not"
+                | "is"
+                | "null"
+                | "in"
+                | "like"
+                | "between"
+                | "case"
+                | "when"
+                | "then"
+                | "else"
+                | "end"
+                | "as"
+                | "collate"
+                | "exists"
+                | "distinct"
+                | "from"
+        );
+    }
+    // ClickHouse keywords are contextual. Recognize standard predicate operators in their operator positions;
+    // a bare word such as `and` in an operand position can still be a case-sensitive column or function.
+    let is_word = |token: Option<&Token<'_>>, keyword: &str| matches!(token, Some(Token::Word(raw)) if raw.eq_ignore_ascii_case(keyword));
+    let operand = |token: &Token<'_>| match token {
+        Token::Word(raw) => !matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "and"
+                | "or"
+                | "is"
+                | "not"
+                | "between"
+                | "in"
+                | "like"
+                | "as"
+                | "case"
+                | "when"
+                | "then"
+                | "else"
+                | "from"
+                | "select"
+        ),
+        Token::Quoted(_) | Token::Number(_) => true,
+        _ => false,
+    };
+    let left_operand =
+        |left: &[Token<'_>]| left.last().is_some_and(|token| operand(token) || *token == Token::Delimiter(")"));
+    let right_operand = after.first().is_some_and(|token| operand(token) || *token == Token::Delimiter("("));
+    let has_is = |left: &[Token<'_>]| {
+        left.split_last().is_some_and(|(last, rest)| is_word(Some(last), "is") && left_operand(rest))
+    };
+    let is_test = |token| ["null", "true", "false", "unknown"].iter().any(|value| is_word(token, value));
+    match word.as_str() {
+        "and" | "or" | "in" | "like" | "between" => {
+            right_operand
+                && (left_operand(before)
+                    || before.split_last().is_some_and(|(last, rest)| {
+                        matches!(word.as_str(), "in" | "like" | "between")
+                            && is_word(Some(last), "not")
+                            && left_operand(rest)
+                    }))
+        }
+        "is" => {
+            left_operand(before) && (is_test(after.first()) || is_word(after.first(), "not") && is_test(after.get(1)))
+        }
+        "not" => {
+            has_is(before) && is_test(after.first())
+                || left_operand(before) && ["in", "like", "between"].iter().any(|op| is_word(after.first(), op))
+                || (before.is_empty() || before.last() == Some(&Token::Delimiter("(")))
+                    && after.first().is_some_and(operand)
+        }
+        "null" | "true" | "false" | "unknown" => {
+            has_is(before) || before.split_last().is_some_and(|(last, rest)| is_word(Some(last), "not") && has_is(rest))
+        }
+        _ => false,
+    }
+}
+
+fn tokens(syntax: SqlSyntax, text: &str) -> Option<Vec<Token<'_>>> {
+    let mut tokens = Vec::new();
+    let mut separated = true;
+    let mut valid = true;
+    let line_endings_agree = !text.match_indices('\r').any(|(i, _)| !text[i + 1..].starts_with('\n'));
+    scan_spans(text, ScanOptions::for_fingerprint(syntax), |span| {
+        let token = match span {
+            RawSpan::Whitespace(raw) if raw.is_ascii() => {
+                separated = true;
+                return true;
+            }
+            // Some dialects end line comments on LF only. Keep ambiguous CR endings out of normalization.
+            RawSpan::LineComment { raw, .. } if raw.is_ascii() && line_endings_agree => {
+                separated = true;
+                return true;
+            }
+            RawSpan::BlockComment { body, closed: true, .. }
+                if !body.contains("/*")
+                    && !body.starts_with(['!', '+'])
+                    && !body.starts_with("M!")
+                    && !body.starts_with("m!") =>
+            {
+                separated = true;
+                return true;
+            }
+            RawSpan::Word(raw) if raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => Token::Word(raw),
+            RawSpan::StringLiteral { raw, closed: true, .. }
+            | RawSpan::DollarString { raw, closed: true }
+            | RawSpan::QuotedIdentifier { raw, closed: true, .. }
+                if !raw.contains('\\') =>
+            {
+                Token::Quoted(raw)
+            }
+            RawSpan::Number(raw) => Token::Number(raw),
+            RawSpan::Punct(raw @ ("(" | ")" | "," | ".")) => Token::Delimiter(raw),
+            RawSpan::Punct(
+                raw @ ("=" | "<" | ">" | "<=" | ">=" | "<>" | "!=" | "||" | "+" | "-" | "*" | "/" | "%" | "::"),
+            ) => Token::Operator(raw),
+            _ => {
+                valid = false;
+                return false;
+            }
+        };
+        // A dialect can combine adjacent operator symbols, and some modes concatenate adjacent quoted strings
+        // across a newline. Require exact text for these forms and for atom boundaries the scanner cannot certify.
+        if tokens.last().is_some_and(|previous: &Token<'_>| {
+            !separated && previous.atom() && token.atom()
+                || matches!(
+                    (previous, token),
+                    (Token::Operator(_), Token::Operator(_)) | (Token::Quoted(_), Token::Quoted(_))
+                )
+        }) {
+            valid = false;
+            return false;
+        }
+        tokens.push(token);
+        separated = false;
+        true
+    });
+    if !valid {
+        return None;
+    }
+    strip_outer_pairs(&mut tokens)?;
+    Some(tokens)
+}
+
+fn strip_outer_pairs(tokens: &mut Vec<Token<'_>>) -> Option<()> {
+    let mut opens = Vec::new();
+    let mut closing = vec![None; tokens.len()];
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Delimiter("(") => opens.push(i),
+            Token::Delimiter(")") => closing[opens.pop()?] = Some(i),
+            _ => {}
+        }
+    }
+    if !opens.is_empty() {
+        return None;
+    }
+    let (mut first, mut end) = (0, tokens.len());
+    while first < end && closing[first] == Some(end - 1) {
+        first += 1;
+        end -= 1;
+    }
+    tokens.truncate(end);
+    tokens.drain(..first);
+    (!tokens.is_empty()).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifier_case_follows_syntax_and_keywords_still_fold() {
+        for (syntax, same_identifier) in [
+            (SqlSyntax::Postgres, true),
+            (SqlSyntax::Sqlite, true),
+            (SqlSyntax::Mysql, true),
+            (SqlSyntax::Mssql, false),
+            (SqlSyntax::Clickhouse, false),
+        ] {
+            assert_eq!(same_predicate(syntax, "Tag IS NOT NULL", "tag is not null"), same_identifier, "{syntax:?}");
+            assert!(same_predicate(syntax, "Tag > 1 AND Enabled IS NOT NULL", "Tag > 1 and Enabled is not null"));
+        }
+        assert!(!same_predicate(SqlSyntax::Mssql, "Tag = 1 AND [Enabled] = 1", "tag = 1 AND [Enabled] = 1"));
+        assert!(same_predicate(SqlSyntax::Sqlite, "amount IS NOT NULL", "AMOUNT is not null"));
+        assert!(!same_predicate(SqlSyntax::Mysql, "Orders.Tag = 1", "orders.Tag = 1"));
+        assert!(!same_predicate(SqlSyntax::Clickhouse, "tag = AND", "tag = and"));
+        assert!(!same_predicate(SqlSyntax::Clickhouse, "tag = and(1, 0)", "tag = AND(1, 0)"));
+    }
+
+    #[test]
+    fn spelling_changes_keep_literals_and_inner_grouping_exact() {
+        assert!(same_predicate(SqlSyntax::Sqlite, "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
+        assert!(same_predicate(SqlSyntax::Mssql, "[Tag] = N'A'", "(([Tag]=N'A'))"));
+        assert!(!same_predicate(SqlSyntax::Sqlite, "\"Tag\" = 'A'", "\"tag\" = 'A'"));
+        assert!(!same_predicate(SqlSyntax::Sqlite, "a AND b", "(a) AND b"));
+    }
+
+    #[test]
+    fn ambiguous_boundaries_and_comments_require_exact_text() {
+        for (syntax, a, b) in [
+            (SqlSyntax::Postgres, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
+            (SqlSyntax::Postgres, "a * -b", "a *- b"),
+            (SqlSyntax::Postgres, "tag = e'a\\nb'", "tag=e 'a\\nb'"),
+            (SqlSyntax::Sqlite, "amount > 1 /* nested /* comment */ + 1 */", "amount > 1"),
+            (SqlSyntax::Sqlite, "amount > 1 -- note\rAND b", "amount > 1 AND b"),
+            (SqlSyntax::Mysql, "a > 1 /*! AND b */", "a > 1"),
+            (SqlSyntax::Mysql, "a > 1 /*m! AND b */", "a > 1"),
+        ] {
+            assert!(!same_predicate(syntax, a, b), "{a:?} and {b:?}");
+        }
+    }
+}

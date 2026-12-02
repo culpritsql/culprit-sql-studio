@@ -5,6 +5,37 @@
 use culprit_checks::{analyze, index_advice};
 use culprit_core::{Drift, IndexAdvice, IndexStat, MissingIndex, PlanNode, Report, Snapshot};
 
+#[test]
+fn drift_and_history_detect_a_changed_index_operator_class() {
+    use culprit_core::{DriftKind, DriftPresence, EventAction, EventKind};
+
+    let before = snapshot("postgres-demo.json");
+    let mut after = before.clone();
+    after.taken_at = "2026-10-12T11:54:21Z".into();
+    let index = after.indexes.iter_mut().find(|i| i.name == "orders_status_idx").unwrap();
+    index.opclasses = Some(names(&["text_pattern_ops"]));
+    index.definition =
+        Some("CREATE INDEX orders_status_idx ON public.orders USING btree (status text_pattern_ops)".into());
+
+    let drift = culprit_checks::drift(&analyze(before.clone()), &analyze(after.clone()));
+    let changed = drift.items.iter().find(|i| i.kind == DriftKind::Index).expect("drift reports the changed index");
+    assert_eq!(changed.presence, DriftPresence::Different);
+    assert_eq!(changed.subject, "public.orders.orders_status_idx");
+    assert_eq!(changed.b.as_deref(), Some("(status text_pattern_ops)"));
+
+    let events = culprit_checks::history_diff::diff(Some(&before), &after, vec![]);
+    let indexes: Vec<_> = events.iter().filter(|e| e.kind == EventKind::Index).collect();
+    assert_eq!(indexes.len(), 1, "history index events: {indexes:?}; drift: {}", changed.title);
+    assert_eq!(indexes[0].action, Some(EventAction::Changed));
+    assert_eq!(indexes[0].title.text(), "Index orders_status_idx on public.orders was redefined");
+    assert_eq!(
+        indexes[0].detail.as_ref().unwrap().text(),
+        "CREATE INDEX orders_status_idx ON public.orders USING btree (status) → CREATE INDEX orders_status_idx ON public.orders USING btree (status text_pattern_ops)"
+    );
+}
+
+mod index_definitions;
+
 fn snapshot(name: &str) -> Snapshot {
     let text =
         std::fs::read_to_string(format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).expect("fixture");

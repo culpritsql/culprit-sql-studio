@@ -8,6 +8,7 @@ use culprit_core::{
     server_label, t,
 };
 
+use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use crate::support::supports_online_index;
 
 /// Values that are measurements rather than configuration; they always differ.
@@ -249,38 +250,6 @@ fn columns_by_table(s: &Snapshot) -> BTreeMap<String, BTreeMap<String, &ColumnIn
     m
 }
 
-/// What makes two indexes the same for performance: table, key columns in order (with direction), included columns,
-/// uniqueness and filter. Names don't matter.
-fn signature(i: &IndexStat) -> String {
-    let mut include: Vec<String> = i.include.iter().map(|c| c.to_ascii_lowercase()).collect();
-    include.sort();
-    let opclasses = i
-        .opclasses
-        .as_ref()
-        .map(|ops| ops.iter().map(|o| o.to_ascii_lowercase()).collect::<Vec<_>>().join(","))
-        .unwrap_or_default();
-    format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
-        key(&i.schema, &i.table),
-        i.columns.iter().map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>().join(","),
-        include.join(","),
-        i.is_unique || i.is_primary_key,
-        i.filter.as_deref().map(normalize_filter).unwrap_or_default(),
-        i.is_disabled,
-        opclasses,
-        i.kind.to_ascii_lowercase(),
-        i.docdb.as_ref().map(|d| d.hash_columns.iter().map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>()),
-    )
-}
-
-fn normalize_filter(filter: &str) -> String {
-    filter
-        .chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']' | '"' | '`' | '(' | ')'))
-        .collect::<String>()
-        .to_ascii_lowercase()
-}
-
 fn definition(i: &IndexStat) -> String {
     let cols: Vec<String> = i
         .columns
@@ -337,9 +306,14 @@ fn indexes(
     let mut matched_a: BTreeSet<usize> = BTreeSet::new();
     let mut matched_b: BTreeSet<usize> = BTreeSet::new();
 
+    let syntax = sa.server.engine.sql_syntax();
+    let compare = |i, j| compare_index_definition(syntax, i, j, RedactedFilterComparison::Drift);
     for (x, i) in ia.iter().enumerate() {
-        let sig = signature(i);
-        if let Some(y) = ib.iter().enumerate().position(|(y, j)| !matched_b.contains(&y) && signature(j) == sig) {
+        if let Some(y) = ib
+            .iter()
+            .enumerate()
+            .position(|(y, j)| !matched_b.contains(&y) && compare(i, j) == IndexDefinitionMatch::Same)
+        {
             matched_a.insert(x);
             matched_b.insert(y);
             let j = ib[y];
@@ -364,7 +338,7 @@ fn indexes(
             }
         }
     }
-    // Same name, different definition.
+    // Same-name indexes are paired even when some definition evidence is missing.
     let unmatched: Vec<usize> = (0..ia.len()).filter(|x| !matched_a.contains(x)).collect();
     for x in unmatched {
         let i = ia[x];
@@ -377,6 +351,9 @@ fn indexes(
             matched_a.insert(x);
             matched_b.insert(y);
             let j = ib[y];
+            if compare(i, j) != IndexDefinitionMatch::Different {
+                continue;
+            }
             items.push(DriftItem {
                 kind: DriftKind::Index,
                 presence: DriftPresence::Different,

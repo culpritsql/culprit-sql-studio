@@ -288,11 +288,11 @@ pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
 }
 
 fn plan_summary(plan: &Plan) -> Value {
-    let hot = hottest(plan);
+    let hot = culprit_plans::view::hottest_step(plan);
     json!({
         "kind": plan.kind,
-        "hottest": hot.map(node_label),
-        "hottest_cost_pct": hot.and_then(|hot| share(plan, hot)).map(pct),
+        "hottest": hot.map(|(node, _)| node_label(node)),
+        "hottest_cost_pct": hot.map(|(_, share)| pct(share.fraction())),
         "warnings": warnings(plan),
     })
 }
@@ -307,37 +307,6 @@ fn warnings(plan: &Plan) -> Vec<String> {
         }
     }
     all.into_iter().map(|w| w.label()).collect()
-}
-
-/// Where the plan's work is, measured the way `share` measures it: the step with the most time of its own in an actual
-/// plan that carries per-operator timing, else the costliest. Never an exchange (its cost or time is passing rows
-/// between threads), none in a plan too cheap for any of its steps to matter, and none where the plan can't state the
-/// step's share (beside a step it puts no cost on, or on rows that rest on a default guess).
-fn hottest(plan: &Plan) -> Option<&PlanNode> {
-    if !culprit_plans::insights::does_real_work(plan) {
-        return None;
-    }
-    let hot = match culprit_core::self_times(plan) {
-        Some(own) => {
-            let time = |n: &PlanNode| own.get(&n.id).copied().unwrap_or(0.0);
-            plan.nodes()
-                .into_iter()
-                .filter(|n| n.kind != culprit_core::NodeKind::Parallelism)
-                .max_by(|a, b| time(a).total_cmp(&time(b)))
-        }
-        None => plan.hottest(),
-    };
-    hot.filter(|hot| share(plan, hot).is_some())
-}
-
-/// Each operator's share of the time in actual plans that carry per-operator timing, of the estimated cost otherwise,
-/// where the plan can state one (`Plan::step_share`).
-fn share(plan: &Plan, node: &PlanNode) -> Option<f64> {
-    if let Some(own) = culprit_core::self_times(plan) {
-        let total: f64 = own.values().sum();
-        return (total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / total);
-    }
-    plan.step_share(node)
 }
 
 fn node_label(node: &PlanNode) -> String {
@@ -991,6 +960,34 @@ mod tests {
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
         let summary = plan_summary(&plan);
         assert!(summary["hottest"].is_null() && summary["hottest_cost_pct"].is_null(), "{summary}");
+    }
+
+    #[test]
+    fn captured_plan_share_is_stable_at_the_mcp_rounding_boundary() {
+        let children: Vec<_> = [59.95, 0.1, 0.2, 39.75]
+            .into_iter()
+            .enumerate()
+            .map(|(index, ms)| {
+                json!({
+                    "Node Type": "Seq Scan", "Relation Name": format!("part_{index}"), "Alias": format!("part_{index}"),
+                    "Plan Width": 8, "Plan Rows": 10000, "Total Cost": 100,
+                    "Actual Total Time": ms, "Actual Rows": 10000, "Actual Loops": 1
+                })
+            })
+            .collect();
+        let native = json!([{
+            "Execution Time": 100,
+            "Plan": {
+                "Node Type": "Append", "Plan Width": 8, "Plan Rows": 40000, "Total Cost": 401,
+                "Actual Total Time": 100, "Actual Rows": 40000, "Actual Loops": 1, "Plans": children
+            }
+        }]);
+        let plan = culprit_plans::parse_plan(&native.to_string()).unwrap();
+        let expected =
+            json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
+        for _ in 0..256 {
+            assert_eq!(plan_summary(&plan), expected);
+        }
     }
 }
 

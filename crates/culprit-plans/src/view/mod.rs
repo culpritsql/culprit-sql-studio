@@ -2,11 +2,49 @@
 #[cfg(feature = "telemetry")]
 use culprit_core::QueryStat;
 use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod current_type_schema;
 mod page_server_io;
 pub use current_type_schema::explain as plan_type_schema;
+
+#[derive(Clone, Copy)]
+pub enum StepShare {
+    EstimatedCost(f64),
+    MeasuredTime { share: f64, own_ms: f64 },
+}
+
+impl StepShare {
+    pub fn fraction(self) -> f64 {
+        match self {
+            Self::EstimatedCost(share) | Self::MeasuredTime { share, .. } => share,
+        }
+    }
+}
+
+/// The hottest displayed operator and the share used to select it.
+pub fn hottest_step(plan: &Plan) -> Option<(&PlanNode, StepShare)> {
+    if !crate::insights::does_real_work(plan) {
+        return None;
+    }
+    if let Some(times) = culprit_core::self_times(plan) {
+        let nodes = plan.nodes();
+        let (node, ms) = hottest_timed_node(&nodes, &times)?;
+        let total: f64 = nodes.iter().filter_map(|n| times.get(&n.id)).sum();
+        return Some((node, StepShare::MeasuredTime { share: ms / total, own_ms: ms }));
+    }
+    let node = plan.hottest()?;
+    Some((node, StepShare::EstimatedCost(plan.step_share(node)?)))
+}
+
+fn hottest_timed_node<'a>(nodes: &[&'a PlanNode], times: &HashMap<u32, f64>) -> Option<(&'a PlanNode, f64)> {
+    nodes
+        .iter()
+        .copied()
+        .filter(|n| n.kind != NodeKind::Parallelism && n.act_time_ms.is_some())
+        .filter_map(|n| times.get(&n.id).map(|ms| (n, *ms)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
 
 pub fn plan_view_standalone(plan: &Plan) -> PlanView {
     build_plan_view(
@@ -61,11 +99,7 @@ fn build_plan_view(
     let timed_total_ms = actual.as_ref().and_then(|a| a.operator_time_ms);
     let times = timed_total_ms.and_then(|_| culprit_core::self_times(plan));
     let mut subtree = BTreeMap::new();
-    fn sum(
-        node: &PlanNode,
-        times: &std::collections::HashMap<u32, f64>,
-        out: &mut BTreeMap<u32, (f64, bool)>,
-    ) -> (f64, bool) {
+    fn sum(node: &PlanNode, times: &HashMap<u32, f64>, out: &mut BTreeMap<u32, (f64, bool)>) -> (f64, bool) {
         let mut total = times.get(&node.id).copied().unwrap_or(0.0);
         let mut complete = node.act_time_ms.is_some();
         for child in &node.children {
@@ -79,14 +113,8 @@ fn build_plan_view(
     if let Some(times) = &times {
         sum(&plan.root, times, &mut subtree);
     }
-    let hottest_time = times.as_ref().filter(|_| real_work).and_then(|times| {
-        nodes
-            .iter()
-            .filter(|n| n.kind != NodeKind::Parallelism && n.act_time_ms.is_some())
-            .filter_map(|n| times.get(&n.id).map(|ms| (n.id, *ms)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    });
+    let hottest_time =
+        times.as_ref().filter(|_| real_work).and_then(|times| hottest_timed_node(&nodes, times).map(|(n, _)| n.id));
     let hottest_cost = plan
         .hottest()
         .filter(|n| real_work && states_shares && !guessed.contains_key(&n.id) && n.self_cost > 0.0)

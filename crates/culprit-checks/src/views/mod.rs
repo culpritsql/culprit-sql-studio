@@ -17,6 +17,7 @@ pub mod drift;
 pub mod focused_blocking;
 pub mod history_diff;
 pub mod incident_history;
+mod index_definition;
 pub mod jobs;
 pub mod maintenance;
 pub mod maintenance_blocking;

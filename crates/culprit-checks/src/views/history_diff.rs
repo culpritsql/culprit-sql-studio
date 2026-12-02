@@ -7,6 +7,8 @@ use culprit_core::{
 
 use culprit_core::i18n::Message;
 
+use super::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
+
 /// Clocks drift by a second or two between readings of the same start time.
 pub const SAME_TIME: f64 = 120.0;
 /// Subject of the events that say usage counters started over.
@@ -270,18 +272,6 @@ fn columns(
     }
 }
 
-/// What makes two indexes the same index, whatever they are called.
-fn signature(i: &IndexStat) -> String {
-    format!(
-        "{}|{}|{}|{}|{}",
-        i.kind.to_ascii_lowercase(),
-        i.columns.join(",").to_ascii_lowercase(),
-        i.include.join(",").to_ascii_lowercase(),
-        i.filter.as_deref().unwrap_or_default().to_ascii_lowercase(),
-        i.is_unique
-    )
-}
-
 fn describe(i: &IndexStat) -> String {
     if let Some(definition) = i.definition.as_deref().filter(|d| !d.is_empty()) {
         return definition.to_string();
@@ -316,6 +306,8 @@ fn indexes(
     out: &mut Vec<ChangeEvent>,
 ) {
     let (ia, ib) = (index_map(p, common), index_map(c, common));
+    let syntax = c.server.engine.sql_syntax();
+    let compare = |a, b| compare_index_definition(syntax, a, b, RedactedFilterComparison::History);
     let created: Vec<&IndexStat> = ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, i)| *i).collect();
     let mut dropped: Vec<&IndexStat> = ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, i)| *i).collect();
     let event = |i: &IndexStat, title: Message, action: EventAction| {
@@ -331,10 +323,7 @@ fn indexes(
     for i in created {
         let table = i.qualified_table();
         // The same definition under a new name: a rename, which doesn't change plans.
-        if let Some(pos) = dropped
-            .iter()
-            .position(|d| d.qualified_table().eq_ignore_ascii_case(&table) && signature(d) == signature(i))
-        {
+        if let Some(pos) = dropped.iter().position(|d| compare(d, i) == IndexDefinitionMatch::Same) {
             let old = dropped.remove(pos);
             out.push(
                 event(
@@ -368,7 +357,7 @@ fn indexes(
                 (message!("engine.history.index.enabled", index = &b.name, table = &table), EventAction::Created)
             };
             out.push(event(b, title, action));
-        } else if signature(a) != signature(b) {
+        } else if compare(a, b) == IndexDefinitionMatch::Different {
             let title = message!("engine.history.index.redefined", index = &b.name, table = &table);
             out.push(event(b, title, EventAction::Changed).detail(format!("{} → {}", describe(a), describe(b))));
         }

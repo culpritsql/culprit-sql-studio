@@ -1,4 +1,5 @@
 use culprit_core::{LiveState, Plan, PlanNode, ResultSet, Severity, format, t};
+use culprit_plans::view::{StepShare, hottest_step};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -89,6 +90,20 @@ impl Out {
         let total_time = own.as_ref().map(|t| t.values().sum::<f64>()).filter(|t| *t > 0.0);
         let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
         self.plan_node(plan, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
+        if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step(plan) {
+            println!(
+                "{}",
+                self.paint(
+                    DIM,
+                    &t!(
+                        "ui.actual_summary.slowest",
+                        operator = culprit_plans::export::node_label(node),
+                        time = format::duration(own_ms),
+                        share = format::percent(share)
+                    )
+                )
+            );
+        }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
             && let Some(note) = culprit_engine::export::shares_note(plan, None)

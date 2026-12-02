@@ -11,6 +11,7 @@ mod lexer;
 #[cfg(feature = "telemetry")]
 mod maintenance;
 mod mssql;
+mod predicate;
 mod preview;
 mod safety;
 pub(crate) mod scanner;
@@ -32,6 +33,7 @@ pub use lexer::{
 #[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement;
 pub use mssql::*;
+pub use predicate::same_predicate;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
 pub use safety::{
     check, is_session_statement, read_only_statement, reads_only, single_statement, without_parameter_list,

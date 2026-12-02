@@ -107,6 +107,8 @@ fn session(home: &Path, commands: &[&[&str]]) -> String {
     commands.iter().map(|args| run(home, args, None)).collect::<Vec<_>>().join("\n")
 }
 
+mod plan_parity;
+
 #[test]
 fn connections_and_saved_queries_say_what_they_said() {
     let h = home("connections");
