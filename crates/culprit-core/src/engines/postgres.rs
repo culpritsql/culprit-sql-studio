@@ -598,40 +598,6 @@ impl EngineSpec for Postgres {
         t!("core.waits.category.log.gist.postgres")
     }
     #[cfg(feature = "telemetry")]
-    fn accepts_native_settings_format(&self, format: crate::telemetry::NativeSettingsFormat) -> bool {
-        format == crate::telemetry::NativeSettingsFormat::PostgresSettings
-    }
-    #[cfg(feature = "telemetry")]
-    fn native_failures_from_observations(
-        &self,
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<crate::telemetry::SharedResourceIdentity>,
-        observations: &[crate::Observation],
-    ) -> crate::Result<crate::facts::EngineFact> {
-        use crate::ObservationBody;
-        use crate::facts::{EngineFact, PostgresFact};
-        use crate::telemetry::{CollectionStop, PostgresLogFailuresSnapshot};
-        let invalid = || CollectionStop::InvalidPage.error();
-        let mut rows = observations
-            .iter()
-            .map(|obs| match &obs.body {
-                ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => {
-                    Ok(row.as_ref().clone())
-                }
-                _ => Err(invalid()),
-            })
-            .collect::<crate::Result<Vec<_>>>()?;
-        rows.sort_by_key(|row| row.position);
-        let snapshot =
-            PostgresLogFailuresSnapshot { source, observed_from, observed_until, resource, observations: rows };
-        snapshot
-            .is_valid()
-            .then(|| EngineFact::Postgres(PostgresFact::LogFailures(Box::new(snapshot))))
-            .ok_or_else(invalid)
-    }
-    #[cfg(feature = "telemetry")]
     fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
         Some(match default {
             Some(expr) if expr.starts_with("nextval(") => vec![nullability.into(), format!("DEFAULT {expr}")],

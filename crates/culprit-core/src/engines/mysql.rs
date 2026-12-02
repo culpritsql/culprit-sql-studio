@@ -542,45 +542,6 @@ impl EngineSpec for Mysql {
         t!("core.waits.category.log.gist.mysql")
     }
     #[cfg(feature = "telemetry")]
-    fn ansi_quotes_enabled(&self, settings: &[crate::Setting]) -> bool {
-        settings
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case("sql_mode"))
-            .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")))
-    }
-    #[cfg(feature = "telemetry")]
-    fn accepts_native_settings_format(&self, format: crate::telemetry::NativeSettingsFormat) -> bool {
-        matches!(
-            format,
-            crate::telemetry::NativeSettingsFormat::MysqlGlobalVariables
-                | crate::telemetry::NativeSettingsFormat::MariaDbGlobalVariables
-        )
-    }
-    #[cfg(feature = "telemetry")]
-    fn native_failures_from_observations(
-        &self,
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<crate::telemetry::SharedResourceIdentity>,
-        observations: &[crate::Observation],
-    ) -> crate::Result<crate::facts::EngineFact> {
-        use crate::ObservationBody;
-        use crate::facts::{EngineFact, MysqlFact};
-        use crate::telemetry::{CollectionStop, MysqlErrorLogSnapshot};
-        let invalid = || CollectionStop::InvalidPage.error();
-        let mut rows = observations
-            .iter()
-            .map(|obs| match &obs.body {
-                ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
-                _ => Err(invalid()),
-            })
-            .collect::<crate::Result<Vec<_>>>()?;
-        rows.sort_by_key(|row| row.position);
-        let snapshot = MysqlErrorLogSnapshot { source, observed_from, observed_until, resource, observations: rows };
-        snapshot.is_valid().then(|| EngineFact::Mysql(MysqlFact::ErrorLog(Box::new(snapshot)))).ok_or_else(invalid)
-    }
-    #[cfg(feature = "telemetry")]
     fn table_ddl_generated_column_clauses(&self, nullability: &str, _default: Option<&str>) -> Option<Vec<String>> {
         Some(vec!["AUTO_INCREMENT".into(), nullability.into()])
     }

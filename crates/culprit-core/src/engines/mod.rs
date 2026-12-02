@@ -225,12 +225,6 @@ pub trait EngineSpec: Send + Sync {
         false
     }
 
-    /// Whether this outcome accounts for the native failure diagnostics request.
-    #[cfg(feature = "telemetry")]
-    fn is_native_failure_or_job_source(&self, source_id: &str) -> bool {
-        crate::SnapshotOptIn::NativeFailures.matches_source(self, source_id)
-    }
-
     #[cfg(feature = "telemetry")]
     fn missing_wait_evidence(&self) -> MissingWaitEvidence;
     #[cfg(feature = "telemetry")]
@@ -833,51 +827,6 @@ pub trait EngineSpec: Send + Sync {
 
     /// Short one-sentence tile gist of the `"log"` wait category on this engine.
     fn wait_log_category_gist(&self) -> String;
-
-    /// Whether `ANSI_QUOTES` is enabled in the captured server settings (`MySQL`/`MariaDB` `sql_mode`).
-    #[cfg(feature = "telemetry")]
-    fn ansi_quotes_enabled(&self, _settings: &[crate::Setting]) -> bool {
-        false
-    }
-
-    /// Whether plan redaction strips leading bracketed database qualifiers from plan expressions (`SQL Server`).
-    fn plan_strips_database_qualifier(&self) -> bool {
-        false
-    }
-
-    /// Whether native execution plans are Showplan XML documents (`SQL Server`).
-    fn native_plan_is_showplan_xml(&self) -> bool {
-        false
-    }
-
-    /// Whether telemetry partition subjects include shared elastic/resource pools (`SQL Server`).
-    fn supports_resource_pool_subject(&self) -> bool {
-        false
-    }
-
-    /// Whether wait-counter snapshots support shared resource-pool scope (`SQL Server`).
-    fn supports_resource_pool_wait_counters(&self) -> bool {
-        false
-    }
-
-    /// Whether `format` is a native telemetry settings format owned by this engine.
-    #[cfg(feature = "telemetry")]
-    fn accepts_native_settings_format(&self, _format: crate::telemetry::NativeSettingsFormat) -> bool {
-        false
-    }
-
-    /// Assemble a validated native-failures `EngineFact` from retained sample observations for this engine.
-    #[cfg(feature = "telemetry")]
-    fn native_failures_from_observations(
-        &self,
-        _source: String,
-        _observed_from: String,
-        _observed_until: String,
-        _resource: Option<crate::telemetry::SharedResourceIdentity>,
-        _observations: &[crate::Observation],
-    ) -> crate::Result<crate::facts::EngineFact> {
-        Err(crate::telemetry::CollectionStop::InvalidPage.error())
-    }
 
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     #[cfg(feature = "telemetry")]

@@ -521,56 +521,6 @@ impl EngineSpec for Mssql {
     fn wait_log_category_gist(&self) -> String {
         t!("core.waits.category.log.gist.mssql")
     }
-    fn plan_strips_database_qualifier(&self) -> bool {
-        true
-    }
-    fn native_plan_is_showplan_xml(&self) -> bool {
-        true
-    }
-    fn supports_resource_pool_subject(&self) -> bool {
-        true
-    }
-    fn supports_resource_pool_wait_counters(&self) -> bool {
-        true
-    }
-    #[cfg(feature = "telemetry")]
-    fn accepts_native_settings_format(&self, format: crate::telemetry::NativeSettingsFormat) -> bool {
-        matches!(
-            format,
-            crate::telemetry::NativeSettingsFormat::MssqlSettings
-                | crate::telemetry::NativeSettingsFormat::AzureSqlManagedInstanceSettings
-        )
-    }
-    #[cfg(feature = "telemetry")]
-    fn native_failures_from_observations(
-        &self,
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<crate::telemetry::SharedResourceIdentity>,
-        observations: &[crate::Observation],
-    ) -> crate::Result<crate::facts::EngineFact> {
-        use crate::ObservationBody;
-        use crate::facts::{EngineFact, MssqlFact};
-        use crate::telemetry::{CollectionStop, MssqlExtendedEventsSnapshot};
-        let invalid = || CollectionStop::InvalidPage.error();
-        let mut rows = observations
-            .iter()
-            .map(|obs| match &obs.body {
-                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlExtendedEvent(row))) => {
-                    Ok(row.as_ref().clone())
-                }
-                _ => Err(invalid()),
-            })
-            .collect::<crate::Result<Vec<_>>>()?;
-        rows.sort_by_key(|row| row.position);
-        let snapshot =
-            MssqlExtendedEventsSnapshot { source, observed_from, observed_until, resource, observations: rows };
-        snapshot
-            .is_valid()
-            .then(|| EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(snapshot))))
-            .ok_or_else(invalid)
-    }
     #[cfg(feature = "telemetry")]
     fn table_ddl_generated_column_clauses(&self, nullability: &str, _default: Option<&str>) -> Option<Vec<String>> {
         Some(vec!["IDENTITY".into(), nullability.into()])
