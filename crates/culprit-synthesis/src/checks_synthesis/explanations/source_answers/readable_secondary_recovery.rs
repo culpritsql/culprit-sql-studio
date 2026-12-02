@@ -1,5 +1,6 @@
 //! Exact native recovery blocking identifies a session role; the observed SQL remains a separate candidate.
 use super::*;
+use culprit_core::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &ReadableSecondaryRecoveryAnswer,
@@ -11,16 +12,16 @@ pub fn append(
             if original.original() != &answer.result
                 || original.source().observation.execution_context() != Some(&answer.result_context)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let TelemetryRecord::Operational(observation) = &original.records()[position].row().record else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             let (membership, focus_original) = observation
                 .body
                 .engine_fact()
                 .and_then(|fact| fact.recovery_reader(original.source()))
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| locate_error!(invalid()))?;
             Ok((observation, membership, focus_original))
         })
         .transpose()?;

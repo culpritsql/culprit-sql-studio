@@ -1,6 +1,8 @@
 //! One authenticated capture keeps original clerk coverage, server scope and independent warehouse body gaps.
 use super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedMemoryClerkAnalysis;
+use culprit_core::locate_error;
 
 pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Operational)?
@@ -14,7 +16,7 @@ pub fn memory_clerks(capture: &EvidenceCapture) -> Result<CollectedMemoryClerkAn
         &rows,
         capture.is_read_complete(),
     )
-    .map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryClerkAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

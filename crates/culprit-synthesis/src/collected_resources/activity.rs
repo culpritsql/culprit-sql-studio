@@ -1,5 +1,6 @@
 //! Original Activity receipts are derived once for maintenance and page participation, without another read.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeSet;
 
 pub(super) struct CapturedActivity<'a> {
@@ -24,7 +25,7 @@ impl<'a> CapturedActivity<'a> {
                 if !matches!(record.row().record, TelemetryRecord::Activity(_))
                     || !positions.insert((record.batch_id(), reference.row_ordinal))
                 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 Ok(reference)
             })
@@ -38,7 +39,9 @@ impl<'a> CapturedActivity<'a> {
             .iter()
             .zip(&self.references)
             .map(|(record, reference)| {
-                let TelemetryRecord::Activity(observation) = &record.row().record else { return Err(invalid()) };
+                let TelemetryRecord::Activity(observation) = &record.row().record else {
+                    return Err(locate_error!(invalid()));
+                };
                 Ok(ActivityFrameRow { observation, reference: Some(reference) })
             })
             .collect()

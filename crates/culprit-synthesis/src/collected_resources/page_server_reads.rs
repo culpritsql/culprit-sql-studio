@@ -2,6 +2,7 @@
 use super::query_store_definitions::QueryStoreDefinitionCapture;
 use super::*;
 use culprit_checks::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
+use culprit_core::locate_error;
 use culprit_core::page_server_read_report::CollectedPageServerReadsAnalysis;
 
 pub fn page_server_reads(
@@ -45,7 +46,9 @@ pub fn original_rows<'a>(
     records
         .into_iter()
         .map(|record| {
-            let TelemetryRecord::QueryRuntime(runtime) = &record.row.record else { return Err(invalid()) };
+            let TelemetryRecord::QueryRuntime(runtime) = &record.row.record else {
+                return Err(locate_error!(invalid()));
+            };
             Ok(RuntimeEvidence { reference: references::analysis_reference(&original, record)?, runtime })
         })
         .collect()

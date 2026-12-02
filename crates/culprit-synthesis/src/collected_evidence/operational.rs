@@ -3,7 +3,7 @@ mod mssql;
 use super::*;
 use culprit_core::{
     CleanupHolder, Deadlock, DeadlockReport, MeasurementScope, OpenTransaction, PlanCacheUse, Pressure, Report,
-    TransactionActivity, WaitStat, operations::SpaceUsage, telemetry::*,
+    TransactionActivity, WaitStat, locate_error, operations::SpaceUsage, telemetry::*,
 };
 use std::collections::BTreeMap;
 
@@ -28,19 +28,19 @@ pub fn analyze_operational_original(
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
-    let database = source.target.database().ok_or_else(invalid)?.clone();
+    let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     if !supports_operational(original) || !source.partition_is_consistent() || !original.original().is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let taken_at = if let Some(header) = source.observation.snapshot() {
         if !header.is_valid() || original.records().len() > header.records as usize {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         header.observed_until.clone()
     } else if let Some(events) = source.observation.events() {
         events.observed_at.clone()
     } else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -66,13 +66,15 @@ pub fn analyze_operational_original(
         match header.dataset {
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
-            SnapshotDataset::Mssql(dataset) => mssql::projector(dataset).ok_or_else(invalid)?(original, &mut snapshot)?,
-            _ => return Err(invalid()),
+            SnapshotDataset::Mssql(dataset) => {
+                mssql::projector(dataset).ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot)?
+            }
+            _ => return Err(locate_error!(invalid())),
         }
     } else if let Some(events) = source.observation.events() {
         populate_deadlocks(original, events, &mut snapshot)?;
     } else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
 
     let report =
@@ -83,7 +85,7 @@ pub fn analyze_operational_original(
 fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let read = original.operational_read()?;
     if let Some(projection) = super::native_operations::for_source(&read.description) {
-        let header = read.description.observation.snapshot().ok_or_else(invalid)?;
+        let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         for coverage in &header.sources {
             if snapshot.source_outcome(&coverage.source).is_none() {
                 snapshot.sources.push(culprit_core::SourceOutcome {
@@ -117,7 +119,7 @@ fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapsh
                 .as_deref()
                 .map(str::parse::<u64>)
                 .transpose()
-                .map_err(|_| invalid())?
+                .map_err(|_| locate_error!(invalid()))?
                 .map(|v| v as f64);
             let name = match native.kind {
                 culprit_core::FileKind::Log => "Transaction log".into(),
@@ -176,15 +178,15 @@ fn populate_deadlocks(
     events: &EventHistoryDescription,
     snapshot: &mut Snapshot,
 ) -> Result<()> {
-    let from = chrono::DateTime::parse_from_rfc3339(&events.from).map_err(|_| invalid())?;
-    let until = chrono::DateTime::parse_from_rfc3339(&events.until).map_err(|_| invalid())?;
+    let from = chrono::DateTime::parse_from_rfc3339(&events.from).map_err(|_| locate_error!(invalid()))?;
+    let until = chrono::DateTime::parse_from_rfc3339(&events.until).map_err(|_| locate_error!(invalid()))?;
     let seconds = (until - from).num_seconds();
     if seconds <= 0 {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if events.unavailable_error.is_some() {
         if !original.records().is_empty() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         set_source_state(snapshot, source_id::DEADLOCKS, SourceState::Unavailable, false);
         snapshot.deadlocks = None;
@@ -193,9 +195,9 @@ fn populate_deadlocks(
     let since_hours = (seconds as f64 / 3600.0).max(1.0 / 3600.0);
     let mut deadlocks = Vec::new();
     for row in original.records() {
-        let TelemetryRecord::Deadlock(event) = &row.row().record else { return Err(invalid()) };
+        let TelemetryRecord::Deadlock(event) = &row.row().record else { return Err(locate_error!(invalid())) };
         if !event.is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut graph = Deadlock::new(
             &original.source().source,

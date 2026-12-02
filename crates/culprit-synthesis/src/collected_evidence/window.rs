@@ -1,7 +1,7 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 use super::*;
-use culprit_core::{telemetry::*, *};
+use culprit_core::{locate_error, telemetry::*, *};
 use culprit_evidence::original_projection::OriginalProjection;
 use std::{collections::BTreeMap, sync::Arc};
 mod comparison;
@@ -72,7 +72,7 @@ fn analyze_originals(
     for index in selected {
         check()?;
         let original = originals[index];
-        let history = original.source().query_history().ok_or_else(invalid)?;
+        let history = original.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let catalog = Arc::new(catalogs::CatalogContext::from_originals(original, originals)?);
         let catalog_inputs = catalog
             .inputs()
@@ -95,7 +95,7 @@ fn analyze_originals(
                 &catalog_inputs,
                 (!qualified).then_some(original.original()),
             ))
-            .map_err(|_| invalid())?;
+            .map_err(|_| locate_error!(invalid()))?;
             let prepared = prepare_population(original, &definitions, population.clone(), native.rows(population)?)?;
             let input = CollectedWindowInput {
                 original: original.original().clone(),
@@ -146,8 +146,8 @@ fn section(
     pipeline: &culprit_checks::Pipeline,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedWindowSection> {
-    let first = parts.first().ok_or_else(invalid)?;
-    let last = parts.last().ok_or_else(invalid)?;
+    let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
+    let last = parts.last().ok_or_else(|| locate_error!(invalid()))?;
     let original = first.original;
     let scope_id = original.source().captured_range()?.scope_id;
     let population = first.prepared.population.clone();
@@ -167,7 +167,7 @@ fn section(
             &inputs,
             &catalog_inputs,
         ))
-        .map_err(|_| invalid())?,
+        .map_err(|_| locate_error!(invalid()))?,
     );
     let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
     let catalog = parts[0].catalog.clone();
@@ -189,7 +189,7 @@ fn section(
             culprit_evidence::analytical::prepared::PREPARATION_VERSION,
             culprit_evidence::analytical::projection::PROJECTION_NORMALIZATION_VERSION,
         ))
-        .map_err(|_| invalid())?,
+        .map_err(|_| locate_error!(invalid()))?,
     );
     Ok(CollectedWindowSection {
         analysis_id,
@@ -205,7 +205,7 @@ fn section(
     })
 }
 fn catalog_input(original: &dyn OriginalProjection) -> Result<DerivedInputReference> {
-    let snapshot = original.source().observation.snapshot().ok_or_else(invalid)?;
+    let snapshot = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     Ok(DerivedInputReference {
         capture: original.original().clone(),
         role: DerivedInputRole::Catalog,
@@ -240,7 +240,7 @@ mod tests;
 fn admit_input(value: &impl serde::Serialize, remaining: &mut usize) -> Result<()> {
     let bytes = culprit_core::serialization::json_size(value, *remaining).map_err(|error| match error {
         JsonSizeError::LimitExceeded => DeliveryProblem::Capacity.error(),
-        JsonSizeError::Serialization => DeliveryProblem::Integrity.error(),
+        JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     })?;
     *remaining = remaining.checked_sub(bytes).ok_or_else(|| DeliveryProblem::Capacity.error())?;
     Ok(())

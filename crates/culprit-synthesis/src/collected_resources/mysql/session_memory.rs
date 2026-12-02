@@ -1,6 +1,7 @@
 //! Tracked session allocation evidence belongs to its shared instance, never a current event's database label.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MysqlDataset;
 
 pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
@@ -15,12 +16,12 @@ pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
                 culprit_core::facts::MysqlFact::SessionMemory(observation),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !bounds.contains(&observation.observed_at)
                 || observation.current_context.as_ref().is_some_and(|context| !bounds.contains(&context.observed_at))
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(observation.as_ref())
         })

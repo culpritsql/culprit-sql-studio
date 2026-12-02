@@ -1,5 +1,6 @@
 //! A later retained plan supplies context and candidates, never the affected request's executing plan.
 use super::super::*;
+use culprit_core::locate_error;
 use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism};
 
 pub fn append(
@@ -8,26 +9,26 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let RelationalInputSelection::Observed { observation, input_proof, .. } = &answer.selection else { return Ok(()) };
     let Some((original, position)) = resolve(originals, observation)? else { return Ok(()) };
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let TelemetryRecord::ObjectDefinition(definition) = &original.records()[position].row().record else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::MssqlRetainedPlan(native),
     )) = &definition.fact
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if native.relational_input_proof.as_ref() != input_proof.as_deref() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let entry = crate::collected_resources::explain_cached_plan_original(
         original.source(),
@@ -40,12 +41,12 @@ pub fn append(
     if let Some(proof) = input_proof
         && !proof.matches_retained(original.source(), native)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if let Some(proof) = &native.parameter_context_proof
         && !proof.matches_retained(original.source(), native)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(plan) = entry.plan else { return Ok(()) };
 

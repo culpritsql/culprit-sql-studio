@@ -1,5 +1,6 @@
 //! One immutable QueryHistory family conversion; neither a source reader nor a native decoder.
 use super::*;
+use culprit_core::locate_error;
 pub(super) fn original(capture: &EvidenceCapture, stream: TelemetryStream) -> Result<CapturedQueryHistoryRead> {
     references::validate_capture(capture)?;
     if !matches!(stream, TelemetryStream::QueryRuntime | TelemetryStream::QueryWaits)
@@ -14,9 +15,9 @@ pub(super) fn original(capture: &EvidenceCapture, stream: TelemetryStream) -> Re
         .records()
         .iter()
         .map(|row| {
-            let ordinal = row.row_ordinal().checked_sub(1).ok_or_else(invalid)?;
+            let ordinal = row.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?;
             if row.batch_id() != row.row().batch_id || row.native_payload_sha256() != row.row().payload_sha256()? {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok((row.row().clone(), ordinal))
         })

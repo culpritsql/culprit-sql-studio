@@ -1,11 +1,13 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlSnapshotReport;
+use culprit_core::locate_error;
 
 pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let (coverage, rows) = single_source(read)?;
     let context = read.context()?;
-    let database = context.target.database().ok_or_else(invalid)?;
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
+    let database = context.target.database().ok_or_else(|| locate_error!(invalid()))?;
+    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let observations = rows
         .iter()
         .map(|row| {
@@ -13,7 +15,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshot
                 culprit_core::facts::MssqlFact::TaskSpace(point),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !bounds.contains(&point.observed_at)
                 || [&point.before_check, &point.after_check]
@@ -22,7 +24,7 @@ pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshot
                     .any(|check| !bounds.contains(&check.observed_at))
                 || !point.fits_database_capture(&database.database)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(point.as_ref())
         })
@@ -44,7 +46,7 @@ pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnap
                 culprit_core::facts::MssqlFact::ExecutionGrant(point),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             Ok(point.as_ref())
         })
@@ -65,9 +67,9 @@ pub(super) fn configured_log_rates(read: &CapturedOperationalRead) -> Result<Loc
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::ConfiguredLogRateLimits(point),
             )) => Some(point.as_ref().clone()),
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         },
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
     let native = ConfiguredLogRateRead::from_source(&read.description, point)?;
     Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(Box::new(

@@ -1,8 +1,10 @@
 //! Exact database compilation history remains independent of runtime intervals and current compiler admission.
 use crate::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::collected_resources::*;
+use crate::remap_integrity;
 use culprit_checks::compilation::CompilationEvidence;
 use culprit_core::collected_resource_analysis::CollectedCompilationAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn compilation(
@@ -33,7 +35,8 @@ pub fn compilation(
         source: Some(&source),
         definitions: definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence),
     };
-    let mut report = culprit_checks::compilation::explain(evidence).map_err(|_| invalid())?;
+    let mut report = culprit_checks::compilation::explain(evidence)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     if let Some(baseline) = baseline {
         let before = CapturedState::new(baseline, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
         if before.database()?.engine != Engine::Mssql {
@@ -49,7 +52,10 @@ pub fn compilation(
             &before_rows,
             None,
         )?;
-        report.comparison = Some(culprit_checks::compilation::compare(evidence, &previous).map_err(|_| invalid())?);
+        report.comparison = Some(
+            culprit_checks::compilation::compare(evidence, &previous)
+                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
+        );
     }
     Ok(CollectedCompilationAnalysis {
         context: crate::collected_context::from_capture(capture),

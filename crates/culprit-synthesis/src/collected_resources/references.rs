@@ -1,5 +1,6 @@
 //! Original archive receipts share one validation path across native point and Activity explanations.
 use super::*;
+use culprit_core::locate_error;
 use culprit_evidence::analytical::evidence::VerifiedEvidenceRecord;
 
 pub fn validate_capture(capture: &EvidenceCapture) -> Result<()> {
@@ -8,14 +9,14 @@ pub fn validate_capture(capture: &EvidenceCapture) -> Result<()> {
         || !valid_digest(capture.capture_manifest_sha256())
         || ObservationBounds::new(capture.collected_from(), capture.collected_until()).is_none()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }
 
 pub fn from_record(capture: &EvidenceCapture, record: &VerifiedEvidenceRecord) -> Result<DiagnosticEvidenceRef> {
     if record.row().capture != *capture.capture() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     record.reference(capture.source(), capture.capture_manifest_sha256())
 }
@@ -28,7 +29,7 @@ pub fn validate_capture_reference(capture: &EvidenceCapture, reference: &Diagnos
         || capture.capture_manifest_sha256() != reference.manifest_sha256
         || capture.source().captured_range()?.scope_id != reference.source_scope_id
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }
@@ -39,17 +40,17 @@ pub fn selected_record<'a>(
     reference: &DiagnosticEvidenceRef,
 ) -> Result<Option<&'a VerifiedEvidenceRecord>> {
     if !reference.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     validate_capture_reference(capture, &reference.capture_ref())?;
     if capture.captured_rows(reference.stream).is_none_or(|count| reference.row_ordinal >= count) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for record in capture.records() {
         if record.batch_id() == reference.batch_id && record.row_ordinal().checked_sub(1) == Some(reference.row_ordinal)
         {
             if from_record(capture, record)? != *reference {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             return Ok(Some(record));
         }
@@ -64,7 +65,7 @@ pub(super) fn captured_read(capture: &EvidenceCapture) -> Result<CapturedReadRef
         .iter()
         .map(|family| {
             let stream = family.stream();
-            let rows = capture.captured_rows(stream).ok_or_else(invalid)?;
+            let rows = capture.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
             Ok(CapturedStreamRows { stream, rows })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -75,9 +76,9 @@ pub fn analysis_reference(
     original: &CapturedReadBinding<'_>,
     record: &culprit_core::collected_analysis::CollectedAnalysisRecord,
 ) -> Result<CapturedRecordReference> {
-    let ordinal = record.row_ordinal.checked_sub(1).ok_or_else(invalid)?;
+    let ordinal = record.row_ordinal.checked_sub(1).ok_or_else(|| locate_error!(invalid()))?;
     if record.batch_id != record.row.batch_id || record.native_payload_sha256 != record.row.payload_sha256()? {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     original.reference(&record.row, ordinal)
 }
@@ -92,7 +93,7 @@ pub(super) fn operational_read(capture: &EvidenceCapture, dataset: SnapshotDatas
     for record in selected {
         let reference = from_record(capture, record)?;
         reference.validate_canonical_record(capture.source(), &record.row().record)?;
-        let TelemetryRecord::Operational(row) = &record.row().record else { return Err(invalid()) };
+        let TelemetryRecord::Operational(row) = &record.row().record else { return Err(locate_error!(invalid())) };
         positions.push(CapturedSnapshotPosition::from_export(record.row(), reference.row_ordinal)?);
         observations.push(row.clone());
     }

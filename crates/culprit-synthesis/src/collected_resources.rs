@@ -1,7 +1,8 @@
 //! Authenticated resource observations need neither a live provider nor invented query ownership.
+use crate::remap_integrity;
 use culprit_core::{
     Engine, Result, SourceOutcome, SourceState, collected_resource_analysis::CollectedRetainedFailureAnalysis,
-    operations::MemoryFailureSnapshot, telemetry::*,
+    locate_error, operations::MemoryFailureSnapshot, telemetry::*,
 };
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 mod incident_history;
@@ -148,18 +149,18 @@ pub fn native_failures_from_original(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !source.target.is_valid() || !native.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let [coverage] = native.sources.as_slice() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut observations = Vec::new();
     for record in original.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !observation.is_valid() || !native.sources.iter().any(|entry| entry.source == observation.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if observation.source != coverage.source {
             continue;
@@ -174,7 +175,7 @@ pub fn native_failures_from_original(
         resource,
         &observations,
     )
-    .map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
     let mut report = culprit_checks::native_failures::explain(&evidence, Some(&source_outcome))?;
     report.qualify_incident_input(source);

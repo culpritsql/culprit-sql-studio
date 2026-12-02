@@ -1,5 +1,6 @@
 //! Execution-population membership comes only from the authenticated source's native bindings.
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::{
     ExportedRecord, NativeIdentity, QueryExecutionPopulation, QueryHistoryPopulationBinding, RuntimeMeasurement,
     TelemetryRecord, WaitMeasurement,
@@ -22,7 +23,7 @@ pub(super) struct PopulationIndex<'a> {
 impl<'a> PopulationIndex<'a> {
     pub fn new(capture: &'a dyn OriginalProjection, requested: Option<&NativeIdentity>) -> Result<Self> {
         let selected = selected(capture, requested)?;
-        let history = capture.source().query_history().ok_or_else(invalid)?;
+        let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
         let partitioned = history
             .population_catalog
             .iter()
@@ -63,7 +64,9 @@ impl<'a> PopulationIndex<'a> {
     pub fn rows(&self, population: &CollectedQueryPopulation) -> Result<&NativeRows<'a>> {
         match population {
             CollectedQueryPopulation::Unknown | CollectedQueryPopulation::Unpartitioned => Ok(&self.unpartitioned),
-            CollectedQueryPopulation::Population { identity } => self.partitioned.get(identity).ok_or_else(invalid),
+            CollectedQueryPopulation::Population { identity } => {
+                self.partitioned.get(identity).ok_or_else(|| locate_error!(invalid()))
+            }
         }
     }
 }
@@ -72,9 +75,9 @@ fn selected(
     capture: &dyn OriginalProjection,
     requested: Option<&NativeIdentity>,
 ) -> Result<Vec<CollectedQueryPopulation>> {
-    let history = capture.source().query_history().ok_or_else(invalid)?;
+    let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
     if requested.is_some_and(|population| !population.is_valid()) {
-        return Err(culprit_core::Error::invalid(culprit_core::t!("engine.changes.population_invalid")));
+        return Err(locate_error!(culprit_core::Error::invalid(culprit_core::t!("engine.changes.population_invalid"))));
     }
     match &history.population_binding {
         QueryHistoryPopulationBinding::Unknown if requested.is_none() => Ok(vec![CollectedQueryPopulation::Unknown]),
@@ -82,7 +85,7 @@ fn selected(
             Ok(vec![CollectedQueryPopulation::Unpartitioned])
         }
         QueryHistoryPopulationBinding::Dimensions { .. } => {
-            let catalog = history.population_catalog.as_ref().ok_or_else(invalid)?;
+            let catalog = history.population_catalog.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             let mut identities =
                 catalog.populations.iter().map(|population| population.identity.clone()).collect::<Vec<_>>();
             if let Some(requested) = requested {

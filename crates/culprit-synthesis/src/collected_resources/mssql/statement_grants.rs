@@ -1,6 +1,8 @@
 //! Explain the exact original cached-entry rows; no workload, current request or live lookup is synthesized.
 use super::super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedStatementGrantAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementGrantAnalysis> {
@@ -15,7 +17,7 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
                 culprit_core::facts::MssqlFact::MssqlStatementGrants(grant),
             )) = &observation.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             Ok(grant.as_ref().clone())
         })
@@ -27,6 +29,6 @@ pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedStatementG
         observations,
     };
     let report = culprit_checks::statement_grants::explain_read(&[snapshot], &[source], capture.is_read_complete())
-        .map_err(|_| invalid())?;
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementGrantAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

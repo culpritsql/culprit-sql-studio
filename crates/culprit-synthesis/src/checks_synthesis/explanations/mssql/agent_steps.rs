@@ -1,5 +1,6 @@
 //! Attach the retained failed step to its own job outcome and cite that exact history row.
 use super::super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeMap;
 
 pub struct FailedSteps<'a>(BTreeMap<(&'a str, usize), usize>);
@@ -46,12 +47,14 @@ impl<'a> FailedSteps<'a> {
     }
     pub fn annotate(&self, original: &dyn OriginalProjection, position: usize, answer: &mut Explanation) -> Result<()> {
         let Some(&step) = self.0.get(&(original.capture_manifest_sha256(), position)) else { return Ok(()) };
-        let TelemetryRecord::Operational(row) = &original.records()[step].row().record else { return Err(invalid()) };
+        let TelemetryRecord::Operational(row) = &original.records()[step].row().record else {
+            return Err(locate_error!(invalid()));
+        };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlAgentHistory(history),
         )) = &row.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let detail = match history.stored_step_name.as_deref().filter(|s| !s.is_empty()) {
             Some(name) => t!("incident.agent.step.named", id = &history.step_id, name = name),

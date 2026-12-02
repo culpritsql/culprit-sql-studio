@@ -1,5 +1,6 @@
 //! Native job records enter Gold through the existing pure jobs interpreter and canonical original row references.
 use super::*;
+use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
 pub(super) struct JobExecutionPlan<'a> {
     original: &'a dyn OriginalProjection,
@@ -27,18 +28,18 @@ impl<'a> JobExecutionPlan<'a> {
             self.original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut positions = std::collections::BTreeMap::new();
         for (position, row) in self.original.records().iter().enumerate() {
-            let TelemetryRecord::Operational(native) = &row.row().record else { return Err(invalid()) };
+            let TelemetryRecord::Operational(native) = &row.row().record else { return Err(locate_error!(invalid())) };
             if positions.insert((native.source.as_str(), native.key.as_str()), position).is_some() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         let mut changes = Vec::new();
         for event in &self.projection.events {
-            let reference = &event.job_execution.as_ref().ok_or_else(invalid)?.reference;
+            let reference = &event.job_execution.as_ref().ok_or_else(|| locate_error!(invalid()))?.reference;
             let position = positions
                 .get(&(reference.source.as_str(), reference.observation_key.as_str()))
                 .copied()
-                .ok_or_else(invalid)?;
+                .ok_or_else(|| locate_error!(invalid()))?;
             let mut row = DerivedChange {
                 analysis_id: description.analysis_id.clone(),
                 database: database.clone(),

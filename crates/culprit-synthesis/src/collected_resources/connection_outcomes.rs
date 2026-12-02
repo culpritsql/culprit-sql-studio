@@ -1,6 +1,9 @@
 //! Archived native counters use the scan's pure explanation; analysis never opens a source or recovery object.
 use super::*;
-use culprit_core::{ConnectionOutcomeSnapshot, collected_resource_analysis::CollectedConnectionOutcomeAnalysis};
+use crate::remap_integrity;
+use culprit_core::{
+    ConnectionOutcomeSnapshot, collected_resource_analysis::CollectedConnectionOutcomeAnalysis, locate_error,
+};
 
 pub fn connection_outcomes(capture: &EvidenceCapture) -> Result<CollectedConnectionOutcomeAnalysis> {
     let inputs = CapturedState::sources(capture, SnapshotDataset::Operational)?;
@@ -13,9 +16,10 @@ pub fn connection_outcomes(capture: &EvidenceCapture) -> Result<CollectedConnect
             rows.push(row.clone());
         }
     }
-    let native = ConnectionOutcomeSnapshot::from_source(capture.source(), rows).map_err(|_| invalid())?;
-    let report =
-        culprit_checks::connection_outcomes::explain(&native, capture.is_read_complete()).map_err(|_| invalid())?;
+    let native = ConnectionOutcomeSnapshot::from_source(capture.source(), rows)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = culprit_checks::connection_outcomes::explain(&native, capture.is_read_complete())
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedConnectionOutcomeAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

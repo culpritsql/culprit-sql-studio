@@ -1,6 +1,7 @@
 //! Original retained table rows enter the same catalog explanation as a scan, without a current database join.
 use super::super::*;
-use culprit_core::{TableTemporalReport, collected_resource_analysis::CollectedTableTemporalAnalysis};
+use crate::remap_integrity;
+use culprit_core::{TableTemporalReport, collected_resource_analysis::CollectedTableTemporalAnalysis, locate_error};
 
 pub fn table_temporal(capture: &EvidenceCapture) -> Result<CollectedTableTemporalAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Tables)?;
@@ -14,10 +15,10 @@ pub fn table_temporal(capture: &EvidenceCapture) -> Result<CollectedTableTempora
 
 pub fn from_read(read: &CapturedOperationalRead) -> Result<TableTemporalReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let native = read.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+    let native = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
     explain(&read.description, coverage, &read.observations.iter().collect::<Vec<_>>(), read.read_complete)
 }
 
@@ -34,5 +35,5 @@ fn explain(
         source: &source,
         read_complete,
     })
-    .map_err(|_| invalid())
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }

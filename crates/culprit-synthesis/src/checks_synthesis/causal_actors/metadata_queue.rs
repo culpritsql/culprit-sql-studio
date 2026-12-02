@@ -1,9 +1,10 @@
 //! Consume the one typed native proof. A holder's current SQL is never relabeled as acquiring SQL.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut actors = Actors::default();
     for case in &report.metadata_queue.evidence.cascades {
@@ -12,20 +13,20 @@ pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingRepor
         };
         let affected_position = position(original, &affected.actor)?;
         let gate_position = position(original, &case.gatekeeper)?;
-        let mut gate = queries::from_record(original, gate_position)?.ok_or_else(invalid)?;
+        let mut gate = queries::from_record(original, gate_position)?.ok_or_else(|| locate_error!(invalid()))?;
         if matches!(&gate.identity, Some(DerivedQueryIdentity::Activity { statement: None, .. })) {
             gate.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
         }
         gate.causal_role = Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativePendingRelationLockGatekeeper));
         gate.evidence.push(original.reference(affected_position)?);
         if !gate.is_valid() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         actors.culprits.push(gate);
         for holder in &case.holders {
             let holder_position = position(original, &holder.actor)?;
             let TelemetryRecord::Activity(point) = &original.records()[holder_position].row().record else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             let caller = DerivedCaller::from_activity(point, &original.reference(holder_position)?)?;
             let mut held = actor(
@@ -66,5 +67,5 @@ fn position(original: &dyn OriginalProjection, key: &ActivityKey) -> Result<usiz
         .records()
         .iter()
         .position(|row| matches!(&row.row().record,TelemetryRecord::Activity(point) if &point.key==key))
-        .ok_or_else(invalid)
+        .ok_or_else(|| locate_error!(invalid()))
 }

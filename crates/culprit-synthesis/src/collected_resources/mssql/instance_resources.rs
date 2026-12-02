@@ -1,9 +1,11 @@
 use super::super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedInstanceResourceAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstanceResourceAnalysis> {
-    let dataset = capture.source().observation.snapshot().ok_or_else(invalid)?.dataset;
+    let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu) {
         let original = crate::collected_resources::references::operational_read(capture, dataset)?;
         let report = culprit_checks::instance_resources::explain_captured(&original)?;
@@ -46,7 +48,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
             .collect::<Vec<_>>();
         let report =
             culprit_checks::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
-                .map_err(|_| invalid())?;
+                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
         return Ok(CollectedInstanceResourceAnalysis {
             context: crate::collected_context::from_capture(capture),
             report: Box::new(report),
@@ -70,7 +72,7 @@ pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedInstance
     }
     let report =
         culprit_checks::instance_resources::explain_source(capture.source(), &rows, capture.is_read_complete())
-            .map_err(|_| invalid())?;
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedInstanceResourceAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

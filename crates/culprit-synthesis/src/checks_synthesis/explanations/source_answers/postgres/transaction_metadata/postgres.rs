@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::PostgresDataset;
 
 pub(super) fn slru_inputs<'a>(
@@ -25,7 +26,7 @@ pub(super) fn slru_inputs<'a>(
                     ..
                 })
             ) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             inputs.push(culprit_checks::transaction_metadata::SlruOriginal {
                 source: original.source(),
@@ -48,7 +49,7 @@ pub(super) fn resolved_point<'a>(
             if original.original() != &answer.result
                 || original.source().observation.execution_context() != Some(&answer.result_context)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let TelemetryRecord::Operational(culprit_core::Observation {
                 body:
@@ -58,10 +59,10 @@ pub(super) fn resolved_point<'a>(
                 ..
             }) = &original.records()[position].row().record
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !point.fits_source_scope(original.source()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(point.as_ref())
         })

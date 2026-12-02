@@ -2,6 +2,7 @@
 use super::super::*;
 use culprit_core::PageWaitActivityEvidence;
 use culprit_core::collected_resource_analysis::CollectedPageWaitAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>) -> Result<CollectedPageWaitAnalysis> {
@@ -17,7 +18,7 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
     } = &capture.source().observation
         && !result.focus.matches_capture_scope(capture.source())
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if let Some(parent) = activity {
         let original = PageWaitActivityEvidence::declared_parent(capture.source())
@@ -26,7 +27,7 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
             || parent.capture_manifest_sha256() != original.manifest_sha256
             || parent.source().captured_range()?.scope_id != original.source_scope_id
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let parent = activity.map(super::super::activity::CapturedActivity::new).transpose()?;
@@ -39,11 +40,11 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
                 culprit_core::facts::MssqlFact::PageWait(observation),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             // The authenticated source binds shared authority, original request scope and native bounds together.
             if !observation.fits_source_scope(capture.source()) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             if let SourceObservation::Snapshot {
                 header: None,
@@ -56,7 +57,7 @@ pub fn page_waits(capture: &EvidenceCapture, activity: Option<&EvidenceCapture>)
             } = &capture.source().observation
                 && !result.accepts_observation(observation)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(observation.as_ref())
         })

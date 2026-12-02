@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Capability, WindowClickHouseCapture};
+use culprit_core::{Capability, WindowClickHouseCapture, locate_error};
 
 pub(super) struct Projection;
 
@@ -11,7 +11,7 @@ fn validated<'a>(
         culprit_core::facts::ClickhouseFact::Observation(point),
     )) = &row.body
     else {
-        return Err(DeliveryProblem::Integrity.error());
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
     };
     if point.is_valid()
         && point.fits_source(source)
@@ -20,7 +20,7 @@ fn validated<'a>(
     {
         Ok(point)
     } else {
-        Err(DeliveryProblem::Integrity.error())
+        Err(locate_error!(DeliveryProblem::Integrity.error()))
     }
 }
 
@@ -76,7 +76,7 @@ impl OperationalProjection for Projection {
         window: &mut WindowTelemetry,
     ) -> Result<()> {
         let source = capture.source();
-        let header = source.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let header = source.observation.snapshot().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let observations = capture
             .records()
             .iter()

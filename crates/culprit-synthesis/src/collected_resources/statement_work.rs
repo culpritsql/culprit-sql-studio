@@ -1,6 +1,8 @@
 //! Inspect admitted native statement counter points, without synthesizing query history or a Snapshot.
 use super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedStatementWorkAnalysis;
+use culprit_core::locate_error;
 
 pub fn statement_work(capture: &EvidenceCapture) -> Result<CollectedStatementWorkAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
@@ -10,8 +12,8 @@ pub fn statement_work(capture: &EvidenceCapture) -> Result<CollectedStatementWor
         capture.source(),
         observations.into_iter().cloned().collect(),
     )
-    .map_err(|_| invalid())?;
-    let report =
-        culprit_checks::statement_work::explain(&snapshot, capture.is_read_complete()).map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = culprit_checks::statement_work::explain(&snapshot, capture.is_read_complete())
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedStatementWorkAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

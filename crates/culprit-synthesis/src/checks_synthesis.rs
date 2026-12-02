@@ -1,6 +1,6 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
-use culprit_core::{telemetry::*, *};
+use culprit_core::{locate_error, telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl ChecksSynthesizer {
     pub fn new(pipeline: Arc<culprit_checks::Pipeline>, rules_version: impl Into<String>) -> Result<Self> {
         let rules_version = rules_version.into();
         if rules_version.is_empty() || rules_version.len() > 1024 || rules_version.chars().any(char::is_control) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(Self { pipeline, rules_version })
     }
@@ -91,7 +91,7 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        let primary = *originals.first().ok_or_else(invalid)?;
+        let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
         if !display.is_valid()
             || originals.len() > MAX_DERIVED_CAPTURES
             || originals.iter().enumerate().any(|(position, original)| {
@@ -102,7 +102,7 @@ impl ChecksSynthesizer {
                 .iter()
                 .any(|original| matches!(original.source().observation, SourceObservation::DerivedDiagnosis(_)))
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut description = description(originals, recorded_at, self.analyzer(), &self.rules_version, display)?;
         description.context_issues = context_issues;
@@ -212,10 +212,12 @@ fn description(
     let mut until = None;
     let mut inputs = Vec::with_capacity(originals.len());
     for original in originals {
-        let start = chrono::DateTime::parse_from_rfc3339(original.collected_from()).map_err(|_| invalid())?;
-        let end = chrono::DateTime::parse_from_rfc3339(original.collected_until()).map_err(|_| invalid())?;
+        let start =
+            chrono::DateTime::parse_from_rfc3339(original.collected_from()).map_err(|_| locate_error!(invalid()))?;
+        let end =
+            chrono::DateTime::parse_from_rfc3339(original.collected_until()).map_err(|_| locate_error!(invalid()))?;
         if start > end {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if from.as_ref().is_none_or(|current| start < *current) {
             from = Some(start);
@@ -267,8 +269,8 @@ fn description(
         language: "en".into(),
         display: display.clone(),
         recorded_at: canonical_time(recorded_at)?,
-        observed_from: canonical_time(&from.ok_or_else(invalid)?.to_rfc3339())?,
-        observed_until: canonical_time(&until.ok_or_else(invalid)?.to_rfc3339())?,
+        observed_from: canonical_time(&from.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
+        observed_until: canonical_time(&until.ok_or_else(|| locate_error!(invalid()))?.to_rfc3339())?,
         inputs,
         origin: AnalysisOrigin::RetainedInput,
         input_read_complete: originals.iter().all(|original| original.is_read_complete()),

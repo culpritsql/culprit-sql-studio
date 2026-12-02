@@ -1,5 +1,6 @@
 //! Matched current-execution context belongs to the affected/candidate request. It never becomes a culprit.
 use super::super::*;
+use culprit_core::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &CurrentExecutionProfileAnswer,
@@ -9,7 +10,7 @@ pub fn append(
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -19,7 +20,7 @@ pub fn append(
         ..
     }) = &original.records()[position].row().record
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let report = culprit_checks::current_execution_profile::explain(answer, point)?;
     explanation.mechanism =

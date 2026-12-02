@@ -1,5 +1,6 @@
 //! Select only checked actors from the retained native worker point. SQL and caller labels remain context.
 use super::super::*;
+use culprit_core::locate_error;
 
 pub fn append(
     originals: &[&dyn OriginalProjection],
@@ -10,7 +11,7 @@ pub fn append(
     if original.original() != &answer.result
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -20,7 +21,7 @@ pub fn append(
         ..
     }) = &original.records()[position].row().record
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let report = culprit_checks::worker_starvation::explain(answer, point)?;
     explanation.mechanism =
@@ -54,7 +55,7 @@ fn append_affected(
     explanation: &mut Explanation,
 ) -> Result<()> {
     for actor in answer.evidence.affected_requests.iter().take(MAX_PRESENTED_WORKER_ACTORS) {
-        let request = point.qualified_request(actor).ok_or_else(invalid)?;
+        let request = point.qualified_request(actor).ok_or_else(|| locate_error!(invalid()))?;
         explanation.affected.push(shared_request(request, answer)?);
     }
     Ok(())
@@ -74,7 +75,7 @@ fn append_contributors(
             break;
         }
         selected.insert(contribution.request.clone());
-        let request = point.qualified_request(&contribution.request).ok_or_else(invalid)?;
+        let request = point.qualified_request(&contribution.request).ok_or_else(|| locate_error!(invalid()))?;
         explanation.candidates.push(shared_request(request, answer)?);
         // Native assignment to a scheduler with current queue evidence is a resource contribution. Affected
         // request identity or a parallel-task count alone never gives this causal role or acquiring SQL.
@@ -114,7 +115,7 @@ fn append_blocking_owners(
 ) -> Result<()> {
     let mut owners = std::collections::BTreeSet::new();
     for edge in &answer.evidence.blocking {
-        let key = serde_json::to_vec(&edge.owner).map_err(|_| invalid())?;
+        let key = serde_json::to_vec(&edge.owner).map_err(|_| locate_error!(invalid()))?;
         if owners.contains(&key) {
             continue;
         }
@@ -122,7 +123,7 @@ fn append_blocking_owners(
             break;
         }
         owners.insert(key);
-        let Some(session) = edge.owner.session() else { return Err(invalid()) };
+        let Some(session) = edge.owner.session() else { return Err(locate_error!(invalid())) };
         let owners = point
             .requests
             .iter()

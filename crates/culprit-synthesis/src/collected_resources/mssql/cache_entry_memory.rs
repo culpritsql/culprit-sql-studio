@@ -2,6 +2,7 @@
 use super::super::*;
 use culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_core::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn cache_entry_memory(
@@ -46,7 +47,7 @@ impl<'a> CapturedEntries<'a> {
             ..
         } = &capture.source().observation
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let mut context = NativeReadContext::from_snapshot(capture.source())?;
         // The canonical source header binds this original focus to the same target/member/process. The provider
@@ -58,10 +59,10 @@ impl<'a> CapturedEntries<'a> {
                 culprit_core::facts::MssqlFact::MssqlCacheEntryMemory(entry),
             )) = &observation.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !focus.accepts_entry(entry) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
         }
         let source = input.outcome(observations.len())?;

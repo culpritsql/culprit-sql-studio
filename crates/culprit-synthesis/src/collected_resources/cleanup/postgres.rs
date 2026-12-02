@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 pub(super) fn verify(rows: &[&culprit_core::Observation], bounds: &ObservationBounds, database: &str) -> Result<()> {
     for row in rows {
         match &row.body {
@@ -8,7 +9,7 @@ pub(super) fn verify(rows: &[&culprit_core::Observation], bounds: &ObservationBo
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                 culprit_core::facts::PostgresFact::RetentionCoverage(_),
             )) => (),
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         }
     }
     Ok(())

@@ -1,6 +1,8 @@
 //! Counter fractions reuse original authenticated sets and source clocks, without source access or hydration.
 use super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedCounterRatioAnalysis;
+use culprit_core::locate_error;
 
 pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatioAnalysis> {
     let sources = CapturedState::sources(capture, SnapshotDataset::Operational)?;
@@ -14,16 +16,16 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
         .iter()
         .map(|row| {
             let culprit_core::ObservationBody::CounterSet(sample) = &row.body else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if sample.ratios.iter().any(|ratio| ratio.observed_at.as_deref().is_some_and(|at| !bounds.contains(at))) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(sample.as_ref().clone())
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = input.outcome(rows.len())?;
     let report = culprit_checks::counter_ratios::explain(&samples, Some(&outcome), capture.is_read_complete())
-        .map_err(|_| invalid())?;
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCounterRatioAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

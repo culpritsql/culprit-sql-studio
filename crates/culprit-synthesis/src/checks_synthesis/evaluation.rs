@@ -1,6 +1,7 @@
 //! One compact inventory retains assessment/lock coverage even when the pipeline emits no Finding row.
 use super::*;
 use culprit_core::collected_analysis::CollectedQueryAnalysisResult;
+use culprit_core::locate_error;
 use culprit_core::serialization::json_size;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -193,7 +194,7 @@ fn check_states(
     let mut positions = BTreeMap::new();
     for assessment in assessments {
         if positions.insert(assessment.check.as_str(), states.len()).is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         states.push(DerivedCheckEvaluation {
             check: assessment.check.clone(),
@@ -206,12 +207,12 @@ fn check_states(
     let mut locks = BTreeSet::new();
     for lock in locked {
         if !locks.insert(lock.check.id.as_str()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if let Some(position) = positions.get(lock.check.id.as_str()) {
-            let state = states.get_mut(*position).ok_or_else(invalid)?;
+            let state = states.get_mut(*position).ok_or_else(|| locate_error!(invalid()))?;
             if state.status != CheckStatus::Unavailable || state.assessed_queries != 0 {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             state.missing = lock.missing.clone();
         } else {

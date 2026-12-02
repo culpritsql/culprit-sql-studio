@@ -1,18 +1,19 @@
 //! Resolve only original rows from the same bounded node/database capture.
 use super::*;
+use culprit_core::locate_error;
 
 const MAX_CONTEXT_REFERENCES: usize = 6;
 
 pub fn explain(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let record = &original.records().get(position).ok_or_else(invalid)?.row().record;
+    let record = &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
     let Some(DiagnosticOriginalCondition::ClickHouse { incident, .. }) =
         DiagnosticOriginalCondition::from_record(original.source(), record)
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
-    let point = observation(record).ok_or_else(invalid)?;
+    let point = observation(record).ok_or_else(|| locate_error!(invalid()))?;
     let identity = point.identity();
-    let node = identity.qualifiers.get("node").ok_or_else(invalid)?;
+    let node = identity.qualifiers.get("node").ok_or_else(|| locate_error!(invalid()))?;
     let mut words =
         Explanation::words(&point.summary(), &incident.followup(), &t!("provider.clickhouse.verify", node = node));
     words.victim_summary = Some(incident.title());
@@ -140,7 +141,7 @@ pub(super) fn focused_report(
     _original: &dyn OriginalProjection,
     _position: usize,
 ) -> Result<Explanation> {
-    Err(invalid())
+    Err(locate_error!(invalid()))
 }
 
 pub(super) fn failure_context(

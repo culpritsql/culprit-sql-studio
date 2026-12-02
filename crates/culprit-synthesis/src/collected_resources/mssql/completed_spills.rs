@@ -2,6 +2,7 @@
 use super::super::*;
 use culprit_checks::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::collected_resource_analysis::CollectedCompletedSpillAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn completed_spills(
@@ -30,7 +31,7 @@ pub fn completed_spills(
                             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans
                         )
                     })
-                    .ok_or_else(invalid)?
+                    .ok_or_else(|| locate_error!(invalid()))?
                     .dataset,
                 EvidenceFamily::ObjectDefinitions,
             )
@@ -67,7 +68,7 @@ impl<'a> CapturedSpills<'a> {
             let count = match family {
                 EvidenceFamily::OperationalSamples => input.rows()?.len(),
                 EvidenceFamily::ObjectDefinitions => input.definitions()?.len(),
-                _ => return Err(invalid()),
+                _ => return Err(locate_error!(invalid())),
             };
             sources.push(input.outcome(count)?);
         }
@@ -86,7 +87,7 @@ impl<'a> CapturedSpills<'a> {
                     {
                         Ok(row.clone())
                     }
-                    _ => Err(invalid()),
+                    _ => Err(locate_error!(invalid())),
                 })
                 .collect::<Result<Vec<_>>>()?;
             let read = CachedRuntimeRead {
@@ -101,7 +102,8 @@ impl<'a> CapturedSpills<'a> {
                         .records()
                         .iter()
                         .map(|record| {
-                            let ordinal = record.row_ordinal().checked_sub(1).ok_or_else(invalid)?;
+                            let ordinal =
+                                record.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?;
                             CapturedSnapshotPosition::from_export(record.row(), ordinal)
                         })
                         .collect::<Result<Vec<_>>>()?,
@@ -111,7 +113,7 @@ impl<'a> CapturedSpills<'a> {
                 read_complete: capture.is_read_complete(),
             };
             if !read.is_valid() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Some(read)
         } else {
@@ -123,7 +125,7 @@ impl<'a> CapturedSpills<'a> {
         match &self.runtime {
             Some(read) => {
                 if read.observations.len() != self.capture.records().len() {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 read.observations
                     .iter()

@@ -1,6 +1,7 @@
 //! QueryDefinitions-only archive adapter shared by compiler and runtime statement links.
 use super::*;
 use culprit_checks::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
+use culprit_core::locate_error;
 
 pub(super) struct QueryStoreDefinitionCapture<'a> {
     capture: &'a EvidenceCapture,
@@ -36,7 +37,9 @@ fn rows(capture: &EvidenceCapture) -> Result<Vec<QueryStoreDefinitionRecord<'_>>
         .records()
         .iter()
         .map(|record| {
-            let TelemetryRecord::QueryDefinition(definition) = &record.row().record else { return Err(invalid()) };
+            let TelemetryRecord::QueryDefinition(definition) = &record.row().record else {
+                return Err(locate_error!(invalid()));
+            };
             Ok(QueryStoreDefinitionRecord { reference: references::from_record(capture, record)?, definition })
         })
         .collect()

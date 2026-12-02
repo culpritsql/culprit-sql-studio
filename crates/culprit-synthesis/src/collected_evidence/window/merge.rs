@@ -1,6 +1,6 @@
 //! Merge prepared disjoint populations; the original row decoder, metric conversion and pipeline stay single-owned.
 use super::*;
-use culprit_core::{PeriodStats, PlanVariant, QueryStat, Spread, WaitStat};
+use culprit_core::{PeriodStats, PlanVariant, QueryStat, Spread, WaitStat, locate_error};
 mod native;
 
 struct QueryParts {
@@ -13,9 +13,9 @@ pub(super) fn prepare(
     observed: &PublishedResourceWindow,
 ) -> Result<PreparedPopulation> {
     let mut prepared = prepared.into_iter();
-    let first = prepared.next().ok_or_else(invalid)?;
+    let first = prepared.next().ok_or_else(|| locate_error!(invalid()))?;
     let population = first.population.clone();
-    let source = originals.first().ok_or_else(invalid)?.source();
+    let source = originals.first().ok_or_else(|| locate_error!(invalid()))?.source();
     let native = native::NativeInputs::new(originals, &population)?;
     let mut queries = BTreeMap::<String, QueryParts>::new();
     let mut totals = None;
@@ -26,7 +26,7 @@ pub(super) fn prepare(
     let mut limitations = Vec::new();
     for prepared in std::iter::once(first).chain(prepared) {
         if prepared.population != population {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         partial |= prepared.partial;
         for limitation in prepared.limitations {
@@ -45,13 +45,13 @@ pub(super) fn prepare(
             prepared.query_inputs.into_iter().map(|input| (input.query_id.clone(), input)).collect::<BTreeMap<_, _>>();
         if let Some(mut next) = prepared.workload {
             for mut query in std::mem::take(&mut next.queries) {
-                let mut input = inputs.remove(&query.id).ok_or_else(invalid)?;
+                let mut input = inputs.remove(&query.id).ok_or_else(|| locate_error!(invalid()))?;
                 let key = query_key(source, &population, &input)?;
                 query.id = key.clone();
                 input.query_id = key.clone();
                 if let Some(group) = queries.get_mut(&key) {
                     if group.input.references.query != input.references.query {
-                        return Err(invalid());
+                        return Err(locate_error!(invalid()));
                     }
                     if group.input.references.plan != input.references.plan {
                         group.input.references.plan = None;
@@ -89,10 +89,10 @@ pub(super) fn prepare(
         workload = None;
     }
     if let Some(workload) = &mut workload {
-        let total = totals.as_ref().ok_or_else(invalid)?;
+        let total = totals.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         workload.queries = projected;
         workload.total_executions = total.executions as f64;
-        workload.total_time_ms = total.time_ms.ok_or_else(invalid)?;
+        workload.total_time_ms = total.time_ms.ok_or_else(|| locate_error!(invalid()))?;
         workload.total_cpu_ms = total.cpu_ms;
         workload.query_count = total.queries.len() as f64;
         workload.window_start = Some(observed.from.clone());
@@ -110,12 +110,12 @@ fn query_key(
     population: &CollectedQueryPopulation,
     input: &CollectedQueryInput,
 ) -> Result<String> {
-    let first = input.measurements.first().ok_or_else(invalid)?;
+    let first = input.measurements.first().ok_or_else(|| locate_error!(invalid()))?;
     if input.measurements.iter().any(|key| key.cohort != first.cohort) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if first.cohort.is_none() && input.measurements.iter().any(|key| key.native.qualifiers != first.native.qualifiers) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     native_query_key(source, population, &input.references, first.cohort.as_ref(), &first.native.qualifiers)
 }
@@ -139,13 +139,13 @@ fn query(
     source: &CollectionDescription,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryStat>> {
-    let Some(first) = group.queries.first() else { return Err(invalid()) };
+    let Some(first) = group.queries.first() else { return Err(locate_error!(invalid())) };
     if group.queries.iter().any(|query| {
         query.native_identity != first.native_identity
             || query.text != first.text
             || query.variant_family != first.variant_family
     }) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(stats) = stats(group.queries.iter().map(|query| {
         (
@@ -235,9 +235,9 @@ fn plans(queries: &[QueryStat], limitations: &mut Vec<CollectedAnalysisLimitatio
     }
     let mut output = Vec::new();
     for (id, parts) in selected {
-        let first = parts.first().ok_or_else(invalid)?;
+        let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
         if parts.iter().any(|plan| plan.native_identity != first.native_identity) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let Some(total) =
             stats(parts.iter().map(|plan| (plan.executions, plan.total_time_ms, plan.min_time_ms, plan.max_time_ms)))
@@ -274,9 +274,10 @@ fn merge_waits(query: &mut QueryStat, parts: &[QueryStat]) -> Result<()> {
     let mut waits = BTreeMap::<&'static str, WaitStat>::new();
     for part in parts {
         for wait in &part.waits {
-            let key = culprit_core::waits::known_category_key(&wait.category).ok_or_else(invalid)?;
+            let key =
+                culprit_core::waits::known_category_key(&wait.category).ok_or_else(|| locate_error!(invalid()))?;
             if let Some(existing) = waits.get_mut(key) {
-                existing.wait_ms = finite(existing.wait_ms, wait.wait_ms).ok_or_else(invalid)?;
+                existing.wait_ms = finite(existing.wait_ms, wait.wait_ms).ok_or_else(|| locate_error!(invalid()))?;
             } else {
                 waits.insert(key, wait.clone());
             }

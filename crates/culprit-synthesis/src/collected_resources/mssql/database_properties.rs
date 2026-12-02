@@ -1,5 +1,7 @@
 use super::super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedDatabasePropertiesAnalysis;
+use culprit_core::locate_error;
 
 pub fn database_properties(capture: &EvidenceCapture) -> Result<CollectedDatabasePropertiesAnalysis> {
     let input = CapturedState::sources(capture, SnapshotDataset::Operational)?
@@ -8,8 +10,9 @@ pub fn database_properties(capture: &EvidenceCapture) -> Result<CollectedDatabas
         .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     let rows = input.rows()?.into_iter().cloned().collect();
     let read = DatabasePropertiesRead::from_source(capture.source(), rows, capture.is_read_complete())
-        .map_err(|_| invalid())?;
-    let report = culprit_checks::database_properties::explain(&read).map_err(|_| invalid())?;
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let report = culprit_checks::database_properties::explain(&read)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedDatabasePropertiesAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

@@ -3,7 +3,7 @@ use super::super::*;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
-    CollectedCachedPlanAnalysis, Plan, PlanKind, format, plan_facts::RelationalInputKind,
+    CollectedCachedPlanAnalysis, Plan, PlanKind, format, locate_error, plan_facts::RelationalInputKind,
 };
 use std::collections::BTreeSet;
 
@@ -29,7 +29,7 @@ pub fn cached_plans(capture: &EvidenceCapture) -> Result<CollectedCachedPlanAnal
         sources.push(input.outcome(definitions.len())?);
         for definition in definitions {
             if !keys.insert((&definition.source, &definition.key)) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             entries.push(explain(capture, native.dataset, definition)?);
         }
@@ -67,7 +67,7 @@ pub fn explain_cached_plan_original(
     definition: &ObjectDefinitionRecord,
 ) -> Result<CachedPlanEntry> {
     if !definition.fact.native_plan_proofs_match(source) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut entry = CachedPlanEntry {
         source: definition.source.clone(),
@@ -109,7 +109,7 @@ pub fn explain_cached_plan_original(
             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans,
         ) => {
             if native.definition.id != native.definition.identity.definition_id(source)? {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             entry.identity = Some(CachedPlanIdentity::Native(native.definition.identity.clone()));
             if payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
@@ -140,7 +140,7 @@ pub fn explain_cached_plan_original(
 
 fn require_mssql(source: &CollectionDescription) -> Result<()> {
     if source.target.engine() != Engine::Mssql {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }

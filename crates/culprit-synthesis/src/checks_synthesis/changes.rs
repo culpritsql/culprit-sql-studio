@@ -1,6 +1,7 @@
 //! Compare qualified retained configuration reads through the existing history owner, never a timestamp detector.
 use super::*;
 use crate::collected_evidence::catalogs;
+use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,7 +94,7 @@ impl<'a> ComparisonPlan<'a> {
     ) -> Result<Vec<DerivedChange>> {
         let Some(comparison) = &self.comparison else { return Ok(vec![]) };
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let previous = crate::collected_evidence::settings_snapshot(
             comparison.previous,
@@ -131,11 +132,11 @@ impl<'a> ComparisonPlan<'a> {
     }
 }
 fn time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid())
+    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()))
 }
 fn native_ordered(previous: &dyn OriginalProjection, current: &dyn OriginalProjection) -> Result<bool> {
-    let before = previous.source().observation.snapshot().ok_or_else(invalid)?;
-    let after = current.source().observation.snapshot().ok_or_else(invalid)?;
+    let before = previous.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let after = current.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     Ok(time(&before.observed_until)? <= time(&after.observed_from)?)
 }
 fn configurations(original: &dyn OriginalProjection) -> std::result::Result<Configurations, DerivedContextIssue> {

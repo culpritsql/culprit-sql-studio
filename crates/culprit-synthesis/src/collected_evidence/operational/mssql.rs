@@ -1,9 +1,10 @@
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn populate_backup_history(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let mut observations = Vec::with_capacity(original.records().len());
     for row in original.records() {
-        let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(invalid()) };
+        let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
         observations.push(obs);
     }
     let report = culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
@@ -141,10 +142,12 @@ fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapsho
         if row.source != source_id::PLAN_CACHE_USE {
             continue;
         }
-        let culprit_core::ObservationBody::CounterSample(sample) = &row.body else { return Err(invalid()) };
-        let value = sample.value.integer().ok_or_else(invalid)?;
+        let culprit_core::ObservationBody::CounterSample(sample) = &row.body else {
+            return Err(locate_error!(invalid()));
+        };
+        let value = sample.value.integer().ok_or_else(|| locate_error!(invalid()))?;
         if gauges.insert(row.key.as_str(), value).is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     if let (Some(&total_plans), Some(&total_bytes), Some(&adhoc_plans), Some(&adhoc_bytes)) = (
@@ -154,7 +157,7 @@ fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapsho
         gauges.get("plan-cache-adhoc-lookup-one-bytes"),
     ) {
         if adhoc_plans > total_plans || adhoc_bytes > total_bytes {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         snapshot.plan_cache = Some(PlanCacheUse {
             total_plans: total_plans as f64,
@@ -172,12 +175,12 @@ fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapsho
 fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
     let mut rows = Vec::with_capacity(original.records().len());
     for row in original.records() {
-        let TelemetryRecord::WaitCounter(obs) = &row.row().record else { return Err(invalid()) };
+        let TelemetryRecord::WaitCounter(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
         rows.push(obs.clone());
     }
     let read = WaitCounterSnapshot::from_source(original.source(), rows, original.is_read_complete())?;
     if !read.is_valid_for(snapshot.server.engine) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
@@ -188,11 +191,11 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
         if obs.scope != MeasurementScope::Database || obs.wait_type.starts_with("SLEEP_") {
             continue;
         }
-        let wait_ms = obs.wait_time_ms.parse::<u64>().map_err(|_| invalid())? as f64;
+        let wait_ms = obs.wait_time_ms.parse::<u64>().map_err(|_| locate_error!(invalid()))? as f64;
         if wait_ms <= 0.0 {
             continue;
         }
-        let tasks = obs.waiting_tasks_count.parse::<u64>().map_err(|_| invalid())? as f64;
+        let tasks = obs.waiting_tasks_count.parse::<u64>().map_err(|_| locate_error!(invalid()))? as f64;
         let class = spec.native_wait_class(&obs.wait_type).unwrap_or(WaitClass::Other);
         waits.push(WaitStat {
             mechanism: obs.mechanism,

@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::collected_analysis::CollectedQueryAnalysisResult;
+use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::BTreeSet;
 
@@ -62,7 +63,7 @@ fn finding_query(
             matches!(&row.row().record,
         TelemetryRecord::QueryDefinition(query) if query.id==definition.id)
         })
-        .ok_or_else(invalid)?;
+        .ok_or_else(|| locate_error!(invalid()))?;
     Ok(Some(DerivedQuery {
         identity: definition.identity.clone(),
         reference: original.reference(position)?,
@@ -103,7 +104,7 @@ fn finding_references(
 }
 
 pub fn from_record(original: &dyn OriginalProjection, position: usize) -> Result<Option<DerivedIncidentQuery>> {
-    let record = original.records().get(position).ok_or_else(invalid)?;
+    let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     let reference = original.reference(position)?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {

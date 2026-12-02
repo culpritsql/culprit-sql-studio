@@ -1,13 +1,15 @@
 //! Offline request work uses its original native owner and event binding; no live source fills a readback gap.
 use super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedCurrentRequestWorkAnalysis;
+use culprit_core::locate_error;
 
 pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurrentRequestWorkAnalysis> {
     let Some((profile, native, result)) = capture.source().observation.current_request_work_result() else {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     };
     if !result.is_valid_source(capture.source(), native) || !capture.source().partition_is_consistent() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let input = CapturedState::new(capture, SnapshotDataset::CurrentRequestWork)?;
     input.database()?;
@@ -21,8 +23,8 @@ pub fn current_request_work(capture: &EvidenceCapture) -> Result<CollectedCurren
         result: result.clone(),
         observations,
     };
-    let mut report =
-        culprit_checks::current_request_work::explain(&snapshot, capture.is_read_complete()).map_err(|_| invalid())?;
+    let mut report = culprit_checks::current_request_work::explain(&snapshot, capture.is_read_complete())
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     report.source_state = outcome.state;
     report.source_reason = outcome.reason_text().map(str::to_owned);
     Ok(CollectedCurrentRequestWorkAnalysis { context: crate::collected_context::from_capture(capture), report })

@@ -1,4 +1,5 @@
 //! A native overflow state is a transaction candidate, never proof that its current SQL caused the wait.
+use culprit_core::locate_error;
 use culprit_core::telemetry::PostgresQuestion;
 mod postgres;
 use super::*;
@@ -54,7 +55,7 @@ pub fn append(
         }
         for observed in &report.observed_xmin_sources {
             let Some(holder) = point.xmin_retaining_session(observed) else { continue };
-            let session = holder.session.as_ref().ok_or_else(invalid)?;
+            let session = holder.session.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             let caller = holder
                 .client
                 .as_ref()
@@ -75,7 +76,7 @@ pub fn append(
                 evidence: vec![reference.clone()],
             };
             if !candidate.is_valid() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             explanation.candidates.push(candidate);
         }

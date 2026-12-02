@@ -1,6 +1,7 @@
 //! Whole compatible native intervals feed the existing comparison rules. Missing query populations are not zero.
 use super::*;
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_core::locate_error;
 
 const COMPARISON_RULES_VERSION: &str = "native-interval-comparison-1";
 
@@ -37,7 +38,7 @@ pub(super) fn prepare(
 }
 
 fn qualification(parts: &[Part<'_>]) -> Result<CollectedWindowComparison> {
-    let first = parts.first().ok_or_else(invalid)?;
+    let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
     let mut output = CollectedWindowComparison {
         rules_version: COMPARISON_RULES_VERSION.into(),
         baseline_inputs: vec![],
@@ -101,7 +102,7 @@ fn nearest(
         .min_by_key(|&index| {
             (boundaries[index].signed_duration_since(requested).num_milliseconds().unsigned_abs(), index)
         })
-        .ok_or_else(invalid)
+        .ok_or_else(|| locate_error!(invalid()))
 }
 fn retain_boundary(
     requested: &Period,
@@ -178,9 +179,9 @@ fn query_periods(
     for id in keys {
         let earlier = before.get(id).copied();
         let later = after.get(id).copied();
-        let basis = earlier.or(later).ok_or_else(invalid)?;
+        let basis = earlier.or(later).ok_or_else(|| locate_error!(invalid()))?;
         if earlier.zip(later).is_some_and(|(a, b)| a.text != b.text || a.object_name != b.object_name) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let mut query = QueryPeriods {
             query_id: id.into(),
@@ -226,7 +227,7 @@ fn stats(executions: f64, total_ms: f64, min_ms: Option<f64>, max_ms: Option<f64
         || !total_ms.is_finite()
         || total_ms < 0.0
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(PeriodStats { min_ms, max_ms, ..PeriodStats::new(executions, total_ms) })
 }

@@ -1,6 +1,8 @@
 //! Tuning points explain independent native state, without attaching a neighboring workload or live definition.
 use crate::collected_resources::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedTuningAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
@@ -10,7 +12,7 @@ pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
             || !original.has_qualified_local_owner()
             || !matches!(original.partition,SourcePartition::InstanceLocal{member:Some(ref member),..} if member.kind==SharedResourceKind::Instance)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let inputs = CapturedState::sources_for(
@@ -27,6 +29,7 @@ pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedTuningAnalysis> {
         sources.push(input.outcome(rows.len())?);
         observations.extend(rows);
     }
-    let report = culprit_checks::tuning::explain(&observations, &sources).map_err(|_| invalid())?;
+    let report = culprit_checks::tuning::explain(&observations, &sources)
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedTuningAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

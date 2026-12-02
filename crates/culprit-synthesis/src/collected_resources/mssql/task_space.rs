@@ -1,6 +1,7 @@
 //! Authenticated task counters reuse the same explanation as an explicit scan, without a synthetic workload.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedTaskSpaceAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysis> {
@@ -15,7 +16,7 @@ pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysi
                 culprit_core::facts::MssqlFact::TaskSpace(observation),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if !bounds.contains(&observation.observed_at)
                 || [&observation.before_check, &observation.after_check]
@@ -24,7 +25,7 @@ pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysi
                     .any(|check| !bounds.contains(&check.observed_at))
                 || !observation.fits_database_capture(&database.database)
             {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             Ok(observation.as_ref())
         })

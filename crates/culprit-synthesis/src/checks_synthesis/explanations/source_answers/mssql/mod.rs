@@ -6,6 +6,7 @@ mod workers;
 
 use super::super::mssql::{task_space_report, task_space_request};
 use super::*;
+use culprit_core::locate_error;
 pub(super) fn append(
     originals: &[&dyn OriginalProjection],
     value: &MssqlAnswer,
@@ -27,7 +28,7 @@ fn temporary(
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(original) = originals.iter().copied().find(|original| original.capture() == &answer.result.capture) else {
         return Ok(());
@@ -36,20 +37,24 @@ fn temporary(
         // SourceRead keeps its logical data namespace separate from this source-owned native execution.
         || original.source().observation.execution_context() != Some(&answer.result_context)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let report = task_space_report(original)?;
     for reference in &answer.checked_task_contexts {
         let Some((selected, position)) = resolve(originals, reference)? else { continue };
         if selected.original() != original.original() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         let TelemetryRecord::Operational(point) = &selected.records()[position].row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
-        let entry = report.entries.iter().find(|entry| entry.observation_key == point.key).ok_or_else(invalid)?;
+        let entry = report
+            .entries
+            .iter()
+            .find(|entry| entry.observation_key == point.key)
+            .ok_or_else(|| locate_error!(invalid()))?;
         // The answer's checked-context claim must still match the shared interpreter over the full raw roster.
-        let candidate = task_space_request(selected, position, entry)?.ok_or_else(invalid)?;
+        let candidate = task_space_request(selected, position, entry)?.ok_or_else(|| locate_error!(invalid()))?;
         explanation.candidates.push(candidate);
     }
     let mut mechanisms = Vec::new();

@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 pub(in crate::checks_synthesis) fn holder(
     original: &dyn OriginalProjection,
@@ -13,22 +14,27 @@ pub(in crate::checks_synthesis) fn holder(
     {
         return Ok(None);
     }
-    let Some(request) = &entry.request else { return Err(invalid()) };
+    let Some(request) = &entry.request else { return Err(locate_error!(invalid())) };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::PageTaskHolders(observation),
             )),
         ..
-    }) = &original.records().get(position).ok_or_else(invalid)?.row().record
+    }) = &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let point = match entry.bound {
         culprit_core::page_wait_report::PageTaskHolderBound::Before => &observation.before,
         culprit_core::page_wait_report::PageTaskHolderBound::After => &observation.after,
     };
-    let native = point.holder.request.as_ref().filter(|native| native.key == *request).ok_or_else(invalid)?;
+    let native = point
+        .holder
+        .request
+        .as_ref()
+        .filter(|native| native.key == *request)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let caller = queries::qualified_caller(native, &original.reference(position)?);
     actor(
         original,

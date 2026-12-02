@@ -1,5 +1,6 @@
 //! One admitted point capture owns its native source coverage and read qualification.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) struct CapturedState<'a> {
     capture: &'a EvidenceCapture,
@@ -11,7 +12,7 @@ impl<'a> CapturedState<'a> {
     pub fn new(capture: &'a EvidenceCapture, dataset: SnapshotDataset) -> Result<Self> {
         let family = EvidenceFamily::OperationalSamples;
         let native = native_state(capture, dataset, family)?;
-        let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
+        let [coverage] = native.sources.as_slice() else { return Err(locate_error!(invalid())) };
         Ok(Self { capture, family, native, coverage })
     }
 
@@ -44,7 +45,8 @@ impl<'a> CapturedState<'a> {
     }
 
     pub fn bounds(&self) -> Result<ObservationBounds> {
-        ObservationBounds::new(&self.native.observed_from, &self.native.observed_until).ok_or_else(invalid)
+        ObservationBounds::new(&self.native.observed_from, &self.native.observed_until)
+            .ok_or_else(|| locate_error!(invalid()))
     }
 
     pub fn rows(&self) -> Result<Vec<&'a culprit_core::Observation>> {
@@ -56,7 +58,7 @@ impl<'a> CapturedState<'a> {
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Operational(observation) = &record.row().record else {
-                    return Some(Err(invalid()));
+                    return Some(Err(locate_error!(invalid())));
                 };
                 if observation.source != self.coverage.source {
                     return None;
@@ -72,7 +74,7 @@ impl<'a> CapturedState<'a> {
         match rows.as_slice() {
             [] => Ok(None),
             [row] => Ok(Some(*row)),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         }
     }
 
@@ -85,7 +87,7 @@ impl<'a> CapturedState<'a> {
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::ObjectDefinition(definition) = &record.row().record else {
-                    return Some(Err(invalid()));
+                    return Some(Err(locate_error!(invalid())));
                 };
                 (definition.source == self.coverage.source).then_some(Ok(definition))
             })
@@ -100,7 +102,9 @@ impl<'a> CapturedState<'a> {
             .records()
             .iter()
             .filter_map(|record| {
-                let TelemetryRecord::Setting(row) = &record.row().record else { return Some(Err(invalid())) };
+                let TelemetryRecord::Setting(row) = &record.row().record else {
+                    return Some(Err(locate_error!(invalid())));
+                };
                 (row.source == self.coverage.source).then_some(Ok(row))
             })
             .collect()
@@ -114,7 +118,7 @@ impl<'a> CapturedState<'a> {
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Replication(observation) = &record.row().record else {
-                    return Some(Err(invalid()));
+                    return Some(Err(locate_error!(invalid())));
                 };
                 (observation.source == self.coverage.source).then_some(Ok(observation))
             })
@@ -130,7 +134,7 @@ impl<'a> CapturedState<'a> {
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::WaitCounter(row) = &record.row().record else {
-                    return Some(Err(invalid()));
+                    return Some(Err(locate_error!(invalid())));
                 };
                 (row.source == self.coverage.source).then_some(Ok(row))
             })
@@ -146,7 +150,7 @@ impl<'a> CapturedState<'a> {
             .iter()
             .filter_map(|record| {
                 let TelemetryRecord::Tuning(observation) = &record.row().record else {
-                    return Some(Err(invalid()));
+                    return Some(Err(locate_error!(invalid())));
                 };
                 (observation.source == self.coverage.source).then_some(Ok(observation))
             })
@@ -161,7 +165,7 @@ impl<'a> CapturedState<'a> {
 /// One read qualification policy for authenticated archive selections and original local snapshots.
 pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: bool) -> Result<SourceOutcome> {
     if rows > coverage.records as usize {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     // A warehouse gap cannot turn an explicitly unavailable native source into a partially read population.
     let readable = match coverage.state {
@@ -188,7 +192,7 @@ fn native_state(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !capture.source().target.is_valid() || !native.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for record in capture.records() {
         let source: &str = match (&record.row().record, family) {
@@ -216,10 +220,10 @@ fn native_state(
             {
                 &row.source
             }
-            _ => return Err(invalid()),
+            _ => return Err(locate_error!(invalid())),
         };
         if !native.sources.iter().any(|coverage| coverage.source == source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     Ok(native)

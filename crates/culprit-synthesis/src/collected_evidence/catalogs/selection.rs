@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::DerivedContextIssue as Issue;
+use culprit_core::locate_error;
 
 pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
     let dataset = original.source().observation.snapshot()?.dataset;
@@ -144,7 +145,7 @@ pub(super) fn heads<'a>(
             issue(&mut issues, Issue::CatalogNotRetainedAsOf);
             continue;
         }
-        let index = index.try_into().map_err(|_| invalid())?;
+        let index = index.try_into().map_err(|_| locate_error!(invalid()))?;
         if let Some(head) = heads.iter_mut().find(|head| head.0 == dataset) {
             let current = validation::time(head.2.collected_until())?;
             if until > current {
@@ -172,7 +173,7 @@ pub(super) fn heads_including_primary<'a>(
     originals: &[&'a dyn OriginalProjection],
 ) -> Result<CatalogSelection<'a>> {
     let as_of = validation::time(primary.collected_until())?;
-    let primary_dataset = dataset(primary).ok_or_else(invalid)?;
+    let primary_dataset = dataset(primary).ok_or_else(|| locate_error!(invalid()))?;
     let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection, bool)> =
         vec![(primary_dataset, 0, primary, false)];
     let mut issues = Vec::new();
@@ -198,7 +199,7 @@ pub(super) fn heads_including_primary<'a>(
         if ds == primary_dataset {
             continue;
         }
-        let index = index.try_into().map_err(|_| invalid())?;
+        let index = index.try_into().map_err(|_| locate_error!(invalid()))?;
         if let Some(head) = heads.iter_mut().find(|head| head.0 == ds) {
             let current = validation::time(head.2.collected_until())?;
             if until > current {

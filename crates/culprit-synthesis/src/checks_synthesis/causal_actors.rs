@@ -1,5 +1,6 @@
 //! Project existing native causal roles. A relationship proves neither exclusive cause nor acquiring SQL.
 use super::*;
+use culprit_core::locate_error;
 mod metadata_queue;
 mod mssql;
 use culprit_core::page_wait_report::{PageTaskHolderExplanation, PageTaskHolderReport};
@@ -13,7 +14,7 @@ pub(super) struct Actors {
 
 pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingReport) -> Result<Actors> {
     let Some((_, result)) = original.source().observation.focused_blocking_result() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut actors = metadata_queue::blocking(original, report)?;
     if result.binding != FocusedRequestBinding::Matched
@@ -28,7 +29,7 @@ pub(super) fn blocking(original: &dyn OriginalProjection, report: &BlockingRepor
         .iter()
         .position(|row| matches!(&row.row().record, TelemetryRecord::Activity(point) if point.key == *waiter))
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     for relationship in &report.relationships {
         if &relationship.waiter != waiter
@@ -117,5 +118,5 @@ fn actor(
         caller,
         evidence: vec![original.reference(position)?],
     };
-    query.is_valid().then_some(query).ok_or_else(invalid)
+    query.is_valid().then_some(query).ok_or_else(|| locate_error!(invalid()))
 }

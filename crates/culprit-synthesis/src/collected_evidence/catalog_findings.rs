@@ -1,7 +1,9 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::*;
-use culprit_core::{Capability, CatalogObjectRef, DerivedContextIssue, Engine, Report, source_id, telemetry::*};
+use culprit_core::{
+    Capability, CatalogObjectRef, DerivedContextIssue, Engine, Report, locate_error, source_id, telemetry::*,
+};
 use std::collections::BTreeMap;
 
 pub type CatalogProvenance = BTreeMap<CatalogObjectRef, Vec<(u16, usize)>>;
@@ -45,8 +47,8 @@ pub fn analyze_catalog_originals(
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedCatalogAnalysis> {
     let source = primary.source();
-    let database = source.target.database().ok_or_else(invalid)?.clone();
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
+    let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !supports_catalog_findings(primary)
         || !source.partition_is_consistent()
         || !source.partition.is_qualified()
@@ -54,7 +56,7 @@ pub fn analyze_catalog_originals(
         || !header.is_valid()
         || primary.records().len() > header.records as usize
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
 
     let mut limitations = vec![

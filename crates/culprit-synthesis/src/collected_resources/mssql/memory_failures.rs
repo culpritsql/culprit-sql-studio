@@ -1,4 +1,5 @@
 use super::super::*;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 fn memory_failures_target(
     source: &CollectionDescription,
@@ -41,18 +42,18 @@ pub fn memory_failures_from_original(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !source.target.is_valid() || !native.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let [coverage] = native.sources.as_slice() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut observations = Vec::new();
     for record in original.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !observation.is_valid() || !native.sources.iter().any(|entry| entry.source == observation.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if observation.source != coverage.source {
             continue;
@@ -61,7 +62,7 @@ pub fn memory_failures_from_original(
             culprit_core::facts::MssqlFact::MssqlOutOfMemory(failure),
         )) = &observation.body
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         observations.push(failure.as_ref().clone());
     }

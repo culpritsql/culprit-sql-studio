@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::BTreeSet;
 
@@ -7,7 +8,7 @@ pub(super) fn project(
     description: &DerivedDiagnosisDescription,
     budget: &mut OutputBudget,
 ) -> Result<Vec<DerivedIncident>> {
-    let primary = *originals.first().ok_or_else(invalid)?;
+    let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
     let rows = primary
         .records()
         .iter()
@@ -31,13 +32,13 @@ pub(super) fn project(
             }
         }
         let position=primary.records().iter().position(|row|matches!(&row.row().record,
-            TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::DiagnosticRevision(revision), .. }) if revision.id==entry.revision_id)).ok_or_else(invalid)?;
+            TelemetryRecord::Operational(culprit_core::Observation { body:culprit_core::ObservationBody::DiagnosticRevision(revision), .. }) if revision.id==entry.revision_id)).ok_or_else(|| locate_error!(invalid()))?;
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::DiagnosticRevision(revision),
             ..
         }) = &primary.records()[position].row().record
         else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
@@ -71,9 +72,9 @@ pub(super) fn project(
             }
         }
         for evidence in &explanation.context_evidence {
-            let reference = evidence.reference.as_ref().ok_or_else(invalid)?;
+            let reference = evidence.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
             if !description.contains_capture_for(reference) {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             if !entry.evidence.iter().any(|before| before.reference.as_ref() == Some(reference)) {
                 entry.evidence.push(evidence.clone());
@@ -119,7 +120,7 @@ fn affected(originals: &[&dyn OriginalProjection], episode: &DiagnosticEpisode) 
             || matches!(&episode.signal, DiagnosticSignal::PageTaskWait { statement_identity, .. }
                 if observation.statement_identity.as_ref() != Some(statement_identity)))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(queries::from_record(original, position)?.into_iter().collect())
 }
@@ -129,13 +130,13 @@ pub fn resolve<'a>(
     reference: &DiagnosticEvidenceRef,
 ) -> Result<Option<(&'a dyn OriginalProjection, usize)>> {
     if !reference.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(original) = originals.iter().copied().find(|original| original.capture() == &reference.capture) else {
         return Ok(None);
     };
     if original.original() != &reference.capture_ref() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some((position, row)) = original
         .records()
@@ -150,7 +151,7 @@ pub fn resolve<'a>(
         || row.row().representation_version != reference.representation_version
         || row.row().record.native_identity() != reference.native_key
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(Some((original, position)))
 }
@@ -159,7 +160,7 @@ pub(super) fn distinct(queries: Vec<DerivedIncidentQuery>) -> Result<Vec<Derived
     let mut keys = BTreeSet::new();
     let mut output = Vec::new();
     for query in queries {
-        let encoded = serde_json::to_vec(&query).map_err(|_| invalid())?;
+        let encoded = serde_json::to_vec(&query).map_err(|_| locate_error!(invalid()))?;
         if keys.insert(digest(&encoded)) {
             output.push(query)
         }

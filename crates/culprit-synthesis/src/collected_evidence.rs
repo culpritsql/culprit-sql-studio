@@ -3,6 +3,7 @@ use culprit_core::{
     CollectorNote, Environment, MissingCapability, Result, SNAPSHOT_FORMAT, ServerInfo, Snapshot, SourceOutcome,
     SourceState, Workload,
     collected_analysis::*,
+    locate_error,
     serialization::{JsonSizeError, json_size},
     source_id,
     telemetry::DeliveryProblem,
@@ -93,7 +94,7 @@ pub fn settings_snapshot(
     taken_at: &str,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<Snapshot> {
-    let database = original.source().target.database().ok_or_else(invalid)?.clone();
+    let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let analysis_key = original.original().key()?;
     let catalogs = catalogs::CatalogContext::default();
     let policy = AnalysisPolicy {
@@ -148,7 +149,7 @@ fn output_size_error(error: JsonSizeError) -> culprit_core::Error {
         JsonSizeError::LimitExceeded => {
             DeliveryProblem::Capacity.error().with_hint(culprit_core::t!("engine.collected_analysis.output_limit_hint"))
         }
-        JsonSizeError::Serialization => DeliveryProblem::Integrity.error(),
+        JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     }
 }
 
@@ -247,7 +248,7 @@ fn workload(
     if queries.is_empty() {
         return Ok(None);
     }
-    let history = capture.source().query_history().ok_or_else(invalid)?;
+    let history = capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
     let Some(totals) = totals else {
         limitations.push(limit(None, CollectedAnalysisLimit::RuntimeDenominatorUnavailable));
         return Ok(None);

@@ -1,5 +1,6 @@
 //! Native identity and exact interval membership decide selection; arrival time never decides a cause or revision.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeSet;
 
 type DefinitionKey = (u8, String);
@@ -30,7 +31,7 @@ pub(super) fn originals(
         let Some(history) = original.source().query_history() else { continue };
         validation::capture(original)?;
         if !qualified_clock(&history.interval.from) || !qualified_clock(&history.interval.until) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if validation::time(&history.interval.from)? >= validation::time(&window.until)?
             || validation::time(&history.interval.until)? <= validation::time(&window.from)?
@@ -53,7 +54,7 @@ pub(super) fn originals(
             &history.interval.native_id,
             (!qualified(original)).then_some(original.original()),
         ))
-        .map_err(|_| invalid())?;
+        .map_err(|_| locate_error!(invalid()))?;
         let group = intervals.entry(key).or_default();
         if !group.iter().any(|&prior| originals[prior].original() == original.original()) {
             group.push(index);
@@ -71,7 +72,7 @@ fn select_revision(
     selected: &mut Vec<usize>,
     output: &mut CollectedQueryWindowAnalysis,
 ) -> Result<()> {
-    let Some(&first) = group.first() else { return Err(invalid()) };
+    let Some(&first) = group.first() else { return Err(locate_error!(invalid())) };
     if group.len() == 1 {
         selected.push(first);
         return Ok(());
@@ -87,13 +88,13 @@ fn select_revision(
     if compatible {
         let mut ranks = BTreeSet::new();
         for &index in group {
-            let next = rank(originals[index]).ok_or_else(invalid)?;
+            let next = rank(originals[index]).ok_or_else(|| locate_error!(invalid()))?;
             if !ranks.insert((next.1, next.2)) {
                 ambiguous(originals, group, output);
                 selected.extend(group);
                 return Ok(());
             }
-            let current = rank(originals[newest]).ok_or_else(invalid)?;
+            let current = rank(originals[newest]).ok_or_else(|| locate_error!(invalid()))?;
             if (next.1, next.2) > (current.1, current.2) {
                 newest = index;
             }
@@ -196,6 +197,6 @@ fn definition_values(original: &dyn OriginalProjection) -> Result<Vec<EncodedDef
             }
             _ => None,
         })
-        .map(|(key, value)| value.map(|value| (key, value)).map_err(|_| invalid()))
+        .map(|(key, value)| value.map(|value| (key, value)).map_err(|_| locate_error!(invalid())))
         .collect()
 }

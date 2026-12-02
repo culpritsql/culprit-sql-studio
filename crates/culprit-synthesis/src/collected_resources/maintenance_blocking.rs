@@ -1,18 +1,20 @@
 //! Two authenticated captures keep independent contexts and canonical explanations, without native work.
 use super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedMaintenanceBlockingAnalysis;
+use culprit_core::locate_error;
 
 pub fn maintenance_blocking(
     maintenance: &EvidenceCapture,
     blocking: &EvidenceCapture,
 ) -> Result<CollectedMaintenanceBlockingAnalysis> {
     let progress = super::maintenance_progress::CapturedMaintenance::new(maintenance)?;
-    let focus = progress.snapshot.result.focus.as_deref().ok_or_else(invalid)?;
+    let focus = progress.snapshot.result.focus.as_deref().ok_or_else(|| locate_error!(invalid()))?;
     if maintenance.capture() == blocking.capture()
         || maintenance.capture() == &focus.parent.capture
         || blocking.capture() == &focus.parent.capture
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let activity = super::activity::CapturedActivity::new(blocking)?;
     let frame = activity.frame()?;
@@ -26,7 +28,7 @@ pub fn maintenance_blocking(
         },
         &frame,
     )
-    .map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     progress.qualify_report(&mut report.maintenance);
     Ok(CollectedMaintenanceBlockingAnalysis {
         maintenance_context: crate::collected_context::from_capture(maintenance),

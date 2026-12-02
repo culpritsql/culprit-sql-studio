@@ -1,5 +1,6 @@
 //! Indexed, authenticated endpoints yield replayable replication changes. No source connection is involved.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) struct ReplicationComparison<'a> {
     before: &'a dyn OriginalProjection,
@@ -11,7 +12,7 @@ pub(super) struct ReplicationComparison<'a> {
 
 impl<'a> ReplicationComparison<'a> {
     pub fn select(originals: &[&'a dyn OriginalProjection]) -> Result<Option<Self>> {
-        let after = *originals.first().ok_or_else(invalid)?;
+        let after = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
         let Some(later) = replication_trend_context(after.source()) else { return Ok(None) };
         let history = ReplicationHistory::select(
             after.source(),
@@ -19,7 +20,7 @@ impl<'a> ReplicationComparison<'a> {
         )?;
         let Some(&index) = history.preceding.first() else { return Ok(None) };
         let before = originals[index];
-        let earlier = replication_trend_context(before.source()).ok_or_else(invalid)?;
+        let earlier = replication_trend_context(before.source()).ok_or_else(|| locate_error!(invalid()))?;
         if !complete(before) || !complete(after) {
             return Ok(None);
         }
@@ -49,8 +50,10 @@ impl<'a> ReplicationComparison<'a> {
             let subject =
                 if sample.subject.is_empty() { t!("incident.native.channel.default") } else { sample.subject.clone() };
             let refs = vec![self.before.reference(earlier.row)?, self.after.reference(sample.row)?];
-            let event_key =
-                digest(&serde_json::to_vec(&(refs[0].key()?, refs[1].key()?, key.gauge)).map_err(|_| invalid())?);
+            let event_key = digest(
+                &serde_json::to_vec(&(refs[0].key()?, refs[1].key()?, key.gauge))
+                    .map_err(|_| locate_error!(invalid()))?,
+            );
             let mut event = ChangeEvent::new(
                 EventKind::Replication,
                 EventSource::Scans,

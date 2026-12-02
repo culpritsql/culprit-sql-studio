@@ -1,6 +1,8 @@
 //! Compiler admission readback preserves raw request and gateway receipts without a workload or pool ownership join.
 use super::super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedCompilerAdmissionAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompilerAdmissionAnalysis> {
@@ -18,7 +20,10 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
     let source = input.outcome(rows.len())?;
     let snapshot = CompilerAdmissionSnapshot {
         source: input.coverage.source.clone(),
-        context: Some(NativeReadContext::from_snapshot(capture.source()).map_err(|_| invalid())?),
+        context: Some(
+            NativeReadContext::from_snapshot(capture.source())
+                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
+        ),
         observations: rows.into_iter().cloned().collect(),
     };
     if let SourceObservation::Snapshot {
@@ -34,8 +39,9 @@ pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedCompiler
             || snapshot.observations.iter().any(|row| !result.accepts_observation(row))
             || capture.is_read_complete() && !result.matches_observations(&snapshot.observations))
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
-    let report = culprit_checks::compiler_admission::explain(&snapshot, Some(&source)).map_err(|_| invalid())?;
+    let report = culprit_checks::compiler_admission::explain(&snapshot, Some(&source))
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCompilerAdmissionAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

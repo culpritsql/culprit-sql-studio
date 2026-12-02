@@ -1,6 +1,6 @@
 //! One native Settings original feeds the installed pure pipeline without query-history or current catalog claims.
 use super::*;
-use culprit_core::{MeasurementScope, Report, telemetry::*};
+use culprit_core::{MeasurementScope, Report, locate_error, telemetry::*};
 use std::collections::BTreeSet;
 
 pub struct RetainedSettingsAnalysis {
@@ -23,9 +23,9 @@ pub fn analyze_settings_original(
         limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
     }
     let mut snapshot = settings_snapshot(original, projection.settings, &header.observed_until, pipeline)?;
-    let metadata = original.source().observation.snapshot_settings_context().ok_or_else(invalid)?;
+    let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     if !metadata.apply_server_metadata(&mut snapshot.server) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     if metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
         snapshot.server.set_platform(Some(culprit_core::Platform::AzureSqlManagedInstance));
@@ -34,8 +34,11 @@ pub fn analyze_settings_original(
         culprit_core::facts::postgres::set_settings_read(&mut snapshot, Some(read));
     }
     let empty = snapshot.settings.is_empty();
-    let outcome =
-        snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SETTINGS).ok_or_else(invalid)?;
+    let outcome = snapshot
+        .sources
+        .iter_mut()
+        .find(|outcome| outcome.source == source_id::SETTINGS)
+        .ok_or_else(|| locate_error!(invalid()))?;
     outcome.state = if !projection.complete {
         SourceState::Partial
     } else if empty {
@@ -55,8 +58,8 @@ pub fn analyze_settings_original(
 
 fn validate_original(original: &dyn OriginalProjection) -> Result<&StateSnapshotDescription> {
     let source = original.source();
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
-    let execution = source.observation.snapshot_acquisition_context().ok_or_else(invalid)?;
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let execution = source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?;
     if header.dataset != SnapshotDataset::Settings
         || !source.partition_is_consistent()
         || !header.is_valid()
@@ -72,7 +75,7 @@ fn validate_original(original: &dyn OriginalProjection) -> Result<&StateSnapshot
         || !original.original().is_valid()
         || original.records().len() > header.records as usize
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(header)
 }
@@ -82,15 +85,21 @@ pub fn settings_read(original: &dyn OriginalProjection) -> Result<PostgresSettin
     let source = original.source();
     let observations = observations(original)?;
     let read = PostgresSettingsRead {
-        settings_context: source.observation.snapshot_settings_context().ok_or_else(invalid)?.clone(),
+        settings_context: source
+            .observation
+            .snapshot_settings_context()
+            .ok_or_else(|| locate_error!(invalid()))?
+            .clone(),
         observations,
         population_complete: catalogs::complete(original),
         acquisition: PostgresSettingsAcquisition::Completed {
-            context: Box::new(source.observation.snapshot_acquisition_context().ok_or_else(invalid)?.clone()),
+            context: Box::new(
+                source.observation.snapshot_acquisition_context().ok_or_else(|| locate_error!(invalid()))?.clone(),
+            ),
         },
     };
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(read)
 }
@@ -102,7 +111,7 @@ struct SettingsProjection {
     recovery_limited: bool,
 }
 fn project_settings(original: &dyn OriginalProjection) -> Result<SettingsProjection> {
-    let context = original.source().observation.snapshot_settings_context().ok_or_else(invalid)?;
+    let context = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     match context.format {
         NativeSettingsFormat::PostgresSettings => {
             let read = settings_read(original)?;
@@ -140,12 +149,12 @@ fn observations(original: &dyn OriginalProjection) -> Result<Vec<SettingObservat
     let mut keys = BTreeSet::new();
     let mut observations = Vec::new();
     for row in original.records() {
-        let TelemetryRecord::Setting(native) = &row.row().record else { return Err(invalid()) };
+        let TelemetryRecord::Setting(native) = &row.row().record else { return Err(locate_error!(invalid())) };
         if !native.is_valid()
             || !keys.insert((&native.namespace, &native.name))
             || !source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, &native.source)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         observations.push(native.clone());
     }

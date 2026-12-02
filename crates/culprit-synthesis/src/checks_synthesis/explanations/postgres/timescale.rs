@@ -1,5 +1,6 @@
 //! Retained job results and current policy definitions have independent clocks and original receipts.
 use super::super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeMap;
 
 pub struct PolicyCatalog<'a> {
@@ -86,7 +87,7 @@ impl<'a> PolicyCatalog<'a> {
         answer: &mut Explanation,
     ) -> Result<()> {
         let TelemetryRecord::Operational(row) = &original.records()[position].row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
             culprit_core::facts::PostgresFact::TimescaleJobRun(run),

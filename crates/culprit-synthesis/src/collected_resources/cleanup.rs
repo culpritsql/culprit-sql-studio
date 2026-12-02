@@ -2,7 +2,8 @@
 mod mssql;
 mod postgres;
 use super::*;
-use culprit_core::{CleanupReport, collected_resource_analysis::CollectedCleanupAnalysis, source_id};
+use crate::remap_integrity;
+use culprit_core::{CleanupReport, collected_resource_analysis::CollectedCleanupAnalysis, locate_error, source_id};
 use culprit_evidence::original_projection::OriginalProjection;
 
 pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedCleanupAnalysis> {
@@ -32,14 +33,14 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     if !source.target.is_valid() || !native.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     for record in original.records() {
         let TelemetryRecord::Operational(observation) = &record.row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if !observation.is_valid() || !native.sources.iter().any(|coverage| coverage.source == observation.source) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let local_cleanup =
@@ -51,11 +52,12 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
             || !matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
                 if member.kind == SharedResourceKind::Instance)
         {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     let database = source.target.database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-    let bounds = ObservationBounds::new(&native.observed_from, &native.observed_until).ok_or_else(invalid)?;
+    let bounds = ObservationBounds::new(&native.observed_from, &native.observed_until)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     for coverage in &native.sources {
@@ -71,11 +73,11 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
         match native.dataset {
             SnapshotDataset::Cleanup if local_cleanup => {
                 if rows.len() > 1 {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 let expected = mssql::accepts(&coverage.source, &rows);
                 if !expected {
-                    return Err(invalid());
+                    return Err(locate_error!(invalid()));
                 }
                 if coverage.source != source_id::VERSION_STORE {
                     sources.push(outcome);
@@ -96,7 +98,7 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
                 );
                 if declared_cleanup || !selected.is_empty() {
                     if declared_cleanup && selected.len() != rows.len() {
-                        return Err(invalid());
+                        return Err(locate_error!(invalid()));
                     }
                     sources.push(outcome);
                     observations.extend(selected);
@@ -112,5 +114,5 @@ pub fn from_original(original: &dyn OriginalProjection) -> Result<CleanupReport>
         culprit_checks::cleanup::CleanupEvidence { retention: None, native: &observations },
         &sources,
     )
-    .map_err(|_| invalid())
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }

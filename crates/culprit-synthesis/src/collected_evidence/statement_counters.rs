@@ -2,7 +2,7 @@
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 use super::*;
 use culprit_core::{
-    DatabaseIdentity, Engine, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, t, telemetry::*,
+    DatabaseIdentity, Engine, QueryStat, ResetMarker, WaitStat, Workload, WorkloadKind, locate_error, t, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,20 +83,22 @@ fn counter_snapshot(original: &dyn OriginalProjection) -> Result<(StatementCount
         .is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
         || !original.original().is_valid()
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut observations = Vec::with_capacity(original.records().len());
     let mut rows = Vec::with_capacity(original.records().len());
     for (position, row) in original.records().iter().enumerate() {
         let exported = row.row();
-        let TelemetryRecord::Operational(observation) = &exported.record else { return Err(invalid()) };
-        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else { return Err(invalid()) };
+        let TelemetryRecord::Operational(observation) = &exported.record else { return Err(locate_error!(invalid())) };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
+            return Err(locate_error!(invalid()));
+        };
         observations.push(observation.clone());
         rows.push(CounterRow { position, record_id: exported.record_id.clone(), sample });
     }
     let snapshot = StatementCounterSnapshot::from_source(original.source(), observations)?;
     if !snapshot.is_valid_read(original.is_read_complete()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok((snapshot, rows))
 }
@@ -115,7 +117,9 @@ fn counter_only_limitations(
         limitations.push(CollectedAnalysisLimit::RuntimeBounds);
     }
     for row in &snapshot.observations {
-        let culprit_core::ObservationBody::StatementCounters(sample) = &row.body else { return Err(invalid()) };
+        let culprit_core::ObservationBody::StatementCounters(sample) = &row.body else {
+            return Err(locate_error!(invalid()));
+        };
         if StatementQueryMetrics::from_sample(sample)?.is_none() {
             let reason = precision_or_duration_reason(sample);
             if !limitations.contains(&reason) {
@@ -217,13 +221,13 @@ fn select_definitions<'a>(
     };
     let mut map = BTreeMap::new();
     for (position, row) in selected.records().iter().enumerate() {
-        let TelemetryRecord::ObjectDefinition(record) = &row.row().record else { return Err(invalid()) };
-        let ObjectDefinitionFact::Statement(definition) = &record.fact else { return Err(invalid()) };
+        let TelemetryRecord::ObjectDefinition(record) = &row.row().record else { return Err(locate_error!(invalid())) };
+        let ObjectDefinitionFact::Statement(definition) = &record.fact else { return Err(locate_error!(invalid())) };
         if !definition.is_valid() || definition.id != definition.identity.definition_id(selected.source())? {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         if map.insert(entry_key(&definition.identity), (position, definition.as_ref())).is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
     }
     Ok(Some((selected, map)))
@@ -510,7 +514,7 @@ fn evaluate_population<'a>(
         }
         let (effective_sample, earlier_ref) = match &windows.current {
             Some(window) => {
-                let (sample, earlier_ref) = window.samples.get(&key).ok_or_else(invalid)?;
+                let (sample, earlier_ref) = window.samples.get(&key).ok_or_else(|| locate_error!(invalid()))?;
                 (sample, earlier_ref.clone())
             }
             None => (row.sample, None),

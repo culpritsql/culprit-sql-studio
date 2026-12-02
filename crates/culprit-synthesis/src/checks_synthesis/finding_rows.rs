@@ -1,5 +1,6 @@
 //! One output budget and strict original/projected duplicate policy serves every retained finding input.
 use super::*;
+use culprit_core::locate_error;
 use std::collections::BTreeMap;
 
 pub(super) struct FindingRows<'a> {
@@ -20,7 +21,7 @@ impl<'a> FindingRows<'a> {
         projected.redact(engine);
         if let Some((previous, position)) = self.identities.get(original.id.as_str()) {
             if *previous != original || self.rows[*position] != projected {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             return Ok(());
         }

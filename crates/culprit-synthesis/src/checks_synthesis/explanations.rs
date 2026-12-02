@@ -10,7 +10,7 @@ mod sqlite;
 mod yugabyte;
 use super::incidents::resolve;
 use super::*;
-use culprit_core::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
+use culprit_core::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport, locate_error};
 use culprit_evidence::original_projection::OriginalProjection;
 use postgres::timescale;
 #[derive(Default)]
@@ -103,7 +103,7 @@ fn from_report(
     let reference = report.evidence();
     let Some((original, position)) = resolve(originals, reference)? else { return Ok(Explanation::default()) };
     if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     match report {
         DiagnosticReport::Blocking { .. } => blocking(original),
@@ -141,7 +141,7 @@ fn from_report(
             Some(EngineFact::Yugabyte(fact)) => yugabyte::focused_report(fact, report, original, position),
             Some(EngineFact::Sqlite(fact)) => sqlite::focused_report(fact, report, original, position),
             Some(EngineFact::Clickhouse(fact)) => clickhouse::focused_report(fact, report, original, position),
-            None => Err(invalid()),
+            None => Err(locate_error!(invalid())),
         },
     }
 }
@@ -149,17 +149,19 @@ pub fn native_rows(original: &dyn OriginalProjection) -> Result<CapturedOperatio
     original.operational_read()
 }
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
-    let coverage = read.source_coverage(name).ok_or_else(invalid)?;
+    let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;
     let rows = read.observations.iter().filter(|row| row.source == name).count();
     crate::collected_resources::read_outcome(coverage, rows, read.read_complete)
 }
 pub fn current_work(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
     let read = native_rows(original)?;
-    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else { return Err(invalid()) };
+    let TelemetryRecord::Operational(point) = &original.records()[position].row().record else {
+        return Err(locate_error!(invalid()));
+    };
     let LocalSnapshotReport::CurrentRequestWork(report) =
         crate::operational_reports::explain(Kind::CurrentRequestWork, &read)?
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     let mut explanation = report
         .entries
@@ -335,14 +337,14 @@ pub fn original_observation(original: &dyn OriginalProjection, position: usize) 
         SnapshotDataset::Cleanup => match original
             .records()
             .get(position)
-            .ok_or_else(invalid)?
+            .ok_or_else(|| locate_error!(invalid()))?
             .row()
             .record
             .operational()
             .and_then(|row| row.body.engine_fact())
         {
             Some(EngineFact::Mssql(_)) => mssql::cleanup_observation(original, position),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         },
         SnapshotDataset::NativeFailures => native_failure_observation(original, position),
         SnapshotDataset::Operational if is_clickhouse_operational_source(&original.source().source) => {
@@ -353,8 +355,10 @@ pub fn original_observation(original: &dyn OriginalProjection, position: usize) 
 }
 
 fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let TelemetryRecord::Deadlock(event) = &original.records().get(position).ok_or_else(invalid)?.row().record else {
-        return Err(invalid());
+    let TelemetryRecord::Deadlock(event) =
+        &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
+    else {
+        return Err(locate_error!(invalid()));
     };
     let engine = original.source().target.engine();
     let mut graph = culprit_core::Deadlock::new(
@@ -405,11 +409,11 @@ fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> R
 }
 
 fn native_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let point = match &original.records().get(position).ok_or_else(invalid)?.row().record {
+    let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
         TelemetryRecord::Operational(point) => point,
-        _ => return Err(invalid()),
+        _ => return Err(locate_error!(invalid())),
     };
-    let Some(fact) = point.body.engine_fact() else { return Err(invalid()) };
+    let Some(fact) = point.body.engine_fact() else { return Err(locate_error!(invalid())) };
     let (row_position, candidate_sql, candidate_client) = match fact {
         EngineFact::Mssql(fact) => mssql::failure_context(fact),
         EngineFact::Mysql(fact) => mysql::failure_context(fact),
@@ -418,7 +422,7 @@ fn native_failure_observation(original: &dyn OriginalProjection, position: usize
         EngineFact::Sqlite(fact) => sqlite::failure_context(fact),
         EngineFact::Clickhouse(fact) => clickhouse::failure_context(fact),
     }
-    .ok_or_else(invalid)?;
+    .ok_or_else(|| locate_error!(invalid()))?;
     let report = crate::collected_resources::native_failures_from_original(original)?;
     let Some(entry) = report.entries.iter().find(|entry| entry.position == row_position) else {
         return Ok(Explanation::default());

@@ -1,11 +1,14 @@
 //! The immutable native result owns its original participant and roster even when warehouse rows are missing.
 use super::*;
-use culprit_core::{MaintenanceProgressReport, collected_resource_analysis::CollectedMaintenanceProgressAnalysis};
+use crate::remap_integrity;
+use culprit_core::{
+    MaintenanceProgressReport, collected_resource_analysis::CollectedMaintenanceProgressAnalysis, locate_error,
+};
 
 pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedMaintenanceProgressAnalysis> {
     let evidence = CapturedMaintenance::new(capture)?;
     let mut report = culprit_checks::maintenance_progress::explain(&evidence.snapshot, capture.is_read_complete())
-        .map_err(|_| invalid())?;
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     evidence.qualify_report(&mut report);
     Ok(CollectedMaintenanceProgressAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
@@ -22,7 +25,7 @@ impl<'a> CapturedMaintenance<'a> {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         };
         if !result.is_valid_source(capture.source(), native) || !capture.source().partition_is_consistent() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         super::references::validate_capture(capture)?;
         let input = CapturedState::new(capture, SnapshotDataset::MaintenanceProgress)?;
@@ -37,7 +40,7 @@ impl<'a> CapturedMaintenance<'a> {
             observations,
         };
         if !snapshot.is_valid_read(capture.is_read_complete()) {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         Ok(Self { capture, snapshot, outcome })
     }
@@ -47,7 +50,7 @@ impl<'a> CapturedMaintenance<'a> {
         match self.capture.records() {
             [] => Ok(None),
             [record] => super::references::from_record(self.capture, record).map(Some),
-            _ => Err(invalid()),
+            _ => Err(locate_error!(invalid())),
         }
     }
 

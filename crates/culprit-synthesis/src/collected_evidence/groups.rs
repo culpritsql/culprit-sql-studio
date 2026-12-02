@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::{
     Plan, PlanHistory, PlanHistoryKind, PlanVariant, QueryStat, Spread, collected_analysis::CollectedQueryInput,
-    telemetry::*,
+    locate_error, telemetry::*,
 };
 use culprit_evidence::original_projection::OriginalProjection;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +28,7 @@ pub(super) fn captured_totals(
     if capture.gaps().iter().any(|gap| gap.stream.is_none_or(|stream| stream == TelemetryStream::QueryRuntime)) {
         return Ok(None);
     }
-    let interval = &capture.source().query_history().ok_or_else(invalid)?.interval;
+    let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
     let mut totals = CapturedTotals { executions: 0, time_ms: Some(0.0), cpu_ms: Some(0.0), queries: BTreeSet::new() };
     let mut queries = std::collections::BTreeSet::new();
     for &(_, row) in &rows.runtime {
@@ -60,7 +60,7 @@ pub(super) fn captured_totals(
 impl CapturedTotals {
     /// Call only after exact native-window compatibility and disjoint-interval admission.
     pub(super) fn add(&mut self, other: Self) -> Result<()> {
-        self.executions = self.executions.checked_add(other.executions).ok_or_else(invalid)?;
+        self.executions = self.executions.checked_add(other.executions).ok_or_else(|| locate_error!(invalid()))?;
         self.time_ms = finite_sum(self.time_ms, other.time_ms);
         self.cpu_ms = finite_sum(self.cpu_ms, other.cpu_ms);
         self.queries.extend(other.queries);
@@ -200,7 +200,7 @@ fn group_key(
     key: &NativeMeasurementKey,
     population: &CollectedQueryPopulation,
 ) -> Result<String> {
-    let interval = &capture.source().query_history().ok_or_else(invalid)?.interval;
+    let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
     match &key.cohort {
         Some(cohort) => capture
             .source()
@@ -216,9 +216,9 @@ fn plan_key(capture: &dyn OriginalProjection, references: &StatementReferences) 
 }
 
 fn common_references(groups: &[&NativeGroup<'_>]) -> Result<StatementReferences> {
-    let Some(first) = groups.first() else { return Err(invalid()) };
+    let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     if groups.iter().any(|group| group.references.query != first.references.query) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     Ok(StatementReferences {
         query: first.references.query.clone(),
@@ -271,7 +271,7 @@ fn query(
     groups: &[&NativeGroup<'_>],
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryStat>> {
-    let Some(first) = groups.first() else { return Err(invalid()) };
+    let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     let fragments = groups.iter().flat_map(|group| group.rows.iter().copied()).collect::<Vec<_>>();
     let Some(total) = aggregate(capture, id, &fragments, limitations)? else { return Ok(None) };
     let mut variants = Vec::new();
@@ -314,7 +314,7 @@ fn query(
         captured_plan_id: plan_id.clone(),
         captured_plan: None,
     });
-    let DefinitionPayload::Available { text, .. } = &first.query.sql else { return Err(invalid()) };
+    let DefinitionPayload::Available { text, .. } = &first.query.sql else { return Err(locate_error!(invalid())) };
     let temporary_work = runtime_temporary_space(fragments.iter().map(|(_, row)| *row), &capture.source().source);
     if temporary_work.is_none()
         && fragments.iter().any(|(_, row)| row.metric(&RuntimeMetricKey::TemporaryStorage).is_some())
@@ -369,7 +369,7 @@ fn aggregate(
     fragments: &[RuntimeRow<'_>],
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<RuntimeSummary>> {
-    let interval = &capture.source().query_history().ok_or_else(invalid)?.interval;
+    let interval = &capture.source().query_history().ok_or_else(|| locate_error!(invalid()))?.interval;
     let mut stats = culprit_core::PeriodStats::default();
     let mut executions = 0u64;
     let (mut cpu, mut rows) = (Some(0.0), Some(0.0));

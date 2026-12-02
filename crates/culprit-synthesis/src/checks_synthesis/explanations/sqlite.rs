@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn focused_report(
     _fact: &culprit_core::facts::SqliteFact,
@@ -6,7 +7,7 @@ pub(super) fn focused_report(
     _original: &dyn OriginalProjection,
     _position: usize,
 ) -> Result<Explanation> {
-    Err(invalid())
+    Err(locate_error!(invalid()))
 }
 
 pub(super) fn failure_context(

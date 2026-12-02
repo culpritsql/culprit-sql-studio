@@ -1,8 +1,9 @@
 //! Original catalog rows use the same interpreter as scan fields; no live query or inferred name join is performed.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedIndexConfigurationAnalysis;
+use culprit_core::locate_error;
 pub fn index_configuration(capture: &EvidenceCapture) -> Result<CollectedIndexConfigurationAnalysis> {
-    let dataset = capture.source().observation.snapshot().ok_or_else(invalid)?.dataset;
+    let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     if !matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Tables) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

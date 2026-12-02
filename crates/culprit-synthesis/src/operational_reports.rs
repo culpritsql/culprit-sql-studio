@@ -3,14 +3,14 @@
 mod mssql;
 mod mysql;
 use culprit_checks::compilation::CompilationEvidence;
-use culprit_core::{telemetry::*, *};
+use culprit_core::{locate_error, telemetry::*, *};
 
 pub fn explain(kind: LocalCaptureAnalysisKind, read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     if !read.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let source = &read.description;
-    let header = source.observation.snapshot().ok_or_else(invalid)?;
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !kind.accepts_snapshot_dataset(header.dataset) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -62,18 +62,18 @@ fn rows_for<'a>(read: &'a CapturedOperationalRead, source: &StateSourceCoverage)
     read.observations.iter().filter(|row| row.source == source.source).collect()
 }
 fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage, Vec<&culprit_core::Observation>)> {
-    let header = read.description.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = header.sources.as_slice() else { return Err(invalid()) };
+    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
     Ok((coverage, rows_for(read, coverage)))
 }
 
 fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let source = &read.description;
     let Some((profile, header, result)) = source.observation.current_request_work_result() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if !result.is_valid_source(source, header) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let (coverage, rows) = single_source(read)?;
     let observations = rows.into_iter().cloned().collect::<Vec<_>>();
@@ -94,10 +94,10 @@ fn current_request_work(read: &CapturedOperationalRead) -> Result<LocalSnapshotR
 fn maintenance_progress(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let source = &read.description;
     let Some((header, result)) = source.observation.maintenance_progress_result() else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if !result.is_valid_source(source, header) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let (coverage, rows) = single_source(read)?;
     let observations = rows.into_iter().cloned().collect::<Vec<_>>();

@@ -1,6 +1,7 @@
 //! Original resource intervals use the same canonical interpreter as local and saved reads.
 use super::super::*;
 use culprit_core::collected_resource_analysis::CollectedManagedInstanceResourceAnalysis;
+use culprit_core::locate_error;
 pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<CollectedManagedInstanceResourceAnalysis> {
     super::super::references::validate_capture(capture)?;
     let SourceObservation::SampleHistory {
@@ -11,10 +12,10 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
             )),
     } = &capture.source().observation
     else {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     };
     if capture.captured_rows(TelemetryStream::ResourceSamples) != Some(history.coverage.records) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let mut selected = capture
         .records()
@@ -26,7 +27,7 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
     let mut observations = Vec::new();
     for record in selected {
         let reference = super::super::references::from_record(capture, record)?;
-        let TelemetryRecord::ResourceSample(row) = &record.row().record else { return Err(invalid()) };
+        let TelemetryRecord::ResourceSample(row) = &record.row().record else { return Err(locate_error!(invalid())) };
         reference.validate_canonical_record(capture.source(), &record.row().record)?;
         positions.push(CapturedSnapshotPosition::from_export(record.row(), reference.row_ordinal)?);
         observations.push(row.clone());

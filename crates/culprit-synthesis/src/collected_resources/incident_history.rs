@@ -1,11 +1,12 @@
 //! The selected authenticated diagnostic stream is read once; referenced application evidence is not reopened.
 use super::*;
 use culprit_core::collected_resource_analysis::CollectedIncidentHistoryAnalysis;
+use culprit_core::locate_error;
 
 pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHistoryAnalysis> {
     references::validate_capture(capture)?;
     if capture.families() != [EvidenceFamily::OperationalSamples] {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let original = DiagnosticCaptureRef {
         capture: capture.capture().clone(),

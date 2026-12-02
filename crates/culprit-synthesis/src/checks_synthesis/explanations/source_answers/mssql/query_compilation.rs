@@ -1,7 +1,9 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
 use super::super::*;
+use crate::remap_integrity;
 use culprit_checks::compilation::CompilationEvidence;
+use culprit_core::locate_error;
 
 pub fn append(
     originals: &[&dyn OriginalProjection],
@@ -9,7 +11,7 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let Some(result_original) =
         originals.iter().copied().find(|candidate| candidate.capture() == &answer.result.capture)
@@ -19,7 +21,7 @@ pub fn append(
     if result_original.original() != &answer.result
         || result_original.source().observation.execution_context() != Some(&answer.result_context)
     {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     let read = result_original.operational_read()?;
     let outcome = super::super::super::source(&read, culprit_core::source_id::QUERY_COMPILATION)?;
@@ -31,21 +33,25 @@ pub fn append(
         source: Some(&outcome),
         definitions: None,
     })
-    .map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
 
     match &answer.selection {
         QueryCompilationSelection::Observed { observation, counters } => {
             let Some((selected, position)) = resolve(originals, observation)? else { return Ok(()) };
             if selected.original() != result_original.original() {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
             let TelemetryRecord::Operational(point) = &selected.records()[position].row().record else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             if point.key != counters.observation_key {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             }
-            let entry = report.entries.iter().find(|entry| entry.observation_key == point.key).ok_or_else(invalid)?;
+            let entry = report
+                .entries
+                .iter()
+                .find(|entry| entry.observation_key == point.key)
+                .ok_or_else(|| locate_error!(invalid()))?;
             explanation.mechanism = Some(entry.explanation.clone());
             explanation.action = Some(entry.investigation.clone());
             explanation.verify = Some(entry.verify.clone());

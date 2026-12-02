@@ -1,6 +1,7 @@
 //! One saved incident has one shared detail budget across affected, causal and candidate query roles.
 //! Omitting presentation detail never changes the original capture, native evidence or established role.
 use super::*;
+use culprit_core::locate_error;
 
 pub(super) fn limit_details(
     affected: &mut Vec<DerivedIncidentQuery>,
@@ -8,7 +9,7 @@ pub(super) fn limit_details(
     candidates: &mut Vec<DerivedIncidentQuery>,
 ) -> Result<Option<String>> {
     if affected.iter().chain(culprits.iter()).chain(candidates.iter()).any(|query| !query.is_valid()) {
-        return Err(invalid());
+        return Err(locate_error!(invalid()));
     }
     *affected = incidents::distinct(std::mem::take(affected))?;
     *culprits = incidents::distinct(std::mem::take(culprits))?;
@@ -57,7 +58,7 @@ fn identity_key(query: &DerivedIncidentQuery) -> Result<Vec<u8>> {
     let role = query.causal_role.as_ref().map(|role| &role.kind);
     let mut evidence = query.evidence.iter().map(DiagnosticEvidenceRef::key).collect::<Result<Vec<_>>>()?;
     evidence.sort();
-    serde_json::to_vec(&(identity, role, evidence)).map_err(|_| invalid())
+    serde_json::to_vec(&(identity, role, evidence)).map_err(|_| locate_error!(invalid()))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::*;
 use culprit_checks::commit_pipeline::{Original, OriginalRow};
+use culprit_core::locate_error;
 
 pub fn append(
     originals: &[&dyn OriginalProjection],
@@ -39,10 +40,10 @@ pub fn append(
         };
         let Some((original, position)) = resolve(originals, &producer.reference)? else { continue };
         let TelemetryRecord::Activity(actor) = &original.records()[position].row().record else {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         };
         if actor.key != producer.actor || actor.key.request.is_some() {
-            return Err(invalid());
+            return Err(locate_error!(invalid()));
         }
         projected.candidates.push(DerivedIncidentQuery {
             causal_role: None,

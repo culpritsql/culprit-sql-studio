@@ -1,12 +1,15 @@
 //! Request-memory investigation consumes only one authenticated database observation and its native generations.
 use super::super::*;
+use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedMemoryParticipantsAnalysis;
+use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::CurrentRequestMemory))?;
     input.database()?;
-    let context = RequestMemorySnapshot::acquisition_context(capture.source()).map_err(|_| invalid())?;
+    let context = RequestMemorySnapshot::acquisition_context(capture.source())
+        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let observations = input
         .rows()?
         .into_iter()
@@ -15,7 +18,7 @@ pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
                 culprit_core::facts::MssqlFact::ExecutionGrant(grant),
             )) = &row.body
             else {
-                return Err(invalid());
+                return Err(locate_error!(invalid()));
             };
             Ok(grant.as_ref())
         })
@@ -25,6 +28,6 @@ pub fn request_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
         culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
         Some(&source),
     )
-    .map_err(|_| invalid())?;
+    .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedMemoryParticipantsAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
