@@ -41,6 +41,7 @@ import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import type { JobsViewEvidence, NativeEngineViews, NativeFailureViewEvidence } from "../engine-registry";
 import { FullText } from "../schema-table/FullText";
+import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
 import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
 import { CompilerAdmission } from "./CompilerAdmission";
@@ -284,6 +285,7 @@ function MssqlMetadata({ row }: { row: MssqlExtendedEventObservation }) {
 }
 
 export const mssqlViews: NativeEngineViews = {
+  StatementGrantPanel: CachedGrantStatement,
   hasInstanceResourceOriginals: (snapshot: Snapshot) => processCpuOriginals(snapshot).length > 0,
   hasHealthEvidence: (report: Report) => {
     const s = mssqlHealthState(report);

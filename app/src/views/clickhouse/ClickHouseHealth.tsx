@@ -4,14 +4,14 @@ import { ClickHouseQueryWork, CollectorSelection, ExecutionDetails } from "./Cli
 import { ClickHouseTimeline } from "./ClickHouseTimeline";
 import "./clickhouse-health.css";
 import type { ClickHouseObservation } from "../../gen/ClickHouseObservation";
-import sourceNames from "../../gen/clickhouse-observation-sources.json" with { type: "json" };
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { count, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { CLICKHOUSE_OBSERVATION_SOURCES } from "./observation-sources";
 
-const sources = sourceNames satisfies Record<ClickHouseObservation["kind"], string>;
+const sources = CLICKHOUSE_OBSERVATION_SOURCES satisfies Record<ClickHouseObservation["kind"], string>;
 
 const pageSize = 10;
 

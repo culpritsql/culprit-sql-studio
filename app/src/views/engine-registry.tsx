@@ -21,6 +21,7 @@ import type { Snapshot } from "../gen/Snapshot";
 import type { SourceOutcome } from "../gen/SourceOutcome";
 import type { SourceState } from "../gen/SourceState";
 import type { StateSourceCoverage } from "../gen/StateSourceCoverage";
+import type { StatementGrantReference } from "../gen/StatementGrantReference";
 import type { TableStat } from "../gen/TableStat";
 import type { WindowTelemetry } from "../gen/WindowTelemetry";
 import { databaseProduct, ENGINES } from "../lib/engines";
@@ -60,6 +61,12 @@ export type NativeFailureRowPresentation = {
   metadata: ReactNode;
 };
 
+export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
+
+type QueryCosts = Pick<QueryStat, "costs">;
+
+type QueryExecutionWindow = { bytes_read: number; memory: number; p95: number | null };
+
 export type NativeEngineViews = {
   hasOperationalHealth?: (report: Report) => boolean;
   OperationalHealthLeadCards?: ComponentType<{ report: Report }>;
@@ -73,6 +80,9 @@ export type NativeEngineViews = {
   ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
   ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;
   QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;
+  queryExecutionWindow?: (query: QueryCosts) => QueryExecutionWindow | null;
+  queryStorageEntries?: (query: QueryCosts) => number | null;
+  StatementGrantPanel?: ComponentType<StatementGrantProps>;
   SchemaTableHeaderPanels?: ComponentType<{ report: Report; table: TableStat; sourceState: SourceState | null }>;
   SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
   extractCleanupReads?: (snapshot: Pick<Snapshot, "observations">) => CleanupSnapshot[];
@@ -154,6 +164,23 @@ export function NativeQueryWork({ query, target }: { query: QueryStat; target: D
     const Panel = engineUi(engine)?.views.QueryWork;
     return Panel ? <Panel key={engine} query={query} target={target} /> : null;
   })}</>;
+}
+
+// Query measurements follow the source of the observed costs, independent of the current connection.
+export function queryExecutionWindow(query: QueryCosts): QueryExecutionWindow | null {
+  for (const engine of ENGINES) {
+    const window = engineUi(engine)?.views.queryExecutionWindow?.(query);
+    if (window != null) return window;
+  }
+  return null;
+}
+
+export function queryStorageEntries(query: QueryCosts): number | null {
+  for (const engine of ENGINES) {
+    const entries = engineUi(engine)?.views.queryStorageEntries?.(query);
+    if (entries != null) return entries;
+  }
+  return null;
 }
 
 export function hasNativeOperationalHealth(report: Report): boolean {

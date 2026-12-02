@@ -9,6 +9,7 @@ import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableStat } from "../gen/TableStat";
 import { ENGINES } from "../lib/engines";
+import { readsPerRun, resourceValue } from "../lib/query-measurements";
 import { partial } from "../test/fixtures";
 import {
   archiveLookupPanels, archivePanels, extractNativeActivityHistory, extractNativeCleanupReads,
@@ -64,6 +65,26 @@ test("shared registry readers skip an unregistered id and keep their empty resul
   const roster = ENGINES.splice(0, ENGINES.length, engine);
   try {
     for (const [route, [call, expected]] of Object.entries(routes)) expect(call(), route).toEqual(expected);
+  } finally {
+    ENGINES.splice(0, ENGINES.length, ...roster);
+  }
+});
+
+test("query measures retain portable counters without registered native selectors", () => {
+  const query = partial<QueryStat>({
+    cpu_time_ms: 10,
+    executions: 2,
+    logical_reads: 12,
+    costs: {
+      clickhouse: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] },
+      docdb: { rows_scanned: 0 },
+    },
+  });
+  const roster = ENGINES.splice(0, ENGINES.length, engine);
+  try {
+    expect(resourceValue(query, "cpu")).toBe(10);
+    expect(resourceValue(query, "bytes_read")).toBeNull();
+    expect(readsPerRun(query)).toBe(6);
   } finally {
     ENGINES.splice(0, ENGINES.length, ...roster);
   }

@@ -1,9 +1,9 @@
 import type { WindowClickHouseCapture } from "../../gen/WindowClickHouseCapture";
 import { bytes, count, when } from "../../lib/format";
-import { CLICKHOUSE_OBSERVATION_SOURCES } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { RecordedPlanComparison } from "./ClickHouseRecordedPlanComparison";
 import { PartRetentionTable } from "./ClickHousePartRetention";
+import { CLICKHOUSE_OBSERVATION_SOURCES } from "./observation-sources";
 
 export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHouseCapture }) {
   const execution = capture.observations.find(row => row.kind === "execution");

@@ -1,6 +1,5 @@
 import type { QueryStat } from "../gen/QueryStat";
-import { executionWindowMeasurements } from "./providers/clickhouse/query-measurements";
-import { measuredStorageEntries } from "./providers/yugabyte/query-measurements";
+import { queryExecutionWindow, queryStorageEntries } from "../views/engine-registry";
 import { bytes, duration } from "./format";
 import { t } from "./i18n";
 
@@ -14,7 +13,7 @@ export function isResourceMeasure(key: string): key is ResourceMeasure {
 
 export function resourceValue(query: Pick<QueryStat, "costs" | "cpu_time_ms">, measure: ResourceMeasure): number | null {
   if (measure === "cpu") return query.cpu_time_ms;
-  return executionWindowMeasurements(query)?.[measure] ?? null;
+  return queryExecutionWindow(query)?.[measure] ?? null;
 }
 
 export function resourceLabel(measure: ResourceMeasure): string {
@@ -27,14 +26,14 @@ export function formatResource(query: QueryStat, measure: ResourceMeasure): stri
 }
 
 export function hasStorageEntries(query: QueryStat): boolean {
-  return measuredStorageEntries(query) != null;
+  return queryStorageEntries(query) != null;
 }
 
 export function readsPerRun(query: Pick<QueryStat, "costs" | "executions" | "logical_reads">): number | null {
-  const reads = measuredStorageEntries(query) ?? query.logical_reads;
+  const reads = queryStorageEntries(query) ?? query.logical_reads;
   return reads != null && query.executions > 0 ? reads / query.executions : null;
 }
 
 export function hasExecutionWindow(query: Pick<QueryStat, "costs">): boolean {
-  return executionWindowMeasurements(query) != null;
+  return queryExecutionWindow(query) != null;
 }

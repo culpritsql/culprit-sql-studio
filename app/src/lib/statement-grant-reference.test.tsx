@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CachedGrantStatement } from "../components/CachedGrantStatement";
+import type { Engine } from "../gen/Engine";
 import type { PayloadUnavailable } from "../gen/PayloadUnavailable";
 import type { Snapshot } from "../gen/Snapshot";
 import type { StatementGrantReference } from "../gen/StatementGrantReference";
@@ -29,6 +30,13 @@ test("the full native tuple selects exact SQL despite equal hashes and reordered
   expect(html).not.toContain("<button");
   expect(html).toContain("2026-11-01T06:00:00Z");
   expect(html).toContain("member-a");
+});
+
+test("a report without a registered grant panel renders no grant evidence", () => {
+  const read = statementGrantRead();
+  const snapshot = statementGrantSnapshot([read]);
+  snapshot.server.engine = "unregistered" as Engine;
+  expect(show(snapshot, statementGrantReference(read))).toBe("");
 });
 
 test("a different read or outbox revision cannot supply the original statement", () => {

@@ -9,6 +9,7 @@ import { t } from "../../lib/i18n";
 import type { NativeEngineViews } from "../engine-registry";
 import { DocdbWork } from "./DocdbWork";
 import { NodeResourcesView } from "./NodeResources";
+import { measuredStorageEntries } from "./query-measurements";
 import { TerminationHistoryView } from "./TerminationHistory";
 
 type HasObservations = Pick<Snapshot, "observations">;
@@ -78,6 +79,7 @@ export const yugabyteViews: NativeEngineViews = {
   },
   OperationalHealthLeadCards: YugabyteOperationalHealthLeadCards,
   QueryWork: YugabyteQueryWork,
+  queryStorageEntries: measuredStorageEntries,
   extractActivityHistory: yugabyteActivityHistory,
   hasTerminationHistory: (snapshot) => Boolean(yugabyteTerminationHistory(snapshot)),
   resolveNodeHealthSummary: (snapshot) => {
