@@ -1,7 +1,7 @@
 use culprit_core::telemetry::CollectionStop;
 use culprit_core::{Capability, Engine, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, message, t};
 
-use crate::read::{NativeRead, one as query_one, rows as query};
+use crate::read::{NativeRead, boolean, one as query_one, optional_boolean, rows as query};
 
 /// A principal name as a bracketed T-SQL identifier. Names come from the server and end up in fixes an administrator runs.
 fn bracket(name: &str) -> String {
@@ -114,10 +114,10 @@ pub(crate) struct Probe {
     pub(crate) engine_edition: i64,
     pub(crate) database: String,
     pub(crate) data_bytes: Option<f64>,
-    pub(crate) can_view_database_state: bool,
-    pub(crate) can_view_server_state: bool,
-    pub(crate) can_showplan: bool,
-    pub(crate) can_view_definition: bool,
+    pub(crate) can_view_database_state: Option<bool>,
+    pub(crate) can_view_server_state: Option<bool>,
+    pub(crate) can_showplan: Option<bool>,
+    pub(crate) can_view_definition: Option<bool>,
     pub(crate) login: String,
     pub(crate) user: String,
     pub(crate) started_at: Option<String>,
@@ -163,7 +163,19 @@ impl Probe {
 
     /// Whether this login can read the database-scoped DMVs Culprit relies on.
     pub(crate) fn can_read_dmvs(&self) -> bool {
-        self.can_view_database_state || self.can_view_server_state
+        self.can_view_database_state == Some(true) || self.can_view_server_state == Some(true)
+    }
+
+    pub(crate) fn missing_dmv_capability(
+        &self,
+        capability: Capability,
+        denial: culprit_core::i18n::Message,
+    ) -> MissingCapability {
+        if !self.can_read_dmvs() && (self.can_view_database_state.is_none() || self.can_view_server_state.is_none()) {
+            MissingCapability::new(capability, permission_unknown("VIEW DATABASE STATE / VIEW SERVER STATE"))
+        } else {
+            MissingCapability::sql(capability, denial, self.grant_hint())
+        }
     }
 
     /// Current table-type projection uses JSON grammar introduced by SQL Server 2016. Managed Azure variants
@@ -180,6 +192,10 @@ impl Probe {
     pub(crate) fn query_store_readable(&self) -> bool {
         matches!(&self.query_store, QueryStoreProbe::Present(qs) if qs.readable())
     }
+}
+
+pub(crate) fn permission_unknown(permission: &'static str) -> culprit_core::i18n::Message {
+    message!("provider.mssql.capability.permission_unknown", permission = permission)
 }
 
 pub(crate) fn monitoring_grant(edition: i64, major: u32, login: &str, user: &str) -> String {
@@ -216,15 +232,15 @@ pub(crate) async fn run(client: &mut impl NativeRead) -> culprit_core::Result<Pr
         engine_edition,
         database: r.string("database_name"),
         data_bytes: r.f64("data_bytes"),
-        can_view_database_state: r.bool("can_view_database_state"),
-        can_view_server_state: r.bool("can_view_server_state"),
-        can_showplan: r.bool("can_showplan"),
-        can_view_definition: r.bool("can_view_definition"),
+        can_view_database_state: optional_boolean(&r, "can_view_database_state")?,
+        can_view_server_state: optional_boolean(&r, "can_view_server_state")?,
+        can_showplan: optional_boolean(&r, "can_showplan")?,
+        can_view_definition: optional_boolean(&r, "can_view_definition")?,
         login: r.string("login_name"),
         user: r.string("user_name"),
         started_at,
         query_store,
-        rds: r.bool("rds"),
+        rds: boolean(&r, "rds")?,
     })
 }
 
@@ -237,10 +253,9 @@ pub(crate) fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingC
 
     match &p.query_store {
         QueryStoreProbe::Present(qs) if qs.readable() && dmv => have.push(Capability::QueryStore),
-        QueryStoreProbe::Present(qs) if qs.readable() => missing.push(MissingCapability::sql(
+        QueryStoreProbe::Present(qs) if qs.readable() => missing.push(p.missing_dmv_capability(
             Capability::QueryStore,
             culprit_core::message!("provider.mssql.capability.query_store_unreadable"),
-            grant.clone(),
         )),
         QueryStoreProbe::Present(qs) => missing.push(MissingCapability::sql(
             Capability::QueryStore,
@@ -275,11 +290,9 @@ pub(crate) fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingC
             have.push(capability);
             continue;
         }
-        missing.push(MissingCapability::sql(
-            capability,
-            culprit_core::message!("provider.mssql.capability.no_server_state"),
-            grant.clone(),
-        ));
+        missing.push(
+            p.missing_dmv_capability(capability, culprit_core::message!("provider.mssql.capability.no_server_state")),
+        );
     }
     have.push(Capability::Statistics);
     if dmv {
@@ -288,14 +301,14 @@ pub(crate) fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingC
     if p.is_azure_sql_database() && dmv {
         have.push(Capability::ResourceUsage);
     }
-    if p.can_showplan {
-        have.push(Capability::Showplan);
-    } else {
-        missing.push(MissingCapability::sql(
+    match p.can_showplan {
+        Some(true) => have.push(Capability::Showplan),
+        Some(false) => missing.push(MissingCapability::sql(
             Capability::Showplan,
             culprit_core::message!("provider.mssql.capability.no_showplan"),
             format!("GRANT SHOWPLAN TO {};", bracket(&p.user)),
-        ));
+        )),
+        None => missing.push(MissingCapability::new(Capability::Showplan, permission_unknown("SHOWPLAN"))),
     }
     (have, missing)
 }
@@ -335,10 +348,10 @@ pub(crate) mod tests {
             engine_edition,
             database: "shop".into(),
             data_bytes: None,
-            can_view_database_state: true,
-            can_view_server_state: false,
-            can_showplan: true,
-            can_view_definition: true,
+            can_view_database_state: Some(true),
+            can_view_server_state: Some(false),
+            can_showplan: Some(true),
+            can_view_definition: Some(true),
             login: "admin".into(),
             user: "dbo".into(),
             started_at: None,

@@ -233,10 +233,10 @@ fn probe() -> Probe {
         engine_edition: 3,
         database: "shop".into(),
         data_bytes: None,
-        can_view_database_state: false,
-        can_view_server_state: false,
-        can_showplan: false,
-        can_view_definition: false,
+        can_view_database_state: Some(false),
+        can_view_server_state: Some(false),
+        can_showplan: Some(false),
+        can_view_definition: Some(false),
         login: "reader".into(),
         user: "reader".into(),
         started_at: None,
@@ -279,9 +279,9 @@ Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader
             actual: "READ_ONLY_REQUESTED".into(),
             options: Rec::default(),
         }),
-        can_view_database_state: true,
-        can_showplan: true,
-        can_view_definition: true,
+        can_view_database_state: Some(true),
+        can_showplan: Some(true),
+        can_view_definition: Some(true),
         ..probe()
     };
     assert_eq!(
@@ -294,8 +294,8 @@ Showplan: This login cannot request estimated plans. | GRANT SHOWPLAN TO [reader
             culprit_core::ErrorCode::QueryFailed,
             culprit_core::message!("provider.mssql.capability.query_store_options"),
         )),
-        can_view_database_state: true,
-        can_showplan: true,
+        can_view_database_state: Some(true),
+        can_showplan: Some(true),
         ..probe()
     };
     assert_eq!(

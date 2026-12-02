@@ -211,10 +211,21 @@ fn longest_return(q: &QueryStat, workload: &culprit_core::Workload) -> Option<f6
     let timeline = workload.timeline.as_ref()?;
     let at = |i: usize| timeline.starts.get(i).and_then(|s| support::parse_epoch_seconds(s));
     let width = at(1)? - at(0)?;
-    let active: Vec<usize> =
-        trend.executions.iter().enumerate().filter(|(_, e)| e.is_some_and(|e| e > 0.0)).map(|(i, _)| i).collect();
-    let empty = active.windows(2).map(|w| w[1] - w[0] - 1).max().filter(|&n| n >= 1)?;
-    Some((empty + 2) as f64 * width)
+    let mut last_active = None;
+    let mut longest_empty = 0;
+    for (i, sample) in trend.executions.iter().enumerate() {
+        match sample {
+            Some(runs) if *runs > 0.0 => {
+                if let Some(last) = last_active {
+                    longest_empty = longest_empty.max(i - last - 1);
+                }
+                last_active = Some(i);
+            }
+            None => last_active = None,
+            _ => {}
+        }
+    }
+    (longest_empty > 0).then(|| (longest_empty + 2) as f64 * width)
 }
 
 /// A finding is about queries when its subject is one (lock time, tuning advice, parameter sensitivity…) or its check
@@ -309,6 +320,17 @@ mod tests {
     use super::*;
     use crate::support::{finding, subject};
     use culprit_core::{Category, QueryRef};
+
+    #[test]
+    fn a_missing_execution_sample_interrupts_an_observed_pause() {
+        let snapshot = fixture("mssql-demo.json");
+        let workload = snapshot.workload.as_ref().unwrap();
+        let mut query = workload.queries[0].clone();
+        query.trend.as_mut().unwrap().executions = vec![Some(1.0), None, Some(0.0), Some(1.0)];
+        assert_eq!(longest_return(&query, workload), None);
+        query.trend.as_mut().unwrap().executions[1] = Some(0.0);
+        assert!(longest_return(&query, workload).is_some());
+    }
 
     fn fixture(name: &str) -> Snapshot {
         let text =

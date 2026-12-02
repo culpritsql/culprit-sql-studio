@@ -307,7 +307,7 @@ fn payload(native: crate::query_store::payload::Payload, stream: TelemetryStream
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::value::Val;
+    use crate::{query_store::tests::definition_row, resources::test_support::replace, value::Val};
     fn export_row(row: &Rec, stream: TelemetryStream, bytes: Option<usize>, limit: usize) -> DefinitionPayload {
         payload(native_payload(row, bytes, limit), stream)
     }
@@ -316,8 +316,7 @@ mod tests {
     fn length_probes_pack_complete_values_and_oversized_values_remain_explicit() {
         let rows = vec![Rec::of(&[("source_bytes", Val::Int(1000))]), Rec::of(&[("source_bytes", Val::Int(1000))])];
         assert_eq!(packed_prefix(&rows, 10_000, 2000).unwrap(), 1);
-        let oversized =
-            Rec::of(&[("source_bytes", Val::Int(1_000_000)), ("payload", Val::Text("must not escape".into()))]);
+        let oversized = replace(&definition_row("must not escape"), &[("source_bytes", Val::Int(1_000_000))]);
         assert_eq!(packed_prefix(std::slice::from_ref(&oversized), 10_000, 2000).unwrap(), 1);
         assert_eq!(
             export_row(&oversized, TelemetryStream::PlanDefinitions, Some(1_000_000), 2000),
@@ -336,17 +335,22 @@ mod tests {
         for (flag, reason) in
             [("restricted", PayloadUnavailable::Restricted), ("encrypted", PayloadUnavailable::Encrypted)]
         {
-            let row = Rec::of(&[(flag, Val::Bool(true)), ("payload", Val::Text("secret".into()))]);
+            let row = replace(&definition_row("secret"), &[(flag, Val::Bool(true))]);
             assert_eq!(
                 export_row(&row, TelemetryStream::QueryDefinitions, Some(12), 100),
                 DefinitionPayload::Unavailable { reason }
             );
         }
         assert_eq!(
-            export_row(&Rec::default(), TelemetryStream::QueryDefinitions, None, 100),
+            export_row(
+                &replace(&definition_row(""), &[("source_bytes", Val::Null), ("payload", Val::Null)]),
+                TelemetryStream::QueryDefinitions,
+                None,
+                100,
+            ),
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
         );
-        let row = Rec::of(&[("payload", Val::Text("<ShowPlanXML><broken>".into()))]);
+        let row = definition_row("<ShowPlanXML><broken>");
         assert_eq!(
             export_row(
                 &row,
@@ -356,7 +360,7 @@ mod tests {
             ),
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
         );
-        let row = Rec::of(&[("payload", Val::Text("SELECT N'secret' /* private comment */".into()))]);
+        let row = definition_row("SELECT N'secret' /* private comment */");
         let DefinitionPayload::Available { text, .. } = export_row(
             &row,
             TelemetryStream::QueryDefinitions,

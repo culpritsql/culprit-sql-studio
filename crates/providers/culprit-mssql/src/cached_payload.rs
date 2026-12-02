@@ -18,7 +18,7 @@ mod tests;
 pub(crate) fn read(row: &Rec, bytes_name: &str, value_name: &str, maximum: usize) -> Result<(Payload, Option<usize>)> {
     let bytes =
         optional_integer(row, bytes_name)?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()?;
-    let body = Payload::read_column(row, value_name, bytes, maximum)?;
+    let body = Payload::read_cached(row, value_name, bytes, maximum)?;
     Ok((body, bytes))
 }
 pub(crate) fn from_raw(

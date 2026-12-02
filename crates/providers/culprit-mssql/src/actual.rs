@@ -14,7 +14,7 @@ pub(crate) use progress::query_progress;
 mod native_tests;
 pub(crate) mod retained;
 use crate::conn::{Pool, permission_hint};
-use crate::read::NativeRead;
+use crate::read::{NativeRead, optional_nonnegative_number};
 use crate::value::Rec;
 use culprit_plans::mssql;
 pub(crate) use layout::{Availability, Layout};
@@ -170,22 +170,22 @@ struct Counters {
     elapsed: Option<f64>,
     cpu: Option<f64>,
     reads: Option<f64>,
-    end_of_scans: f64,
-    replays: f64,
+    end_of_scans: Option<f64>,
+    replays: Option<f64>,
     closed: bool,
 }
 
-fn counters(r: &Rec) -> Counters {
-    Counters {
+fn counters(r: &Rec) -> Result<Counters> {
+    Ok(Counters {
         rows: r.f64_or_zero("row_count"),
         est: r.f64_or_zero("estimate_row_count"),
         elapsed: r.f64("elapsed_ms"),
         cpu: r.f64("cpu_ms"),
         reads: r.f64("logical_reads"),
-        end_of_scans: r.f64_or_zero("end_of_scans"),
-        replays: r.f64_or_zero("replays"),
+        end_of_scans: optional_nonnegative_number(r, "end_of_scans")?,
+        replays: optional_nonnegative_number(r, "replays")?,
         closed: r.f64("closed") == Some(1.0),
-    }
+    })
 }
 
 fn producing(c: &Counters) -> bool {
@@ -197,13 +197,18 @@ fn producing(c: &Counters) -> bool {
 fn finished(c: &Counters, est: f64, inputs_done: bool) -> bool {
     // A re-executed operator (the inner side of a loop) is only done when its driver is; its counters can't say.
     c.closed
-        || (c.replays <= 1.0
-            && ((c.end_of_scans >= 1.0 && c.rows >= est * 0.99) || (inputs_done && est >= 1.0 && c.rows >= est * 0.9)))
+        || (c.replays.is_some_and(|replays| replays <= 1.0)
+            && ((c.end_of_scans.is_some_and(|scans| scans >= 1.0) && c.rows >= est * 0.99)
+                || (inputs_done && est >= 1.0 && c.rows >= est * 0.9)))
 }
 
-fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Vec<NodeProgress> {
-    let raw: std::collections::HashMap<u32, Counters> =
-        profiles.iter().filter_map(|r| Some((r.f64("node_id")? as u32, counters(r)))).collect();
+fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Result<Vec<NodeProgress>> {
+    let mut raw = std::collections::HashMap::new();
+    for r in profiles {
+        if let Some(id) = r.f64("node_id") {
+            raw.insert(id as u32, counters(r)?);
+        }
+    }
     let progress = |id: u32, c: &Counters, est: f64, state: NodeState| NodeProgress {
         node_id: id,
         state,
@@ -215,7 +220,7 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Vec<NodeProgress> {
     };
     let Some(plan) = plan else {
         // No plan to place operators in: judge each on its own counters.
-        return raw
+        return Ok(raw
             .iter()
             .map(|(id, c)| {
                 let state = if finished(c, c.est, true) {
@@ -227,7 +232,7 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Vec<NodeProgress> {
                 };
                 progress(*id, c, c.est, state)
             })
-            .collect();
+            .collect());
     };
     fn visit(
         node: &culprit_core::PlanNode,
@@ -260,7 +265,7 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Vec<NodeProgress> {
     }
     let mut states = Vec::new();
     visit(&plan.root, &raw, &mut states);
-    states.into_iter().filter_map(|(id, state, est)| raw.get(&id).map(|c| progress(id, c, est, state))).collect()
+    Ok(states.into_iter().filter_map(|(id, state, est)| raw.get(&id).map(|c| progress(id, c, est, state))).collect())
 }
 
 #[cfg(test)]
@@ -361,7 +366,47 @@ mod tests {
     }
 
     fn counters(rows: f64, est: f64, end_of_scans: f64, replays: f64, elapsed: f64) -> Counters {
-        Counters { rows, est, elapsed: Some(elapsed), cpu: None, reads: None, end_of_scans, replays, closed: false }
+        Counters {
+            rows,
+            est,
+            elapsed: Some(elapsed),
+            cpu: None,
+            reads: None,
+            end_of_scans: Some(end_of_scans),
+            replays: Some(replays),
+            closed: false,
+        }
+    }
+
+    #[test]
+    fn missing_profile_replay_count_cannot_prove_an_operator_finished() {
+        use crate::value::Val;
+        for (replays, closed, expected) in
+            [(Val::Null, 0, NodeState::Running), (Val::Int(0), 0, NodeState::Done), (Val::Null, 1, NodeState::Done)]
+        {
+            let row = Rec::of(&[
+                ("node_id", Val::Int(1)),
+                ("row_count", Val::Int(10)),
+                ("estimate_row_count", Val::Int(10)),
+                ("end_of_scans", Val::Null),
+                ("replays", replays),
+                ("closed", Val::Int(closed)),
+            ]);
+            assert_eq!(node_progress(&[row], None).unwrap()[0].state, expected);
+        }
+    }
+
+    #[test]
+    fn scan_end_inference_requires_an_observed_positive_count() {
+        use crate::value::Val;
+        for (sample, expected, done) in
+            [(Val::Null, None, false), (Val::Int(0), Some(0.0), false), (Val::Int(1), Some(1.0), true)]
+        {
+            let row = Rec::of(&[("row_count", Val::Int(10)), ("end_of_scans", sample), ("replays", Val::Int(0))]);
+            let counters = super::counters(&row).unwrap();
+            assert_eq!(counters.end_of_scans, expected);
+            assert_eq!(finished(&counters, 10.0, false), done);
+        }
     }
 
     #[test]

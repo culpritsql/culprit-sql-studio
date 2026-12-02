@@ -115,6 +115,43 @@ pub(super) fn complete_replies(definition: Rec, plan: Option<Rec>, summary: Rec)
 }
 
 #[tokio::test]
+async fn query_store_records_incomplete_statement_buckets_with_the_available_totals() {
+    let mut replies = complete_replies(definition_row(SQL), None, summary_row());
+    let total = Rec::of(&[
+        ("replica_group_id", Val::Null),
+        ("bucket", Val::Int(438_294)),
+        ("executions", Val::Int(2)),
+        ("total_ms", Val::Int(4)),
+    ]);
+    let query = Rec::of(&[
+        ("replica_group_id", Val::Null),
+        ("query_id", Val::Int(3)),
+        ("bucket", Val::Int(438_294)),
+        ("executions", Val::Int(2)),
+        ("total_ms", Val::Null),
+    ]);
+    let totals_read = replies.len() - 2;
+    replies[totals_read] = Ok(vec![total]);
+    replies.insert(totals_read + 1, Ok(vec![query]));
+    let mut reader = Reader::new(FakeRead::new(replies));
+    let result = from_query_store(&mut reader, &SnapshotOptions { window_minutes: 60, plans: 0, ..Default::default() })
+        .await
+        .unwrap();
+    let notes = result.coverage.finish().2;
+    let reason = culprit_core::message!("provider.mssql.query_store.timeline_incomplete");
+    assert!(
+        notes.iter().any(|note| {
+            note.collector == crate::sources::QUERY_STORE.name && note.message.source() == Some(&reason)
+        })
+    );
+    assert_eq!(result.workload.timeline.unwrap().time_ms, [4.0]);
+    let trend = result.workload.queries[0].trend.as_ref().unwrap();
+    assert_eq!(trend.time_ms, [None]);
+    assert_eq!(trend.executions, [Some(2.0)]);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn original_runtime_identity_authorizes_definition_plan_and_same_population_costs() {
     let definition = replace(
         &definition_row(SQL),

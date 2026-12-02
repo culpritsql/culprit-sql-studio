@@ -375,7 +375,15 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
     // Trends are a bonus: a failure here must not cost the scan its workload.
     let (mut timeline, mut trends) =
         match crate::timeline::collect(reader, window_minutes, window_hours, window_end.as_deref(), &trend_ids).await {
-            Ok(Some((timeline, trends))) => (Some(timeline), trends),
+            Ok(Some((timeline, trends))) => {
+                if trends.values().any(|trend| trend.time_ms.iter().chain(&trend.executions).any(Option::is_none)) {
+                    coverage.note(
+                        crate::sources::QUERY_STORE.name,
+                        culprit_core::message!("provider.mssql.query_store.timeline_incomplete"),
+                    );
+                }
+                (Some(timeline), trends)
+            }
             Err(error) if crate::read::stops_remaining_reads(&error) => return Err(error),
             Err(error) => {
                 coverage.partial(&crate::sources::QUERY_STORE, error.message_source());

@@ -104,6 +104,34 @@ pub(crate) fn tvp_row() -> Rec {
 }
 
 #[test]
+fn retained_statement_prefix_requires_known_clear_encryption() {
+    use culprit_core::telemetry::PayloadUnavailable;
+    let layout = Layout {
+        maximum_bytes: 4096,
+        maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
+        database_setting: Some(true),
+    };
+    let row = tvp_row();
+    let clear = decode(&replace(&row, &[("encrypted", Val::Int(0))]), &layout, None).unwrap();
+    assert!(clear.statement.payload.is_available());
+    assert!(clear.statement.native_sha256.is_some());
+
+    let unknown = replace(&row, &[("encrypted", Val::Null)]);
+    let withheld = replace(
+        &unknown,
+        &[("text_prefix", Val::Null), ("text_complete", Val::Null), ("source_text_bytes", Val::Null)],
+    );
+    for row in [unknown, withheld] {
+        let definition = decode(&row, &layout, None).unwrap();
+        assert_eq!(
+            definition.statement.payload,
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::SourceUnavailable }
+        );
+        assert!(definition.statement.native_sha256.is_none());
+    }
+}
+
+#[test]
 fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_without_borrowing_other_definitions() {
     let layout = Layout {
         maximum_bytes: 4096,

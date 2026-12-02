@@ -16,12 +16,27 @@ fn delimited_projection_keeps_original_decoder_keys_and_native_utf16_length_limi
     let text = "A🧪";
     let native_bytes = text.encode_utf16().count() * 2;
     assert_ne!(native_bytes, text.len());
-    let row = Rec::of(&[("plan_bytes", Val::Int(native_bytes as i64)), ("plan", Val::Text(text.into()))]);
+    let row = Rec::of(&[
+        ("plan_bytes", Val::Int(native_bytes as i64)),
+        ("plan", Val::Text(text.into())),
+        ("encrypted", Val::Int(0)),
+    ]);
     let (body, bytes) = read(&row, "plan_bytes", "plan", native_bytes).unwrap();
     assert_eq!(body.text(), Some(text));
     assert_eq!(bytes, Some(native_bytes));
-    let oversized = Rec::of(&[("plan_bytes", Val::Int(native_bytes as i64)), ("plan", Val::Null)]);
+    let oversized =
+        Rec::of(&[("plan_bytes", Val::Int(native_bytes as i64)), ("plan", Val::Null), ("encrypted", Val::Int(0))]);
     let (body, bytes) = read(&oversized, "plan_bytes", "plan", native_bytes - 1).unwrap();
     assert!(matches!(body, Payload::Unavailable(PayloadUnavailable::Oversized)));
     assert_eq!(bytes, Some(native_bytes));
+}
+
+#[test]
+fn cached_payload_with_unknown_encryption_is_unavailable_with_or_without_a_body() {
+    for plan in [Val::Null, Val::Text("x".into())] {
+        let row = Rec::of(&[("plan_bytes", Val::Int(2)), ("plan", plan), ("encrypted", Val::Null)]);
+        let (body, bytes) = read(&row, "plan_bytes", "plan", 2).unwrap();
+        assert!(matches!(body, Payload::Unavailable(PayloadUnavailable::SourceUnavailable)));
+        assert_eq!(bytes, Some(2));
+    }
 }

@@ -2,22 +2,29 @@ use super::*;
 use crate::{probe, read::ReadResult, sources};
 use culprit_core::{Capability, Source};
 
+fn identity(major: Option<&str>, version: &str, edition: i64) -> Rec {
+    Rec::of(&[
+        ("major", major.map_or(Val::Null, |v| Val::Text(v.into()))),
+        ("version", Val::Text(version.into())),
+        ("engine_edition", Val::Int(edition)),
+        ("database_name", Val::Text("sample".into())),
+        ("can_view_database_state", Val::Int(1)),
+        ("can_view_server_state", Val::Null),
+        ("can_showplan", Val::Int(0)),
+        ("can_view_definition", Val::Null),
+        ("rds", Val::Int(0)),
+        ("user_name", Val::Text("monitor".into())),
+        ("login_name", Val::Text("monitor".into())),
+    ])
+}
+
 pub(crate) async fn probe_coverage(
     major: Option<&str>,
     version: &str,
     edition: i64,
     options: Option<ReadResult<Vec<Rec>>>,
 ) -> (probe::Probe, Coverage) {
-    let identity = Rec::of(&[
-        ("major", major.map_or(Val::Null, |v| Val::Text(v.into()))),
-        ("version", Val::Text(version.into())),
-        ("engine_edition", Val::Int(edition)),
-        ("database_name", Val::Text("sample".into())),
-        ("can_view_database_state", Val::Int(1)),
-        ("user_name", Val::Text("monitor".into())),
-        ("login_name", Val::Text("monitor".into())),
-    ]);
-    let mut replies = vec![Ok(vec![identity]), Ok(vec![])];
+    let mut replies = vec![Ok(vec![identity(major, version, edition)]), Ok(vec![])];
     replies.extend(options);
     let expected_reads = replies.len();
     let mut native = FakeRead::new(replies);
@@ -42,6 +49,60 @@ pub(crate) async fn probe_coverage(
     (probe, coverage)
 }
 
+#[tokio::test]
+async fn native_permission_nulls_are_unknown_and_measured_zeroes_are_denials() {
+    let row = identity(Some("12"), "12.0.2000.8", 2);
+    for (wire, expected) in [(Val::Null, None), (Val::Int(0), Some(false))] {
+        let native_row = replace(
+            &row,
+            &[
+                ("can_view_database_state", wire.clone()),
+                ("can_view_server_state", wire.clone()),
+                ("can_showplan", wire.clone()),
+                ("can_view_definition", wire),
+            ],
+        );
+        let mut native = FakeRead::new(vec![Ok(vec![native_row]), Ok(vec![])]);
+        let probe = probe::run(&mut native).await.unwrap();
+        assert_eq!(probe.can_view_database_state, expected);
+        assert_eq!(probe.can_view_server_state, expected);
+        assert_eq!(probe.can_showplan, expected);
+        assert_eq!(probe.can_view_definition, expected);
+        assert!(!probe.rds, "the native CASE returned zero");
+        let (_, expected_missing) = probe::expected_capabilities(&probe);
+        let mut coverage = Coverage::default();
+        crate::collect::plan_cache_unreadable(&mut coverage, &probe);
+        crate::collect::index_usage_unreadable(&mut coverage, &probe);
+        crate::collect::server_state_unreadable(&mut coverage, &probe);
+        let (_, scan_missing, _) = coverage.finish();
+        for missing in expected_missing.iter().chain(&scan_missing).filter(|missing| {
+            matches!(
+                missing.capability,
+                Capability::Sessions
+                    | Capability::Showplan
+                    | Capability::PlanCache
+                    | Capability::IndexUsage
+                    | Capability::WaitStats
+                    | Capability::MissingIndexes
+            )
+        }) {
+            assert_eq!(missing.fix.is_none(), expected.is_none(), "{:?}", missing.capability);
+            if expected.is_none() {
+                let permission = if missing.capability == Capability::Showplan {
+                    "SHOWPLAN"
+                } else {
+                    "VIEW DATABASE STATE / VIEW SERVER STATE"
+                };
+                assert_eq!(missing.reason.source(), Some(&probe::permission_unknown(permission)));
+            }
+        }
+    }
+
+    let mut native = FakeRead::new(vec![Ok(vec![replace(&row, &[("rds", Val::Null)])]), Ok(vec![])]);
+    let error = probe::run(&mut native).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+}
+
 pub(crate) fn assert_outcome(coverage: &Coverage, source: &Source, state: SourceState, reason: Option<&str>) {
     let outcomes = coverage.outcomes();
     let outcome = outcomes.iter().find(|row| row.source == source.name).unwrap();
@@ -52,7 +113,11 @@ pub(crate) fn assert_outcome(coverage: &Coverage, source: &Source, state: Source
 #[tokio::test]
 async fn boxed_2014_has_no_query_store_source_or_settings() {
     for major in [Some("12"), None] {
-        let (_, coverage) = probe_coverage(major, "12.0.2000.8", 2, None).await;
+        let (probe, coverage) = probe_coverage(major, "12.0.2000.8", 2, None).await;
+        assert_eq!(probe.can_view_server_state, None);
+        assert_eq!(probe.can_showplan, Some(false));
+        assert_eq!(probe.can_view_definition, None);
+        assert!(probe.can_read_dmvs());
         assert_outcome(
             &coverage,
             &sources::QUERY_STORE,

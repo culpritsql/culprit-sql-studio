@@ -101,6 +101,29 @@ async fn each_native_dataset_is_read_once_and_partitioned_without_borrowing_othe
 }
 
 #[tokio::test]
+async fn query_trend_preserves_null_measurements_and_recorded_zeroes() {
+    let query = runtime(Some(1), 3, 4);
+    let measured = bucket(&query, 0.0);
+    let unknown_time = replace(&measured, &[("total_ms", Val::Null), ("executions", Val::Int(0))]);
+    let unknown_count = replace(&measured, &[("bucket", Val::Int(1_753_177)), ("executions", Val::Null)]);
+    let mut reader = reader(vec![
+        Ok(vec![query]),
+        Ok(vec![Rec::of(&[("minutes", Val::Int(15))])]),
+        Ok(vec![measured.clone(), replace(&measured, &[("bucket", Val::Int(1_753_177))])]),
+        Ok(vec![unknown_time, unknown_count]),
+    ]);
+    start(&mut reader, "1").await;
+    reader.summary(60).await.unwrap();
+    let (timeline, trends) =
+        crate::timeline::collect(&mut reader, 60, 1.0, None, &["3".into()]).await.unwrap().unwrap();
+    assert_eq!(trends["3"].time_ms, [None, Some(0.0)]);
+    assert_eq!(trends["3"].executions, [Some(0.0), None]);
+    assert_eq!(timeline.statement_bucket(&trends["3"], 0), None);
+    assert_eq!(timeline.statement_bucket(&trends["3"], 1), None);
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn a_summary_cannot_rebind_a_query_incarnation_or_introduce_an_unknown_group() {
     for changed_context in [false, true] {
         let first = runtime(Some(1), 3, 4);

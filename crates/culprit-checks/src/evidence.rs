@@ -449,6 +449,9 @@ fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
         .filter(|q| {
             let costs = |f: fn(&culprit_core::QueryCosts) -> bool| q.costs.as_ref().is_some_and(f);
             match measure {
+                QueryMeasure::Timeline => w.timeline.as_ref().zip(q.trend.as_ref()).is_some_and(|(timeline, trend)| {
+                    (0..timeline.len()).all(|i| timeline.statement_bucket(trend, i).is_some())
+                }),
                 QueryMeasure::PlanVariants => {
                     q.workload_plans().len() >= 2
                         && q.workload_plans().iter().all(|p| {
@@ -490,9 +493,7 @@ fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
         })
         .map(|q| q.id.clone())
         .collect();
-    if matches!(measure, QueryMeasure::Work | QueryMeasure::Timeline | QueryMeasure::Histograms)
-        && assessed.len() == w.queries.len()
-    {
+    if matches!(measure, QueryMeasure::Work | QueryMeasure::Histograms) && assessed.len() == w.queries.len() {
         Available
     } else if assessed.len() == w.queries.len() {
         Queries { assessed, reason: None }

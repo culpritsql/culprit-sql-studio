@@ -80,6 +80,14 @@
       "title": "Plan insights"
     },
     {
+      "assessed_queries": [
+        "375c64398248650e",
+        "decf59629e790076",
+        "258e3c9b580f1ecc",
+        "a92bb0be330ac53a",
+        "46db559fdff712fd",
+        "d1f45c9664edccf9"
+      ],
       "check": "regression",
       "reason": null,
       "status": "assessed",

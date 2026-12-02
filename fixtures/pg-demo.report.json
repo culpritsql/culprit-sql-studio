@@ -117,9 +117,26 @@
       "title": "Plan insights"
     },
     {
+      "assessed_queries": [
+        "9065391607317686058",
+        "5308963031944094559",
+        "-8886085649470066503",
+        "4911431806993420100",
+        "-3722457391793582113",
+        "2004611025554862962",
+        "2885972271926804069",
+        "3432126458605143571",
+        "4237762245898133153",
+        "-6576252161252119529",
+        "5306524445554315840",
+        "2169115237613314459",
+        "-8017746645856686016",
+        "6097083398544187049",
+        "4854991825702068830"
+      ],
       "check": "regression",
-      "reason": null,
-      "status": "assessed",
+      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
+      "status": "insufficient-evidence",
       "title": "Queries that got slower"
     },
     {

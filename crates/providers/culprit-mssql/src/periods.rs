@@ -11,6 +11,7 @@ use culprit_core::changes::{Period, PeriodData, PeriodStats, PlanPeriods, QueryP
 use crate::workload::split_parameters;
 
 use crate::query_store::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
+use crate::read::boolean;
 
 pub(crate) async fn collect<R: crate::read::NativeRead>(
     reader: &mut crate::query_store::Reader<R>,
@@ -39,7 +40,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
         let stats = PeriodStats::new(r.f64_or_zero("executions"), r.f64_or_zero("total_ms"));
         let snapped =
             Period { start: r.str("period_start").unwrap_or_default(), end: r.str("period_end").unwrap_or_default() };
-        if r.f64_or_zero("recent") >= 1.0 {
+        if boolean(&r, "recent")? {
             data.recent_total = stats;
             data.recent = snapped;
         } else {
@@ -70,7 +71,7 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
         let mut stats = PeriodStats::new(r.f64_or_zero("executions"), r.f64_or_zero("total_ms"));
         stats.min_ms = r.f64("min_ms");
         stats.max_ms = r.f64("max_ms");
-        let is_recent = r.f64_or_zero("recent") >= 1.0;
+        let is_recent = boolean(&r, "recent")?;
         let q = queries.entry(query_id.clone()).or_insert_with(|| QueryPeriods { query_id, ..Default::default() });
         let side = if is_recent { &mut q.recent } else { &mut q.baseline };
         match side {
@@ -162,6 +163,56 @@ mod tests {
         assert_eq!(result.baseline_coverage, 1.0);
         assert_eq!(reader.queries(), 6);
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+
+    #[tokio::test]
+    async fn both_period_readers_reject_an_unknown_side_and_route_zero_to_the_baseline() {
+        for per_plan in [false, true] {
+            for recent_flag in [Val::Null, Val::Int(0)] {
+                let known = recent_flag != Val::Null;
+                let row = Rec::of(&[
+                    ("replica_group_id", Val::Int(7)),
+                    ("query_id", Val::Int(3)),
+                    ("plan_id", Val::Int(4)),
+                    ("recent", recent_flag),
+                    ("executions", Val::Int(2)),
+                    ("total_ms", Val::Int(10)),
+                ]);
+                let mut replies = vec![Ok(vec![layout()]), Ok(groups())];
+                if per_plan {
+                    replies.extend([Ok(vec![]), Ok(vec![]), Ok(vec![row])]);
+                    replies.extend([
+                        Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Null)])]),
+                        Ok(vec![replace(
+                            &crate::query_store::tests::definition_row(""),
+                            &[("source_bytes", Val::Null), ("payload", Val::Null)],
+                        )]),
+                    ]);
+                } else {
+                    replies.push(Ok(vec![row]));
+                    replies.extend([Ok(vec![]), Ok(vec![])]);
+                }
+                replies.push(Ok(groups()));
+                let (baseline, recent) = periods();
+                let mut reader = Reader::new(FakeRead::new(replies));
+                reader.select_population(Some(&NativeIdentity::new("7"))).unwrap();
+                let result = collect(&mut reader, &baseline, &recent).await;
+                if known {
+                    let result = result.unwrap().unwrap();
+                    if per_plan {
+                        let plan = &result.queries[0].plans[0];
+                        assert_eq!(plan.baseline.as_ref().unwrap().executions, 2.0);
+                        assert!(plan.recent.is_none());
+                    } else {
+                        assert_eq!(result.baseline_total.executions, 2.0);
+                        assert_eq!(result.recent_total.executions, 0.0);
+                    }
+                } else {
+                    assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::InvalidPage);
+                }
+                assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+            }
+        }
     }
 
     #[tokio::test]

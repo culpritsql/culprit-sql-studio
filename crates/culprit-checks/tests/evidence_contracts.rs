@@ -355,6 +355,73 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
 }
 
 #[test]
+fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
+    use culprit_core::{QueryTrend, VerifyStatus, verification::compare_reports};
+    #[derive(Debug)]
+    enum Missing {
+        Duration,
+        Executions,
+        Trend,
+        Statement,
+    }
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.server.started_at = None;
+    let workload = snapshot.workload.as_mut().unwrap();
+    workload.queries.truncate(2);
+    let timeline = workload.timeline.as_mut().unwrap();
+    timeline.end = timeline.starts[4].clone();
+    timeline.starts.truncate(4);
+    timeline.time_ms = vec![2_000.0, 2_000.0, 20_000.0, 20_000.0];
+    timeline.executions = vec![200.0; 4];
+    for (query, sql) in workload.queries.iter_mut().zip(["SELECT id FROM shop.orders", "SELECT id FROM shop.items"]) {
+        query.text = sql.into();
+        query.plan = None;
+        query.plans.clear();
+        query.first_seen = None;
+        query.last_seen = None;
+        query.executions = 400.0;
+        query.total_time_ms = 22_000.0;
+        query.mean_time_ms = 55.0;
+        query.trend = Some(QueryTrend {
+            time_ms: vec![Some(1_000.0), Some(1_000.0), Some(10_000.0), Some(10_000.0)],
+            executions: vec![Some(100.0); 4],
+        });
+    }
+    let affected = workload.queries[0].id.clone();
+    let measured = workload.queries[1].id.clone();
+    let before = culprit_checks::analyze(snapshot.clone());
+    let targets = [format!("regression:{affected}"), format!("regression:{measured}")];
+    assert!(targets.iter().all(|id| before.findings.iter().any(|finding| finding.id == *id)));
+
+    for missing in [Missing::Duration, Missing::Executions, Missing::Trend, Missing::Statement] {
+        let mut next = later(snapshot.clone());
+        let queries = &mut next.workload.as_mut().unwrap().queries;
+        queries[1].trend.as_mut().unwrap().time_ms = vec![Some(1_000.0); 4];
+        match missing {
+            Missing::Duration => queries[0].trend.as_mut().unwrap().time_ms[3] = None,
+            Missing::Executions => queries[0].trend.as_mut().unwrap().executions[3] = None,
+            Missing::Trend => queries[0].trend = None,
+            Missing::Statement => {
+                queries.remove(0);
+            }
+        }
+        let after = culprit_checks::analyze(next);
+        assert!(targets.iter().all(|id| after.findings.iter().all(|finding| finding.id != *id)));
+        let verification = compare_reports(&before, &after, &targets);
+        assert_eq!(verification.findings[0].status, VerifyStatus::Unknown, "{missing:?}");
+        assert_eq!(verification.findings[1].status, VerifyStatus::Fixed);
+        let assessment = after.assessments.iter().find(|assessment| assessment.check == "regression").unwrap();
+        assert_eq!(assessment.assessed_queries, [measured.as_str()]);
+        if matches!(missing, Missing::Statement) {
+            assert_eq!(assessment.status, CheckStatus::Assessed);
+            assert!(assessment.reason.is_none());
+        } else {
+            assert_eq!(assessment.status, CheckStatus::InsufficientEvidence);
+        }
+    }
+}
+
+#[test]
 fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     let mut s = snapshot();
     crate::record(&mut s, "settings", SourceState::Collected, None);

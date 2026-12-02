@@ -76,6 +76,46 @@ fn byte_limits_and_invalid_transport_cannot_publish_partial_plans() {
 }
 
 #[test]
+fn plan_bytes_require_known_clear_protection_flags() {
+    let data = vec![b'x', 0];
+    for flag in ["encrypted", "restricted"] {
+        let mut row = crate::resources::test_support::replace(
+            &wire_row(ENCODED_COLUMN, Val::Bytes(data.clone()), data.len()),
+            &[(flag, Val::Null)],
+        );
+        assert!(restore(&mut row, data.len()).is_err());
+    }
+}
+
+#[test]
+fn query_store_protection_preserves_null_withholding_and_accepts_explicit_zeroes() {
+    use crate::resources::test_support::replace;
+    use culprit_core::telemetry::PayloadUnavailable;
+    let clear = Rec::of(&[
+        ("source_bytes", Val::Int(2)),
+        (ENCODED_COLUMN, Val::Bytes(vec![b'x', 0])),
+        ("encrypted", Val::Int(0)),
+        ("restricted", Val::Int(0)),
+    ]);
+    let mut measured = clear.clone();
+    restore(&mut measured, 2).unwrap();
+    assert_eq!(Payload::read(&measured, Some(2), 2).unwrap().text(), Some("x"));
+    for flag in ["encrypted", "restricted"] {
+        let mut withheld = replace(&clear, &[(flag, Val::Null), (ENCODED_COLUMN, Val::Null)]);
+        restore(&mut withheld, 2).unwrap();
+        assert!(matches!(
+            Payload::read(&withheld, Some(2), 2).unwrap(),
+            Payload::Unavailable(PayloadUnavailable::SourceUnavailable)
+        ));
+        let unknown_body = replace(&measured, &[(flag, Val::Null)]);
+        assert!(matches!(
+            Payload::read(&unknown_body, Some(2), 2).unwrap(),
+            Payload::Unavailable(PayloadUnavailable::SourceUnavailable)
+        ));
+    }
+}
+
+#[test]
 fn withheld_payloads_preserve_the_existing_reasons() {
     use culprit_core::telemetry::PayloadUnavailable::*;
     for (encrypted, restricted, size, limit, expected) in [

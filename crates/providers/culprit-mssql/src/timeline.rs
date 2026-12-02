@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use culprit_core::{QueryTrend, Timeline, TimelineSource};
 
+use crate::read::optional_nonnegative_number;
+
 /// Enough points for a readable chart and a small report: a day in 15-minute buckets, a week in 2-hour ones.
 const MAX_BUCKETS: f64 = 120.0;
 const BUCKET_MINUTES: [u32; 10] = [15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
@@ -65,8 +67,8 @@ pub(crate) async fn collect<R: crate::read::NativeRead>(
             continue;
         }
         let i = (bucket - first) as usize;
-        trend.time_ms[i] = Some(round(r.f64_or_zero("total_ms")));
-        trend.executions[i] = Some(r.f64_or_zero("executions").round());
+        trend.time_ms[i] = optional_nonnegative_number(&r, "total_ms")?.map(round);
+        trend.executions[i] = optional_nonnegative_number(&r, "executions")?.map(f64::round);
     }
     Ok(Some((timeline, trends)))
 }

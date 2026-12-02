@@ -67,16 +67,6 @@ impl Rec {
         self.str(name).unwrap_or_default()
     }
 
-    pub(crate) fn bool(&self, name: &str) -> bool {
-        match self.get(name) {
-            Some(Val::Bool(v)) => *v,
-            Some(Val::Int(v)) => *v != 0,
-            Some(Val::Float(v)) => *v != 0.0,
-            Some(Val::Text(v)) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"),
-            _ => false,
-        }
-    }
-
     pub(crate) fn column_mut(&mut self, index: usize) -> Option<&mut (String, Val)> {
         self.cols.get_mut(index)
     }

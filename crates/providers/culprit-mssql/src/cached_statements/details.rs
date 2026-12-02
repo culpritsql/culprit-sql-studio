@@ -178,14 +178,14 @@ fn decode(row: &Rec, with_plan: bool, budget: &CollectionBudget) -> Result<Detai
     };
     Ok(Detail {
         context,
-        statement: Payload::read_column(
+        statement: Payload::read_cached(
             row,
             "statement_text",
             bytes("statement_bytes")?,
             budget.max_sql_bytes as usize,
         )?,
         plan: if with_plan {
-            Payload::read_column(row, "query_plan", bytes("plan_bytes")?, budget.max_plan_bytes as usize)?
+            Payload::read_cached(row, "query_plan", bytes("plan_bytes")?, budget.max_plan_bytes as usize)?
         } else {
             Payload::Unavailable(PayloadUnavailable::NotCollected)
         },

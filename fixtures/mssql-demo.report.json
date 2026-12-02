@@ -128,8 +128,17 @@
       "title": "Plan regressions"
     },
     {
+      "assessed_queries": [
+        "7",
+        "9",
+        "10",
+        "8",
+        "6",
+        "5",
+        "35"
+      ],
       "check": "regression",
-      "reason": null,
+      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
       "status": "findings",
       "title": "Queries that got slower"
     },

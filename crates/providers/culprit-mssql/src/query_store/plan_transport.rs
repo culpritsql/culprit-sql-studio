@@ -1,7 +1,7 @@
 //! Query Store sends large allowed plans as gzip. Restore the original text before accounting or retaining a row.
 use super::layout::NativeLayout;
 use crate::{
-    read::{Parameter, invalid_data, optional_integer},
+    read::{Parameter, boolean, invalid_data, optional_integer},
     value::{Rec, Val},
 };
 use culprit_core::{Result, telemetry::CollectionBudget};
@@ -53,18 +53,23 @@ impl Decoder {
 
     pub(crate) fn decode(&self, row: &mut Rec) -> Result<()> {
         let bytes = optional_integer(row, "source_bytes")?;
-        let withheld = row.bool("encrypted") || row.bool("restricted");
+        let decoded = match row.columns().nth(self.column) {
+            Some((_, Val::Bytes(data))) => {
+                if boolean(row, "encrypted")? || boolean(row, "restricted")? {
+                    return Err(invalid_data());
+                }
+                let size = bytes
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n <= self.limit && n.is_multiple_of(2))
+                    .ok_or_else(invalid_data)?;
+                Val::Text(decode_plan(data, size)?)
+            }
+            Some((_, Val::Null)) => Val::Null,
+            _ => return Err(invalid_data()),
+        };
         let (name, value) = row.column_mut(self.column).ok_or_else(invalid_data)?;
-        if let Val::Bytes(data) = value {
-            let size = bytes
-                .and_then(|n| usize::try_from(n).ok())
-                .filter(|n| !withheld && *n <= self.limit && n.is_multiple_of(2))
-                .ok_or_else(invalid_data)?;
-            *value = Val::Text(decode_plan(data, size)?);
-        } else if !matches!(value, Val::Null) {
-            return Err(invalid_data());
-        }
         *name = "payload".into();
+        *value = decoded;
         Ok(())
     }
 }

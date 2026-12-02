@@ -140,13 +140,18 @@ pub(crate) fn decode(
     let bytes =
         optional_integer(row, "plan_bytes")?.map(|value| value.try_into().map_err(|_| invalid_data())).transpose()?;
     let context = cached_statements::context(row)?;
-    let prefix = optional_text(row, "text_prefix")?;
-    let mut statement = cached_statements::native_statement_from_prefix(&context, prefix.as_deref());
+    let mut statement = match Payload::cached_protection_problem(row)? {
+        Some(reason) => Payload::Unavailable(reason),
+        None => {
+            let prefix = optional_text(row, "text_prefix")?;
+            cached_statements::native_statement_from_prefix(&context, prefix.as_deref())
+        }
+    };
     let statement_utf16_bytes = statement.text().map(|text| text.encode_utf16().count() * 2);
     if statement.text().is_some_and(|text| text.len() > maximum_statement_bytes) {
         statement = Payload::Unavailable(PayloadUnavailable::Oversized);
     }
-    let payload = Payload::read_column(row, "query_plan", bytes, maximum_bytes)?;
+    let payload = Payload::read_cached(row, "query_plan", bytes, maximum_bytes)?;
     let module_parameters =
         if payload.text().is_some() { crate::relational_inputs::parameters(row, &context)? } else { None };
     let current_type_schema = if payload.text().is_some() {

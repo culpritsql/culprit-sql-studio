@@ -159,28 +159,35 @@ pub(crate) fn unparsed_plans(count: usize) -> culprit_core::i18n::Message {
 
 /// This login can't read the plan cache either.
 pub(crate) fn plan_cache_unreadable(outcome: &mut Outcome, probe: &Probe) {
-    let reason = culprit_core::message!("provider.mssql.capability.plan_cache_unreadable");
-    outcome.recorded_message(&sources::PLAN_CACHE, culprit_core::SourceState::Unavailable, reason.clone());
-    outcome.missing_capability(MissingCapability::sql(Capability::PlanCache, reason, probe.grant_hint()));
+    let missing = probe.missing_dmv_capability(
+        Capability::PlanCache,
+        culprit_core::message!("provider.mssql.capability.plan_cache_unreadable"),
+    );
+    outcome.recorded_message(
+        &sources::PLAN_CACHE,
+        culprit_core::SourceState::Unavailable,
+        missing.reason.clone().into(),
+    );
+    outcome.missing_capability(missing);
 }
 
 /// Index usage counters this login can't read.
 pub(crate) fn index_usage_unreadable(outcome: &mut Outcome, probe: &Probe) {
-    outcome.missing_capability(MissingCapability::sql(
+    outcome.missing_capability(probe.missing_dmv_capability(
         Capability::IndexUsage,
         culprit_core::message!("provider.mssql.capability.index_usage_unreadable"),
-        probe.grant_hint(),
     ));
 }
 
 /// What the server state views would have delivered, without the permission to read them.
 pub(crate) fn server_state_unreadable(outcome: &mut Outcome, probe: &Probe) {
     for capability in [Capability::MissingIndexes, Capability::WaitStats] {
-        outcome.missing_capability(MissingCapability::sql(
-            capability,
-            culprit_core::message!("provider.mssql.capability.no_server_state"),
-            probe.grant_hint(),
-        ));
+        outcome.missing_capability(
+            probe.missing_dmv_capability(
+                capability,
+                culprit_core::message!("provider.mssql.capability.no_server_state"),
+            ),
+        );
     }
 }
 
@@ -292,20 +299,20 @@ async fn collect_plan_cache(
     Ok(part)
 }
 
-/// Returns `Some(created)` only when the database creation timestamp is strictly newer than the server's start time
-/// (or when the server start time is unknown).
-fn created_since_server_start(started_at: Option<&str>, created: String) -> Option<String> {
-    let epoch = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok().map(|d| d.timestamp());
-    match started_at.and_then(epoch) {
-        Some(started) if epoch(&created).is_some_and(|c| c <= started) => None,
-        _ => Some(created),
-    }
+/// Returns `Some(created)` only when database creation is strictly newer than the measured server start.
+fn created_since_server_start(started_at: Option<&str>, created: String) -> Result<Option<String>> {
+    let created_at = chrono::DateTime::parse_from_rfc3339(&created).map_err(|_| crate::read::invalid_data())?;
+    let started_at = started_at
+        .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+        .ok_or_else(crate::read::invalid_data)?;
+    Ok((created_at.timestamp() > started_at.timestamp()).then_some(created))
 }
 
 /// The latest this database's index usage counters may have started, when later than the server's start (the age every
 /// counter has otherwise): a database restored or created since then starts its counters with it (sys.databases'
 /// create_date), and one with AUTO_CLOSE on starts them again each time it opens, so as far as anyone knows, now.
-async fn usage_counted_since(client: &mut impl NativeRead, probe: &Probe) -> Option<String> {
+async fn usage_counted_since(client: &mut impl NativeRead, probe: &Probe) -> Result<Option<String>> {
+    use crate::read::{boolean, text};
     let r = crate::read::one(
         client,
         &crate::database_identity::catalog::bind(&format!(
@@ -313,13 +320,27 @@ async fn usage_counted_since(client: &mut impl NativeRead, probe: &Probe) -> Opt
             crate::database_identity::catalog::predicate("")
         )),
     )
-    .await
-    .ok()?;
-    if r.bool("auto_close") {
-        return Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
+    .await?;
+    if boolean(&r, "auto_close")? {
+        return Ok(Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()));
     }
-    let created = r.str("created")?;
-    created_since_server_start(probe.started_at.as_deref(), created)
+    created_since_server_start(probe.started_at.as_deref(), text(&r, "created")?)
+}
+
+async fn collect_index_usage_lifetime(
+    client: &mut impl NativeRead,
+    probe: &Probe,
+    indexes: &mut [IndexStat],
+    outcome: &mut Outcome,
+) {
+    let since = match usage_counted_since(client, probe).await {
+        Ok(since) => since,
+        Err(_) => {
+            outcome.note(sources::INDEXES.name, culprit_core::message!("provider.mssql.index_usage.lifetime_unknown"));
+            None
+        }
+    };
+    indexes.iter_mut().for_each(|index| index.counters_since = since.clone());
 }
 
 async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPart {
@@ -327,7 +348,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     let dmv = probe.can_read_dmvs();
     let grant = || probe.grant_hint();
     let out = &mut part.outcome;
-    let mut catalog_complete = probe.can_view_definition;
+    let mut catalog_complete = probe.can_view_definition == Some(true);
     let mut indexed_views = Vec::new();
     let mut retained_index_rows = None;
     let mut parent_prefix_complete = false;
@@ -347,8 +368,7 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
         indexed_views = read.indexed_views;
         part.indexes = read.table_indexes;
         if read.with_usage {
-            let since = usage_counted_since(client, probe).await;
-            part.indexes.iter_mut().for_each(|index| index.counters_since = since.clone());
+            collect_index_usage_lifetime(client, probe, &mut part.indexes, out).await;
             out.delivered(Capability::IndexUsage);
         } else {
             index_usage_unreadable(out, probe);
@@ -385,7 +405,12 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
         Err(error) => out.sources_failed(sources::SCHEMA, &error),
     }
     if !catalog_complete {
-        restrict_catalog_scope(out);
+        let reason = if probe.can_view_definition.is_none() {
+            probe::permission_unknown("VIEW DEFINITION")
+        } else {
+            culprit_core::message!("provider.mssql.catalog.partial_metadata")
+        };
+        restrict_catalog_scope(out, reason);
     }
     part.indexed_views =
         out.outcomes().into_iter().find(|source| source.source == sources::INDEXES.name).map(|source| {
@@ -401,9 +426,8 @@ async fn collect_schema(client: &mut impl NativeRead, probe: &Probe) -> SchemaPa
     part
 }
 
-fn restrict_catalog_scope(outcome: &mut Outcome) {
+fn restrict_catalog_scope(outcome: &mut Outcome, reason: culprit_core::i18n::Message) {
     let collected = outcome.outcomes();
-    let reason = culprit_core::message!("provider.mssql.catalog.partial_metadata");
     let mut restricted = false;
     for source in sources::SCHEMA {
         if collected.iter().any(|result| {
@@ -891,11 +915,16 @@ mod tests {
             .find(|outcome| outcome.source == crate::sources::INDEXES.name)
             .unwrap()
             .reason;
-        super::restrict_catalog_scope(&mut coverage);
+        super::restrict_catalog_scope(&mut coverage, super::probe::permission_unknown("VIEW DEFINITION"));
         for outcome in coverage.outcomes() {
             assert_eq!(outcome.state, culprit_core::SourceState::Partial, "{}", outcome.source);
             if outcome.source == crate::sources::INDEXES.name {
                 assert_eq!(outcome.reason, failed_reason, "limited visibility cannot replace a recorded failure");
+            } else {
+                assert_eq!(
+                    outcome.reason.as_ref().and_then(culprit_core::LocalizedText::source),
+                    Some(&super::probe::permission_unknown("VIEW DEFINITION"))
+                );
             }
         }
     }
@@ -906,38 +935,67 @@ mod tests {
             resources::test_support::FakeRead,
             value::{Rec, Val},
         };
-        let probe = crate::probe::tests::probe(crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, false);
-        let original =
-            Rec::of(&[("auto_close", Val::Bool(false)), ("created", Val::Text("2020-01-01T06:00:00Z".into()))]);
-        let mut native = FakeRead::new(vec![Ok(vec![original])]);
-        assert_eq!(super::usage_counted_since(&mut native, &probe).await.as_deref(), Some("2020-01-01T06:00:00Z"));
+        let mut probe = crate::probe::tests::probe(crate::probe::ENGINE_EDITION_AZURE_SQL_DATABASE, false);
+        probe.started_at = Some("2020-01-01T04:00:00Z".into());
+        let original = Rec::of(&[("auto_close", Val::Int(0)), ("created", Val::Text("2020-01-01T06:00:00Z".into()))]);
+        let mut native = FakeRead::new(vec![Ok(vec![original.clone()])]);
+        assert_eq!(
+            super::usage_counted_since(&mut native, &probe).await.unwrap().as_deref(),
+            Some("2020-01-01T06:00:00Z")
+        );
         assert_eq!(native.calls.len(), 1);
         assert!(native.calls[0].sql.starts_with(crate::database_identity::catalog::BINDING));
         assert!(native.calls[0].sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name"));
         assert!(!native.calls[0].sql.contains("database_id = DB_ID()"));
+        use crate::resources::test_support::replace;
+        let server_start = Some("2021-01-01T00:00:00Z");
         let denied = culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "fixture denied");
-        let mut native = FakeRead::new(vec![Err(denied.into())]);
-        assert!(super::usage_counted_since(&mut native, &probe).await.is_none());
-        assert_eq!(native.calls.len(), 1);
+        for (started_at, reply, unknown) in [
+            (server_start, Ok(vec![original.clone()]), false),
+            (None, Ok(vec![original.clone()]), true),
+            (Some("invalid"), Ok(vec![original.clone()]), true),
+            (server_start, Ok(vec![replace(&original, &[("auto_close", Val::Null)])]), true),
+            (server_start, Ok(vec![replace(&original, &[("auto_close", Val::Int(2))])]), true),
+            (server_start, Err(denied.into()), true),
+        ] {
+            probe.started_at = started_at.map(str::to_owned);
+            let mut native = FakeRead::new(vec![reply]);
+            let mut coverage = culprit_core::Coverage::default();
+            coverage.completed(&crate::sources::INDEXES, 1);
+            let mut snapshot: culprit_core::Snapshot =
+                serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+            let index = &mut snapshot.indexes[0];
+            index.counters_since = None;
+            let reads = index.reads;
+            let writes = index.writes;
+            super::collect_index_usage_lifetime(&mut native, &probe, std::slice::from_mut(index), &mut coverage).await;
+            assert_eq!((index.reads, index.writes, index.counters_since.as_ref()), (reads, writes, None));
+            assert_eq!(coverage.outcomes()[0].state, culprit_core::SourceState::Collected);
+            let notes = coverage.finish().2;
+            assert_eq!(notes.len(), usize::from(unknown));
+            if unknown {
+                assert_eq!(
+                    notes[0].message.source(),
+                    Some(&culprit_core::message!("provider.mssql.index_usage.lifetime_unknown"))
+                );
+            }
+            assert_eq!(native.calls.len(), 1);
+        }
     }
 
     #[test]
     fn created_since_server_start_only_reports_databases_created_after_server_boot() {
         let server_boot = Some("2026-03-10T12:00:00Z");
         // Created before server boot -> counters reset at server boot, so None.
-        assert_eq!(created_since_server_start(server_boot, "2026-01-01T00:00:00Z".into()), None);
+        assert_eq!(created_since_server_start(server_boot, "2026-01-01T00:00:00Z".into()).unwrap(), None);
         // Created at the exact server boot second -> None.
-        assert_eq!(created_since_server_start(server_boot, "2026-03-10T12:00:00Z".into()), None);
+        assert_eq!(created_since_server_start(server_boot, "2026-03-10T12:00:00Z".into()).unwrap(), None);
         // Restored/created after server boot -> returns database creation timestamp.
         assert_eq!(
-            created_since_server_start(server_boot, "2026-03-12T08:30:00Z".into()),
+            created_since_server_start(server_boot, "2026-03-12T08:30:00Z".into()).unwrap(),
             Some("2026-03-12T08:30:00Z".into()),
         );
-        // Server boot unknown -> returns database creation timestamp conservatively.
-        assert_eq!(
-            created_since_server_start(None, "2026-01-01T00:00:00Z".into()),
-            Some("2026-01-01T00:00:00Z".into())
-        );
+        assert!(created_since_server_start(None, "2026-01-01T00:00:00Z".into()).is_err());
     }
     #[tokio::test]
     async fn a_shared_resource_read_populates_both_snapshot_consumers_and_coverage() {
