@@ -97,27 +97,26 @@ impl ObservedHttpResponse {
         self.delivery_status(sink)
     }
 
-    /// Acknowledge one documented status without a body. Other 2xx still require a complete read.
+    /// Acknowledge only the destination's documented success status, even if its body is unavailable.
     pub fn delivery_status_for_acknowledgement(self, sink: &str, acknowledged_status: u16) -> Result<u16> {
-        if self.status == acknowledged_status {
-            return self.delivery_status(sink);
-        }
-        self.complete_delivery_status(sink)
+        if self.status == acknowledged_status { self.delivery_status(sink) } else { Err(self.delivery_rejection(sink)) }
     }
 
     /// Accept a delivery acknowledged by its 2xx status.
     pub fn delivery_status(self, sink: &str) -> Result<u16> {
+        if (200..300).contains(&self.status) { Ok(self.status) } else { Err(self.delivery_rejection(sink)) }
+    }
+
+    fn delivery_rejection(self, sink: &str) -> Error {
         let status = self.status;
-        if (200..300).contains(&status) {
-            return Ok(status);
-        }
         let class = FailureClass::Http(self.http_failure());
-        self.into_complete().map_err(|error| locate_error!(error).with_class(class))?;
-        Err(locate_error!(Error::new(
-            ErrorCode::QueryFailed,
-            t!("notify.delivery.http_failed", sink = sink, status = status.to_string()),
-        ))
-        .with_class(class))
+        let error = self.into_complete().err().unwrap_or_else(|| {
+            Error::new(
+                ErrorCode::QueryFailed,
+                t!("notify.delivery.http_failed", sink = sink, status = status.to_string()),
+            )
+        });
+        locate_error!(error).with_class(class)
     }
 
     /// Discard an oversized buffered body while retaining the HTTP status.

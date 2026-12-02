@@ -1,4 +1,9 @@
-//! Pure Microsoft Teams Adaptive Card v1.5 adapter implementing `NotificationSink`.
+//! Posts Adaptive Cards v1.5 to a Microsoft Teams Workflows webhook.
+//!
+//! Teams destinations support only Workflows webhook URLs following Microsoft's
+//! [retirement of Office 365 connectors](https://devblogs.microsoft.com/microsoft365dev/retirement-of-office-365-connectors-within-microsoft-teams/).
+//! A 2xx confirms that the flow accepted the request. The flow can continue
+//! after it responds, so card delivery has its own outcome.
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
@@ -144,7 +149,9 @@ impl NotificationSink for TeamsSink {
                 cancellation,
             )
             .await?;
-        let status_code = response.complete_delivery_status(self.kind())?;
+        // The workflow defaults to 202 and can choose another 2xx with a Response action.
+        // https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-http-endpoint#respond-to-requests
+        let status_code = response.delivery_status(self.kind())?;
         Ok(SinkDeliveryReceipt { sink_kind: self.kind().into(), status_code, external_id: None, warning: None })
     }
 }
@@ -154,10 +161,13 @@ mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
-        AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent,
-        ResponseBodyError,
+        AlertCategory, AlertSeverity, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
+        RedactedAlertEvent, ResponseBodyError,
     };
     use std::sync::Arc;
+
+    const WORKFLOW_ORIGIN: &str = "https://workflows.example.com";
+    const WORKFLOW_TARGET: &str = "/workflows/demo/triggers/manual/paths/invoke?sig=example-signature";
 
     struct Creds;
     impl CredentialResolver for Creds {
@@ -172,17 +182,14 @@ mod tests {
         }
         fn password(&self, profile: &str) -> Result<PasswordCredential> {
             self.validate_password(profile)?;
-            Ok(PasswordCredential {
-                username: "teams".into(),
-                password: "/webhookb2/guid/IncomingWebhook/secret".into(),
-            })
+            Ok(PasswordCredential { username: "teams".into(), password: WORKFLOW_TARGET.into() })
         }
     }
 
     #[tokio::test]
     async fn teams_sink_formats_adaptive_card_v1_5_and_pins_https_origin() {
         let sink = TeamsSink::new();
-        let cfg = json!({ "origin": "https://contoso.webhook.office.com", "credential": "teams_ops" });
+        let cfg = json!({ "origin": WORKFLOW_ORIGIN, "credential": "teams_ops" });
         sink.validate_config(&cfg, &Creds).unwrap();
 
         let event = RedactedAlertEvent {
@@ -205,14 +212,11 @@ mod tests {
             deep_link: Some("https://archives.example.com/?resource=shop-prod".into()),
         }
         .sanitized();
-        let transport = RecordedTransport::default();
+        let transport = RecordedTransport::with_replies([Ok(OutboundHttpResponse { status: 202, body: Vec::new() })]);
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
-        assert_eq!(receipt.status_code, 200);
+        assert_eq!(receipt.status_code, 202);
         let calls = transport.calls();
-        assert_eq!(
-            calls[0].url.expose_secret(),
-            "https://contoso.webhook.office.com/webhookb2/guid/IncomingWebhook/secret"
-        );
+        assert_eq!(calls[0].url.expose_secret(), format!("{WORKFLOW_ORIGIN}{WORKFLOW_TARGET}"));
         let card: Value = serde_json::from_slice(calls[0].body.as_ref().unwrap().expose_secret()).unwrap();
         assert_eq!(
             card["attachments"][0]["content"]["body"][1]["text"],
@@ -226,7 +230,7 @@ mod tests {
         );
     }
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {
-        let config = json!({"origin": "https://contoso.webhook.office.com", "credential": "teams_ops"});
+        let config = json!({"origin": WORKFLOW_ORIGIN, "credential": "teams_ops"});
         let event: RedactedAlertEvent = serde_json::from_value(json!({
             "dedup_key": "shop", "category": "incident", "transition": "triggered", "severity": "high",
             "resource_alias": "shop", "headline": "Alert", "summary": "Example incident",
@@ -242,13 +246,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accepted_status_still_requires_a_readable_body() {
-        for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
-            let response =
-                ObservedHttpResponse { status: 200, body: Err(failure), failure: None, throttling: Default::default() };
-            let error = deliver_reply(response).await.unwrap_err();
-            assert_eq!(error.message, t!("notify.delivery.response_too_large"));
-            assert!(error.diagnostic().is_none());
+    async fn accepted_status_acknowledges_delivery_even_if_body_is_unreadable() {
+        for status in [202, 200] {
+            for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+                let response =
+                    ObservedHttpResponse { status, body: Err(failure), failure: None, throttling: Default::default() };
+                assert_eq!(deliver_reply(response).await.unwrap().status_code, status);
+            }
         }
     }
 

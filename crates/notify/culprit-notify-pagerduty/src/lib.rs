@@ -113,6 +113,8 @@ impl NotificationSink for PagerDutySink {
                 cancellation,
             )
             .await?;
+        // Events API v2 acknowledges with 202. Its rejection statuses include 400, 429, and 5xx.
+        // https://docs.pagerduty.com/developer/events-api-v2-overview#response-codes--retry-logic
         let status_code = response.delivery_status_for_acknowledgement(self.kind(), 202)?;
         Ok(SinkDeliveryReceipt {
             sink_kind: self.kind().into(),
@@ -128,7 +130,8 @@ mod tests {
     use super::*;
     use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
     use culprit_notify::{
-        AlertCategory, AlertTransition, ObservedHttpResponse, RecordedTransport, RedactedAlertEvent, ResponseBodyError,
+        AlertCategory, AlertTransition, ObservedHttpResponse, OutboundHttpResponse, RecordedTransport,
+        RedactedAlertEvent, ResponseBodyError,
     };
     use std::sync::Arc;
 
@@ -177,8 +180,11 @@ mod tests {
             }
             .sanitized()
         };
-        let transport =
-            RecordedTransport::ok_json(202, &json!({ "status": "success", "dedup_key": "culprit:incident:ep99" }));
+        let accepted = OutboundHttpResponse {
+            status: 202,
+            body: br#"{"status":"success","dedup_key":"culprit:incident:ep99"}"#.to_vec(),
+        };
+        let transport = RecordedTransport::with_replies([Ok(accepted.clone()), Ok(accepted)]);
         let triggered = event(AlertTransition::Triggered, AlertSeverity::Critical);
         let r1 = sink.deliver(&triggered, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(r1.status_code, 202);
@@ -225,7 +231,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undocumented_success_status_keeps_the_complete_body_requirement() {
+    async fn undocumented_success_status_is_rejected_with_or_without_a_body() {
+        use culprit_core::error::{FailureClass, HttpFailure};
+
         for status in [200, 204] {
             for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
                 let response =
@@ -233,10 +241,13 @@ mod tests {
                 let error = deliver_reply(response).await.unwrap_err();
                 assert_eq!(error.code, culprit_core::ErrorCode::Internal);
                 assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+                assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
             }
             let response =
                 ObservedHttpResponse { status, body: Ok(Vec::new()), failure: None, throttling: Default::default() };
-            assert_eq!(deliver_reply(response).await.unwrap().status_code, status);
+            let error = deliver_reply(response).await.unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
         }
     }
 

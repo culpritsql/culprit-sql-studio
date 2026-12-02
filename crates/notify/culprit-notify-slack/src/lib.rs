@@ -180,6 +180,8 @@ impl NotificationSink for SlackSink {
                 cancellation,
             )
             .await?;
+        // Incoming webhooks define 200 as success and other statuses as failures.
+        // https://docs.slack.dev/changelog/2016-05-17-changes-to-errors-for-incoming-webhooks/#how-to-prepare
         let status_code = response.delivery_status_for_acknowledgement(self.kind(), 200)?;
         Ok(SinkDeliveryReceipt { sink_kind: self.kind().into(), status_code, external_id: None, warning: None })
     }
@@ -292,7 +294,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undocumented_success_status_keeps_the_complete_body_requirement() {
+    async fn undocumented_success_status_is_rejected_with_or_without_a_body() {
+        use culprit_core::error::{FailureClass, HttpFailure};
+
         for status in [202, 204] {
             for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
                 let response =
@@ -300,10 +304,13 @@ mod tests {
                 let error = deliver_reply(response).await.unwrap_err();
                 assert_eq!(error.code, culprit_core::ErrorCode::Internal);
                 assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+                assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
             }
             let response =
                 ObservedHttpResponse { status, body: Ok(Vec::new()), failure: None, throttling: Default::default() };
-            assert_eq!(deliver_reply(response).await.unwrap().status_code, status);
+            let error = deliver_reply(response).await.unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+            assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
         }
     }
 
