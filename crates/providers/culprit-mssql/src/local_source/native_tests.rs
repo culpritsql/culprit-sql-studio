@@ -62,7 +62,7 @@ fn experiment(scope: &NativeReadContext) -> Value {
     json!({
         "scope":scope,
         "profile":"existing-endpoint-local-source-context",
-        "component":{"name":"culprit-mssql","version":env!("CARGO_PKG_VERSION")},
+        "component":{"name":env!("CARGO_PKG_NAME"),"version":env!("CARGO_PKG_VERSION")},
         "native_cpu_io_cost_qualified":false,
         "production_admission":"unqualified",
         "platform_coverage":"only the owned endpoint's observed native edition/version; no Azure SQL or Hyperscale qualification",

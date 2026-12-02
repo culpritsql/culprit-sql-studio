@@ -23,7 +23,7 @@ pub use telemetry::telemetry_recipes;
 
 pub fn component_version() -> culprit_core::ComponentVersion {
     culprit_core::ComponentVersion::package(
-        "culprit-clickhouse",
+        env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )

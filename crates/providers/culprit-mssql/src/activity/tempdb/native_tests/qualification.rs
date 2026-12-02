@@ -58,7 +58,7 @@ async fn owned_task_space_cost_matrix_preserves_native_work_and_settlement() {
                     "cache_state":"uncontrolled; repeatable warm cases only",
                     "cold_qualification":"unsupported-in-this-run",
                     "production_admission":"unqualified",
-                    "component":{"name":"culprit-mssql","version":env!("CARGO_PKG_VERSION")},
+                    "component":{"name":env!("CARGO_PKG_NAME"),"version":env!("CARGO_PKG_VERSION")},
                     "native_cpu_io_cost_qualified":false,
                 }))?;
             }

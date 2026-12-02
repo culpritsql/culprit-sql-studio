@@ -40,7 +40,7 @@ pub fn telemetry_recipes() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
 
 pub fn component_version() -> culprit_core::ComponentVersion {
     culprit_core::ComponentVersion::package(
-        "culprit-yugabyte",
+        env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
