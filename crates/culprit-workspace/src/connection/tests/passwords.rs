@@ -5,11 +5,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// A keychain that refuses deletes while `refuse` is set, as one does when the person denies its prompt.
+type SetHook = Box<dyn FnOnce() + Send>;
+
+/// A keychain fixture that can refuse deletion or interleave a route edit with a password write.
 #[derive(Default)]
 struct Refusing {
     secrets: secrets::Memory,
     refuse: AtomicBool,
+    after_set: std::sync::Mutex<Option<SetHook>>,
 }
 
 impl SecretStore for Refusing {
@@ -17,7 +20,12 @@ impl SecretStore for Refusing {
         self.secrets.get(account)
     }
     fn set(&self, account: &str, secret: &Secret) -> Result<()> {
-        self.secrets.set(account, secret)
+        self.secrets.set(account, secret)?;
+        let action = self.after_set.lock().unwrap().take();
+        if let Some(action) = action {
+            action();
+        }
+        Ok(())
     }
     fn delete(&self, account: &str) -> Result<()> {
         if self.refuse.load(Ordering::SeqCst) {
@@ -156,4 +164,71 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     let warning = removal.warning.expect("cleanup warning must arrive as a value");
     assert!(warning.contains(&id));
     assert!(!warning.contains("example-password"));
+}
+
+fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Refusing>) {
+    let home = tempfile::tempdir().unwrap();
+    let secrets = std::sync::Arc::new(Refusing::default());
+    let roster = std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let workspace = crate::Workspace::open_in(home.path(), roster).with_secrets(secrets.clone());
+    workspace
+        .add_connection_in(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@old.example.test/orders".into(),
+            password: Some("fixture-old-password".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    (home, workspace, secrets)
+}
+
+#[test]
+fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
+    let (_home, workspace, secrets) = password_fixture();
+    let original = workspace.store.get("orders").unwrap();
+    let replacement = StoredConnection {
+        id: store::new_connection_id(),
+        engine: Engine::Mysql,
+        host: "replacement.example.test".into(),
+        options: Default::default(),
+        password_saved: Some(false),
+        password_env: Some("FIXTURE_REPLACEMENT_PASSWORD".into()),
+        ..original.clone()
+    };
+    let replacement_id = replacement.id.clone();
+    secrets.secrets.set(&replacement_id, &"fixture-replacement-password".into()).unwrap();
+    let store = store::Store::new(workspace.paths());
+    *secrets.after_set.lock().unwrap() = Some(Box::new(move || {
+        store.insert_or_replace("orders", replacement, true).unwrap();
+    }));
+
+    let error = workspace.set_password_in("orders", &"fixture-new-password".into()).unwrap_err();
+    let expected = culprit_core::SessionActionTarget::changed();
+    assert_eq!((error.code, error.message), (expected.code, expected.message));
+    let saved = workspace.store.get("orders").unwrap();
+    assert_eq!(saved.id, replacement_id);
+    assert_eq!(saved.engine, Engine::Mysql);
+    assert_eq!(saved.password_saved, Some(false));
+    assert_eq!(saved.password_env.as_deref(), Some("FIXTURE_REPLACEMENT_PASSWORD"));
+    assert_eq!(secrets.get(&replacement_id).unwrap().unwrap().expose_secret(), "fixture-replacement-password");
+    assert!(secrets.get(&original.id).unwrap().is_none());
+}
+
+#[test]
+fn password_edit_restores_the_prior_secret_when_the_same_routes_revision_changes() {
+    let (_home, workspace, secrets) = password_fixture();
+    let original = workspace.store.get("orders").unwrap();
+    let store = store::Store::new(workspace.paths());
+    *secrets.after_set.lock().unwrap() = Some(Box::new(move || {
+        store.update("orders", |row| row.environment = Environment::Production).unwrap();
+    }));
+
+    let error = workspace.set_password_in("orders", &"fixture-new-password".into()).unwrap_err();
+    assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    let saved = workspace.store.get("orders").unwrap();
+    assert_eq!(saved.id, original.id);
+    assert_eq!(saved.environment, Environment::Production);
+    assert_eq!(saved.password_saved, original.password_saved);
+    assert_eq!(saved.password_env, original.password_env);
+    assert_eq!(secrets.get(&original.id).unwrap().unwrap().expose_secret(), "fixture-old-password");
 }

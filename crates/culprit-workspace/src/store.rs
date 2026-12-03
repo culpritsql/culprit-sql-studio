@@ -297,15 +297,32 @@ impl Store {
         })
     }
 
-    pub(crate) fn try_update(&self, name: &str, edit: impl FnOnce(&mut StoredConnection) -> Result<()>) -> Result<()> {
+    pub(crate) fn try_update<T>(&self, name: &str, edit: impl FnOnce(&mut StoredConnection) -> Result<T>) -> Result<T> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load()?;
         let stored = file
             .connections
             .get_mut(name)
             .ok_or_else(|| Error::not_found(culprit_core::t!("engine.store.not_found", name = name)))?;
-        edit(stored)?;
-        self.save(&file)
+        let result = edit(stored)?;
+        self.save(&file)?;
+        Ok(result)
+    }
+
+    /// Serialize keychain edits and their rollback without blocking independent route replacements.
+    pub(crate) fn lock_password_edits(&self) -> Result<std::fs::File> {
+        let path = self.file.with_extension("password-edits");
+        private_fs::lock(&path).map_err(|e| io_error(&path, e))
+    }
+
+    pub(crate) fn with_password_account_owner(
+        &self,
+        account: &str,
+        action: impl FnOnce(bool) -> Result<()>,
+    ) -> Result<()> {
+        let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
+        let file = self.load()?;
+        action(file.connections.values().any(|row| row.id == account))
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {

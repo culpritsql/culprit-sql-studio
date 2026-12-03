@@ -581,15 +581,38 @@ impl Connections<'_> {
         if let Some(roster) = roster {
             roster.require(&stored.engine)?;
         }
-        self.secrets.set(&stored.id, password)?;
-        self.store.update(name, |stored| {
-            stored.password_saved = Some(true);
-            stored.password_env = None;
-        })?;
+        let revision = self.revision_for(name, &stored)?;
+        let _password_edit = self.store.lock_password_edits()?;
+        if self.route_revision(name)? != revision {
+            return Err(culprit_core::SessionActionTarget::changed());
+        }
+        let account = &stored.id;
+        self.secrets.forget(account);
+        let previous = self.secrets.get(account)?;
+        self.secrets.set(account, password)?;
+        let updated = self.store.try_update(name, |current| {
+            if current.id != *account || self.revision_for(name, current)? != revision {
+                return Err(culprit_core::SessionActionTarget::changed());
+            }
+            current.password_saved = Some(true);
+            current.password_env = None;
+            Ok(current.clone())
+        });
+        let updated = match updated {
+            Ok(updated) => updated,
+            Err(error) => {
+                let cleanup = self.store.with_password_account_owner(account, |owned| match (owned, previous) {
+                    (true, Some(previous)) => self.secrets.set(account, &previous),
+                    _ => self.secrets.delete(account),
+                });
+                let warning = cleanup.err().map(|_| Self::password_cleanup_warning(account));
+                return Err(with_password_cleanup_warning(error, warning.as_deref()));
+            }
+        };
         self.evict_cached_provider(name);
         match roster {
-            Some(roster) => self.connection_in(name, roster).map(|(info, _)| info),
-            None => self.connection(name),
+            Some(roster) => self.info_in(name, &updated, roster).map(|(info, _)| info),
+            None => Ok(self.info(name, &updated)),
         }
     }
 
@@ -608,13 +631,11 @@ impl Connections<'_> {
     }
 
     fn delete_password(&self, account: &str) -> Option<String> {
-        self.secrets.delete(account).err().map(|_| {
-            t!(
-                "engine.connection.password_cleanup_warning",
-                service = crate::secrets::KEYCHAIN_SERVICE,
-                account = account
-            )
-        })
+        self.secrets.delete(account).err().map(|_| Self::password_cleanup_warning(account))
+    }
+
+    fn password_cleanup_warning(account: &str) -> String {
+        t!("engine.connection.password_cleanup_warning", service = crate::secrets::KEYCHAIN_SERVICE, account = account)
     }
 
     fn retire_reports_for_id(&self, alias: &str, id: &str) -> Result<()> {
