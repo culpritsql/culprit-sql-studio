@@ -1,5 +1,6 @@
 //! Exercise cancellation on both sides of durable report writes and approved reads through the public MCP entry point.
 use super::*;
+use culprit_core::{Error, ErrorCode};
 use tokio::sync::Notify;
 
 struct PausedAnalysis {
@@ -159,12 +160,29 @@ async fn dropped_query_withdraws_approval_and_records_cleanup_failure() {
     }
 }
 
+const PRIVATE_READ_ERROR: &str = "private provider failure canary";
+
 struct PausedRead {
     replay: Replay,
     entered: Arc<Notify>,
     release: Arc<Notify>,
-    fail: bool,
+    refuse: bool,
+    steps: Arc<ReadSteps>,
 }
+#[derive(Default)]
+struct ReadSteps {
+    factories: std::sync::atomic::AtomicUsize,
+    classifications: std::sync::atomic::AtomicUsize,
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+impl ReadSteps {
+    fn counts(&self) -> [usize; 3] {
+        use std::sync::atomic::Ordering::SeqCst;
+        [self.factories.load(SeqCst), self.classifications.load(SeqCst), self.runs.load(SeqCst)]
+    }
+}
+
 #[async_trait]
 impl Provider for PausedRead {
     fn engine(&self) -> Engine {
@@ -182,11 +200,17 @@ impl Provider for PausedRead {
     async fn live(&self) -> Result<LiveState> {
         self.replay.live().await
     }
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+        self.steps.classifications.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.replay.statement_types(sql).await
+    }
     async fn run(&self, sql: &str, rows: usize) -> Result<ResultSet> {
+        self.steps.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.entered.notify_one();
         self.release.notified().await;
-        if self.fail {
-            return Err(culprit_core::Error::internal("private-provider-error"));
+        if self.refuse {
+            return Err(Error::database(ErrorCode::QueryFailed, culprit_core::error::DatabaseFailure::Other, None)
+                .attach_native_detail(PRIVATE_READ_ERROR.into()));
         }
         let mut result = self.replay.run(sql, rows).await?;
         result.messages.push("private-result".repeat(8192));
@@ -194,16 +218,31 @@ impl Provider for PausedRead {
     }
 }
 
-fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>, fail: bool) -> culprit_workspace::ProviderFactory {
+fn paused_read_factory(
+    entered: &Arc<Notify>,
+    release: &Arc<Notify>,
+    refuse: bool,
+) -> culprit_workspace::ProviderFactory {
+    counted_read_factory(entered, release, refuse, Arc::default())
+}
+
+fn counted_read_factory(
+    entered: &Arc<Notify>,
+    release: &Arc<Notify>,
+    refuse: bool,
+    steps: Arc<ReadSteps>,
+) -> culprit_workspace::ProviderFactory {
     let entered = entered.clone();
     let release = release.clone();
     let source = Arc::new(report());
     Arc::new(move |_: &_, _: _| {
+        steps.factories.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Box::new(PausedRead {
             replay: Replay { report: source.clone() },
             entered: entered.clone(),
             release: release.clone(),
-            fail,
+            refuse,
+            steps: steps.clone(),
         }) as Box<dyn Provider>)
     }) as culprit_workspace::ProviderFactory
 }
@@ -248,19 +287,19 @@ enum QueryGrantLoss {
 
 #[tokio::test]
 async fn approved_read_requires_query_at_dispatch() {
-    assert_approved_read_requires_current_query(None, false).await;
+    assert_approved_read_settlement(None, false).await;
 }
 
 #[tokio::test]
 async fn approved_read_requires_query_at_delivery() {
     for loss in [QueryGrantLoss::Stats, QueryGrantLoss::Off, QueryGrantLoss::Deleted, QueryGrantLoss::Replaced] {
         for provider_failed in [false, true] {
-            assert_approved_read_requires_current_query(Some(loss), provider_failed).await;
+            assert_approved_read_settlement(Some(loss), provider_failed).await;
         }
     }
 }
 
-async fn assert_approved_read_requires_current_query(loss: Option<QueryGrantLoss>, provider_failed: bool) {
+async fn assert_approved_read_settlement(loss: Option<QueryGrantLoss>, provider_failed: bool) {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let factory = paused_read_factory(&entered, &release, provider_failed);
@@ -328,6 +367,137 @@ async fn assert_approved_read_requires_current_query(loss: Option<QueryGrantLoss
         ws.set_agent_access(alias, AgentAccess::Off).unwrap();
     }
     assert_eq!(reply, super::call(&server, "run_query", args).await);
+}
+
+#[tokio::test]
+async fn approved_read_requires_query_at_dispatch_and_delivery() {
+    let start = &tokio::sync::Barrier::new(2);
+    let matrix = |during_read| async move {
+        tokio::time::timeout(Duration::from_secs(5), start.wait()).await.unwrap();
+        assert_approved_read_requires_current_query(during_read).await;
+    };
+    tokio::join!(matrix(false), matrix(true));
+}
+
+async fn assert_approved_read_requires_current_query(downgrade_during_read: bool) {
+    const NAME: &str = "replay-demo";
+    let args = json!({"connection": NAME, "sql": "SELECT 1"});
+    let phase = if downgrade_during_read { "delivery" } else { "dispatch" };
+    let baseline = fixture(&format!("query-grant-{phase}-hidden"));
+    let hidden_server = server(&baseline, Options::default());
+    baseline.ws.set_agent_access(NAME, AgentAccess::Stats).unwrap();
+    let (failed, stats) = call(&hidden_server, "run_query", args.clone()).await;
+    assert!(failed);
+    assert_eq!(stats["error"]["code"], "permission_denied");
+    baseline.ws.set_agent_access(NAME, AgentAccess::Off).unwrap();
+    let hidden = call(&hidden_server, "run_query", args.clone()).await;
+    assert!(hidden.0);
+    assert_eq!(hidden.1["error"]["code"], "not_found");
+    baseline.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+    assert_eq!(call(&hidden_server, "run_query", args.clone()).await, hidden);
+
+    let grants = [Some(AgentAccess::Stats), Some(AgentAccess::Off), None];
+    for grant in grants.into_iter().chain(downgrade_during_read.then_some(Some(AgentAccess::Query))) {
+        for refuse in [false, true] {
+            if grant == Some(AgentAccess::Query) && !refuse {
+                continue;
+            }
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let steps = Arc::new(ReadSteps::default());
+            let factory = counted_read_factory(&entered, &release, refuse, steps.clone());
+            let f = fixture_with_factory(&format!("query-grant-{phase}-{grant:?}-{refuse}"), Some(factory));
+            f.ws.set_agent_access(NAME, AgentAccess::Query).unwrap();
+            let server = server(&f, Options::default());
+            let mut query = Box::pin(call(&server, "run_query", args.clone()));
+            let request = tokio::select! {
+                reply = &mut query => panic!("{reply:?}"),
+                request = pending(&f.ws) => request,
+            };
+            if downgrade_during_read {
+                f.ws.decide_approval(&request.id, &request.hash, true).unwrap();
+                tokio::select! {
+                    reply = &mut query => panic!("{reply:?}"),
+                    ready = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => ready.unwrap(),
+                }
+            }
+            match grant {
+                // Even setting the same grant advances the saved route generation.
+                Some(AgentAccess::Query) => {}
+                Some(grant) => {
+                    f.ws.set_agent_access(NAME, grant).unwrap();
+                }
+                None => {
+                    f.ws.remove_connection(NAME).unwrap().report_retirement.unwrap();
+                }
+            }
+            if !downgrade_during_read {
+                // Both approval outcomes must be hidden after revocation.
+                f.ws.decide_approval(&request.id, &request.hash, !refuse).unwrap();
+            }
+            release.notify_one();
+            let reply = tokio::time::timeout(Duration::from_secs(5), query).await.unwrap();
+            let expected_steps = if downgrade_during_read { [1, 1, 1] } else { [0, 0, 0] };
+            assert_eq!(steps.counts(), expected_steps, "{phase}, grant={grant:?}, native error={refuse}");
+            if grant == Some(AgentAccess::Query) {
+                assert!(reply.0);
+                assert!(
+                    reply.1["error"]["native_detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.contains(PRIVATE_READ_ERROR))
+                );
+                continue;
+            }
+            assert!(!reply.1.to_string().contains(PRIVATE_READ_ERROR), "{reply:?}");
+            assert_eq!(reply, hidden, "grant={grant:?}, native error={refuse}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn approved_read_hides_a_real_outer_timeout_after_a_query_downgrade() {
+    const NAME: &str = "replay-demo";
+    async fn attempt(downgrade: bool) {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let steps = Arc::new(ReadSteps::default());
+        let factory = counted_read_factory(&entered, &release, false, steps.clone());
+        let f = fixture_with_factory(&format!("query-grant-timeout-{downgrade}"), Some(factory));
+        let args = json!({"connection": NAME, "sql": "SELECT 1"});
+        f.ws.set_agent_access(NAME, AgentAccess::Off).unwrap();
+        let server = server(&f, Options::default());
+        let hidden = call(&server, "run_query", args.clone()).await;
+        assert!(hidden.0);
+        f.ws.set_agent_access(NAME, AgentAccess::Query).unwrap();
+
+        let mut query = Box::pin(call(&server, "run_query", args));
+        let request = tokio::select! {
+            reply = &mut query => panic!("{reply:?}"),
+            request = pending(&f.ws) => request,
+        };
+        f.ws.decide_approval(&request.id, &request.hash, true).unwrap();
+        tokio::select! {
+            reply = &mut query => panic!("{reply:?}"),
+            ready = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => ready.unwrap(),
+        }
+        if downgrade {
+            f.ws.set_agent_access(NAME, AgentAccess::Stats).unwrap();
+        }
+
+        // Retain the native notification so only a real deadline can release the call.
+        let reply = tokio::time::timeout(Duration::from_secs(40), query).await.unwrap();
+        assert_eq!(steps.counts(), [1, 1, 1]);
+        if downgrade {
+            assert_eq!(reply, hidden);
+        } else {
+            assert!(reply.0);
+            assert_eq!(reply.1["error"]["code"], "timeout");
+            assert_eq!(reply.1["error"]["message"], culprit_core::t!("mcp.error.timeout"));
+            assert_eq!(reply.1["error"]["hint"], culprit_core::t!("mcp.error.timeout_hint"));
+        }
+    }
+
+    tokio::join!(attempt(false), attempt(true));
 }
 
 #[test]

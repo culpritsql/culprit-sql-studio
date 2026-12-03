@@ -1251,29 +1251,30 @@ impl CulpritMcp {
         }
         let approval =
             source.request_read_approval("run_query", statement, client, self.options.approval_timeout).await;
-        let current = self.publication_connection(&source, name)?;
-        if current.agent_access != AgentAccess::Query {
-            return Err(hidden_connection(name).into());
-        }
+        self.require_current_query_grant(&source, name)?;
         let (outcome, token) = approval?;
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
         }
         let token = token.ok_or_else(|| hidden_connection(name))?;
-        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_approved_read(statement, RUN_ROWS, &token))
-            .await
-            .map_err(|_| {
-                Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
-                    .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
-            });
-        match self.publication_connection(&source, name) {
-            Ok(row) if row.agent_access == AgentAccess::Query => {}
-            _ => {
-                culprit_workspace::RequestOperation::withhold_dispatched_statement();
-                return Err(hidden_connection(name).into());
-            }
+        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_approved_read(statement, RUN_ROWS, &token)).await;
+        if let Err(error) = self.require_current_query_grant(&source, name) {
+            culprit_workspace::RequestOperation::withhold_dispatched_statement();
+            return Err(error.into());
         }
-        Ok(view::result_set(&result??))
+        let result = result.map_err(|_| {
+            Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
+                .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
+        })?;
+        Ok(view::result_set(&result?))
+    }
+
+    fn require_current_query_grant(&self, source: &AgentRead<'_>, name: &str) -> Result<()> {
+        if self.publication_connection(source, name)?.agent_access == AgentAccess::Query {
+            Ok(())
+        } else {
+            Err(hidden_connection(name))
+        }
     }
 }
 
