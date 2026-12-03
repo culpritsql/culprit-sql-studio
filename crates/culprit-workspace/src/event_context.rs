@@ -251,9 +251,9 @@ impl Events<'_> {
     }
 
     pub(crate) async fn events_on(&self, route: &SavedRoute, request: &EventsRequest) -> Result<EventLog> {
+        let (start, end) = request.range()?;
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
-        let (start, end) = request.range()?;
         let mut notes = Vec::new();
         let events = self.events_in(route, engine, (start, end), request.cloud, &mut notes).await?;
         self.connections.require_current_route(route)?;
@@ -330,6 +330,26 @@ mod tests {
         ChangeEvent, Engine, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
         JobExecutionReference, JobExecutionStatus, telemetry::digest,
     };
+
+    #[tokio::test]
+    async fn invalid_event_range_is_refused_before_selecting_engine_policy() {
+        let home = tempfile::tempdir().unwrap();
+        let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+        let narrow = crate::Workspace::open_in(home.path(), std::sync::Arc::new(roster));
+        let full = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        full.add_connection_in(crate::NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
+        let expected = request.range().unwrap_err();
+        for workspace in [narrow, full] {
+            let error = workspace.events("orders", &request).await.unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+        }
+    }
 
     #[tokio::test]
     async fn stale_timeline_grant_cannot_read_the_replacements_marks() {
