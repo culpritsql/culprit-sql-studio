@@ -28,38 +28,57 @@ pub struct CompilationEvidence<'a> {
 }
 
 pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
+    qualify(input).map(QualifiedCompilation::explain)
+}
+
+/// A checked compiler snapshot with the selected definition receipts bound to its exact statements.
+pub struct QualifiedCompilation<'a> {
+    input: CompilationEvidence<'a>,
+    definitions: Option<definitions::Definitions<'a>>,
+    cases: Vec<BoundCompilation<'a>>,
+}
+
+pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_>> {
     validate_context(input.context)?;
     let definitions =
         input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
-    let mut cases = qualified_cases(input.observations, input.source, definitions.as_ref())?;
-    cases.sort_by(|left, right| left.observation.key.cmp(&right.observation.key));
-    let mut limitations = limitations(
-        input.observations,
-        input.source,
-        cases.iter().any(|case| case.recompile.is_some()),
-        cases.iter().any(|case| !case.statement.payload.is_available()),
-    );
-    if let Some(definitions) = &definitions {
-        definitions.append_limitations(&mut limitations);
+    let cases = bind_cases(input.observations, input.source, definitions.as_ref())?;
+    Ok(QualifiedCompilation { input, definitions, cases })
+}
+
+impl QualifiedCompilation<'_> {
+    pub fn explain(self) -> CompilationReport {
+        let Self { input, definitions, cases } = self;
+        let mut cases = cases.into_iter().map(BoundCompilation::interpret).collect::<Vec<_>>();
+        cases.sort_by(|left, right| left.observation.key.cmp(&right.observation.key));
+        let mut limitations = limitations(
+            input.observations,
+            input.source,
+            cases.iter().any(|case| case.recompile.is_some()),
+            cases.iter().any(|case| !case.statement.payload.is_available()),
+        );
+        if let Some(definitions) = &definitions {
+            definitions.append_limitations(&mut limitations);
+        }
+        CompilationReport {
+            source_state: input.source.map(|source| source.state),
+            source_reason: input.source.and_then(|source| source.reason_text().map(str::to_owned)),
+            title: t!("view.compilation.title"),
+            summary: if input.observations.is_empty() {
+                t!("view.compilation.summary.empty")
+            } else {
+                t!(
+                    "view.compilation.summary.entries",
+                    n = input.observations.len(),
+                    count = format::digits(input.observations.len().to_string())
+                )
+            },
+            limitations,
+            entries: cases.into_iter().map(render).collect(),
+            definition_read: definitions.as_ref().map(|definitions| Box::new(definitions.report())),
+            comparison: None,
+        }
     }
-    Ok(CompilationReport {
-        source_state: input.source.map(|source| source.state),
-        source_reason: input.source.and_then(|source| source.reason_text().map(str::to_owned)),
-        title: t!("view.compilation.title"),
-        summary: if input.observations.is_empty() {
-            t!("view.compilation.summary.empty")
-        } else {
-            t!(
-                "view.compilation.summary.entries",
-                n = input.observations.len(),
-                count = format::digits(input.observations.len().to_string())
-            )
-        },
-        limitations,
-        entries: cases.into_iter().map(render).collect(),
-        definition_read: definitions.as_ref().map(|definitions| Box::new(definitions.report())),
-        comparison: None,
-    })
 }
 
 pub(crate) fn limitations(
@@ -108,14 +127,37 @@ pub(crate) fn cases<'a>(
     observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<QueryCompilation<'a>>> {
-    qualified_cases(observations, source, None)
+    Ok(bind_cases(observations, source, None)?.into_iter().map(BoundCompilation::interpret).collect())
 }
 
-fn qualified_cases<'a>(
+struct BoundCompilation<'a> {
+    observation: &'a culprit_core::Observation,
+    native: &'a MssqlQueryCompilation,
+    binding: Option<super::query_store_definitions::QueryStoreDefinitionBinding<'a>>,
+    count: u64,
+    first_compile_at: String,
+}
+
+impl<'a> BoundCompilation<'a> {
+    fn interpret(self) -> QueryCompilation<'a> {
+        let Self { observation, native, binding, count, first_compile_at } = self;
+        let (statement, recompile) = match binding {
+            Some(binding) => {
+                let statement = definitions::Statement::from_binding(native, binding);
+                let recompile = policy::with_statement(native, statement.payload, statement.origin);
+                (statement, recompile)
+            }
+            None => (definitions::Statement::captured(native), repeated_recompile(native)),
+        };
+        QueryCompilation { observation, native, count, first_compile_at, recompile, statement }
+    }
+}
+
+fn bind_cases<'a>(
     observations: &[&'a culprit_core::Observation],
     source: Option<&SourceOutcome>,
     definitions: Option<&definitions::Definitions<'a>>,
-) -> Result<Vec<QueryCompilation<'a>>> {
+) -> Result<Vec<BoundCompilation<'a>>> {
     if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
         || !source_coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
     {
@@ -134,22 +176,13 @@ fn qualified_cases<'a>(
             else {
                 return Err(locate_error!(invalid()));
             };
-            let statement = definitions
-                .map(|definitions| definitions.resolve(native))
-                .transpose()?
-                .unwrap_or_else(|| definitions::Statement::captured(native));
-            let recompile = if definitions.is_some() {
-                policy::with_statement(native, statement.payload, statement.origin)
-            } else {
-                repeated_recompile(native)
-            };
-            Ok(QueryCompilation {
+            let binding = definitions.map(|definitions| definitions.bind(native)).transpose()?;
+            Ok(BoundCompilation {
                 observation,
                 native,
+                binding,
                 count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
                 first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
-                recompile,
-                statement,
             })
         })
         .collect()

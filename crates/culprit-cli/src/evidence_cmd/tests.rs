@@ -4,6 +4,7 @@ mod rowgroups_backup;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
+mod admission;
 mod compilation_definitions;
 mod completed_spills;
 mod configured_log_rates;

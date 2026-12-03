@@ -19,7 +19,20 @@ pub fn from_original(
     rows: &[(&ExportedRecord, u32)],
     read_complete: bool,
 ) -> Result<IncidentHistoryReport> {
+    from_original_impl(source, original, rows, read_complete, None)
+}
+
+pub(crate) fn from_original_impl(
+    source: &CollectionDescription,
+    original: &DiagnosticCaptureRef,
+    rows: &[(&ExportedRecord, u32)],
+    read_complete: bool,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<IncidentHistoryReport> {
     let revisions = bind_original(source, original, rows, read_complete)?;
+    if let Some(roster) = roster {
+        culprit_evidence::original_projection::admit_records_in(source, rows.iter().map(|(row, _)| *row), roster)?;
+    }
     let selected = revisions
         .iter()
         .map(|(revision, reference)| HistoryRevision { revision, original: Some(reference) })

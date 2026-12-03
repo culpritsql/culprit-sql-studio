@@ -209,7 +209,29 @@ impl<'a> Assembly<'a> {
     }
     async fn finish(&mut self, request: &IncidentRequest) -> Result<IncidentReadReport> {
         let relationships = self.authenticate_ancestry().await?;
+        self.admit_retained()?;
+        for capture in self.captures.values() {
+            admit_capture(capture, self.session.roster())?;
+        }
         self.report(request, relationships)
+    }
+
+    fn admit_retained(&self) -> Result<()> {
+        self.session.check()?;
+        let roster = self.session.roster();
+        for metadata in self.metadata.values() {
+            roster.admit_value(metadata.source())?;
+        }
+        for incident in self.incidents.values() {
+            roster.admit_value(incident)?;
+        }
+        for revision in self.revisions.values() {
+            roster.admit_value(&revision.row)?;
+        }
+        for analysis in self.analyses.values() {
+            roster.admit_value(analysis)?;
+        }
+        Ok(())
     }
 
     async fn authenticate_ancestry(&mut self) -> Result<Vec<IncidentEvidenceRelationship>> {
@@ -442,6 +464,14 @@ impl<'a> Assembly<'a> {
             }
         }
     }
+}
+
+fn admit_capture(capture: &EvidenceCapture, roster: &Roster) -> Result<()> {
+    culprit_evidence::original_projection::admit_records_in(
+        capture.source(),
+        capture.records().iter().map(|row| row.row()),
+        roster,
+    )
 }
 fn same_revision(
     revision: &DiagnosticRevision,

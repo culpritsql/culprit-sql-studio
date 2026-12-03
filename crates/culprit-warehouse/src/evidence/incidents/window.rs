@@ -174,6 +174,8 @@ impl<'a> SelectedWindow<'a> {
     }
 
     async fn read(mut self, service: &EvidenceService) -> Result<WarehouseWindowReport> {
+        self.assembly.admit_retained()?;
+        service.roster.admit_value(&self.published)?;
         let captures = self.assembly.captures.values().cloned().collect::<Vec<_>>();
         let (workload, telemetry) = match self.request.view {
             WarehouseWindowView::CompatibleWorkload => {
@@ -199,22 +201,13 @@ impl<'a> SelectedWindow<'a> {
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
             WarehouseWindowView::PublishedAnswers => {
-                for metadata in self.assembly.metadata.values() {
-                    service.roster.require(&metadata.source().target.engine())?;
-                }
                 for capture in captures {
-                    service.roster.require(&capture.source().target.engine())?;
+                    super::admit_capture(&capture, service.roster())?;
                 }
                 (WindowWorkload::NotRequested, None)
             }
         };
-        service.roster.admit_value(&self.published)?;
-        for incident in self.assembly.incidents.values() {
-            service.roster.admit_value(incident)?;
-        }
-        for revision in self.assembly.revisions.values() {
-            service.roster.admit_value(&revision.row)?;
-        }
+        published::place(&self.assembly, &mut self.published, &mut self.gaps, &self.request.window)?;
         let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
         let mut report = WarehouseWindowReport {
             request: self.request,

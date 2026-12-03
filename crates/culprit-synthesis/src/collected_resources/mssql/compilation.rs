@@ -12,6 +12,24 @@ pub fn compilation(
     baseline: Option<&EvidenceCapture>,
     definitions: Option<&EvidenceCapture>,
 ) -> Result<CollectedCompilationAnalysis> {
+    compilation_impl(capture, baseline, definitions, None)
+}
+
+pub fn compilation_in(
+    capture: &EvidenceCapture,
+    baseline: Option<&EvidenceCapture>,
+    definitions: Option<&EvidenceCapture>,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedCompilationAnalysis> {
+    compilation_impl(capture, baseline, definitions, Some(roster))
+}
+
+fn compilation_impl(
+    capture: &EvidenceCapture,
+    baseline: Option<&EvidenceCapture>,
+    definitions: Option<&EvidenceCapture>,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedCompilationAnalysis> {
     if baseline.is_some_and(|baseline| baseline.range_id() == capture.range_id())
         || definitions.is_some_and(|definitions| {
             definitions.range_id() == capture.range_id()
@@ -35,23 +53,16 @@ pub fn compilation(
         source: Some(&source),
         definitions: definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence),
     };
-    let mut report = culprit_checks::compilation::explain(evidence)
+    let qualified = culprit_checks::compilation::qualify(evidence)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    if let Some(baseline) = baseline {
-        let before = CapturedState::new(baseline, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
-        if before.database()?.engine != Engine::Mssql {
-            return Err(DeliveryProblem::UnsupportedSchema.error());
+    let selected_baseline = baseline.map(select_baseline).transpose()?;
+    if let Some(roster) = roster {
+        for selected in std::iter::once(capture).chain(baseline).chain(definitions) {
+            admit_selected(selected, roster)?;
         }
-        before.bounds()?;
-        let before_rows = before.rows()?;
-        let before_source = before.outcome(before_rows.len())?;
-        let previous = CompilationBaseline::from_observations(
-            &before.coverage.source,
-            Some(NativeReadContext::from_snapshot(baseline.source())?),
-            Some(before_source.state),
-            &before_rows,
-            None,
-        )?;
+    }
+    let mut report = qualified.explain();
+    if let Some(previous) = selected_baseline {
         report.comparison = Some(
             culprit_checks::compilation::compare(evidence, &previous)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
@@ -63,4 +74,21 @@ pub fn compilation(
         definition_context: definitions.map(|capture| Box::new(crate::collected_context::from_capture(capture))),
         report,
     })
+}
+
+fn select_baseline(baseline: &EvidenceCapture) -> Result<CompilationBaseline> {
+    let before = CapturedState::new(baseline, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation))?;
+    if before.database()?.engine != Engine::Mssql {
+        return Err(DeliveryProblem::UnsupportedSchema.error());
+    }
+    before.bounds()?;
+    let rows = before.rows()?;
+    let source = before.outcome(rows.len())?;
+    CompilationBaseline::from_observations(
+        &before.coverage.source,
+        Some(NativeReadContext::from_snapshot(baseline.source())?),
+        Some(source.state),
+        &rows,
+        None,
+    )
 }

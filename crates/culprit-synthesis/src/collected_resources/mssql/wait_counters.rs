@@ -6,6 +6,20 @@ use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn wait_counters(capture: &EvidenceCapture) -> Result<CollectedWaitCounterAnalysis> {
+    wait_counters_impl(capture, None)
+}
+
+pub fn wait_counters_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedWaitCounterAnalysis> {
+    wait_counters_impl(capture, Some(roster))
+}
+
+fn wait_counters_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedWaitCounterAnalysis> {
     let sources = CapturedState::sources_for(
         capture,
         SnapshotDataset::Mssql(MssqlDataset::WaitCounters),
@@ -21,7 +35,14 @@ pub fn wait_counters(capture: &EvidenceCapture) -> Result<CollectedWaitCounterAn
         .collect();
     let read = WaitCounterSnapshot::from_source(capture.source(), observations, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = culprit_checks::wait_counters::explain(&read, capture.source().target.engine())
+    let engine = match roster {
+        Some(roster) => {
+            roster.admit_value(&(capture.source(), &read))?;
+            roster.require(&capture.source().target.engine())?.id()
+        }
+        None => capture.source().target.engine(),
+    };
+    let report = culprit_checks::wait_counters::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedWaitCounterAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

@@ -3,6 +3,23 @@ use culprit_core::{CollectedSourceOverheadAnalysis, Result, SourceOverheadEviden
 use culprit_evidence::analytical::evidence::EvidenceCaptureMetadata;
 
 pub fn source_overhead(metadata: &EvidenceCaptureMetadata) -> Result<CollectedSourceOverheadAnalysis> {
+    source_overhead_impl(metadata, None)
+}
+
+pub fn source_overhead_in(
+    metadata: &EvidenceCaptureMetadata,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedSourceOverheadAnalysis> {
+    source_overhead_impl(metadata, Some(roster))
+}
+
+fn source_overhead_impl(
+    metadata: &EvidenceCaptureMetadata,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedSourceOverheadAnalysis> {
+    if let Some(roster) = roster {
+        roster.admit_value(metadata.source())?;
+    }
     let evidence = SourceOverheadEvidence {
         capture: metadata.capture().clone(),
         engine: Some(metadata.source().target.engine()),

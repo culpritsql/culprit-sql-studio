@@ -5,6 +5,20 @@ use culprit_core::locate_error;
 use culprit_core::telemetry::MysqlDataset;
 
 pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryParticipantsAnalysis> {
+    session_memory_impl(capture, None)
+}
+
+pub fn session_memory_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedMemoryParticipantsAnalysis> {
+    session_memory_impl(capture, Some(roster))
+}
+
+fn session_memory_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedMemoryParticipantsAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mysql(MysqlDataset::SessionMemory))?;
     input.shared(&[SharedResourceKind::Instance])?;
     let bounds = input.bounds()?;
@@ -27,6 +41,9 @@ pub fn session_memory(capture: &EvidenceCapture) -> Result<CollectedMemoryPartic
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
+    if let Some(roster) = roster {
+        admit_selected(capture, roster)?;
+    }
     let report = culprit_checks::session_memory::explain(&observations, Some(&source))?;
     Ok(CollectedMemoryParticipantsAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

@@ -12,7 +12,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
     }
     let definitions =
         input.definitions.map(|definitions| definitions::Definitions::new(input.context, definitions)).transpose()?;
-    let cases = qualified_cases(input.observations, input.source, definitions.as_ref())?;
+    let cases = bind_cases(input.observations, input.source, definitions.as_ref())?;
     let mut report = empty_report(previous);
     let Some(source) = input.source else {
         return Ok(unavailable(report, Issue::SourceUnavailable));
@@ -48,7 +48,7 @@ pub fn compare(input: CompilationEvidence<'_>, previous: &CompilationBaseline) -
     let current_keys: BTreeSet<_> = cases.iter().map(|case| case.observation.key.as_str()).collect();
     report.missing_after = previous.keys().filter(|key| !current_keys.contains(**key)).count() as u32;
     let mut estimated_work = false;
-    for case in cases {
+    for case in cases.into_iter().map(BoundCompilation::interpret) {
         let Some(before_point) = previous.get(case.observation.key.as_str()) else {
             report.missing_before += 1;
             continue;

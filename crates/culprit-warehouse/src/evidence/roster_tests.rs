@@ -329,6 +329,67 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
 }
 
 #[tokio::test]
+async fn publication_ancestry_is_admitted_before_native_clock_placement() {
+    use culprit_evidence::analytical::test_support::{self, BlockingCase};
+    let (parent, records) = test_support::blocking_evidence(BlockingCase::Matched);
+    let original =
+        ReadOnlyFixture::capture_at(parent.clone(), records, 770_031, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z")
+            .await;
+    let (mut source, mut output) = test_support::empty_derived_diagnosis_output(false);
+    let observation =
+        output.description.inputs.iter_mut().find(|input| input.role == DerivedInputRole::Observation).unwrap();
+    observation.capture = DiagnosticCaptureRef {
+        capture: original.manifest.capture.clone(),
+        manifest_sha256: original.manifest.capture_manifest_sha256.clone(),
+        source_scope_id: parent.captured_range().unwrap().scope_id,
+    };
+    output.description.analysis_id = output.description.expected_analysis_id().unwrap();
+    source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
+    let capture =
+        original.append(source.clone(), vec![], 770_032, "2020-01-01T12:05:00Z", "2020-01-01T12:05:01Z").await;
+    let (mut service, _) = service_for(capture).await;
+    let (missing, _) = service_for(
+        ReadOnlyFixture::capture_at(source, vec![], 770_032, "2020-01-01T12:05:00Z", "2020-01-01T12:05:01Z").await,
+    )
+    .await;
+    let token = CollectionCancellation::default();
+    let budget = EvidenceReadBudget::default();
+    for view in [WarehouseWindowView::PublishedAnswers, WarehouseWindowView::CompatibleWorkload] {
+        service.roster = Arc::new(builtin_roster());
+        let query = |resource| WarehouseWindowQuery {
+            resource,
+            window: PublishedResourceWindow {
+                from: "2020-01-01T12:00:00Z".into(),
+                until: "2020-01-01T13:00:00Z".into(),
+            },
+            as_of: "2020-01-01T13:00:00Z".into(),
+            view,
+            page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+            after: None,
+        };
+        let reports = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
+        let request = query(reports.resources[0].selector.clone());
+        let selection =
+            super::incidents::window::select(&service, &request, budget, service.session(budget, &token).unwrap())
+                .await
+                .unwrap();
+        assert!(matches!(selection.published()[0].native_clock, WindowNativeClock::Unknown));
+        drop(selection);
+        let report = service.window(&request, budget, &token).await.unwrap();
+        assert!(!matches!(report.published[0].native_clock, WindowNativeClock::Unknown));
+        service.roster = Arc::new(Roster::new([Engine::Mssql]).unwrap());
+        let expected = service.roster.require(&Engine::Postgres).unwrap_err();
+        let refusal = service.window(&request, budget, &token).await.unwrap_err();
+        assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
+
+        let reports = missing.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
+        let absent = missing.window(&query(reports.resources[0].selector.clone()), budget, &token).await.unwrap();
+        assert!(matches!(absent.published[0].native_clock, WindowNativeClock::Unknown));
+        assert!(!absent.published[0].read_complete);
+    }
+}
+
+#[tokio::test]
 async fn missing_positive_detail_is_refused_before_compatible_workload_admission() {
     let (mut service, _) = archive(Engine::Mssql, Some(MALFORMED_SHOWPLAN)).await;
     let token = CollectionCancellation::default();

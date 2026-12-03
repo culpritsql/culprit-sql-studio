@@ -2,7 +2,94 @@
 //! The public projection interface is not a proof/capability and invents no warehouse range.
 use crate::analytical::evidence::EvidenceCapture;
 use culprit_core::locate_error;
-use culprit_core::{Result, collected_analysis::EvidenceGap, telemetry::*};
+use culprit_core::{
+    EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
+    collected_analysis::EvidenceGap, telemetry::*,
+};
+
+#[derive(culprit_core::EngineOwners)]
+#[engine_owners(api = culprit_core, owner = Self::admission_owner)]
+struct OriginalRowOwners<'a> {
+    engine: EngineId,
+    record: &'a TelemetryRecord,
+}
+
+impl OriginalRowOwners<'_> {
+    fn admission_owner(&self) -> Option<EngineId> {
+        Some(self.engine)
+    }
+}
+
+/// Admit the selected rows after the reader has authenticated their receipt and membership.
+pub fn admit_records_in<'a>(
+    source: &CollectionDescription,
+    rows: impl IntoIterator<Item = &'a ExportedRecord>,
+    roster: &Roster,
+) -> Result<()> {
+    let mut owners = OriginalOwners::default();
+    owners.include(source, rows)?;
+    owners.admit(roster)
+}
+
+/// Complete the structural walk over all selected originals before disclosing a roster refusal.
+#[derive(Default)]
+pub struct OriginalOwners(Vec<EngineId>);
+
+impl OriginalOwners {
+    pub fn include<'a>(
+        &mut self,
+        source: &CollectionDescription,
+        rows: impl IntoIterator<Item = &'a ExportedRecord>,
+    ) -> Result<()> {
+        self.inspect(source)?;
+        let engine = source.target.engine();
+        for row in rows {
+            self.inspect(&OriginalRowOwners { engine, record: &row.record })?;
+        }
+        Ok(())
+    }
+
+    fn inspect(&mut self, value: &impl EngineOwners<EngineId>) -> Result<()> {
+        OwnerVisitor::walk(value, &mut |id| {
+            if !self.0.contains(id) {
+                self.0.push(*id);
+            }
+            true
+        })
+        .map_err(|error| match error {
+            OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
+            _ => EngineRefusal::InvalidSource,
+        })?;
+        Ok(())
+    }
+
+    pub fn admit(self, roster: &Roster) -> Result<()> {
+        for owner in self.0 {
+            roster.require(&owner)?;
+        }
+        Ok(())
+    }
+
+    pub fn agree_with(&self, owner: EngineId) -> bool {
+        self.0.iter().all(|id| *id == owner)
+    }
+}
+
+/// A native original can speak for its own family, even when the roster admits the foreign family too.
+pub fn admit_native_records_in<'a>(
+    source: &CollectionDescription,
+    rows: impl IntoIterator<Item = &'a ExportedRecord>,
+    roster: &Roster,
+) -> Result<()> {
+    roster.admit_value(source)?;
+    let engine = source.target.engine();
+    for row in rows {
+        let value = OriginalRowOwners { engine, record: &row.record };
+        roster.admit_value(&value)?;
+        culprit_core::OwnerVisitor::walk(&value, &mut |id| *id == engine).map_err(|_| locate_error!(invalid()))?;
+    }
+    Ok(())
+}
 
 pub struct OriginalProjectionRecord<'a> {
     row: &'a ExportedRecord,
@@ -163,4 +250,35 @@ impl EvidenceCapture {
 }
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{Engine, OwnerWalkResult};
+
+    struct NestedRow(u16);
+
+    impl EngineOwners<EngineId> for NestedRow {
+        fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
+            if self.0 == 0 {
+                visitor.claim(&Engine::Mssql)
+            } else {
+                visitor.descend(|visitor| Self(self.0 - 1).visit_engine_owners(visitor))
+            }
+        }
+    }
+
+    #[test]
+    fn a_later_structural_owner_walk_failure_precedes_roster_membership() {
+        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+            let mut owners = OriginalOwners::default();
+            let result = owners
+                .inspect(&NestedRow(0))
+                .and_then(|_| owners.inspect(&NestedRow(256)))
+                .and_then(|_| owners.admit(&roster));
+            let expected = culprit_core::Error::from(EngineRefusal::DepthLimit);
+            assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
+        }
+    }
 }

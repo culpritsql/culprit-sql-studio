@@ -30,10 +30,10 @@ impl<'a> Definitions<'a> {
             limitations.push(t!("view.compilation.statement.limit.partial"));
         }
     }
-    pub(super) fn resolve(&self, native: &'a MssqlQueryCompilation) -> Result<Statement<'a>> {
+    pub(super) fn bind(&self, native: &'a MssqlQueryCompilation) -> Result<QueryStoreDefinitionBinding<'a>> {
         let binding = self.index.resolve(Some(&native.identity), None)?;
         let QueryStoreDefinitionBinding::Matched(row) = binding else {
-            return Ok(Statement::without_definition(native, binding.state()));
+            return Ok(binding);
         };
         let definition = row.definition;
         if matches!((&native.statement,&definition.sql),
@@ -44,20 +44,7 @@ impl<'a> Definitions<'a> {
         {
             return Err(locate_error!(invalid()));
         }
-        if native.statement.is_available() {
-            return Ok(Statement::captured(native));
-        }
-        Ok(Statement {
-            payload: &definition.sql,
-            origin: definition.origin,
-            report: Some(Box::new(statement_report(
-                QueryStoreStatementBinding::Matched,
-                &definition.sql,
-                definition.origin,
-                definition.monitoring_template_id.clone(),
-                Some(row.reference.clone()),
-            ))),
-        })
+        Ok(QueryStoreDefinitionBinding::Matched(row))
     }
 }
 
@@ -67,6 +54,26 @@ pub(super) struct Statement<'a> {
     pub(super) report: Option<Box<QueryStoreStatementExplanation>>,
 }
 impl<'a> Statement<'a> {
+    pub(super) fn from_binding(native: &'a MssqlQueryCompilation, binding: QueryStoreDefinitionBinding<'a>) -> Self {
+        let QueryStoreDefinitionBinding::Matched(row) = binding else {
+            return Self::without_definition(native, binding.state());
+        };
+        if native.statement.is_available() {
+            return Self::captured(native);
+        }
+        let definition = row.definition;
+        Self {
+            payload: &definition.sql,
+            origin: definition.origin,
+            report: Some(Box::new(statement_report(
+                QueryStoreStatementBinding::Matched,
+                &definition.sql,
+                definition.origin,
+                definition.monitoring_template_id.clone(),
+                Some(row.reference.clone()),
+            ))),
+        }
+    }
     pub(super) fn captured(native: &'a MssqlQueryCompilation) -> Self {
         let recorded =
             !matches!(native.statement, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });

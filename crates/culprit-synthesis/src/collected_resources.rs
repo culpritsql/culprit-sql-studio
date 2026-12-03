@@ -8,9 +8,9 @@ use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceFamily};
 mod incident_history;
 mod mssql;
 mod mysql;
-pub use incident_history::incident_history;
+pub use incident_history::{incident_history, incident_history_in};
 mod source_overhead;
-pub use source_overhead::source_overhead;
+pub use source_overhead::{source_overhead, source_overhead_in};
 pub mod state;
 use state::CapturedState;
 pub use state::read_outcome;
@@ -38,7 +38,7 @@ pub use cdc::cdc;
 pub use cleanup::cleanup;
 pub use completed_spills::completed_spills;
 pub use instance_resources::{instance_resources, process_cpu_interval};
-pub use mssql::compilation::compilation;
+pub use mssql::compilation::{compilation, compilation_in};
 use mssql::compiler_admission;
 use mssql::completed_spills;
 use mssql::database_properties;
@@ -59,20 +59,20 @@ mod counter_ratios;
 pub use compiler_admission::compiler_admission;
 pub use counter_ratios::counter_ratios;
 use mssql::performance_counters;
-pub use mssql::wait_counters::wait_counters;
+pub use mssql::wait_counters::{wait_counters, wait_counters_in};
 pub use performance_counters::{performance_counters, performance_counters_in};
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress;
 mod maintenance_blocking;
-pub use maintenance_blocking::maintenance_blocking;
+pub use maintenance_blocking::{maintenance_blocking, maintenance_blocking_in};
 mod current_request_work;
 pub use current_request_work::current_request_work;
 pub mod jobs;
-pub use jobs::jobs;
+pub use jobs::{jobs, jobs_in};
 mod replication;
 use mssql::configured_log_rates;
 pub use replication::explain_read as explain_replication_read;
-pub use replication::replication;
+pub use replication::{replication, replication_in};
 mod connection_outcomes;
 pub use configured_log_rates::configured_log_rates;
 pub use connection_outcomes::connection_outcomes;
@@ -83,9 +83,9 @@ pub use maintenance::maintenance;
 use mssql::page_waits;
 use mssql::request_memory;
 use mysql::session_memory;
-pub use page_waits::page_waits;
+pub use page_waits::{page_waits, page_waits_in};
 pub use request_memory::{request_memory, request_memory_in};
-pub use session_memory::session_memory;
+pub use session_memory::{session_memory, session_memory_in};
 pub mod page_server_reads;
 pub use page_server_reads::page_server_reads;
 pub mod query_wait_fragments;
@@ -103,7 +103,7 @@ use mssql::task_space;
 pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_grants::statement_grants;
 pub use statement_work::{statement_work, statement_work_in};
-pub use task_space::task_space;
+pub use task_space::{task_space, task_space_in};
 
 pub use mssql::memory_failures::{memory_failures, memory_failures_from_original};
 fn native_failures_target(
@@ -130,17 +130,38 @@ fn native_failures_target(
 /// Only exact declared operational rows from this authenticated capture are admitted. Current sessions and
 /// neighboring captures are never consulted to fill missing query, resource-owner or native-clock information.
 pub fn native_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
+    native_failures_impl(capture, None)
+}
+
+pub fn native_failures_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedRetainedFailureAnalysis> {
+    native_failures_impl(capture, Some(roster))
+}
+
+fn native_failures_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedRetainedFailureAnalysis> {
     if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     native_failures_target(capture.source())?;
     let original = capture.verified_original()?;
-    let report = native_failures_from_original(&original)?;
+    let report = native_failures_from_original_impl(&original, roster)?;
     Ok(CollectedRetainedFailureAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
 
 pub fn native_failures_from_original(
     original: &dyn culprit_evidence::original_projection::OriginalProjection,
+) -> Result<culprit_core::RetainedFailureReport> {
+    native_failures_from_original_impl(original, None)
+}
+
+fn native_failures_from_original_impl(
+    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    roster: Option<&culprit_core::Roster>,
 ) -> Result<culprit_core::RetainedFailureReport> {
     let source = original.source();
     let (native, resource) = native_failures_target(source)?;
@@ -166,8 +187,16 @@ pub fn native_failures_from_original(
         }
         observations.push(observation.clone());
     }
+    let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
+    let engine = match roster {
+        Some(roster) => {
+            roster.admit_value(&(source, &observations))?;
+            roster.require(&source.target.engine())?.id()
+        }
+        None => source.target.engine(),
+    };
     let evidence = culprit_core::facts::EngineFact::native_failures_from_observations(
-        source.target.engine(),
+        engine,
         coverage.source.clone(),
         native.observed_from.clone(),
         native.observed_until.clone(),
@@ -175,7 +204,6 @@ pub fn native_failures_from_original(
         &observations,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
     let mut report = culprit_checks::native_failures::explain(&evidence, Some(&source_outcome))?;
     report.qualify_incident_input(source);
     Ok(report)
@@ -183,6 +211,22 @@ pub fn native_failures_from_original(
 
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
+}
+
+fn admit_selected(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<()> {
+    admit_captures_in(std::iter::once(capture), roster)
+}
+
+/// Admit the selected captures as one operation after selection, before presentation.
+pub fn admit_captures_in<'a>(
+    captures: impl IntoIterator<Item = &'a EvidenceCapture>,
+    roster: &culprit_core::Roster,
+) -> Result<()> {
+    let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
+    for capture in captures {
+        owners.include(capture.source(), capture.records().iter().map(|row| row.row()))?;
+    }
+    owners.admit(roster)
 }
 
 mod query_store_definitions;

@@ -149,7 +149,9 @@ impl EvidenceService {
         cancellation: &CollectionCancellation,
     ) -> Result<EvidenceCapture> {
         request.validate()?;
-        self.session(request.budget, cancellation)?.read(&request.range_id, &request.families).await
+        let capture = self.session(request.budget, cancellation)?.read(&request.range_id, &request.families).await?;
+        culprit_synthesis::collected_resources::admit_captures_in([&capture], self.roster())?;
+        Ok(capture)
     }
 
     /// Related captures share one allowance and deadline. Failure closes the session; retries require a new action.

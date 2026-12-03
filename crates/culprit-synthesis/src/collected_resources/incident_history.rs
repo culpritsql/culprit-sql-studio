@@ -4,6 +4,20 @@ use culprit_core::collected_resource_analysis::CollectedIncidentHistoryAnalysis;
 use culprit_core::locate_error;
 
 pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHistoryAnalysis> {
+    incident_history_impl(capture, None)
+}
+
+pub fn incident_history_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedIncidentHistoryAnalysis> {
+    incident_history_impl(capture, Some(roster))
+}
+
+fn incident_history_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedIncidentHistoryAnalysis> {
     references::validate_capture(capture)?;
     if capture.families() != [EvidenceFamily::OperationalSamples] {
         return Err(locate_error!(invalid()));
@@ -21,8 +35,13 @@ pub fn incident_history(capture: &EvidenceCapture) -> Result<CollectedIncidentHi
             Ok((row.row(), reference.row_ordinal))
         })
         .collect::<Result<Vec<_>>>()?;
-    let report =
-        crate::incident_history::from_original(capture.source(), &original, &rows, capture.is_read_complete())?;
+    let report = crate::incident_history::from_original_impl(
+        capture.source(),
+        &original,
+        &rows,
+        capture.is_read_complete(),
+        roster,
+    )?;
     Ok(CollectedIncidentHistoryAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

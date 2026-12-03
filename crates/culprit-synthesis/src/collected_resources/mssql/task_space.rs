@@ -5,6 +5,17 @@ use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysis> {
+    task_space_impl(capture, None)
+}
+
+pub fn task_space_in(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedTaskSpaceAnalysis> {
+    task_space_impl(capture, Some(roster))
+}
+
+fn task_space_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedTaskSpaceAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::TaskSpace))?;
     let database = input.database()?;
     let bounds = input.bounds()?;
@@ -31,6 +42,9 @@ pub fn task_space(capture: &EvidenceCapture) -> Result<CollectedTaskSpaceAnalysi
         })
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome(observations.len())?;
+    if let Some(roster) = roster {
+        admit_selected(capture, roster)?;
+    }
     let report = culprit_checks::task_space::explain(&observations, Some(&source))?;
     Ok(CollectedTaskSpaceAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

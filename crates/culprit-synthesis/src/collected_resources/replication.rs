@@ -5,13 +5,27 @@ use culprit_core::collected_resource_analysis::CollectedReplicationAnalysis;
 use culprit_core::locate_error;
 
 pub fn replication(capture: &EvidenceCapture) -> Result<CollectedReplicationAnalysis> {
+    replication_impl(capture, None)
+}
+
+pub fn replication_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedReplicationAnalysis> {
+    replication_impl(capture, Some(roster))
+}
+
+fn replication_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedReplicationAnalysis> {
     let inputs = CapturedState::sources_for(capture, SnapshotDataset::Replication, EvidenceFamily::ReplicationSamples)?;
     let mut rows = Vec::new();
     for input in inputs {
         let selected = input.replication()?;
         rows.extend(selected.into_iter().cloned());
     }
-    let report = explain_read(capture.source(), rows, capture.is_read_complete())?;
+    let report = explain_read_impl(capture.source(), rows, capture.is_read_complete(), roster)?;
     Ok(CollectedReplicationAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
 
@@ -21,8 +35,20 @@ pub fn explain_read(
     rows: Vec<ReplicationObservation>,
     read_complete: bool,
 ) -> Result<culprit_core::ReplicationReport> {
+    explain_read_impl(source, rows, read_complete, None)
+}
+
+fn explain_read_impl(
+    source: &CollectionDescription,
+    rows: Vec<ReplicationObservation>,
+    read_complete: bool,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<culprit_core::ReplicationReport> {
     let snapshot = ReplicationSnapshot::from_source(source, rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    if let Some(roster) = roster {
+        roster.admit_value(&(source, &snapshot))?;
+    }
     culprit_checks::replication::explain(&snapshot, read_complete)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }

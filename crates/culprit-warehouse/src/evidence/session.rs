@@ -71,6 +71,10 @@ impl<'a> EvidenceSession<'a> {
         &self.metrics
     }
 
+    pub(super) fn roster(&self) -> &culprit_core::Roster {
+        self.service.roster()
+    }
+
     fn fence(&self) -> ReadFence {
         ReadFence { cancellation: self.cancellation.clone(), deadline: self.deadline }
     }
