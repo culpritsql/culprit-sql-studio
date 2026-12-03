@@ -29,7 +29,7 @@ async fn original_file_owner_reports_setup_but_keeps_direct_statements_explicitl
     assert_eq!(reader.shutdown(), SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert!(matches!(summary.coverage, ProviderReadCoverage::Partial { .. }));
     assert_eq!(summary.readers[0].queries, Some(2));

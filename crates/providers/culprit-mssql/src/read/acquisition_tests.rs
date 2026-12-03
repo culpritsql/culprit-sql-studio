@@ -19,7 +19,7 @@ async fn observed_read_owner_records_measured_zero_setup_without_dispatching_or_
     assert_eq!(reader.close().await, culprit_core::telemetry::SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
     assert_eq!(summary.readers[0].queries, Some(0));

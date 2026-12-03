@@ -43,11 +43,13 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
     let result = crate::scan_capture::scan(ws, &args, observation.operation()?).await;
     let attempt = observation.finish_call(result);
-    let current = culprit_workspace::explain_provider_acquisition(attempt.acquisition());
+    let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
     let report = match attempt.into_result() {
         Ok(report) => report,
         Err(error) => {
-            out.acquisition_failure(&current, &error);
+            if let Some(current) = &current {
+                out.acquisition_failure(current, &error);
+            }
             return Err(error);
         }
     };

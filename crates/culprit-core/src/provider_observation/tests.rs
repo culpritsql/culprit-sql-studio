@@ -37,8 +37,8 @@ fn pre_native_factory_failure_preserves_original_error_and_does_not_borrow_datab
         serde_json::to_value(attempt.original().expect("materialized original result").as_ref().unwrap_err()).unwrap(),
         expected
     );
-    assert!(attempt.finalization().is_ok());
-    let summary = attempt.acquisition();
+    assert!(attempt.finalization().unwrap().is_ok());
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.native_disposition, ProviderReadDisposition::NotStarted);
     assert_eq!(summary.original_failure, Some(ProviderReadFailure { code: ErrorCode::AuthFailed, stop: None }));
@@ -69,12 +69,12 @@ fn native_settlement_and_original_result_remain_independent_with_existing_error_
     );
     let attempt = owner.finish::<()>(Err(original));
     assert_eq!(attempt.original().expect("materialized original result").as_ref().unwrap_err().detail, detail);
-    assert_eq!(attempt.acquisition().original_failure.as_ref().unwrap().stop, Some(CollectionStop::ByteLimit));
+    assert_eq!(attempt.acquisition().unwrap().original_failure.as_ref().unwrap().stop, Some(CollectionStop::ByteLimit));
     assert_eq!(
-        attempt.acquisition().finalization_failure.as_ref().unwrap().stop,
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
         Some(CollectionStop::CancellationUnconfirmed)
     );
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Unconfirmed);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     assert_eq!(
         CollectionStop::from_error(&attempt.into_result().unwrap_err()),
         CollectionStop::CancellationUnconfirmed
@@ -91,10 +91,10 @@ fn canceling_an_admitted_future_is_unconfirmed_even_when_all_observed_counters_a
     reader.checkpoint(0, Some(metrics(0)));
     drop(reader);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Unconfirmed);
-    assert_eq!(attempt.acquisition().readers[0].queries, Some(0));
-    assert_eq!(attempt.acquisition().readers[0].disposition, ProviderReaderDisposition::Abandoned);
-    assert!(gaps(attempt.acquisition()).contains(&ProviderReadGap::ReaderAbandoned));
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
+    assert_eq!(attempt.acquisition().unwrap().readers[0].queries, Some(0));
+    assert_eq!(attempt.acquisition().unwrap().readers[0].disposition, ProviderReaderDisposition::Abandoned);
+    assert!(gaps(attempt.acquisition().unwrap()).contains(&ProviderReadGap::ReaderAbandoned));
     assert_eq!(
         CollectionStop::from_error(&attempt.into_result().unwrap_err()),
         CollectionStop::CancellationUnconfirmed
@@ -117,7 +117,7 @@ fn cloned_worker_observers_publish_one_original_absolute_count_without_summing_s
     reader.finish(SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(42));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
     assert_eq!(summary.readers.len(), 1);
@@ -142,12 +142,12 @@ fn regressing_counts_or_template_snapshots_withdraw_accounting_and_cannot_be_hea
         reader.finish(SourceShutdown::Quiescent);
         let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
         let attempt = owner.finish(Ok(()));
-        assert!(attempt.acquisition().is_valid());
-        let reader = &attempt.acquisition().readers[0];
+        assert!(attempt.acquisition().unwrap().is_valid());
+        let reader = &attempt.acquisition().unwrap().readers[0];
         assert_eq!(reader.disposition, ProviderReaderDisposition::Unconfirmed);
         assert_eq!((reader.queries, reader.setup_queries), (None, None));
         assert!(reader.work.is_none() && reader.setup_work.is_none());
-        assert!(gaps(attempt.acquisition()).contains(&ProviderReadGap::InvalidObservation));
+        assert!(gaps(attempt.acquisition().unwrap()).contains(&ProviderReadGap::InvalidObservation));
         // Measurement integrity does not independently clear or poison the real gate.
         assert!(attempt.into_result().is_ok());
     }
@@ -166,10 +166,10 @@ fn late_worker_updates_cannot_mutate_a_finished_reader_or_frozen_invocation() {
     worker.checkpoint(2, Some(metrics(2)));
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let before = attempt.acquisition().clone();
+    let before = attempt.acquisition().unwrap().clone();
     worker.checkpoint(3, Some(metrics(3)));
     context.partial_reader_coverage(ProviderReadGap::UnhookedEnrichment);
-    assert_eq!(attempt.acquisition(), &before);
+    assert_eq!(attempt.acquisition().unwrap(), &before);
     assert_eq!(before.readers[0].queries, Some(1));
 }
 
@@ -187,10 +187,10 @@ fn reader_cap_preserves_retained_owners_and_makes_omitted_coverage_explicit() {
     }
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(()));
-    assert!(attempt.acquisition().is_valid());
-    assert_eq!(attempt.acquisition().readers.len(), MAX_PROVIDER_READERS);
-    assert_eq!(attempt.acquisition().omitted_readers, 2);
-    assert!(gaps(attempt.acquisition()).contains(&ProviderReadGap::OmittedReaders));
+    assert!(attempt.acquisition().unwrap().is_valid());
+    assert_eq!(attempt.acquisition().unwrap().readers.len(), MAX_PROVIDER_READERS);
+    assert_eq!(attempt.acquisition().unwrap().omitted_readers, 2);
+    assert!(gaps(attempt.acquisition().unwrap()).contains(&ProviderReadGap::OmittedReaders));
 }
 
 #[test]
@@ -204,14 +204,14 @@ fn sql_previews_and_error_text_never_enter_curated_current_acquisition_metadata(
     reader.finish(SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish::<()>(Err(Error::new(ErrorCode::QueryFailed, "private-error-canary-9264")));
-    let raw = serde_json::to_value(attempt.acquisition()).unwrap();
+    let raw = serde_json::to_value(attempt.acquisition().unwrap()).unwrap();
     let text = raw.to_string();
     assert!(!text.contains("private-sql-canary"));
     assert!(!text.contains("private-error-canary"));
     for forbidden in ["source", "manifest_sha256", "database_identity", "observation_proof", "native_scope"] {
         assert!(!raw.as_object().unwrap().contains_key(forbidden));
     }
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(matches!(
         summary.readers[0].work.as_ref().unwrap().templates[0].statement,
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
@@ -240,7 +240,7 @@ fn partial_sqlite_direct_statement_coverage_is_not_represented_as_complete_zero_
     reader.finish(SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.readers[0].queries, None);
     assert_eq!(summary.readers[0].setup_queries, Some(2));
@@ -257,11 +257,11 @@ fn duplicate_factory_guards_do_not_finish_or_replace_the_original_constructor_sp
     original.finish::<()>(&Err(Error::new(ErrorCode::PermissionDenied, "private TLS file")));
     let attempt = owner.finish::<()>(Err(Error::new(ErrorCode::PermissionDenied, "private TLS file")));
     assert_eq!(
-        attempt.acquisition().factory.as_ref().unwrap().outcome,
+        attempt.acquisition().unwrap().factory.as_ref().unwrap().outcome,
         ProviderFactoryOutcome::Rejected { code: ErrorCode::PermissionDenied }
     );
-    assert!(attempt.acquisition().is_valid());
-    assert!(gaps(attempt.acquisition()).contains(&ProviderReadGap::InvalidObservation));
+    assert!(attempt.acquisition().unwrap().is_valid());
+    assert!(gaps(attempt.acquisition().unwrap()).contains(&ProviderReadGap::InvalidObservation));
 }
 
 #[test]
@@ -278,8 +278,11 @@ fn finalization_failure_retains_a_successful_original_value_but_cannot_return_su
         attempt.original().expect("materialized original result").as_ref().unwrap(),
         &"original probe server result"
     );
-    assert_eq!(attempt.acquisition().original_failure, None);
-    assert_eq!(attempt.acquisition().finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
+    assert_eq!(attempt.acquisition().unwrap().original_failure, None);
+    assert_eq!(
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
+        Some(CollectionStop::StorageFailed)
+    );
     assert_eq!(CollectionStop::from_error(&attempt.into_result().unwrap_err()), CollectionStop::StorageFailed);
 }
 
@@ -301,11 +304,11 @@ fn inconsistent_routes_and_active_or_untracked_work_never_gain_complete_coverage
     reader.finish(SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish(Ok(()));
-    assert!(attempt.acquisition().is_valid());
-    assert!(attempt.acquisition().route.is_none());
+    assert!(attempt.acquisition().unwrap().is_valid());
+    assert!(attempt.acquisition().unwrap().route.is_none());
     for gap in [ProviderReadGap::InvalidObservation, ProviderReadGap::ReaderAbandoned, ProviderReadGap::UntrackedTasks]
     {
-        assert!(gaps(attempt.acquisition()).contains(&gap));
+        assert!(gaps(attempt.acquisition().unwrap()).contains(&gap));
     }
 }
 
@@ -316,10 +319,10 @@ fn operation_capability_is_unique_and_late_engine_completion_cannot_replace_reti
     assert!(owner.operation().is_err());
     operation.admitted();
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
-    let before = attempt.acquisition().clone();
+    let before = attempt.acquisition().unwrap().clone();
     assert_eq!(before.native_disposition, ProviderReadDisposition::Unconfirmed);
     assert!(operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(())).is_none());
-    assert_eq!(attempt.acquisition(), &before);
+    assert_eq!(attempt.acquisition().unwrap(), &before);
 }
 
 #[test]
@@ -337,11 +340,11 @@ fn missing_setup_accounting_is_partial_while_an_explicitly_measured_zero_is_comp
         reader.finish(SourceShutdown::Quiescent);
         let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
         let attempt = owner.finish(Ok(()));
-        assert!(attempt.acquisition().is_valid());
+        assert!(attempt.acquisition().unwrap().is_valid());
         if measured {
-            assert_eq!(attempt.acquisition().coverage, ProviderReadCoverage::Complete);
+            assert_eq!(attempt.acquisition().unwrap().coverage, ProviderReadCoverage::Complete);
         } else {
-            assert!(gaps(attempt.acquisition()).contains(&ProviderReadGap::MissingSetupSnapshot));
+            assert!(gaps(attempt.acquisition().unwrap()).contains(&ProviderReadGap::MissingSetupSnapshot));
         }
     }
 }
@@ -377,14 +380,40 @@ fn original_connection_ledger_may_finish_pending_acquisition_but_cannot_disappea
         reader.finish(SourceShutdown::Quiescent);
         let _ = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
         let observed = owner.finish(Ok(()));
-        assert!(observed.acquisition().is_valid());
+        assert!(observed.acquisition().unwrap().is_valid());
         if alter == 0 {
-            assert_eq!(observed.acquisition().coverage, ProviderReadCoverage::Complete);
+            assert_eq!(observed.acquisition().unwrap().coverage, ProviderReadCoverage::Complete);
         } else {
-            assert!(gaps(observed.acquisition()).contains(&ProviderReadGap::InvalidObservation));
-            assert!(observed.acquisition().readers[0].work.is_none());
+            assert!(gaps(observed.acquisition().unwrap()).contains(&ProviderReadGap::InvalidObservation));
+            assert!(observed.acquisition().unwrap().readers[0].work.is_none());
         }
     }
+}
+
+#[test]
+fn withheld_probe_keeps_the_native_settlement_internal_to_its_owner() {
+    let hidden = || Error::not_found("fixture route is absent");
+    let cleanup = || CollectionStop::CancellationUnconfirmed.error();
+    let denied =
+        ProviderCall::completed(Ok("withheld server"), Err(cleanup()), None).with_publication_check(Err(hidden()));
+    let (result, finalization, receipt) = denied.into_parts();
+    assert_eq!(result.unwrap().unwrap_err().message, hidden().message);
+    assert!(finalization.is_ok() && receipt.is_none());
+
+    let owner = observation();
+    let result = Ok("withheld server");
+    let receipt =
+        owner.operation().unwrap().source_finished(&result, ProviderReadDisposition::Unconfirmed, Err(cleanup()));
+    let attempt = owner.finish_call(Ok(
+        ProviderCall::completed(result, Err(cleanup()), receipt).with_publication_check(Err(hidden()))
+    ));
+    assert_eq!(attempt.acquisition.native_disposition, ProviderReadDisposition::Unconfirmed);
+    assert_eq!(
+        CollectionStop::from_error(attempt.finalization.as_ref().unwrap_err()),
+        CollectionStop::CancellationUnconfirmed
+    );
+    assert!(attempt.acquisition().is_none() && attempt.finalization().is_none());
+    assert_eq!(attempt.into_parts().unwrap_err().message, hidden().message);
 }
 
 #[test]
@@ -404,13 +433,13 @@ fn a_foreign_or_unobserved_call_cannot_borrow_another_invocations_route_or_nativ
             attempt.original().expect("materialized original result").as_ref().unwrap(),
             &"original successful provider value"
         );
-        assert!(attempt.finalization().is_err());
-        assert_eq!(attempt.acquisition().observation_id, INVOCATION);
+        assert!(attempt.finalization().unwrap().is_err());
+        assert_eq!(attempt.acquisition().unwrap().observation_id, INVOCATION);
         assert_eq!(
-            attempt.acquisition().coverage,
+            attempt.acquisition().unwrap().coverage,
             ProviderReadCoverage::Unavailable { reason: ProviderReadGap::InvalidObservation }
         );
-        assert!(attempt.acquisition().readers.is_empty());
+        assert!(attempt.acquisition().unwrap().readers.is_empty());
         assert!(attempt.into_result().is_err());
     }
 }
@@ -426,7 +455,7 @@ fn setup_included_in_the_original_reader_count_is_not_duplicated_as_a_second_nam
     reader.finish(SourceShutdown::Quiescent);
     let acquisition = operation.source_finished(&Ok::<(), Error>(()), ProviderReadDisposition::Quiescent, Ok(()));
     let attempt = owner.finish_call(Ok(ProviderCall::completed(Ok(()), Ok(()), acquisition)));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
     assert_eq!(summary.readers[0].queries, Some(3));
@@ -470,9 +499,12 @@ fn successful_acquisition_withheld_after_failed_finalization_never_fabricates_an
     let attempt = owner.finish_call(Ok(call));
     assert!(attempt.original().is_none());
     assert!(attempt.original_failure().is_none());
-    assert_eq!(attempt.acquisition().original_failure, None);
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Quiescent);
-    assert_eq!(attempt.acquisition().finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
+    assert_eq!(attempt.acquisition().unwrap().original_failure, None);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Quiescent);
+    assert_eq!(
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
+        Some(CollectionStop::StorageFailed)
+    );
     assert_eq!(CollectionStop::from_error(&attempt.into_result().unwrap_err()), CollectionStop::StorageFailed);
 }
 #[test]
@@ -490,8 +522,8 @@ fn genuine_identical_original_and_finalization_errors_remain_two_real_errors() {
         serde_json::to_value(attempt.original_failure().unwrap()).unwrap(),
         serde_json::to_value(&original).unwrap()
     );
-    assert!(attempt.acquisition().original_failure.is_some());
-    assert!(attempt.acquisition().finalization_failure.is_some());
+    assert!(attempt.acquisition().unwrap().original_failure.is_some());
+    assert!(attempt.acquisition().unwrap().finalization_failure.is_some());
     assert!(attempt.into_result().is_err());
 }
 #[test]
@@ -506,10 +538,10 @@ fn unmaterialized_output_requires_successful_acquisition_and_real_failed_finaliz
         let attempt =
             owner.finish_call(Ok(ProviderCall::<()>::unmaterialized_after_finalization(failure, Some(summary))));
         assert_eq!(
-            attempt.acquisition().coverage,
+            attempt.acquisition().unwrap().coverage,
             ProviderReadCoverage::Unavailable { reason: ProviderReadGap::InvalidObservation }
         );
-        assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Unconfirmed);
+        assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
         assert!(attempt.into_result().is_err());
     }
 }

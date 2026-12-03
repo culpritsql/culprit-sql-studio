@@ -39,7 +39,7 @@ async fn normal_wire_setup_is_counted_in_the_same_reader_without_a_second_allowa
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
     assert_eq!(summary.readers[0].queries, Some(0));

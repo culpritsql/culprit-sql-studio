@@ -72,7 +72,7 @@ pub(super) async fn scan_report(
     let reject = DesktopError::for_call(asked_for);
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).map_err(reject)?;
     let result = ws.scan_with_log(name, &options, None, observation.operation().map_err(reject)?).await;
-    let attempt = culprit_workspace::project_scan_attempt(observation.finish_call(result));
+    let attempt = culprit_workspace::project_scan_attempt(observation.finish_call(result)).map_err(reject)?;
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => {
             culprit_core::ObservedScanAttempt::Complete { report: Box::new(for_ui(*report)) }

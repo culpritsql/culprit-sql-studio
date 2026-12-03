@@ -54,11 +54,17 @@ async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Res
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
             let result = ws.scan(&args.connection, &options, observation.operation()?).await;
             let attempt = observation.finish_call(result);
-            let current = culprit_workspace::explain_provider_acquisition(attempt.acquisition());
+            let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
             match attempt.into_result() {
-                Ok(_) => out.current_acquisition(&current),
+                Ok(_) => {
+                    if let Some(current) = &current {
+                        out.current_acquisition(current);
+                    }
+                }
                 Err(error) => {
-                    out.acquisition_failure(&current, &error);
+                    if let Some(current) = &current {
+                        out.acquisition_failure(current, &error);
+                    }
                     return Err(error);
                 }
             }

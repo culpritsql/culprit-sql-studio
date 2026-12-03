@@ -16,6 +16,7 @@ struct State {
     probe_hosts: std::sync::Mutex<Vec<String>>,
     probe_database: Option<String>,
     hold_probe: bool,
+    unconfirmed_probe: bool,
     release_probe: tokio::sync::Notify,
     mode: AtomicUsize,
     entered: tokio::sync::Notify,
@@ -40,7 +41,7 @@ impl Provider for FixtureProvider {
         self.engine
     }
     fn source_shutdown(&self) -> SourceShutdown {
-        if matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
+        if self.state.unconfirmed_probe || matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
@@ -179,13 +180,16 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
-    assert!(attempt.acquisition().is_valid());
-    assert!(matches!(attempt.acquisition().route.as_ref(), Some(SourceAdmissionRoute::UnsavedConnectionTest { .. })));
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Quiescent);
+    assert!(attempt.acquisition().unwrap().is_valid());
+    assert!(matches!(
+        attempt.acquisition().unwrap().route.as_ref(),
+        Some(SourceAdmissionRoute::UnsavedConnectionTest { .. })
+    ));
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Quiescent);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert!(ws.connections().unwrap().is_empty());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
-    assert!(project_probe_attempt(attempt).require_connected().is_ok());
+    assert!(project_probe_attempt(attempt).unwrap().require_connected().is_ok());
 }
 
 #[tokio::test]
@@ -206,10 +210,10 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
             let result = ws.test_connection_in(&input(), operation).await;
             let acquisition = result.as_ref().unwrap().acquisition().unwrap().clone();
             let attempt = owner.finish_call(result);
-            let finalization = attempt.finalization().as_ref().err().cloned();
+            let finalization = attempt.finalization().unwrap().as_ref().err().cloned();
             assert!(acquisition.original_failure.is_none(), "native receipt records actual original success");
             assert_eq!(
-                serde_json::to_value(attempt.acquisition()).unwrap(),
+                serde_json::to_value(attempt.acquisition().unwrap()).unwrap(),
                 serde_json::to_value(acquisition).unwrap()
             );
             let reply = project_probe_attempt_in(attempt, ws.roster());
@@ -640,7 +644,7 @@ async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
-    let legacy = project_probe_attempt(owner.finish_call(result));
+    let legacy = project_probe_attempt(owner.finish_call(result)).unwrap();
 
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
@@ -667,12 +671,12 @@ async fn unverified_factory_is_refused_before_it_can_start_work_and_leaves_a_not
     let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::NotStarted);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
     assert_eq!(
         attempt.original().expect("materialized original result").as_ref().unwrap_err().code,
         ErrorCode::Unsupported
     );
-    assert!(attempt.finalization().is_ok());
+    assert!(attempt.finalization().unwrap().is_ok());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]
@@ -689,10 +693,10 @@ async fn original_error_detail_survives_a_distinct_actual_unconfirmed_finalizati
         serde_json::to_value(failure()).unwrap()
     );
     assert_eq!(
-        CollectionStop::from_error(attempt.finalization().as_ref().unwrap_err()),
+        CollectionStop::from_error(attempt.finalization().unwrap().as_ref().unwrap_err()),
         CollectionStop::CancellationUnconfirmed
     );
-    let projected = project_probe_attempt(attempt);
+    let projected = project_probe_attempt(attempt).unwrap();
     assert!(projected.require_connected().is_err());
     assert!(matches!(
         projected.outcome,
@@ -711,7 +715,7 @@ async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_fac
     tokio::select! {_ = state.entered.notified()=>(),_=&mut work=>panic!("pending original probe")};
     drop(work);
     let attempt = owner.finish_call::<ServerInfo>(Err(CollectionStop::Cancelled.error()));
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Unconfirmed);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     let replacement = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.probe("pilot", replacement.operation().unwrap()).await;
     assert!(replacement.finish_call(result).into_result().is_err());
@@ -720,39 +724,80 @@ async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_fac
 }
 #[tokio::test]
 async fn doctor_does_not_publish_a_server_from_a_replaced_or_removed_route() {
-    for replace in [false, true] {
-        let state =
-            Arc::new(State { hold_probe: true, probe_database: Some("observed-label".into()), ..Default::default() });
-        let home = tempfile::tempdir().unwrap();
-        let ws = saved(home.path(), &state);
-        let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
-        let mut probe = Box::pin(ws.probe_connection_in("pilot", owner.operation().unwrap()));
-        tokio::select! {
-            _ = state.entered.notified() => (),
-            _ = &mut probe => panic!("the original provider must start"),
-        }
-        ws.rename_connection("pilot", "original").unwrap();
-        if replace {
-            ws.add_connection(NewConnection {
+    for unconfirmed in [false, true] {
+        for change in ["none", "rename", "delete", "reassign", "replace"] {
+            let state = Arc::new(State {
+                hold_probe: true,
+                unconfirmed_probe: unconfirmed,
+                probe_database: Some("observed-label".into()),
+                ..Default::default()
+            });
+            let home = tempfile::tempdir().unwrap();
+            let ws = saved(home.path(), &state);
+            let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+            let mut probe = Box::pin(ws.probe_connection_in("pilot", owner.operation().unwrap()));
+            tokio::select! {
+                entered = tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified()) => entered.unwrap(),
+                _ = &mut probe => panic!("the original provider must start"),
+            }
+            let replacement = NewConnection {
                 name: "pilot".into(),
                 input: "postgres://reader@replacement.invalid/demo".into(),
                 ..input()
-            })
-            .unwrap();
+            };
+            match change {
+                "none" => (),
+                "rename" => {
+                    ws.rename_connection("pilot", "original").unwrap();
+                }
+                "delete" => ws.remove_connection("pilot").unwrap().report_retirement.unwrap(),
+                "reassign" => {
+                    ws.rename_connection("pilot", "original").unwrap();
+                    ws.add_connection(replacement).unwrap();
+                }
+                "replace" => {
+                    ws.replace_connection(replacement).unwrap();
+                }
+                _ => unreachable!(),
+            }
+            state.release_probe.notify_one();
+            let (_, call) = probe.await.unwrap();
+            if change != "none" {
+                assert!(call.acquisition().is_none());
+                // A stale successful provider value must never reach even a caller-supplied projection.
+                let call =
+                    call.map(|server| panic!("a withheld server reached the public projection: {}", server.database));
+                let attempt = owner.finish_call::<()>(Ok(call));
+                assert!(attempt.original().is_none());
+                assert!(attempt.acquisition().is_none());
+                assert!(attempt.finalization().is_none());
+                let error = attempt.into_parts().unwrap_err();
+                let expected = crate::store::connection_not_found("pilot");
+                assert_eq!(serde_json::to_value(&error).unwrap(), serde_json::to_value(expected).unwrap());
+                assert_eq!(ws.collection_admission_status().await.unwrap().source_quiescence_required, unconfirmed);
+                assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+                assert_eq!(*state.probe_hosts.lock().unwrap(), ["fixture.invalid"]);
+                continue;
+            }
+            let attempt = owner.finish_call(Ok(call));
+            let disposition =
+                if unconfirmed { ProviderReadDisposition::Unconfirmed } else { ProviderReadDisposition::Quiescent };
+            assert_eq!(attempt.acquisition().unwrap().native_disposition, disposition);
+            let finalization = attempt.finalization().unwrap().as_ref().err().cloned();
+            assert_eq!(finalization.is_some(), unconfirmed);
+            let reply = project_probe_attempt_in(attempt, ws.roster());
+            if let Some(error) = finalization {
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+                assert_eq!(
+                    serde_json::to_value(reply.unwrap().require_connected().unwrap_err()).unwrap(),
+                    serde_json::to_value(error).unwrap()
+                );
+            } else {
+                assert_eq!(reply.unwrap().require_connected().unwrap().database, "observed-label");
+            }
+            assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+            assert_eq!(*state.probe_hosts.lock().unwrap(), ["fixture.invalid"]);
         }
-        state.release_probe.notify_one();
-        let (_, call) = probe.await.unwrap();
-        let attempt = owner.finish_call(Ok(call));
-        assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Quiescent);
-        let reply = project_probe_attempt_in(attempt, ws.roster()).unwrap();
-        let error = reply.require_connected().unwrap_err();
-        assert_eq!(
-            serde_json::to_value(error).unwrap(),
-            serde_json::to_value(crate::store::connection_not_found("pilot")).unwrap()
-        );
-        assert!(!serde_json::to_string(&reply).unwrap().contains("observed-label"));
-        assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-        assert_eq!(*state.probe_hosts.lock().unwrap(), ["fixture.invalid"]);
     }
 }
 
@@ -796,6 +841,10 @@ async fn doctor_checks_the_observation_kind_before_reading_the_saved_row_or_tls(
         let error = ws.probe_connection_in(alias, scan.operation().unwrap()).await.err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     }
+    std::fs::write(ws.paths().connections_file(), b"[invalid").unwrap();
+    let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
+    let error = ws.probe_connection_in("pilot", scan.operation().unwrap()).await.err().unwrap();
+    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
@@ -818,7 +867,7 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
         };
         let attempt = owner.finish_call(result);
         assert_eq!(
-            attempt.acquisition().route,
+            attempt.acquisition().unwrap().route,
             Some(SourceAdmissionRoute::SavedConnectionTest { name: "pilot".into(), test })
         );
         assert!(attempt.into_result().is_ok());
@@ -834,7 +883,7 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let result = ws.scan("pilot", &SnapshotOptions::default(), owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
-    let expected = attempt.acquisition().clone();
+    let expected = attempt.acquisition().unwrap().clone();
     let report = attempt.into_result().unwrap();
     assert!(matches!(report.provider_acquisition.as_deref(), Some(ProviderAcquisitionReport::Available { .. })));
     let displayed = serde_json::to_value(crate::reports::display(&report)).unwrap();
@@ -867,7 +916,7 @@ async fn a_probe_capability_cannot_label_or_start_a_scan_and_a_scan_capability_c
     let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
     let result = ws.probe("pilot", owner.operation().unwrap()).await;
     let attempt = owner.finish_call(result);
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::NotStarted);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::NotStarted);
     assert!(attempt.into_result().is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
@@ -886,7 +935,7 @@ async fn unwinding_the_actual_provider_future_keeps_native_debt_without_publishi
     let Err(error) = task.await else { panic!("fixture must panic before returning a call") };
     assert!(error.is_panic());
     let attempt = owner.finish_call::<ServerInfo>(Err(Error::internal("controlled caller panic boundary")));
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Unconfirmed);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     assert!(attempt.into_result().is_err());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -905,16 +954,19 @@ async fn successful_scan_acquisition_with_failed_journal_finalization_has_no_ori
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert!(attempt.original().is_none());
     assert!(attempt.original_failure().is_none());
-    assert_eq!(attempt.acquisition().original_failure, None);
-    assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Quiescent);
-    assert_eq!(attempt.acquisition().finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
+    assert_eq!(attempt.acquisition().unwrap().original_failure, None);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Quiescent);
+    assert_eq!(
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
+        Some(CollectionStop::StorageFailed)
+    );
     assert!(!ws.source_gate.is_closed(), "actual native owner is quiet");
     assert!(
         ws.collection_admission_status().await.unwrap().source_quiescence_required,
         "failed journal confirmation retains durable debt"
     );
     assert!(ws.report_history("pilot").unwrap().is_empty());
-    let projected = project_scan_attempt(attempt);
+    let projected = project_scan_attempt(attempt).unwrap();
     let culprit_core::ObservedScanAttempt::FinalizationFailed { original_failure, error, acquisition } = projected
     else {
         panic!("finalization-only failure")

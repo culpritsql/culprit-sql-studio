@@ -234,6 +234,7 @@ impl ProviderAcquisitionSummary {
 pub struct ProviderCall<T> {
     original: Option<Result<T>>,
     finalization: Result<()>,
+    publication_error: Option<Box<Error>>,
     acquisition: Option<Box<ProviderAcquisitionSummary>>,
 }
 impl<T> ProviderCall<T> {
@@ -242,28 +243,48 @@ impl<T> ProviderCall<T> {
         finalization: Result<()>,
         acquisition: Option<ProviderAcquisitionSummary>,
     ) -> Self {
-        Self { original: Some(original), finalization, acquisition: acquisition.map(Box::new) }
+        Self { original: Some(original), finalization, publication_error: None, acquisition: acquisition.map(Box::new) }
     }
     /// Native acquisition succeeded, but failed finalization forbids creating or publishing its derived output.
     /// The failure remains finalization-only; no synthetic original error is created.
     pub fn unmaterialized_after_finalization(error: Error, acquisition: Option<ProviderAcquisitionSummary>) -> Self {
-        Self { original: None, finalization: Err(error), acquisition: acquisition.map(Box::new) }
+        Self {
+            original: None,
+            finalization: Err(error),
+            publication_error: None,
+            acquisition: acquisition.map(Box::new),
+        }
     }
     /// Transform only a materialized successful value, retaining an absent output and every failure unchanged.
     pub fn map<U>(self, transform: impl FnOnce(T) -> U) -> ProviderCall<U> {
         ProviderCall {
             original: self.original.map(|original| original.map(transform)),
             finalization: self.finalization,
+            publication_error: self.publication_error,
             acquisition: self.acquisition,
         }
     }
+    /// Keep a publication refusal independent of the provider result and settlement receipt.
+    pub fn with_publication_check(mut self, checked: Result<()>) -> Self {
+        if let Err(error) = checked {
+            self.publication_error.get_or_insert_with(|| Box::new(error));
+            self.original = None;
+        }
+        self
+    }
     pub fn acquisition(&self) -> Option<&ProviderAcquisitionSummary> {
-        self.acquisition.as_deref()
+        self.publication_error.is_none().then_some(self.acquisition.as_deref()).flatten()
     }
     pub fn into_parts(self) -> (Option<Result<T>>, Result<()>, Option<ProviderAcquisitionSummary>) {
+        if let Some(error) = self.publication_error {
+            return (Some(Err(*error)), Ok(()), None);
+        }
         (self.original, self.finalization, self.acquisition.map(|value| *value))
     }
     pub fn into_result(self) -> Result<T> {
+        if let Some(error) = self.publication_error {
+            return Err(*error);
+        }
         self.finalization?;
         if self
             .acquisition
@@ -279,25 +300,35 @@ impl<T> ProviderCall<T> {
 pub struct ProviderAttempt<T> {
     original: Option<Result<T>>,
     finalization: Result<()>,
+    publication_error: Option<Box<Error>>,
     acquisition: ProviderAcquisitionSummary,
 }
 impl<T> ProviderAttempt<T> {
+    pub fn publication_error(&self) -> Option<&Error> {
+        self.publication_error.as_deref()
+    }
     pub fn original(&self) -> Option<&Result<T>> {
-        self.original.as_ref()
+        self.publication_error.is_none().then_some(self.original.as_ref()).flatten()
     }
     pub fn original_failure(&self) -> Option<&Error> {
-        self.original.as_ref().and_then(|original| original.as_ref().err())
+        self.original().and_then(|original| original.as_ref().err())
     }
-    pub fn finalization(&self) -> &Result<()> {
-        &self.finalization
+    pub fn finalization(&self) -> Option<&Result<()>> {
+        self.publication_error.is_none().then_some(&self.finalization)
     }
-    pub fn acquisition(&self) -> &ProviderAcquisitionSummary {
-        &self.acquisition
+    pub fn acquisition(&self) -> Option<&ProviderAcquisitionSummary> {
+        self.publication_error.is_none().then_some(&self.acquisition)
     }
-    pub fn into_parts(self) -> (Option<Result<T>>, Result<()>, ProviderAcquisitionSummary) {
-        (self.original, self.finalization, self.acquisition)
+    pub fn into_parts(self) -> Result<(Option<Result<T>>, Result<()>, ProviderAcquisitionSummary)> {
+        if let Some(error) = self.publication_error {
+            return Err(*error);
+        }
+        Ok((self.original, self.finalization, self.acquisition))
     }
     pub fn into_result(self) -> Result<T> {
+        if let Some(error) = self.publication_error {
+            return Err(*error);
+        }
         self.finalization?;
         if self.acquisition.native_disposition == ProviderReadDisposition::Unconfirmed {
             return Err(CollectionStop::CancellationUnconfirmed.error());

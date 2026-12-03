@@ -106,17 +106,19 @@ impl ProviderReadObservation {
                 Ok(())
             }
         });
-        ProviderAttempt { original, finalization, acquisition }
+        ProviderAttempt { original, finalization, publication_error: None, acquisition }
     }
     pub fn finish_call<T>(self, result: Result<ProviderCall<T>>) -> ProviderAttempt<T> {
         match result {
             Err(error) => self.finish(Err(error)),
-            Ok(call) => {
-                let (original, finalization, acquisition) = call.into_parts();
+            Ok(mut call) => {
+                let publication_error = call.publication_error.take();
+                let ProviderCall { original, finalization, acquisition, .. } = call;
                 let bound = self.context.state.as_ref().is_some_and(|state| {
                     let state = locked(state);
-                    acquisition.as_ref().zip(state.frozen.as_ref()).is_some_and(|(actual, expected)| {
+                    acquisition.as_deref().zip(state.frozen.as_ref()).is_some_and(|(actual, expected)| {
                         let output_is_valid = original.is_some()
+                            || publication_error.is_some()
                             || (finalization.is_err()
                                 && actual.original_failure.is_none()
                                 && actual.finalization_failure.is_some()
@@ -135,6 +137,7 @@ impl ProviderReadObservation {
                     attempt.acquisition.readers.clear();
                     return attempt;
                 }
+                attempt.publication_error = publication_error;
                 if attempt.finalization.is_ok() {
                     attempt.acquisition.finalization_failure =
                         finalization.as_ref().err().map(ProviderReadFailure::from_error);

@@ -31,7 +31,7 @@ async fn observed_client_and_control_accounting_share_one_original_reader_and_al
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let _ = operation.source_finished(&Ok::<(), culprit_core::Error>(()), ProviderReadDisposition::NotStarted, Ok(()));
     let attempt = owner.finish(Ok(()));
-    let summary = attempt.acquisition();
+    let summary = attempt.acquisition().unwrap();
     assert!(summary.is_valid());
     assert_eq!(summary.coverage, ProviderReadCoverage::Complete);
     assert_eq!(summary.readers.len(), 1);

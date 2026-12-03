@@ -8,11 +8,10 @@ use culprit_core::{
 pub(crate) fn bind_probe_owner(
     call: culprit_core::ProviderCall<ServerInfo>,
     expected: Option<culprit_core::Engine>,
-    current: culprit_core::Result<()>,
 ) -> culprit_core::ProviderCall<ServerInfo> {
     let (original, finalization, acquisition) = call.into_parts();
     let result = original.expect("a probe always records its native result");
-    let result = current.and(result).and_then(|server| {
+    let result = result.and_then(|server| {
         if Some(server.engine) == expected {
             Ok(server)
         } else {
@@ -25,8 +24,8 @@ pub(crate) fn bind_probe_owner(
 pub fn explain_provider_acquisition(summary: &ProviderAcquisitionSummary) -> ProviderAcquisitionReport {
     culprit_checks::provider_acquisition::explain(summary)
 }
-pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> ObservedProbeAttempt {
-    let (original, finalization, summary) = attempt.into_parts();
+pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
+    let (original, finalization, summary) = attempt.into_parts()?;
     let acquisition = explain_provider_acquisition(&summary);
     let original = match original {
         Some(Ok(server)) => OriginalProbeResult::Connected { server },
@@ -49,7 +48,7 @@ pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> ObservedPr
             OriginalProbeResult::NotMaterialized => unreachable!("a missing output requires failed finalization"),
         }
     };
-    ObservedProbeAttempt { outcome, acquisition }
+    Ok(ObservedProbeAttempt { outcome, acquisition })
 }
 
 /// Admit any server carried in the reply after the operation has finalized.
@@ -57,7 +56,7 @@ pub fn project_probe_attempt_in(
     attempt: ProviderAttempt<ServerInfo>,
     roster: &Roster,
 ) -> culprit_core::Result<ObservedProbeAttempt> {
-    let reply = project_probe_attempt(attempt);
+    let reply = project_probe_attempt(attempt)?;
     let server = match &reply.outcome {
         ProbeOutcome::Connected { server }
         | ProbeOutcome::NativeWorkUnconfirmed { original: OriginalProbeResult::Connected { server }, .. }
@@ -76,30 +75,32 @@ pub(crate) fn requested_call(
     call.map(|reports| reports.requested)
 }
 
-pub fn project_scan_attempt(attempt: ProviderAttempt<Box<culprit_core::Report>>) -> culprit_core::ObservedScanAttempt {
-    let (original, finalization, summary) = attempt.into_parts();
+pub fn project_scan_attempt(
+    attempt: ProviderAttempt<Box<culprit_core::Report>>,
+) -> culprit_core::Result<culprit_core::ObservedScanAttempt> {
+    let (original, finalization, summary) = attempt.into_parts()?;
     let acquisition = explain_provider_acquisition(&summary);
     if summary.native_disposition == ProviderReadDisposition::Unconfirmed {
-        return culprit_core::ObservedScanAttempt::NativeWorkUnconfirmed {
+        return Ok(culprit_core::ObservedScanAttempt::NativeWorkUnconfirmed {
             original_failure: original.and_then(|result| result.err()),
             error: finalization
                 .err()
                 .unwrap_or_else(|| culprit_core::telemetry::CollectionStop::CancellationUnconfirmed.error()),
             acquisition,
-        };
+        });
     }
     if let Err(error) = finalization {
-        return culprit_core::ObservedScanAttempt::FinalizationFailed {
+        return Ok(culprit_core::ObservedScanAttempt::FinalizationFailed {
             original_failure: original.and_then(|result| result.err()),
             error,
             acquisition,
-        };
+        });
     }
-    match original {
+    Ok(match original {
         Some(Ok(report)) => culprit_core::ObservedScanAttempt::Complete { report },
         Some(Err(error)) => culprit_core::ObservedScanAttempt::Failed { error, acquisition },
         None => unreachable!("a missing output requires failed finalization"),
-    }
+    })
 }
 
 #[cfg(all(test, feature = "collector"))]

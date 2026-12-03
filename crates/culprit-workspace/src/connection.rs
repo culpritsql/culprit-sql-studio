@@ -1370,7 +1370,7 @@ impl Connections<'_> {
         };
         let call = operation.finish_call(result, provider.source_shutdown()).await;
         let current = route.as_ref().map_or(Ok(()), |route| self.require_current_route(route));
-        Ok(crate::provider_reads::bind_probe_owner(call, spec.engine, current))
+        Ok(crate::provider_reads::bind_probe_owner(call, spec.engine).with_publication_check(current))
     }
 
     /// A rejected password may have been changed elsewhere since this process read it: forget the copy so the next

@@ -930,8 +930,11 @@ async fn all_normal_probe_route_kinds_use_the_same_original_journal_and_gate() {
         assert_eq!(started.observation_id, Some(id));
         assert!(started.source_quiescence_required);
         let attempt = owner.finish_call(Ok(operation.finish_call(Ok(42), SourceShutdown::Quiescent).await));
-        assert_eq!(attempt.acquisition().route, Some(association));
-        assert_eq!(attempt.acquisition().native_disposition, culprit_core::ProviderReadDisposition::NotStarted);
+        assert_eq!(attempt.acquisition().unwrap().route, Some(association));
+        assert_eq!(
+            attempt.acquisition().unwrap().native_disposition,
+            culprit_core::ProviderReadDisposition::NotStarted
+        );
         assert_eq!(attempt.into_result().unwrap(), 42);
         assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -960,7 +963,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
     reader.finish(SourceShutdown::Quiescent);
     drop(operation);
     let attempt = owner.finish::<()>(Err(CollectionStop::Cancelled.error()));
-    assert_eq!(attempt.acquisition().native_disposition, culprit_core::ProviderReadDisposition::Unconfirmed);
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Unconfirmed);
     assert!(ws.source_gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(
@@ -993,9 +996,9 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
         serde_json::to_value(attempt.original().expect("materialized original result").as_ref().unwrap_err()).unwrap(),
         expected
     );
-    assert_eq!(attempt.acquisition().original_failure.as_ref().unwrap().stop, Some(CollectionStop::ByteLimit));
+    assert_eq!(attempt.acquisition().unwrap().original_failure.as_ref().unwrap().stop, Some(CollectionStop::ByteLimit));
     assert_eq!(
-        attempt.acquisition().finalization_failure.as_ref().unwrap().stop,
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
         Some(CollectionStop::CancellationUnconfirmed)
     );
     assert!(ws.source_gate.is_closed());
@@ -1022,9 +1025,12 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     std::fs::create_dir(ws.collection_admission_path().join(".state.json.new")).unwrap();
     let attempt = owner.finish_call(Ok(operation.finish_call(Ok(42), SourceShutdown::Quiescent).await));
     assert_eq!(attempt.original().expect("materialized original result").as_ref().unwrap(), &42);
-    assert_eq!(attempt.acquisition().native_disposition, culprit_core::ProviderReadDisposition::Quiescent);
-    assert_eq!(attempt.acquisition().original_failure, None);
-    assert_eq!(attempt.acquisition().finalization_failure.as_ref().unwrap().stop, Some(CollectionStop::StorageFailed));
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, culprit_core::ProviderReadDisposition::Quiescent);
+    assert_eq!(attempt.acquisition().unwrap().original_failure, None);
+    assert_eq!(
+        attempt.acquisition().unwrap().finalization_failure.as_ref().unwrap().stop,
+        Some(CollectionStop::StorageFailed)
+    );
     assert!(!ws.source_gate.is_closed());
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(CollectionStop::from_error(&attempt.into_result().unwrap_err()), CollectionStop::StorageFailed);
