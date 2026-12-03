@@ -226,7 +226,7 @@ impl OutputGrantRetentionAnswer {
     }
     pub fn matches_prerequisite(&self, prerequisite: &SourceReadPrerequisite) -> bool {
         matches!(prerequisite,SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait {request})
-            if request.is_output_memory_focus() && request.parent==self.basis
+            if request.output_memory_wait().is_some() && request.parent==self.basis
                 && request.target == self.basis_context.target
                 && request.partition == self.basis_context.partition
                 && request.database_writable == self.basis_context.database_writable

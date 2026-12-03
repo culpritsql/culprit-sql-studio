@@ -271,6 +271,11 @@ impl SourceReadFocus {
             && self.basis.capture == row.capture
             && row.batch_id == self.basis.batch_id
             && row.payload_sha256().is_ok_and(|digest| digest == self.basis.payload_sha256)
+            && match &self.prerequisite {
+                // Only interpret the wait after binding the source and exact original Activity body.
+                SourceReadPrerequisite::Mssql(proof) => proof.original_policy_matches(),
+                _ => true,
+            }
     }
     pub fn matches_basis(
         &self,

@@ -31,15 +31,22 @@ pub struct ActivityRequestMemoryFocusResult {
 }
 
 impl ActivityRequestFocus {
+    pub(in crate::telemetry) fn output_memory_wait(&self) -> Option<&str> {
+        if !self.is_valid()
+            || self.original.scope != ActivityScopeBasis::RequestDatabase
+            || self.partition.native_epoch().is_none()
+        {
+            return None;
+        }
+        self.original.wait.as_ref()?.native_type.as_deref().filter(|wait| !wait.is_empty())
+    }
+
     /// Exact source-owned result-output meaning; elapsed time and generic long-running state confer no admission.
     pub fn is_output_memory_focus(&self) -> bool {
-        self.is_valid()
-            && self.original.scope == ActivityScopeBasis::RequestDatabase
-            && self.partition.native_epoch().is_some()
-            && self.original.wait.as_ref().and_then(|wait| wait.native_type.as_deref()).is_some_and(|wait| {
-                crate::native_spec(self.target.engine()).native_wait_mechanism(wait)
-                    == Some(WaitMechanism::ClientResultOutput)
-            })
+        self.output_memory_wait().is_some_and(|wait| {
+            crate::native_spec(self.target.engine()).native_wait_mechanism(wait)
+                == Some(WaitMechanism::ClientResultOutput)
+        })
     }
     /// A grant follow-up requires the original connected compute member and generation, not a target namespace.
     pub fn is_request_memory_focus(&self) -> bool {

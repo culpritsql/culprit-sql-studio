@@ -38,7 +38,7 @@ impl MssqlPrerequisite {
             (Self::ObservedLogRateWait, MssqlQuestion::HyperscaleLogComponents) => true,
             (Self::ObservedWorkerQueue, MssqlQuestion::WorkerStarvation) => true,
             (Self::ObservedClientOutputWait { request }, MssqlQuestion::OutputGrantRetention) => {
-                request.is_output_memory_focus()
+                request.output_memory_wait().is_some()
             }
             (Self::ObservedCurrentExecutionRequest(proof), MssqlQuestion::CurrentExecutionProfile) => proof.is_valid(),
             (
@@ -163,6 +163,12 @@ impl MssqlPrerequisite {
                     && proof.request.target == *target
                     && proof.observation.capture != basis.capture
             }
+            Self::ObservedClientOutputWait { request } => {
+                target.engine() == crate::engines::admission_ids::MSSQL
+                    && basis_is_activity(basis)
+                    && request.parent == *basis
+                    && request.target == *target
+            }
             Self::ObservedQueryHistoryFailure { .. } => {
                 basis.stream == TelemetryStream::QueryRuntime
                     && matches!(basis.native_key, NativeRecordIdentity::Runtime(_))
@@ -254,6 +260,13 @@ impl MssqlPrerequisite {
 }
 
 impl MssqlPrerequisite {
+    pub(in crate::telemetry::source_read) fn original_policy_matches(&self) -> bool {
+        match self {
+            Self::ObservedClientOutputWait { request } => request.is_output_memory_focus(),
+            _ => true,
+        }
+    }
+
     pub(in crate::telemetry::source_read) fn original_matches(
         &self,
         focus: &SourceReadFocus,
@@ -325,11 +338,7 @@ impl MssqlPrerequisite {
                 DiagnosticSignal::ClientResultOutput { key, statement_identity: Some(statement) },
                 Self::ObservedClientOutputWait { request },
                 None,
-            ) => {
-                request.original.key == *key
-                    && request.statement_identity == *statement
-                    && request.is_output_memory_focus()
-            }
+            ) => request.original.key == *key && request.statement_identity == *statement,
             (
                 DiagnosticSignal::OriginalObservation {
                     condition: DiagnosticOriginalCondition::MssqlWorkerQueue, ..

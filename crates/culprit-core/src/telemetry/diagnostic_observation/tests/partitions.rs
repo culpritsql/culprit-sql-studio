@@ -41,6 +41,100 @@ fn local_frame(
     frame
 }
 
+fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, CollectionDescription, ExportedRecord) {
+    let mut row = actor();
+    row.key.request.as_mut().unwrap().generation = format!("request-{sequence}");
+    let wait = row.wait.as_mut().unwrap();
+    wait.native_type = Some("ASYNC_NETWORK_IO".into());
+    wait.identified_resources.clear();
+    let frame = local_frame(sequence, partition(Some("member-a"), Some("start")), vec![row]);
+    let episode = observe(&frame, None)
+        .checkpoint
+        .episodes
+        .into_iter()
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
+        .unwrap();
+    let (reference, row) = &frame.2[0];
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let original = ExportedRecord::new_in(
+        &frame.0,
+        &frame.1.capture,
+        TelemetryRecord::from(row.clone()),
+        roster.require(&Engine::Mssql).unwrap(),
+    )
+    .unwrap();
+    let focus = SourceReadFocus::from_followup_input(
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+        &episode,
+        &frame.0,
+        reference,
+        &original,
+    )
+    .unwrap()
+    .unwrap();
+    let episode = episode.enroll_source_read(focus.clone()).unwrap();
+    (episode, focus, frame.0, original)
+}
+
+#[test]
+fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe};
+
+    let (valid, focus, source, original) = output_stage(1);
+    let full = crate::builtin_roster();
+    let excluding = crate::Roster::new([Engine::Sqlite]).unwrap();
+    for (episode, valid_revision) in
+        [(valid.clone(), true), (DiagnosticEpisode { revision: "0".into(), ..valid }, false)]
+    {
+        let bytes = serde_json::to_vec(&episode).unwrap();
+        let (decoded, membership, native) = observe(|| serde_json::from_slice::<DiagnosticEpisode>(&bytes).unwrap());
+        assert_eq!((membership, native), (0, 0));
+        assert_eq!(observe(|| decoded.is_valid()), (valid_revision, 0, 0));
+        if valid_revision {
+            assert_eq!(observe(|| full.admit_value(&decoded)), (Ok(()), 1, 1));
+            let refusal = excluding.resolve(&Engine::Mssql).unwrap_err();
+            assert_eq!(observe(|| excluding.admit_value(&decoded)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0));
+        } else {
+            for roster in [&full, &excluding] {
+                assert_eq!(observe(|| roster.admit_value(&decoded)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+            }
+        }
+    }
+
+    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 1));
+    let mut wrong_row = original;
+    let TelemetryRecord::Activity(row) = &mut wrong_row.record else { panic!("expected an Activity original") };
+    row.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());
+    assert_eq!(observe(|| focus.matches_original(&source, &wrong_row)), (false, 0, 0));
+
+    let mut unsupported = focus;
+    let original_with_other_wait = ExportedRecord::new_in(
+        &source,
+        &wrong_row.capture,
+        wrong_row.record,
+        full.require(&Engine::Mssql).unwrap(),
+    )
+    .unwrap();
+    let receipt = DiagnosticEvidenceRef::from_export(
+        &source,
+        &unsupported.basis.manifest_sha256,
+        &original_with_other_wait,
+        unsupported.basis.row_ordinal,
+    )
+    .unwrap();
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+        &mut unsupported.prerequisite
+    else {
+        panic!("expected an output-wait prerequisite");
+    };
+    let TelemetryRecord::Activity(row) = &original_with_other_wait.record else { panic!("expected an Activity row") };
+    request.parent = receipt.clone();
+    request.original = row.as_ref().clone();
+    *unsupported.basis = receipt;
+    assert!(unsupported.is_valid());
+    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 1));
+}
+
 #[test]
 fn another_replica_cannot_recover_or_revise_the_original_members_episode() {
     let original = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
