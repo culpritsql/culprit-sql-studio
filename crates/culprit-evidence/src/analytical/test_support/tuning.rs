@@ -156,6 +156,7 @@ pub fn tuning_evidence_cases() -> Vec<(TuningCase, CollectionDescription, Vec<Te
 }
 
 pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     if matches!(case, TuningCase::LocalForcedPlan | TuningCase::LocalForcedRecovery) {
         let (_, mut records) = tuning_evidence(if case == TuningCase::LocalForcedRecovery {
             TuningCase::LargeDefinition
@@ -236,7 +237,10 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
     };
     value.regressed.aborted = Some("9007199254740993".into());
     value.recommended.aborted = Some("9007199254740992".into());
-    value.script = DefinitionPayload::sql("EXEC sys.sp_query_store_force_plan @query_id=3, @plan_id=8", Engine::Mssql);
+    value.script = DefinitionPayload::sql_with_grammar(
+        "EXEC sys.sp_query_store_force_plan @query_id=3, @plan_id=8",
+        roster.require(&Engine::Mssql).unwrap().grammar(),
+    );
     records.push(TelemetryRecord::Tuning(TuningObservation {
         source: source_id::TUNING_OPTIONS.into(),
         fact: TuningFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -255,7 +259,10 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                 query_id: "3".into(),
                 hint_id: "1".into(),
                 scope: QueryStoreScope::ReplicaGroup { id: "7".into() },
-                hint: DefinitionPayload::sql("OPTION(MAXDOP 1)", Engine::Mssql),
+                hint: DefinitionPayload::sql_with_grammar(
+                    "OPTION(MAXDOP 1)",
+                    roster.require(&Engine::Mssql).unwrap().grammar(),
+                ),
                 failures: "0".into(),
                 last_failure_reason: None,
                 native_source: Some(0),
@@ -292,7 +299,8 @@ pub fn tuning_evidence(case: TuningCase) -> (CollectionDescription, Vec<Telemetr
                 "SELECT {} FROM dbo.fixture",
                 (0..400).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
             );
-            value.script = DefinitionPayload::sql(&script, Engine::Mssql);
+            value.script =
+                DefinitionPayload::sql_with_grammar(&script, roster.require(&Engine::Mssql).unwrap().grammar());
         }
         TuningCase::Empty | TuningCase::UnavailableSource => records.clear(),
         _ => {}
@@ -327,11 +335,18 @@ pub fn assert_tuning_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());
     for (index, record) in records.iter().enumerate() {
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let actual = &capture.records()[index];
         assert_eq!(serde_json::to_value(actual.row()).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(actual.row_ordinal(), u32::try_from(index + 1).unwrap());

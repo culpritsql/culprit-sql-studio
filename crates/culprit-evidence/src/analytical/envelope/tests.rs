@@ -84,6 +84,7 @@ fn a_valid_receipt_cannot_bind_a_foreign_database_or_a_forged_native_record_id()
 
 #[test]
 fn suspect_page_envelope_uses_original_current_clock_scope_without_private_history_or_native_proof() {
+    let roster = culprit_core::builtin_roster();
     use crate::analytical::test_support::{self, Recovery, SuspectPageHistoryCase};
     let (template, _) = fixture();
     for case in SuspectPageHistoryCase::ALL {
@@ -106,7 +107,13 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
             assert!(context.get(absent).is_none(), "{absent}");
         }
         if let Some(record) = rows.first() {
-            let original = ExportedRecord::new(&source, &recovery.manifest.capture, record.clone()).unwrap();
+            let original = ExportedRecord::new_in(
+                &source,
+                &recovery.manifest.capture,
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let envelope = Envelope::new(&recovery.manifest, &original.batch_id).unwrap();
             assert!(envelope.input(1, &original).is_ok());
         }
@@ -114,6 +121,7 @@ fn suspect_page_envelope_uses_original_current_clock_scope_without_private_histo
 }
 #[test]
 fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_current_database_label() {
+    let roster = culprit_core::builtin_roster();
     use crate::analytical::test_support::{self, Recovery, SuspectPageHistoryCase};
     use culprit_core::telemetry::{SourceObservation, SourcePartition};
     let (template, _) = fixture();
@@ -125,7 +133,13 @@ fn a_changed_original_history_header_cannot_reuse_the_same_opaque_receipt_or_cur
         rows.clone(),
         2,
     );
-    let original = ExportedRecord::new(&source, &recovery.manifest.capture, rows[0].clone()).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &recovery.manifest.capture,
+        rows[0].clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     for cause in ["proof", "id", "role", "generic"] {
         let mut manifest = recovery.manifest.clone();
         if cause == "generic" {

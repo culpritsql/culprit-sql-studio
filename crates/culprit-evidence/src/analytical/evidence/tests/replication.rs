@@ -4,6 +4,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn all_replication_fact_families_reconstruct_exact_original_records_from_shared_inline_projection() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in replication_evidence_cases().into_iter().enumerate() {
         let recovery = test_support::Recovery::capture(
@@ -18,7 +19,13 @@ async fn all_replication_fact_families_reconstruct_exact_original_records_from_s
         let schema = catalog.get(batch.stream).unwrap();
         assert_eq!(batch.stream, EvidenceFamily::ReplicationSamples.stream());
         for (index, record) in records.into_iter().enumerate() {
-            let expected = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record).unwrap();
+            let expected = ExportedRecord::new_in(
+                &range.manifest().source,
+                &range.manifest().capture,
+                record,
+                roster.require(&range.manifest().source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &expected).unwrap();
             let values = schema
                 .fields()
@@ -38,6 +45,7 @@ async fn all_replication_fact_families_reconstruct_exact_original_records_from_s
 
 #[tokio::test]
 async fn fact_keys_are_derived_from_native_replication_identity_and_unknown_native_kinds_remain_gaps() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in [ReplicationCase::PostgresSlots, ReplicationCase::MssqlAvailabilityGroup, ReplicationCase::MssqlGeoLink]
     {
@@ -47,8 +55,13 @@ async fn fact_keys_are_derived_from_native_replication_identity_and_unknown_nati
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch = &range.manifest().batches[0];
         let schema = catalog.get(batch.stream).unwrap();
-        let expected =
-            ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[0].clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            &range.manifest().source,
+            &range.manifest().capture,
+            records[0].clone(),
+            roster.require(&range.manifest().source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &expected).unwrap();
         let values: serde_json::Map<_, _> = schema
             .fields()

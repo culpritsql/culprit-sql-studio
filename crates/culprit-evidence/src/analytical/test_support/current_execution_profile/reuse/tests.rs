@@ -51,6 +51,7 @@ fn unavailable_profiling_does_not_discard_independently_acquired_input_context_o
 }
 #[test]
 fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_question() {
+    let roster = culprit_core::builtin_roster();
     for case in [ExecutionProfileCase::NoPlanContext, ExecutionProfileCase::ChangedRequest] {
         let fixture = current_execution_profile_context_reuse_fixture(case);
         assert!(fixture.episode.is_valid() && fixture.answer.is_valid());
@@ -70,7 +71,15 @@ fn missing_changed_or_truncated_selected_context_cannot_suppress_the_retained_qu
     };
     point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized };
     assert!(!point.is_valid(), "truncated required payload cannot retain a complete-context capsule");
-    assert!(ExportedRecord::new(&fixture.source, &fixture.capture.capture, row).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &fixture.source,
+            &fixture.capture.capture,
+            row,
+            roster.require(&fixture.source.target.engine()).unwrap()
+        )
+        .is_err()
+    );
 }
 #[test]
 fn a_genuinely_different_current_cache_incarnation_is_complementary_instead_of_reusing_the_old_work_context() {

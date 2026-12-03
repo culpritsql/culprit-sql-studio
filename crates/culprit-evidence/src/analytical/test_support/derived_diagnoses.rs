@@ -98,13 +98,16 @@ fn from_history(
     records: Vec<TelemetryRecord>,
     partial: bool,
 ) -> (CollectionDescription, DerivedDiagnosis) {
+    let roster = culprit_core::builtin_roster();
     let record = records.into_iter().find(|row| matches!(row, TelemetryRecord::Operational(_))).unwrap();
     let TelemetryRecord::Operational(original) = &record else { unreachable!() };
     let culprit_core::ObservationBody::DiagnosticRevision(revision) = &original.body else { unreachable!() };
     let mut capture = fixture().0.capture;
     capture.observation_id = format!("controlled-gold-revision-{}", source.target.telemetry_id().unwrap());
     capture.revision.as_mut().unwrap().sequence = "2".into();
-    let exported = ExportedRecord::new(&source, &capture, record.clone()).unwrap();
+    let exported =
+        ExportedRecord::new_in(&source, &capture, record.clone(), roster.require(&source.target.engine()).unwrap())
+            .unwrap();
     let revision_reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled diagnosis manifest"), &exported, 0).unwrap();
     let mut inputs = vec![DerivedInputReference {
@@ -195,7 +198,10 @@ fn from_history(
         affected_queries: vec![DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql("SELECT 'private-gold-canary'", source.target.engine()),
+            sql: DefinitionPayload::sql_with_grammar(
+                "SELECT 'private-gold-canary'",
+                roster.require(&source.target.engine()).unwrap().grammar(),
+            ),
             caller: None,
             evidence: vec![revision.episode.first.clone()],
         }],
@@ -340,6 +346,7 @@ pub fn assert_derived_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     let SourceObservation::DerivedDiagnosis(expected) = &source.observation else { panic!("Gold source only") };
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
@@ -349,7 +356,13 @@ pub fn assert_derived_capture(
     assert_eq!(capture.derived_findings().count(), expected.counts.findings as usize);
     assert_eq!(capture.derived_changes().count(), expected.counts.changes as usize);
     for record in records {
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let actual = capture
             .records()
             .iter()

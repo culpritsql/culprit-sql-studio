@@ -152,6 +152,7 @@ fn native_plan(plan: &str) -> NativePlanIdentity {
     }
 }
 fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let query = native_query();
     let query_id = query.definition_id(source).unwrap();
     let plan = native_plan("4");
@@ -165,7 +166,10 @@ fn definitions(source: &CollectionDescription) -> Vec<TelemetryRecord> {
             context_available: false,
             variant_family: None,
             source_text_bytes: None,
-            sql: DefinitionPayload::sql("SELECT 1 AS fixture_value", culprit_core::Engine::Mssql),
+            sql: DefinitionPayload::sql_with_grammar(
+                "SELECT 1 AS fixture_value",
+                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            ),
         }),
         TelemetryRecord::PlanDefinition(PlanDefinition {
             id: plan.definition_id(source).unwrap(),

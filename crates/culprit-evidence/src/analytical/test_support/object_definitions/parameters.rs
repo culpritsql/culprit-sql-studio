@@ -82,7 +82,7 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
         statement: if case == ParameterEvidenceCase::StatementUnavailable {
             missing_payload(PayloadUnavailable::Restricted)
         } else {
-            cached_payload(&sql, DefinitionPayload::sql)
+            cached_payload_sql(&sql)
         },
         module_parameters: None,
         current_type_schema: None,
@@ -94,7 +94,7 @@ pub fn parameter_evidence(case: ParameterEvidenceCase) -> (CollectionDescription
         batch_plan: if case == ParameterEvidenceCase::PayloadUnavailable {
             missing_payload(PayloadUnavailable::Restricted)
         } else {
-            cached_payload(&xml, DefinitionPayload::plan)
+            cached_payload_plan(&xml)
         },
     };
     if !matches!(case, ParameterEvidenceCase::PayloadUnavailable | ParameterEvidenceCase::StatementUnavailable) {

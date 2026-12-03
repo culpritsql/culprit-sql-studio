@@ -33,10 +33,10 @@ fn bound_join(sql: &str, raw_xml: &str, retained: bool) -> (CollectionDescriptio
     let source = qualified_source(dataset, 1, SourceState::Collected);
     let mut definition = cached_definition();
     definition.context.query_hash = Some("0x1023456789ABCDEF".into());
-    definition.statement = cached_payload(sql, DefinitionPayload::sql);
+    definition.statement = cached_payload_sql(sql);
     definition.context.source_text_bytes = definition.statement.source_utf16_bytes.clone();
     let xml = if retained { retained_xml(raw_xml) } else { raw_xml.into() };
-    definition.estimated_plan = cached_payload(&xml, DefinitionPayload::plan);
+    definition.estimated_plan = cached_payload_plan(&xml);
     let current_schema = current_type_schema(&definition);
     let bindings = vec![MssqlRelationalInputBinding {
         node_id: 1,

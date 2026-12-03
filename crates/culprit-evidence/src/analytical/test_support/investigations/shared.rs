@@ -56,6 +56,7 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
 }
 
 pub fn shared_investigation_fixture() -> SharedInvestigationFixture {
+    let roster = culprit_core::builtin_roster();
     let mut fixture = investigation_fixture();
     let resource = SharedResourceIdentity {
         engine: Engine::Mssql,
@@ -67,10 +68,11 @@ pub fn shared_investigation_fixture() -> SharedInvestigationFixture {
     original.wait.as_mut().unwrap().identified_resources[0].native = NativeIdentity::new("2:1:4144");
     let epoch = fixture.baseline_source.observation.activity().unwrap().epoch.clone();
     fixture.baseline_source.partition = SourcePartition::InstanceLocal { member: Some(resource.clone()), epoch };
-    fixture.baseline_record = ExportedRecord::new(
+    fixture.baseline_record = ExportedRecord::new_in(
         &fixture.baseline_source,
         &fixture.baseline_record.capture,
         fixture.baseline_record.record.clone(),
+        roster.require(&fixture.baseline_source.target.engine()).unwrap(),
     )
     .unwrap();
     let parent = DiagnosticEvidenceRef::from_export(
@@ -151,6 +153,7 @@ fn owner_source(resource: SharedResourceIdentity) -> CollectionDescription {
 }
 
 fn counter_record(source: &CollectionDescription, observation_id: &str, native: &str) -> ExportedRecord {
+    let roster = culprit_core::builtin_roster();
     let counter = NativeCounterSet {
         ratios: Vec::new(),
         ratio_gaps: Vec::new(),
@@ -166,7 +169,7 @@ fn counter_record(source: &CollectionDescription, observation_id: &str, native: 
         )],
         properties: Default::default(),
     };
-    ExportedRecord::new(
+    ExportedRecord::new_in(
         source,
         &CaptureIdentity {
             observation_id: observation_id.into(),
@@ -181,6 +184,7 @@ fn counter_record(source: &CollectionDescription, observation_id: &str, native: 
             counter.key().unwrap(),
             culprit_core::ObservationBody::CounterSet(Box::new(counter)),
         )),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap()
 }

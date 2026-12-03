@@ -57,9 +57,10 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
 
 /// Complete metadata, incomplete native coverage and genuinely empty/unavailable sources stay distinct.
 pub fn activity_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let mut first = activity_observation(DefinitionPayload::sql(
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mut first = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='private-activity-canary'",
-        Engine::Mssql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
     ));
     first.request_counters.as_mut().unwrap().page_server_reads = Some("9007199254740993".into());
     first.waiting_on_lock = Some(true);
@@ -230,11 +231,18 @@ pub fn assert_activity_capture(
     source: &CollectionDescription,
     rows: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), rows.len());
     for record in rows {
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert!(capture.records().iter().any(|row| row.row() == &expected), "exact native activity metadata");
         super::assert_redacted_definition_payloads(&expected.record);
     }

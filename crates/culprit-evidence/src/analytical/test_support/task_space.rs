@@ -77,9 +77,12 @@ fn unassigned_observation(execution: &str) -> TaskSpaceObservation {
 }
 
 fn observation(execution: &str) -> TaskSpaceObservation {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut request = activity_sample();
-    request.statement =
-        DefinitionPayload::sql("SELECT note FROM dbo.orders WHERE id=9264", culprit_core::Engine::Mssql);
+    request.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT note FROM dbo.orders WHERE id=9264",
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     request.statement_identity = Some(NativeIdentity::new("native-task-sql-handle"));
     TaskSpaceObservation {
         source: culprit_core::source_id::TASK_SPACE.into(),

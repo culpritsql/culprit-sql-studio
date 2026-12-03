@@ -68,12 +68,20 @@ pub(crate) struct Fixture {
     recovery: Arc<Recovery>,
     _scratch: tempfile::TempDir,
 }
+enum FixtureOwnership {
+    Admitted,
+    ForeignOwnerRefusal,
+}
+
 impl Fixture {
     pub async fn new(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
         Self::with_sequence(source, records, 100_000).await
     }
     pub async fn with_sequence(source: CollectionDescription, records: Vec<TelemetryRecord>, sequence: u64) -> Self {
-        Self::from_original(source, records, sequence, None).await.unwrap()
+        Self::from_original(source, records, sequence, None, FixtureOwnership::Admitted).await.unwrap()
+    }
+    pub async fn for_foreign_owner_refusal(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
+        Self::from_original(source, records, 100_000, None, FixtureOwnership::ForeignOwnerRefusal).await.unwrap()
     }
     /// Both clocks are supplied before the first immutable recovery digest, projection or publication exists.
     pub async fn with_collector_bounds(
@@ -92,16 +100,28 @@ impl Fixture {
         collected_from: &str,
         collected_until: &str,
     ) -> Result<Self> {
-        Self::from_original(source, records, sequence, Some((collected_from, collected_until))).await
+        Self::from_original(
+            source,
+            records,
+            sequence,
+            Some((collected_from, collected_until)),
+            FixtureOwnership::Admitted,
+        )
+        .await
     }
     async fn from_original(
         source: CollectionDescription,
         records: Vec<TelemetryRecord>,
         sequence: u64,
         collector_bounds: Option<(&str, &str)>,
+        ownership: FixtureOwnership,
     ) -> Result<Self> {
         let catalog = Arc::new(PhysicalCatalog::<Schema>::new().unwrap());
-        let mut recovery = Recovery::capture("fixture:offline-analysis", catalog.digest(), source, records, sequence);
+        let capture = match ownership {
+            FixtureOwnership::Admitted => Recovery::capture,
+            FixtureOwnership::ForeignOwnerRefusal => Recovery::capture_for_foreign_owner_refusal,
+        };
+        let mut recovery = capture("fixture:offline-analysis", catalog.digest(), source, records, sequence);
         let collector_bounds =
             collector_bounds.map(|(from, until)| (from.to_owned(), until.to_owned())).or_else(|| {
                 recovery

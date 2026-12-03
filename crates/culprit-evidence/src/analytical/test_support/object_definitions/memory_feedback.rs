@@ -78,7 +78,7 @@ pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescript
     assert!(xml.len() > 1024 && xml.len() < 32 * 1024, "a bounded native body exceeding warehouse previews");
     let native = MssqlRetainedPlanDefinition {
         context: cached.context,
-        statement: cached_payload(STATEMENT, DefinitionPayload::sql),
+        statement: cached_payload_sql(STATEMENT),
         module_parameters: None,
         current_type_schema: None,
         relational_input_proof: None,
@@ -89,7 +89,7 @@ pub fn memory_feedback_evidence(case: MemoryFeedbackCase) -> (CollectionDescript
         batch_plan: if case == MemoryFeedbackCase::PayloadUnavailable {
             missing_payload(PayloadUnavailable::Restricted)
         } else {
-            cached_payload(&xml, DefinitionPayload::plan)
+            cached_payload_plan(&xml)
         },
     };
     let record = ObjectDefinitionRecord::new(

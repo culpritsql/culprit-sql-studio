@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 
 #[tokio::test]
 async fn original_activity_metadata_reconstructs_exactly_with_independent_coverage_and_payload_references() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::activity_evidence_cases() {
         let recovery =
@@ -13,7 +14,13 @@ async fn original_activity_metadata_reconstructs_exactly_with_independent_covera
         assert_eq!(batch.rows.len(), records.len());
         let schema = catalog.get(batch.stream).unwrap();
         for (index, record) in records.into_iter().enumerate() {
-            let exported = ExportedRecord::new(&source, &range.manifest().capture, record).unwrap();
+            let exported = ExportedRecord::new_in(
+                &source,
+                &range.manifest().capture,
+                record,
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &exported).unwrap();
             assert!(input["_projection"]["activity"]["statement"].get("text").is_none());
             let values = schema
@@ -36,6 +43,7 @@ async fn original_activity_metadata_reconstructs_exactly_with_independent_covera
 
 #[tokio::test]
 async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting_references() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::activity_evidence_cases().remove(0);
     let recovery =
@@ -43,7 +51,13 @@ async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
-    let row = ExportedRecord::new(&source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &row).unwrap();
     let values: Map<String, Value> = schema
         .fields()
@@ -72,11 +86,14 @@ async fn activity_payload_inventory_rejects_duplicate_mislocated_and_conflicting
 
 #[tokio::test]
 async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becoming_a_complete_original() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (mut source, mut records) = test_support::activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(row) = &mut records[0] else { panic!() };
-    row.statement =
-        DefinitionPayload::sql(&format!("SELECT {} FROM dbo.orders", "字段".repeat(1000)), culprit_core::Engine::Mssql);
+    row.statement = DefinitionPayload::sql_with_grammar(
+        &format!("SELECT {} FROM dbo.orders", "字段".repeat(1000)),
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     records.truncate(1);
     let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
     snapshot.native_rows = 1;
@@ -86,7 +103,13 @@ async fn a_truncated_activity_statement_stays_recovery_required_instead_of_becom
         test_support::Recovery::capture("fixture:test", catalog.digest(), source.clone(), records.clone(), 220_002);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
-    let exported = ExportedRecord::new(&source, &range.manifest().capture, records.remove(0)).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &range.manifest().capture,
+        records.remove(0),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &exported).unwrap();
     let schema = catalog.get(batch.stream).unwrap();
     let values = schema

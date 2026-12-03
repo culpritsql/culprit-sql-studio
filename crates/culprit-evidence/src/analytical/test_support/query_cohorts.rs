@@ -46,6 +46,7 @@ pub fn query_cohort_evidence_cases() -> Vec<(QueryCohortCase, CollectionDescript
 }
 
 pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let mut source = super::queries::source();
     source.source = "qualified-runtime-populations".into();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { unreachable!() };
@@ -75,7 +76,10 @@ pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, V
         context: [("native-option".into(), "enabled".into())].into(),
         context_available: true,
         source_text_bytes: None,
-        sql: DefinitionPayload::sql("SELECT payload FROM public.orders WHERE customer_id=9264", source.target.engine()),
+        sql: DefinitionPayload::sql_with_grammar(
+            "SELECT payload FROM public.orders WHERE customer_id=9264",
+            roster.require(&source.target.engine()).unwrap().grammar(),
+        ),
     };
     let slow = plan(&source, &query, "47");
     let fast = plan(&source, &query, "8");
@@ -140,6 +144,7 @@ pub fn query_cohort_evidence(case: QueryCohortCase) -> (CollectionDescription, V
 }
 
 fn plan(source: &CollectionDescription, query: &QueryDefinition, id: &str) -> PlanDefinition {
+    let roster = culprit_core::builtin_roster();
     let identity = NativePlanIdentity {
         plan_id: id.into(),
         query: query.identity.clone(),
@@ -152,9 +157,9 @@ fn plan(source: &CollectionDescription, query: &QueryDefinition, id: &str) -> Pl
         engine_version: None,
         native_properties: Default::default(),
         source_text_bytes: None,
-        plan: DefinitionPayload::plan(
+        plan: DefinitionPayload::plan_in(
             r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
-            source.target.engine(),
+            roster.require(&source.target.engine()).unwrap().plan_policy(),
         ),
     }
 }
@@ -260,6 +265,7 @@ pub fn assert_query_cohort_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     let expected = records
@@ -268,7 +274,13 @@ pub fn assert_query_cohort_capture(
         .collect::<Vec<_>>();
     assert_eq!(capture.records().len(), expected.len());
     for record in expected {
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(capture.records().iter().filter(|row| row.row() == &expected).count(), 1);
     }
 }

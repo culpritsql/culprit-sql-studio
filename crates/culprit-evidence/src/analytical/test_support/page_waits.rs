@@ -3,14 +3,17 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ObservedWaitResource, WaitResourceKind};
 
 pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (mut manifest, _) = fixture();
     let source_id = culprit_core::source_id::PAGE_WAIT_TARGETS;
     manifest.source.source = source_id.into();
     let first = observation("61", "5:1:42", WaitResourceKind::MemoryPage, 42);
     let mut io = observation("62", "5:1:55", WaitResourceKind::PageIo, 55);
     io.request.command = Some("SELECT".into());
-    io.request.statement =
-        DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
+    io.request.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM dbo.orders WHERE customer_id=9264",
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     io.after_check.as_mut().unwrap().wait = PageWaitRelation::NoLongerObserved;
     let full = vec![record(first), record(io)];
     let mut partial = full.clone();
@@ -106,6 +109,7 @@ pub fn page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRe
 /// Source-owned shared snapshots retain the original application waiter. Names are privacy canaries; no
 /// current native owner, cache population or causal writer responsibility is inferred from this fixture.
 pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
+    let roster = culprit_core::builtin_roster();
     let (manifest, _) = fixture();
     let resource = SharedResourceIdentity {
         engine: culprit_core::Engine::Mssql,
@@ -215,8 +219,13 @@ pub fn shared_page_wait_evidence_cases() -> Vec<(CollectionDescription, Vec<Tele
         920,
     );
     let manifest = &original_capture.manifest;
-    let original =
-        ExportedRecord::new(&manifest.source, &manifest.capture, TelemetryRecord::from(first.request.clone())).unwrap();
+    let original = ExportedRecord::new_in(
+        &manifest.source,
+        &manifest.capture,
+        TelemetryRecord::from(first.request.clone()),
+        roster.require(&manifest.source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let focus = ActivityWaitFocus {
         participant: ActivityRequestFocus {
             target: manifest.source.target.clone(),
@@ -479,6 +488,7 @@ pub fn page_wait_tamper_cases(original: &serde_json::Value) -> Vec<serde_json::V
 }
 
 fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) -> PageWaitObservation {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let resource = ObservedWaitResource {
         kind,
         native: NativeIdentity::new(address).qualified("source", "sys.dm_exec_requests.wait_resource"),
@@ -487,8 +497,10 @@ fn observation(session: &str, address: &str, kind: WaitResourceKind, page: u32) 
     request.key.session.id = session.into();
     request.state = "suspended".into();
     request.command = Some("INSERT".into());
-    request.statement =
-        DefinitionPayload::sql("INSERT INTO dbo.orders(customer_id) VALUES (9264)", culprit_core::Engine::Mssql);
+    request.statement = DefinitionPayload::sql_with_grammar(
+        "INSERT INTO dbo.orders(customer_id) VALUES (9264)",
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     request.wait = Some(ActivityWait {
         class: None,
         identified_resources: vec![resource.clone()],

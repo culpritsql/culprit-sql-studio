@@ -340,12 +340,19 @@ pub fn assert_operational_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());
     let mut identities = std::collections::BTreeSet::new();
     for record in records {
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let actual = capture.records().iter().find(|row| row.row() == &expected).expect("exact native participant");
         assert!(identities.insert(actual.row().record_id.as_ref()));
         assert_redacted_definition_payloads(&actual.row().record);
@@ -361,6 +368,7 @@ fn assert_redacted_definition_payloads(record: &TelemetryRecord) {
 }
 
 pub fn fixture() -> (RangeManifest, ExportedRecord) {
+    let roster = culprit_core::builtin_roster();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
@@ -403,7 +411,8 @@ pub fn fixture() -> (RangeManifest, ExportedRecord) {
             value: Some(12.5),
         }],
     });
-    let row = ExportedRecord::new(&source, &capture, record).unwrap();
+    let row =
+        ExportedRecord::new_in(&source, &capture, record, roster.require(&source.target.engine()).unwrap()).unwrap();
     let mut bytes = serde_json::to_vec(&row).unwrap();
     bytes.push(b'\n');
     let sha256 = digest(&bytes);
@@ -583,6 +592,65 @@ impl Recovery {
         records: Vec<TelemetryRecord>,
         sequence: u64,
     ) -> Result<Self> {
+        let id = source.target.engine();
+        let roster = culprit_core::Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
+        Self::try_capture_in(destination, schema, source, records, sequence, owner)
+    }
+
+    pub fn try_capture_in(
+        destination: &str,
+        schema: &str,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+        owner: culprit_core::ResolvedEngine,
+    ) -> Result<Self> {
+        let streams = source.observation.collection().streams();
+        if records.iter().any(|record| !streams.contains(&record.stream())) {
+            return Err(culprit_core::locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "telemetry.fixture.stream_matches_capture"
+            ));
+        }
+        culprit_core::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
+            culprit_core::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        })?;
+        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
+            ExportedRecord::new_in(source, capture, record, owner)
+        })
+    }
+
+    /// Build a wire fixture for a reader's foreign-owner refusal. Require the admitted writer to
+    /// reject this exact input first, then preserve it through the older wire exporter.
+    pub fn capture_for_foreign_owner_refusal(
+        destination: &str,
+        schema: &str,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+    ) -> Self {
+        let refusal = Self::try_capture(destination, schema, source.clone(), records.clone(), sequence)
+            .err()
+            .expect("foreign-owner fixture must fail admitted export");
+        assert_eq!(
+            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            Some("telemetry.export.owner_matches_capture"),
+        );
+        Self::seal_capture(destination, schema, source, records, sequence, ExportedRecord::new).unwrap()
+    }
+
+    fn seal_capture(
+        destination: &str,
+        schema: &str,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+        export: impl Fn(&CollectionDescription, &CaptureIdentity, TelemetryRecord) -> Result<ExportedRecord>,
+    ) -> Result<Self> {
+        let streams = source.observation.collection().streams();
+        // The seed digest identifies synthetic provenance. Real manifest bytes are exercised by
+        // the collector's sealed-manifest fixtures.
         let (mut manifest, _) = fixture();
         manifest.source = source;
         manifest.capture.observation_id = format!("native-observation-{sequence}");
@@ -595,17 +663,13 @@ impl Recovery {
         }
         manifest.reference_coverage = references.coverage(true, Some(&manifest.source));
         let mut objects = BTreeMap::new();
-        manifest.batches = manifest
-            .source
-            .observation
-            .collection()
-            .streams()
+        manifest.batches = streams
             .iter()
             .map(|stream| -> Result<BatchManifest> {
                 let mut bytes = Vec::new();
                 let mut rows = Vec::new();
                 for record in records.iter().filter(|record| record.stream() == *stream) {
-                    let exported = ExportedRecord::new(&manifest.source, &manifest.capture, record.clone())?;
+                    let exported = export(&manifest.source, &manifest.capture, record.clone())?;
                     rows.push(RowReceipt::from_export(&exported, u32::try_from(rows.len() + 1).unwrap())?);
                     serde_json::to_writer(&mut bytes, &exported).map_err(|_| DeliveryProblem::Integrity.error())?;
                     bytes.push(b'\n');
@@ -862,6 +926,7 @@ pub fn query_compilation_evidence() -> (CollectionDescription, Vec<TelemetryReco
 
 /// Models a scan retaining its already-acquired exact definition, not a standalone counter reader fetching SQL.
 pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (source, mut records) = query_compilation_evidence();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -873,12 +938,12 @@ pub fn query_compilation_policy_evidence() -> (CollectionDescription, Vec<Teleme
     else {
         unreachable!()
     };
-    native.statement = DefinitionPayload::sql(
+    native.statement = DefinitionPayload::sql_with_grammar(
         &format!(
             "SELECT {} FROM dbo.orders WHERE token='private-compilation-value' OPTION (RECOMPILE)",
             vec!["[field]"; 300].join(", ")
         ),
-        culprit_core::Engine::Mssql,
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     );
     native.origin = StatementOrigin::Application;
     native.compilations = "12".into();

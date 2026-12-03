@@ -59,6 +59,7 @@ pub fn mssql_metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<
     .collect()
 }
 pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let mut victim = actor(42, "SELECT id FROM dbo.orders WHERE tenant_id=9264");
     let mut gate = actor(43, "ALTER TABLE dbo.orders ADD pending_column int NULL");
     let mut holder = actor(44, "SELECT id FROM unrelated_current_work WHERE token='queue-holder-private'");
@@ -86,7 +87,13 @@ pub fn mssql_metadata_queue_evidence(case: MssqlMetadataQueueCase) -> (Collectio
         vec![victim.clone().into()],
         970_000,
     );
-    let original = ExportedRecord::new(&source, &recovery.manifest.capture, victim.clone().into()).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &recovery.manifest.capture,
+        victim.clone().into(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &recovery.manifest.capture_manifest_sha256, &original, 0).unwrap();
     let focus = ActivityRequestFocus {
@@ -263,7 +270,11 @@ fn parent_source() -> CollectionDescription {
     }
 }
 fn actor(id: u32, sql: &str) -> ActivityObservation {
-    let mut actor = activity_observation(DefinitionPayload::sql(sql, Engine::Mssql));
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
+        sql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
+    ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: id.to_string(), generation: format!("2020-01-01T11:00:{id}.0030000") },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() }),

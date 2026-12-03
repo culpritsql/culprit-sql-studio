@@ -35,6 +35,7 @@ pub struct OutputGrantOriginal {
     pub execution: SourceReadExecutionScope,
 }
 pub fn output_grant_original() -> OutputGrantOriginal {
+    let roster = culprit_core::builtin_roster();
     let old = request_memory_investigation_fixture();
     let mut source = old.baseline_source;
     source.source = culprit_core::source_id::SESSIONS.into();
@@ -48,8 +49,13 @@ pub fn output_grant_original() -> OutputGrantOriginal {
     wait.native_type = Some("ASYNC_NETWORK_IO".into());
     wait.elapsed_ms = Some("27".into());
     wait.resources = None;
-    let original =
-        ExportedRecord::new(&source, &old.baseline_record.capture, TelemetryRecord::Activity(actor.clone())).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &old.baseline_record.capture,
+        TelemetryRecord::Activity(actor.clone()),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"output-original-manifest"), &original, 0).unwrap();
     let update = observe_diagnostic_activity(
@@ -86,9 +92,13 @@ pub fn output_grant_result(
     execution: &SourceReadExecutionScope,
     case: OutputGrantCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let request = focus.output_request().unwrap();
     let (_, mut rows) = request_memory_evidence(
-        DefinitionPayload::sql("SELECT payload FROM orders WHERE token='output-private-canary'", focus.target.engine()),
+        DefinitionPayload::sql_with_grammar(
+            "SELECT payload FROM orders WHERE token='output-private-canary'",
+            roster.require(&focus.target.engine()).unwrap().grammar(),
+        ),
         true,
     );
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
@@ -100,8 +110,10 @@ pub fn output_grant_result(
     };
     grant.observed_at = "2020-01-01T12:00:03Z".into();
     let mut actor = request.original.clone();
-    actor.statement =
-        DefinitionPayload::sql("SELECT payload FROM orders WHERE token='output-private-canary'", focus.target.engine());
+    actor.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM orders WHERE token='output-private-canary'",
+        roster.require(&focus.target.engine()).unwrap().grammar(),
+    );
     actor.wait.as_mut().unwrap().elapsed_ms = Some("31".into());
     if case == OutputGrantCase::OtherWait {
         actor.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());

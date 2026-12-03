@@ -67,7 +67,7 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
     context.source_text_bytes = Some((sql.encode_utf16().count() * 2).to_string());
     let native = MssqlRetainedPlanDefinition {
         context,
-        statement: cached_payload(&sql, DefinitionPayload::sql),
+        statement: cached_payload_sql(&sql),
         module_parameters: None,
         current_type_schema: None,
         relational_input_proof: None,
@@ -79,7 +79,7 @@ pub fn page_server_io_evidence(case: PageServerIoCase) -> (CollectionDescription
         batch_plan: if case == PageServerIoCase::PayloadUnavailable {
             missing_payload(PayloadUnavailable::Restricted)
         } else {
-            cached_payload(&document(case, &sql), DefinitionPayload::plan)
+            cached_payload_plan(&document(case, &sql))
         },
     };
     assert!(native.is_valid());

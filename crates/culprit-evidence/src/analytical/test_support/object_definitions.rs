@@ -61,7 +61,7 @@ pub fn object_definition_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
         statement_executions: Some("9007199254740993".into()),
         last_start_without_offset: Some("2020-01-01T11:59:00.003".into()),
         database_last_query_plan_stats: Some(true),
-        batch_plan: cached_payload(RETAINED_PLAN, DefinitionPayload::plan),
+        batch_plan: cached_payload_plan(RETAINED_PLAN),
     };
     cases.push(case(
         Engine::Mssql,
@@ -113,7 +113,7 @@ pub fn object_definition_recovery_only_evidence() -> (CollectionDescription, Vec
     let sql =
         format!("SELECT {} FROM @Rows", (0..500).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(","));
     let mut definition = cached_definition();
-    definition.statement = cached_payload(&sql, DefinitionPayload::sql);
+    definition.statement = cached_payload_sql(&sql);
     definition.context.source_text_bytes = definition.statement.source_utf16_bytes.clone();
     definition.estimated_plan = missing_payload(PayloadUnavailable::NotCollected);
     case(
@@ -170,16 +170,16 @@ fn hydration_native_inputs() -> [(String, String); 2] {
 pub fn object_definition_hydration_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let [(_, direct_xml), (sql, join_xml)] = hydration_native_inputs();
     let mut first = cached_definition();
-    first.estimated_plan = cached_payload(&direct_xml, DefinitionPayload::plan);
+    first.estimated_plan = cached_payload_plan(&direct_xml);
     let mut second = cached_definition();
     second.context.identity.plan_handle = "0x11121314".into();
     second.context.identity.sql_handle = "0x15161718".into();
     second.context.query_hash = Some("0x1023456789ABCDEF".into());
     second.query_plan_hash = Some("0xEFDCBA9876543210".into());
     second.module_parameters.as_mut().unwrap().sql_handle = second.context.identity.sql_handle.clone();
-    second.statement = cached_payload(&sql, DefinitionPayload::sql);
+    second.statement = cached_payload_sql(&sql);
     second.context.source_text_bytes = second.statement.source_utf16_bytes.clone();
-    second.estimated_plan = cached_payload(&join_xml, DefinitionPayload::plan);
+    second.estimated_plan = cached_payload_plan(&join_xml);
     for definition in [&first, &second] {
         let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else {
             panic!("valid native XML")
@@ -246,12 +246,12 @@ pub fn object_definition_retained_input_evidence() -> (CollectionDescription, Ve
         relational_input_proof: None,
         parameter_context_proof: None,
         context,
-        statement: cached_payload(SQL, DefinitionPayload::sql),
+        statement: cached_payload_sql(SQL),
         module_parameters: Some(module_parameters),
         statement_executions: Some("9007199254740993".into()),
         last_start_without_offset: Some("2020-01-01T11:59:00.003".into()),
         database_last_query_plan_stats: Some(true),
-        batch_plan: cached_payload(&xml, DefinitionPayload::plan),
+        batch_plan: cached_payload_plan(&xml),
     };
     case(
         Engine::Mssql,
@@ -292,17 +292,29 @@ fn cached_definition() -> MssqlCachedDefinition {
         relational_input_proof: None,
         context,
         query_plan_hash: Some("0xFEDCBA9876543210".into()),
-        statement: cached_payload(SQL, DefinitionPayload::sql),
-        estimated_plan: cached_payload(ESTIMATED_PLAN, DefinitionPayload::plan),
+        statement: cached_payload_sql(SQL),
+        estimated_plan: cached_payload_plan(ESTIMATED_PLAN),
         module_parameters: Some(module_parameters),
     }
 }
 
-fn cached_payload(raw: &str, redact: fn(&str, Engine) -> DefinitionPayload) -> MssqlCachedPayload {
+fn cached_payload_sql(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    cached_payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
+}
+
+fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    cached_payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
+}
+
+fn cached_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: redact(raw, Engine::Mssql),
+        payload,
     }
 }
 
@@ -375,6 +387,7 @@ fn statement_definition_case(
     state: SourceState,
     unavailable: Option<PayloadUnavailable>,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let source = source(engine, SnapshotDataset::StatementDefinitions, 1, state);
     let identity = NativeQueryIdentity {
         query_id: "native-statement-42".into(),
@@ -392,8 +405,10 @@ fn statement_definition_case(
         source_text_bytes: unavailable.map_or(Some(sql.len().to_string()), |reason| {
             (reason == PayloadUnavailable::Oversized).then(|| "1000000".into())
         }),
-        sql: unavailable
-            .map_or_else(|| DefinitionPayload::sql(sql, engine), |reason| DefinitionPayload::Unavailable { reason }),
+        sql: unavailable.map_or_else(
+            || DefinitionPayload::sql_with_grammar(sql, roster.require(&engine).unwrap().grammar()),
+            |reason| DefinitionPayload::Unavailable { reason },
+        ),
     };
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
@@ -406,7 +421,8 @@ fn statement_definition_case(
 }
 
 fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let source = source(engine, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions), 3, SourceState::Collected);
+    let roster = culprit_core::builtin_roster();
+    let source = source(engine, SnapshotDataset::RetainedPlans, 3, SourceState::Collected);
     let query = NativeQueryIdentity {
         query_id: "42".into(),
         qualifiers: [("generation".into(), "native-entry-1".into())].into(),
@@ -421,7 +437,10 @@ fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>)
         context: [("database".into(), "db".into())].into(),
         context_available: true,
         source_text_bytes: None,
-        sql: DefinitionPayload::sql("SELECT value FROM items WHERE id = 9264", engine),
+        sql: DefinitionPayload::sql_with_grammar(
+            "SELECT value FROM items WHERE id = 9264",
+            roster.require(&engine).unwrap().grammar(),
+        ),
     };
     let identity = NativePlanIdentity {
         plan_id: "native-plan-1".into(),
@@ -438,7 +457,10 @@ fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>)
             native_properties: Default::default(),
             source_text_bytes: None,
             plan: if engine == Engine::Postgres {
-                DefinitionPayload::plan("[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"items\"}}]", engine)
+                DefinitionPayload::plan_in(
+                    "[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"items\"}}]",
+                    roster.require(&engine).unwrap().plan_policy(),
+                )
             } else {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
             },
@@ -468,16 +490,20 @@ fn generic_case(engine: Engine) -> (CollectionDescription, Vec<TelemetryRecord>)
         identity: NativeIdentity::new("native-object-1").qualified("generation", "catalog-1"),
         object_type: "index".into(),
         properties: [("unique".into(), "1".into())].into(),
-        definition: Some(CatalogExpression::sql(
+        definition: Some(CatalogExpression::sql_for_grammar(
             "CREATE INDEX items_value ON items(value)",
-            engine,
+            roster.require(&engine).unwrap().grammar(),
             MAX_CATALOG_EXPRESSION_BYTES,
         )),
-        predicate: Some(CatalogExpression::sql("value > 9264", engine, MAX_CATALOG_EXPRESSION_BYTES)),
+        predicate: Some(CatalogExpression::sql_for_grammar(
+            "value > 9264",
+            roster.require(&engine).unwrap().grammar(),
+            MAX_CATALOG_EXPRESSION_BYTES,
+        )),
     };
     case(
         engine,
-        SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        SnapshotDataset::RetainedPlans,
         vec![
             ObjectDefinitionFact::Statement(Box::new(statement)),
             ObjectDefinitionFact::RetainedPlan(Box::new(retained)),
@@ -513,7 +539,7 @@ mod tests {
     fn opaque_native_digests_do_not_count_as_sensitive_definition_text() {
         let original = "SELECT value FROM @Rows WHERE value = 9264 AND value <> 29";
         let mut native = cached_definition();
-        native.statement = cached_payload(original, DefinitionPayload::sql);
+        native.statement = cached_payload_sql(original);
         native.context.source_text_bytes = native.statement.source_utf16_bytes.clone();
         assert!(native.statement.native_sha256.as_ref().unwrap().contains("9264"));
         let record = TelemetryRecord::ObjectDefinition(

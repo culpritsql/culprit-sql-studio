@@ -32,6 +32,7 @@ impl GaleraCase {
     ];
 }
 pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let instance = SharedResourceIdentity {
         engine: Engine::Mysql,
         kind: SharedResourceKind::Instance,
@@ -149,10 +150,11 @@ pub fn galera_evidence(case: GaleraCase) -> (CollectionDescription, Vec<Telemetr
     assert!(galera_context(&description).is_ok());
     for record in &records {
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &description,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
-                record.clone()
+                record.clone(),
+                roster.require(&description.target.engine()).unwrap()
             )
             .is_ok()
         );

@@ -3,10 +3,11 @@ use crate::analytical::test_support;
 use serde_json::json;
 
 fn original() -> DiagnosticEvidenceRef {
+    let roster = culprit_core::builtin_roster();
     let (source, rows) = test_support::diagnostic_evidence_cases().remove(0);
     let row = rows.into_iter().find(|row| matches!(row, TelemetryRecord::Operational(_))).unwrap();
     let capture = test_support::fixture().0.capture;
-    let row = ExportedRecord::new(&source, &capture, row).unwrap();
+    let row = ExportedRecord::new_in(&source, &capture, row, roster.require(&source.target.engine()).unwrap()).unwrap();
     DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled original manifest"), &row, 0).unwrap()
 }
 fn request() -> IncidentDiscoveryRequest {

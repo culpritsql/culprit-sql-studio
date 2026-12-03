@@ -71,6 +71,7 @@ pub struct ReadableSecondaryOriginal {
 }
 const STARTED: &str = "2020-01-01T00:00:00.000000Z";
 pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal {
+    let roster = culprit_core::builtin_roster();
     assert!(
         matches!(engine, Engine::Postgres | Engine::Mssql),
         "this controlled corpus declares exactly two native source profiles"
@@ -124,7 +125,13 @@ pub fn readable_secondary_original(engine: Engine) -> ReadableSecondaryOriginal 
             sequence: "1".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, actor.clone().into()).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        actor.clone().into(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"recovery-controlled-manifest"), &row, 0).unwrap();
     let episode = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&source).unwrap(),
@@ -378,6 +385,7 @@ pub fn readable_secondary_evidence(case: ReadableSecondaryCase) -> (CollectionDe
 pub fn readable_secondary_answer(
     case: ReadableSecondaryCase,
 ) -> (ReadableSecondaryRecoveryAnswer, Option<culprit_core::Observation>) {
+    let roster = culprit_core::builtin_roster();
     let original = readable_secondary_original(case.engine());
     let (source, rows) = readable_secondary_result(&original.focus, &original.execution, case);
     let capture = CaptureIdentity {
@@ -389,7 +397,12 @@ pub fn readable_secondary_answer(
         source_scope_id: source.captured_range().unwrap().scope_id,
         manifest_sha256: digest(b"recovery-result-manifest"),
     };
-    let exports = rows.into_iter().map(|row| ExportedRecord::new(&source, &capture, row).unwrap()).collect::<Vec<_>>();
+    let exports = rows
+        .into_iter()
+        .map(|row| {
+            ExportedRecord::new_in(&source, &capture, row, roster.require(&source.target.engine()).unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
     let refs = exports
         .iter()
         .enumerate()

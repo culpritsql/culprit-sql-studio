@@ -55,6 +55,7 @@ pub fn current_request_work_evidence_cases() -> Vec<(CollectionDescription, Vec<
 }
 
 fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
     let sql = if case == Case::LongSql {
         format!(
             "SELECT {} FROM orders WHERE customer_id=9264",
@@ -104,7 +105,7 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
             database: "db".into(),
             scope: focus.original.scope,
             statement_identity: focus.statement_identity.clone(),
-            statement: DefinitionPayload::sql(&sql, Engine::Mysql),
+            statement: DefinitionPayload::sql_with_grammar(&sql, roster.require(&Engine::Mysql).unwrap().grammar()),
             work: Box::new(MysqlCurrentRequestWork {
                 thread_id: "107".into(),
                 statement_event_id: "3".into(),
@@ -255,6 +256,7 @@ pub fn clickhouse_current_request_work_evidence() -> (CollectionDescription, Vec
 }
 
 fn focus_from_original(parent_source: CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let recovery = Recovery::capture(
         "fixture:current-work-parent",
         &digest(b"current-work-native-schema"),
@@ -262,9 +264,13 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
         vec![TelemetryRecord::from(original.clone())],
         830_001,
     );
-    let exported =
-        ExportedRecord::new(&parent_source, &recovery.manifest.capture, TelemetryRecord::from(original.clone()))
-            .unwrap();
+    let exported = ExportedRecord::new_in(
+        &parent_source,
+        &recovery.manifest.capture,
+        TelemetryRecord::from(original.clone()),
+        roster.require(&parent_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&parent_source, &recovery.manifest.capture_manifest_sha256, &exported, 0)
             .unwrap();
@@ -284,7 +290,11 @@ fn focus_from_original(parent_source: CollectionDescription, original: ActivityO
 }
 
 fn original(case: Case, sql: &str) -> (CollectionDescription, ActivityObservation) {
-    let mut row = activity_observation(DefinitionPayload::sql(sql, Engine::Mysql));
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
+        sql,
+        roster.require(&Engine::Mysql).unwrap().grammar(),
+    ));
     row.key = ActivityKey {
         session: NativeActivityIdentity { id: "7".into(), generation: "107".into() },
         request: Some(NativeActivityIdentity { id: "3".into(), generation: "0".into() }),

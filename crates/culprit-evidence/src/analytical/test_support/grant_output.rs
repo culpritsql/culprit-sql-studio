@@ -64,12 +64,22 @@ pub fn assert_grant_output_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());
     for (index, (actual, native)) in capture.records().iter().zip(records).enumerate() {
         assert_eq!(actual.row_ordinal() as usize, index + 1);
-        assert_eq!(actual.row(), &ExportedRecord::new(source, capture.capture(), native.clone()).unwrap());
+        assert_eq!(
+            actual.row(),
+            &ExportedRecord::new_in(
+                source,
+                capture.capture(),
+                native.clone(),
+                roster.require(&source.target.engine()).unwrap()
+            )
+            .unwrap()
+        );
     }
     match &capture.records()[0].row().record {
         TelemetryRecord::WaitCounter(counter) => {

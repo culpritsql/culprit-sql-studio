@@ -788,6 +788,11 @@ mod tests {
 
     #[test]
     fn every_case_seals_through_original_capture_and_native_receipts_without_changing_facts() {
+        // Captured at 664a85e57 using the saved exporter, then RowReceipt::from_export
+        // at each original input's one-based ordinal. Each case hashes compact receipt JSON
+        // in input order at capture sequence 200000 + case index, under this catalog digest.
+        let expected = include_str!("replication_receipts.sha256").lines().collect::<Vec<_>>();
+        assert_eq!(expected.len(), ReplicationCase::ALL.len());
         let catalog = crate::analytical::catalog::LogicalCatalog::new().unwrap();
         for (sequence, case) in ReplicationCase::ALL.iter().copied().enumerate() {
             let (source, records) = replication_evidence(case);
@@ -802,11 +807,24 @@ mod tests {
             let batch = &recovery.manifest.batches[0];
             assert_eq!(batch.stream, TelemetryStream::ReplicationSamples);
             assert_eq!(batch.rows.len(), records.len());
-            for (record, receipt) in records.into_iter().zip(&batch.rows) {
-                let original = ExportedRecord::new(&source, &recovery.manifest.capture, record).unwrap();
-                assert_eq!(RowReceipt::from_export(&original, receipt.key.row_ordinal).unwrap(), *receipt);
+            for (index, receipt) in batch.rows.iter().enumerate() {
+                assert_eq!(receipt.key.row_ordinal, u32::try_from(index + 1).unwrap(), "{case:?}");
             }
+            let actual = digest(&serde_json::to_vec(&batch.rows).unwrap());
+            assert_eq!(format!("{case:?} {actual}"), expected[sequence]);
         }
+    }
+
+    #[test]
+    fn recovery_fixture_refuses_an_input_outside_its_declared_streams() {
+        let (source, mut records) = object_definition_evidence_cases().remove(0);
+        let schema = digest(b"fixture-schema");
+        Recovery::try_capture("fixture:stream-membership", &schema, source.clone(), records.clone(), 42).unwrap();
+        records.push(fixture().1.record);
+        let refusal = Recovery::try_capture("fixture:stream-membership", &schema, source, records, 42)
+            .err()
+            .expect("an unexpected resource record must not disappear from the fixture");
+        assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),);
     }
 
     #[test]

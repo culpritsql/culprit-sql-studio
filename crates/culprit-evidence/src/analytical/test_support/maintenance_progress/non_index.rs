@@ -93,6 +93,7 @@ fn evidence(
     phase: &str,
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let original = original_source(Engine::Postgres);
     let focus = original_focus(&original, name, command);
     let native_source = match command {
@@ -150,14 +151,21 @@ fn evidence(
             .is_ok()
     );
     let record = TelemetryRecord::Operational(point.into_observation(native_source).unwrap());
-    ExportedRecord::new(&source, &fixture().0.capture, record.clone()).unwrap();
+    ExportedRecord::new_in(
+        &source,
+        &fixture().0.capture,
+        record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     (source, vec![record])
 }
 
 fn original_focus(source: &CollectionDescription, name: &str, command: MaintenanceCommand) -> ActivityRequestFocus {
-    let mut actor = activity_observation(DefinitionPayload::sql(
+    let roster = culprit_core::builtin_roster();
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("{} private_maintenance_table", command.as_native()),
-        Engine::Postgres,
+        roster.require(&Engine::Postgres).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: "61".into(), generation: "2020-01-01T11:00:00Z".into() },
@@ -180,7 +188,13 @@ fn original_focus(source: &CollectionDescription, name: &str, command: Maintenan
         vec![TelemetryRecord::from(actor.clone())],
         831_001,
     );
-    let exported = ExportedRecord::new(source, &recovery.manifest.capture, TelemetryRecord::from(actor)).unwrap();
+    let exported = ExportedRecord::new_in(
+        source,
+        &recovery.manifest.capture,
+        TelemetryRecord::from(actor),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(source, &recovery.manifest.capture_manifest_sha256, &exported, 0).unwrap();
     let TelemetryRecord::Activity(actor) = exported.record else { unreachable!() };
@@ -205,6 +219,7 @@ mod tests {
 
     #[test]
     fn original_scope_header_and_command_work_contradictions_cannot_be_exported_as_valid_points() {
+        let roster = culprit_core::builtin_roster();
         let (source, rows) = evidence_cases().remove(0);
         for change in ["member", "epoch", "role", "database", "header", "command", "statement"] {
             let mut source = source.clone();
@@ -262,7 +277,16 @@ mod tests {
                     }
                 }
             }
-            assert!(ExportedRecord::new(&source, &fixture().0.capture, record).is_err(), "{change}");
+            assert!(
+                ExportedRecord::new_in(
+                    &source,
+                    &fixture().0.capture,
+                    record,
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .is_err(),
+                "{change}"
+            );
         }
     }
 }

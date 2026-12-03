@@ -38,11 +38,12 @@ pub struct TransactionMetadataOriginal {
     pub execution: SourceReadExecutionScope,
 }
 fn actor(pid: &str, mechanism: Option<TransactionMetadataWait>) -> ActivityObservation {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
     let backend = format!("2020-01-01T11:00:{pid}Z");
     let query = "2020-01-01T11:59:00Z";
-    let mut actor = activity_observation(DefinitionPayload::sql(
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM orders WHERE tenant=9541 AND token='transaction-private-canary'",
-        Engine::Postgres,
+        roster.require(&Engine::Postgres).unwrap().grammar(),
     ));
     actor.key = ActivityKey {
         session: NativeActivityIdentity { id: pid.into(), generation: backend.clone() },
@@ -95,6 +96,7 @@ pub fn transaction_metadata_original_at(
     at: &str,
     analyzed_at: &str,
 ) -> TransactionMetadataOriginal {
+    let roster = culprit_core::builtin_roster();
     let actor = actor("42", Some(mechanism));
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into(),
@@ -130,7 +132,13 @@ pub fn transaction_metadata_original_at(
             sequence: "1".into(),
         }),
     };
-    let original = ExportedRecord::new(&source, &capture, actor.clone().into()).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &capture,
+        actor.clone().into(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let basis =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"transaction-metadata-original-manifest"), &original, 0)
             .unwrap();
@@ -366,6 +374,7 @@ pub fn transaction_metadata_evidence(case: TransactionMetadataCase) -> (Collecti
 pub fn transaction_metadata_answer(
     case: TransactionMetadataCase,
 ) -> (TransactionMetadataAnswer, Option<PostgresTransactionMetadata>) {
+    let roster = culprit_core::builtin_roster();
     let mut original = transaction_metadata_original(if case == TransactionMetadataCase::MultiXact {
         TransactionMetadataWait::MultiXact
     } else {
@@ -385,8 +394,12 @@ pub fn transaction_metadata_answer(
         manifest_sha256: digest(b"transaction-metadata-result-manifest"),
         source_scope_id: source.captured_range().unwrap().scope_id,
     };
-    let exports =
-        rows.into_iter().map(|record| ExportedRecord::new(&source, &capture, record).unwrap()).collect::<Vec<_>>();
+    let exports = rows
+        .into_iter()
+        .map(|record| {
+            ExportedRecord::new_in(&source, &capture, record, roster.require(&source.target.engine()).unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
     let references = exports
         .iter()
         .enumerate()

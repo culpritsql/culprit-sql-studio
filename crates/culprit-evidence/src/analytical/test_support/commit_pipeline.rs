@@ -34,6 +34,7 @@ pub struct CommitPipelineFixture {
 }
 
 pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixture {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     if matches!(case, CommitPipelineCase::Postgres17 | CommitPipelineCase::Postgres18 | CommitPipelineCase::MysqlTotals)
     {
         return other_provider(case);
@@ -91,8 +92,10 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
         host: None,
     });
     // Deliberately readable prior text is not proof of a log-generating/acquiring statement.
-    producer.statement =
-        DefinitionPayload::sql("UPDATE previous_operation SET value='commit-private-canary'", Engine::Mssql);
+    producer.statement = DefinitionPayload::sql_with_grammar(
+        "UPDATE previous_operation SET value='commit-private-canary'",
+        roster.require(&Engine::Mssql).unwrap().grammar(),
+    );
     let transaction = MssqlCleanupTransaction {
         session: producer.key.session.clone(),
         transaction: NativeActivityIdentity { id: "900".into(), generation: "2020-01-01T13:59:00".into() },

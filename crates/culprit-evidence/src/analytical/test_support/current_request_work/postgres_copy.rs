@@ -28,6 +28,7 @@ pub fn postgres_copy_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
 }
 
 fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let sql = if matches!(case, CopyCase::LongSql) {
         format!(
             "COPY (SELECT {} FROM orders) TO STDOUT",
@@ -66,7 +67,8 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
         &original.key.session.generation,
         &original.key.request.as_ref().unwrap().generation,
     ));
-    original.statement = DefinitionPayload::sql(&sql, Engine::Postgres);
+    original.statement =
+        DefinitionPayload::sql_with_grammar(&sql, roster.require(&Engine::Postgres).unwrap().grammar());
     let focus = focus_from_original(source, original);
     let binding = match case {
         CopyCase::LogicalOriginal => FocusedRequestBinding::UnverifiedOriginalScope,
@@ -86,7 +88,7 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             database: "db".into(),
             scope: ActivityScopeBasis::SessionDatabase,
             statement_identity: focus.statement_identity.clone(),
-            statement: DefinitionPayload::sql(&sql, Engine::Postgres),
+            statement: DefinitionPayload::sql_with_grammar(&sql, roster.require(&Engine::Postgres).unwrap().grammar()),
             progress: Box::new(PostgresCopyProgress {
                 database_oid: "16384".into(),
                 relation_oid: "0".into(),
@@ -157,10 +159,11 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
             .is_ok()
     );
     for row in &rows {
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "controlled-copy".into(), revision: None },
             row.clone(),
+            roster.require(&source.target.engine()).unwrap(),
         )
         .unwrap();
     }

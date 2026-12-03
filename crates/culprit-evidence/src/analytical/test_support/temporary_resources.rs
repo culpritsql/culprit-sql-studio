@@ -60,12 +60,21 @@ pub fn temporary_resource_result(
 
 /// A typed imported history corpus. Its synthetic receipts exercise canonical behavior, never native authority.
 pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let (basis_source, basis_records) = temporary_resource_basis();
     let mut basis_capture = fixture().0.capture;
     basis_capture.observation_id = "temporary-cleanup-original".into();
     let basis_rows = basis_records
         .into_iter()
-        .map(|record| ExportedRecord::new(&basis_source, &basis_capture, record).unwrap())
+        .map(|record| {
+            ExportedRecord::new_in(
+                &basis_source,
+                &basis_capture,
+                record,
+                roster.require(&basis_source.target.engine()).unwrap(),
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
     let basis_refs = basis_rows
         .iter()
@@ -116,7 +125,15 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
     result_capture.observation_id = "temporary-task-result".into();
     let result_rows = result_records
         .into_iter()
-        .map(|record| ExportedRecord::new(&result_source, &result_capture, record).unwrap())
+        .map(|record| {
+            ExportedRecord::new_in(
+                &result_source,
+                &result_capture,
+                record,
+                roster.require(&result_source.target.engine()).unwrap(),
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
     let result_refs = result_rows
         .iter()
@@ -195,6 +212,7 @@ mod tests {
 
     #[test]
     fn full_and_partial_final_canonical_revisions_preserve_settled_original_analysis_and_typed_answer_on_replay() {
+        let roster = culprit_core::builtin_roster();
         for partial in [false, true] {
             let (source, records) = temporary_resource_history(partial);
             let record = records.iter().find(|record| original_revision(record).is_some()).unwrap();
@@ -219,7 +237,13 @@ mod tests {
                 if partial { culprit_core::SourceState::Partial } else { culprit_core::SourceState::Collected }
             );
             assert_eq!(answer.observed_tasks, if partial { 5 } else { 2 });
-            let canonical = ExportedRecord::new(&source, &fixture().0.capture, record.clone()).unwrap();
+            let canonical = ExportedRecord::new_in(
+                &source,
+                &fixture().0.capture,
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let bytes = serde_json::to_vec(&canonical).unwrap();
             let replayed: ExportedRecord = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(replayed, canonical);

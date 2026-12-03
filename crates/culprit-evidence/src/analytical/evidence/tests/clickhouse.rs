@@ -2,6 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_identity() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, record) = test_support::clickhouse_failure();
     assert!(matches!(
@@ -13,7 +14,13 @@ async fn clickhouse_failure_round_trips_through_the_warehouse_with_its_original_
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
-    let expected = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record).unwrap();
+    let expected = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        record,
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &expected).unwrap();
     let values = schema
         .fields()

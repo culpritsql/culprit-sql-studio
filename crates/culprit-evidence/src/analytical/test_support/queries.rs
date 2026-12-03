@@ -29,6 +29,7 @@ pub(super) fn source() -> CollectionDescription {
 }
 
 pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let mut source = source();
     let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
     history.dimensions.insert("execution_type".into(), vec!["0".into(), "3".into(), "4".into()]);
@@ -62,7 +63,7 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
             context_available: true,
             variant_family: None,
             source_text_bytes: Some(sql.len().to_string()),
-            sql: DefinitionPayload::sql(sql, source.target.engine()),
+            sql: DefinitionPayload::sql_with_grammar(sql, roster.require(&source.target.engine()).unwrap().grammar()),
         }),
         TelemetryRecord::PlanDefinition(PlanDefinition {
             id: plan_identity.definition_id(&source).unwrap(),
@@ -71,9 +72,9 @@ pub fn query_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
             engine_version: Some("18.1".into()),
             native_properties: [("native-plan-generation".into(), "5".into())].into(),
             source_text_bytes: None,
-            plan: DefinitionPayload::plan(
+            plan: DefinitionPayload::plan_in(
                 r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
-                source.target.engine(),
+                roster.require(&source.target.engine()).unwrap().plan_policy(),
             ),
         }),
     ];

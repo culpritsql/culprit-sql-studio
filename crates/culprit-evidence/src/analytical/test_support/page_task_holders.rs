@@ -295,13 +295,17 @@ fn point(
     mut request: ActivityObservation,
     final_point: bool,
 ) -> (MssqlPageTaskWait, MssqlPageTaskHolderPoint) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     if case == PageTaskHolderCase::DifferentHolders && final_point {
         task.blocking_task_address = Some("00000000BBAA0074".into());
         task.blocking_session_id = Some(74);
         request.key.session = NativeActivityIdentity { id: "74".into(), generation: "native-current-holder-74".into() };
         request.key.request.as_mut().unwrap().generation = "native-current-request-74".into();
         request.statement_identity = Some(NativeIdentity::new("native-current-statement-74"));
-        request.statement = DefinitionPayload::sql("SELECT customer_id FROM dbo.orders", culprit_core::Engine::Mssql);
+        request.statement = DefinitionPayload::sql_with_grammar(
+            "SELECT customer_id FROM dbo.orders",
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        );
     }
     match case {
         PageTaskHolderCase::SqlUnavailable => {
@@ -314,9 +318,9 @@ fn point(
             let values = std::iter::repeat_n("9264", 600).collect::<Vec<_>>().join(",");
             request.key.request.as_mut().unwrap().generation = "current-long-holder-request".into();
             request.statement_identity = Some(NativeIdentity::new("current-long-holder-statement"));
-            request.statement = DefinitionPayload::sql(
+            request.statement = DefinitionPayload::sql_with_grammar(
                 &format!("SELECT customer_id FROM dbo.orders WHERE customer_id IN ({values})"),
-                culprit_core::Engine::Mssql,
+                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
             );
             let DefinitionPayload::Available { text, .. } = &request.statement else { unreachable!() };
             assert!(text.len() > 1024, "long exact SQL must require authenticated payload recovery after preview");

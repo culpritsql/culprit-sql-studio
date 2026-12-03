@@ -7,6 +7,7 @@ pub fn request_memory_investigation_fixture() -> InvestigationFixture {
 }
 
 pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> InvestigationFixture {
+    let roster = culprit_core::builtin_roster();
     assert!(peers < MAX_REQUEST_MEMORY_OBSERVATIONS);
     let mut fixture = investigation_fixture();
     let (native, _) =
@@ -29,9 +30,9 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
     let TelemetryRecord::Activity(mut original) = fixture.baseline_record.record.clone() else { unreachable!() };
     original.blocking_status = ActivityBlockingStatus::Unknown;
     original.elapsed_ms = Some("1".into());
-    original.statement = DefinitionPayload::sql(
+    original.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_memory_original_column FROM dbo.private_memory_original_table WHERE id=9264",
-        fixture.baseline_source.target.engine(),
+        roster.require(&fixture.baseline_source.target.engine()).unwrap().grammar(),
     );
     original.client = Some(ActivityClient {
         application: Some("private-memory-client-application".into()),
@@ -43,10 +44,11 @@ pub fn request_memory_investigation_fixture_with_peers(peers: usize) -> Investig
     wait.native_type = Some("RESOURCE_SEMAPHORE".into());
     wait.identified_resources.clear();
     wait.owners.clear();
-    fixture.baseline_record = ExportedRecord::new(
+    fixture.baseline_record = ExportedRecord::new_in(
         &fixture.baseline_source,
         &fixture.baseline_record.capture,
         TelemetryRecord::Activity(original),
+        roster.require(&fixture.baseline_source.target.engine()).unwrap(),
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(

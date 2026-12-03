@@ -3,6 +3,7 @@ use crate::delivery::recovery::RecoveryRecords;
 
 #[tokio::test]
 async fn object_definitions_reconstruct_exact_native_versions_contexts_and_payload_availability() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::object_definition_evidence_cases() {
         let recovery =
@@ -12,7 +13,13 @@ async fn object_definitions_reconstruct_exact_native_versions_contexts_and_paylo
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::ObjectDefinitions).unwrap();
         let schema = catalog.get(batch.stream).unwrap();
         for (index, record) in records.iter().enumerate() {
-            let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
+            let row = ExportedRecord::new_in(
+                &range.manifest().source,
+                &range.manifest().capture,
+                record.clone(),
+                roster.require(&range.manifest().source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
             let values = schema
                 .fields()
@@ -47,8 +54,41 @@ async fn object_definitions_reconstruct_exact_native_versions_contexts_and_paylo
     }
 }
 
+#[test]
+fn generic_object_definitions_refuse_the_old_foreign_dataset() {
+    use culprit_core::telemetry::CollectionStop;
+    use culprit_core::{Engine, ErrorDetail};
+
+    let capture = CaptureIdentity { observation_id: "generic-definitions".into(), revision: None };
+    let full = culprit_core::builtin_roster();
+    for id in [Engine::Postgres, Engine::Mysql] {
+        let roster = culprit_core::Roster::new([id]).unwrap();
+        let (source, records) = test_support::object_definition_evidence_cases()
+            .into_iter()
+            .find(|(source, _)| {
+                source.target.engine() == id
+                    && source.observation.snapshot().unwrap().dataset == SnapshotDataset::RetainedPlans
+            })
+            .unwrap();
+        assert_eq!(records.len(), 3);
+        let mut foreign = source.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut foreign.observation else { unreachable!() };
+        snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions);
+        for roster in [&roster, &full] {
+            let owner = roster.require(&id).unwrap();
+            for record in &records {
+                ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
+                let refusal = ExportedRecord::new_in(&foreign, &capture, record.clone(), owner).unwrap_err();
+                assert_eq!(refusal.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+                assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn current_table_type_context_survives_shared_projection_and_recovery_without_rebinding_original_kind() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::object_definition_bound_join_evidence() {
         let recovery =
@@ -59,7 +99,16 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
         let mut recovered = RecoveryRecords::open(&recovery, batch).await.unwrap();
         let row = recovered.next().await.unwrap().unwrap();
         assert!(recovered.next().await.unwrap().is_none(), "the whole native object must pass its EOF digest");
-        assert_eq!(row, ExportedRecord::new(&manifest.source, &manifest.capture, records[0].clone()).unwrap());
+        assert_eq!(
+            row,
+            ExportedRecord::new_in(
+                &manifest.source,
+                &manifest.capture,
+                records[0].clone(),
+                roster.require(&manifest.source.target.engine()).unwrap()
+            )
+            .unwrap()
+        );
         batch.validate_row(&manifest.source, &manifest.capture, 1, &row).unwrap();
 
         let TelemetryRecord::ObjectDefinition(original) = &row.record else { panic!("native definition") };
@@ -128,9 +177,13 @@ async fn current_table_type_context_survives_shared_projection_and_recovery_with
             "current metadata cannot rebind old kind proof"
         );
         assert_ne!(changed.version, original.version, "the immutable definition includes the independent metadata");
-        let changed_row =
-            ExportedRecord::new(&manifest.source, &manifest.capture, TelemetryRecord::ObjectDefinition(changed))
-                .unwrap();
+        let changed_row = ExportedRecord::new_in(
+            &manifest.source,
+            &manifest.capture,
+            TelemetryRecord::ObjectDefinition(changed),
+            roster.require(&manifest.source.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert!(batch.validate_row(&manifest.source, &manifest.capture, 1, &changed_row).is_err());
         assert!(
             envelope.input(1, &changed_row).is_err(),

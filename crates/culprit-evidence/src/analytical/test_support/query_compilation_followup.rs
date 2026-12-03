@@ -23,6 +23,7 @@ pub fn query_compilation_followup_result(
     execution: &SourceReadExecutionScope,
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let query = original_records
         .iter()
         .find_map(|row| match DiagnosticOriginalCondition::from_record(original_source, row) {
@@ -63,7 +64,10 @@ pub fn query_compilation_followup_result(
                 unreachable!()
             };
             point.identity.query_id = query.to_string();
-            point.statement = DefinitionPayload::sql(&sql, culprit_core::Engine::Mssql);
+            point.statement = DefinitionPayload::sql_with_grammar(
+                &sql,
+                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            );
             native.key = point.key().unwrap();
             unrelated.push(record);
         }
@@ -118,6 +122,7 @@ pub struct QueryCompilationOriginal {
 }
 
 pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
+    let roster = culprit_core::builtin_roster();
     let (source, records) = diagnostic_original_evidence(DiagnosticOriginalCase::HistoryException);
     let capture = CaptureIdentity {
         observation_id: "query-history-compilation-basis".into(),
@@ -129,7 +134,8 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
     };
     let original =
         records.iter().find(|row| DiagnosticOriginalCondition::from_record(&source, row).is_some()).cloned().unwrap();
-    let original = ExportedRecord::new(&source, &capture, original).unwrap();
+    let original =
+        ExportedRecord::new_in(&source, &capture, original, roster.require(&source.target.engine()).unwrap()).unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-query-history"), &original, 0).unwrap();
     let update = observe_diagnostic_original(
         &source,
@@ -152,6 +158,7 @@ pub fn query_compilation_followup_original() -> QueryCompilationOriginal {
 pub fn query_compilation_followup_evidence(
     case: QueryCompilationFollowupCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let QueryCompilationOriginal { source, original, episode, focus, execution, .. } =
         query_compilation_followup_original();
     let capture = original.capture.clone();
@@ -186,7 +193,15 @@ pub fn query_compilation_followup_evidence(
     };
     let exports = result_rows
         .into_iter()
-        .map(|row| ExportedRecord::new(&result_source, &result_capture, row).unwrap())
+        .map(|row| {
+            ExportedRecord::new_in(
+                &result_source,
+                &result_capture,
+                row,
+                roster.require(&result_source.target.engine()).unwrap(),
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
     let refs = exports
         .iter()
@@ -301,6 +316,7 @@ pub fn assert_query_compilation_followup_capture(
 
 #[test]
 fn a_focused_compilation_page_stages_its_native_row_and_revalidates_it_at_completion() {
+    let roster = culprit_core::builtin_roster();
     let original = query_compilation_followup_original();
     let (closed, rows) = query_compilation_followup_result(
         &original.source,
@@ -326,13 +342,20 @@ fn a_focused_compilation_page_stages_its_native_row_and_revalidates_it_at_comple
     );
     let capture = CaptureIdentity { observation_id: "focused-compilation-page".into(), revision: None };
     let [row] = rows.as_slice() else { panic!("one native compilation") };
-    let staged = ExportedRecord::new(&open, &capture, row.clone()).unwrap();
+    let staged =
+        ExportedRecord::new_in(&open, &capture, row.clone(), roster.require(&open.target.engine()).unwrap()).unwrap();
     assert!(!open.observation.covers_request());
     let completed =
         open.completed(SourceCompletion::source_read(snapshot.clone(), header.execution.clone())).unwrap().unwrap();
     assert_eq!(completed, closed);
-    assert_eq!(ExportedRecord::new(&completed, &capture, row.clone()).unwrap(), staged);
+    assert_eq!(
+        ExportedRecord::new_in(&completed, &capture, row.clone(), roster.require(&completed.target.engine()).unwrap())
+            .unwrap(),
+        staged
+    );
     let SourceObservation::PagedSnapshot { scope, .. } = &mut open.observation else { unreachable!() };
     *scope = None;
-    assert!(ExportedRecord::new(&open, &capture, row.clone()).is_err());
+    assert!(
+        ExportedRecord::new_in(&open, &capture, row.clone(), roster.require(&open.target.engine()).unwrap()).is_err()
+    );
 }

@@ -79,13 +79,20 @@ fn diagnostic_evidence_partition(
     target: CollectionTarget,
     partition: SourcePartition,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let (baseline, observation) = activity_original(target, partition);
     let observed_at = baseline.observation.activity().unwrap().at.clone();
     let mut native_capture = fixture().0.capture;
     if matches!(&baseline.partition, SourcePartition::InstanceLocal { .. }) {
         native_capture.observation_id = baseline.captured_range().unwrap().scope_id;
     }
-    let original = ExportedRecord::new(&baseline, &native_capture, TelemetryRecord::from(observation.clone())).unwrap();
+    let original = ExportedRecord::new_in(
+        &baseline,
+        &native_capture,
+        TelemetryRecord::from(observation.clone()),
+        roster.require(&baseline.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&baseline, &digest(b"original-private-manifest"), &original, 0).unwrap();
     let parent = reference.capture_ref();
@@ -171,12 +178,21 @@ pub fn assert_diagnostic_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     let expected = records
         .iter()
         .filter(|row| row.stream() == TelemetryStream::OperationalSamples)
-        .map(|row| ExportedRecord::new(source, capture.capture(), row.clone()).unwrap())
+        .map(|row| {
+            ExportedRecord::new_in(
+                source,
+                capture.capture(),
+                row.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
     assert_eq!(capture.records().len(), expected.len());
     for row in expected {

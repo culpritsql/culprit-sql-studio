@@ -1,6 +1,7 @@
 use super::*;
 #[tokio::test]
 async fn curated_wait_context_cannot_replace_the_original_pool_authority_and_all_native_rows_reconstruct_exactly() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in test_support::PoolWaitCounterCase::ALL {
         let (source, records) = test_support::pool_wait_counter_evidence(case);
@@ -16,7 +17,13 @@ async fn curated_wait_context_cannot_replace_the_original_pool_authority_and_all
         for batch in &range.manifest().batches {
             let schema = catalog.get(batch.stream).unwrap();
             for (index, record) in records.iter().enumerate() {
-                let original = ExportedRecord::new(&source, &range.manifest().capture, record.clone()).unwrap();
+                let original = ExportedRecord::new_in(
+                    &source,
+                    &range.manifest().capture,
+                    record.clone(),
+                    roster.require(&source.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &original).unwrap();
                 let values: serde_json::Map<String, serde_json::Value> = schema
                     .fields()

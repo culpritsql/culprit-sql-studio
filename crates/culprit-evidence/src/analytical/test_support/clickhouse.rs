@@ -49,6 +49,7 @@ pub fn clickhouse_failure() -> (CollectionDescription, TelemetryRecord) {
 }
 
 pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Clickhouse]).unwrap();
     let (mut source, failure) = clickhouse_failure();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { unreachable!() };
     let family = ClickHouseObservation::QueryFamily(ClickHouseQueryFamily {
@@ -89,7 +90,10 @@ pub fn clickhouse_failure_with_family() -> (CollectionDescription, Vec<Telemetry
         population: ClickHousePopulation { executions: 20, elapsed_ms: 14000, families: 5 },
         first_seen: "2025-01-01T11:59:00Z".into(),
         last_seen: "2025-01-01T12:00:00Z".into(),
-        sample: DefinitionPayload::sql("INSERT INTO sales.orders VALUES (9264)", Engine::Clickhouse),
+        sample: DefinitionPayload::sql_with_grammar(
+            "INSERT INTO sales.orders VALUES (9264)",
+            roster.require(&Engine::Clickhouse).unwrap().grammar(),
+        ),
         executions: 3,
         failures: 1,
         elapsed_ms: 2100,

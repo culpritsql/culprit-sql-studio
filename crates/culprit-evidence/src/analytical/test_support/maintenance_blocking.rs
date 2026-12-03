@@ -23,6 +23,7 @@ pub struct MaintenanceBlockingFixture {
 }
 
 pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> MaintenanceBlockingFixture {
+    let roster = culprit_core::builtin_roster();
     let base = match case {
         MaintenanceBlockingCase::UnverifiedOriginal | MaintenanceBlockingCase::ChangedCurrentEpoch => {
             BlockingCase::UnverifiedOriginal
@@ -126,7 +127,15 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
     assert!(blocking_source.partition_is_consistent());
     for (source, rows) in [(&maintenance_source, &maintenance_rows), (&blocking_source, &blocking_rows)] {
         for row in rows {
-            assert!(ExportedRecord::new(source, &fixture().0.capture, row.clone()).is_ok());
+            assert!(
+                ExportedRecord::new_in(
+                    source,
+                    &fixture().0.capture,
+                    row.clone(),
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .is_ok()
+            );
         }
     }
     MaintenanceBlockingFixture { maintenance_source, maintenance_rows, blocking_source, blocking_rows }
@@ -135,9 +144,13 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
 /// One original Activity frame carries each independent maintenance blocking direction.
 /// Current statement context never establishes which statement acquired a session's locks.
 pub fn maintenance_activity_evidence(direction: MaintenanceDirection) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     let current = |session: &str, sql: &str| {
-        let mut row = activity_observation(DefinitionPayload::sql(sql, culprit_core::Engine::Mssql));
+        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
+            sql,
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        ));
         row.key.session.id = session.into();
         row.key.session.generation = format!("native-login-{session}");
         row.key.request.as_mut().unwrap().generation = format!("native-request-{session}");

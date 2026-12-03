@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::SourceState;
+use culprit_core::{ErrorDetail, SourceState};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::analytical::test_support;
@@ -77,18 +77,29 @@ async fn large_tuning_bodies_require_explicit_bounded_recovery_and_never_become_
 async fn wrong_dataset_family_or_shared_subject_cannot_be_reinterpreted_as_tuning() {
     let (source, records) = test_support::tuning_evidence(TuningCase::Complete);
     let fixture = Fixture::new(source, records).await;
+    let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
+    assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
     let wrong = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    assert!(collected_resources::tuning(&wrong).is_err());
+    assert_eq!(
+        collected_resources::tuning(&wrong).unwrap_err().detail,
+        Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+    );
     let (source, records) = test_support::object_definition_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
-    assert!(collected_resources::tuning(&wrong).is_err());
+    assert_eq!(
+        collected_resources::tuning(&wrong).unwrap_err().detail,
+        Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+    );
     let (mut source, records) = test_support::tuning_evidence(TuningCase::Complete);
     let (shared, _) = test_support::shared_resource(SharedResourceKind::Instance, "native-instance");
     source.target = shared.target;
-    let fixture = Fixture::new(source, records).await;
+    let fixture = Fixture::for_foreign_owner_refusal(source, records).await;
     let wrong = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-    assert!(collected_resources::tuning(&wrong).is_err());
+    assert_eq!(
+        collected_resources::tuning(&wrong).unwrap_err().detail,
+        Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
+    );
 }
 
 #[tokio::test]
@@ -165,6 +176,10 @@ async fn original_local_forcing_and_scalar_work_replay_as_independent_context_af
 
 #[tokio::test]
 async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner() {
+    let (source, records) = test_support::tuning_evidence(TuningCase::LocalForcedPlan);
+    let fixture = Fixture::new(source, records).await;
+    let right = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
+    assert!(!collected_resources::tuning(&right).unwrap().report.entries.is_empty());
     for wrong in ["foreign-engine", "node", "unknown-epoch"] {
         let (mut source, records) = test_support::tuning_evidence(TuningCase::LocalForcedPlan);
         if wrong == "foreign-engine" {
@@ -188,8 +203,16 @@ async fn local_tuning_requires_its_vendor_and_complete_original_instance_owner()
             }
         }
         assert!(source.partition_is_consistent(), "{wrong} must reach the SDK as a coherent original source");
-        let fixture = Fixture::new(source, records).await;
+        let fixture = if wrong == "foreign-engine" {
+            Fixture::for_foreign_owner_refusal(source, records).await
+        } else {
+            Fixture::new(source, records).await
+        };
         let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
-        assert!(collected_resources::tuning(&capture).is_err(), "{wrong}");
+        assert_eq!(
+            collected_resources::tuning(&capture).unwrap_err().detail,
+            Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{wrong}",
+        );
     }
 }

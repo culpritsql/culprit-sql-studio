@@ -20,6 +20,7 @@ const PRIVATE_VALUES: &[&str] = &[
 ];
 
 fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode) {
+    let roster = culprit_core::builtin_roster();
     let mut fixture = test_support::investigation_fixture();
     let mut database = DatabaseIdentity::server(
         Engine::Mssql,
@@ -33,14 +34,15 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     let mut observation = fixture.intent.focus.activity_participant().unwrap().original.clone();
     observation.database = Some(PRIVATE_VALUES[0].into());
     observation.client = Some(ActivityClient { application: Some(PRIVATE_VALUES[4].into()), user: None, host: None });
-    observation.statement = DefinitionPayload::sql(
+    observation.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_original_investigation_sql FROM dbo.orders WHERE id=9264",
-        Engine::Mssql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
     );
-    let row = ExportedRecord::new(
+    let row = ExportedRecord::new_in(
         &fixture.baseline_source,
         &fixture.baseline_record.capture,
         TelemetryRecord::from(observation.clone()),
+        roster.require(&fixture.baseline_source.target.engine()).unwrap(),
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(
@@ -64,10 +66,11 @@ fn private_investigation() -> (DiagnosticInvestigationIntent, DiagnosticEpisode)
     fixture.intent.episode_id = episode.id.clone();
     fixture.intent.episode_revision = episode.revision.clone();
     fixture.intent.qualification.measured_mut().unwrap().scope = RecipeCostScope::Activity(episode.scope.clone());
-    fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement = DefinitionPayload::sql(
-        "SELECT private_observer_cost_sql FROM sys.dm_exec_requests WHERE session_id=9264",
-        Engine::Mssql,
-    );
+    fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
+        DefinitionPayload::sql_with_grammar(
+            "SELECT private_observer_cost_sql FROM sys.dm_exec_requests WHERE session_id=9264",
+            roster.require(&Engine::Mssql).unwrap().grammar(),
+        );
     fixture.intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
         test_support::native_source_overhead_read_metrics().native_session_work;
     assert!(fixture.intent.is_valid());

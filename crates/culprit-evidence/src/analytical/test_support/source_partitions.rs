@@ -193,8 +193,8 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
             )) => {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
-                native.statement = workload_payload(sql, DefinitionPayload::sql);
-                native.estimated_plan = workload_payload(&workload_plan(sql, false, index), DefinitionPayload::plan);
+                native.statement = workload_payload_sql(sql);
+                native.estimated_plan = workload_payload_plan(&workload_plan(sql, false, index));
                 &mut native.context
             }
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -203,8 +203,8 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
                 native.module_parameters = None;
                 native.relational_input_proof = None;
                 native.parameter_context_proof = None;
-                native.statement = workload_payload(sql, DefinitionPayload::sql);
-                native.batch_plan = workload_payload(&workload_plan(sql, true, index), DefinitionPayload::plan);
+                native.statement = workload_payload_sql(sql);
+                native.batch_plan = workload_payload_plan(&workload_plan(sql, true, index));
                 native.statement_executions = Some("1".into());
                 &mut native.context
             }
@@ -236,11 +236,23 @@ fn workload_record(original: &TelemetryRecord, index: u32) -> TelemetryRecord {
     }
 }
 
-fn workload_payload(raw: &str, redact: fn(&str, culprit_core::Engine) -> DefinitionPayload) -> MssqlCachedPayload {
+fn workload_payload_sql(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    workload_payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
+}
+
+fn workload_payload_plan(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    workload_payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
+}
+
+fn workload_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: redact(raw, culprit_core::Engine::Mssql),
+        payload,
     }
 }
 

@@ -41,6 +41,7 @@ pub fn parallel_operator_result(
     execution: &SourceReadExecutionScope,
     case: ParallelOperatorCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (source, mut records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
     let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -83,7 +84,8 @@ pub fn parallel_operator_result(
             let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut point.work.as_mut().unwrap().current_plan else {
                 panic!()
             };
-            *plan = DefinitionPayload::plan(MULTIPLE_NODE_XML, Engine::Mssql);
+            *plan =
+                DefinitionPayload::plan_in(MULTIPLE_NODE_XML, roster.require(&Engine::Mssql).unwrap().plan_policy());
             let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
             *plan_sha256 = sha256.clone();
         }

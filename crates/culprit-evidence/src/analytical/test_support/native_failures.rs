@@ -31,9 +31,10 @@ fn mysql() -> (CollectionDescription, Vec<TelemetryRecord>) {
 }
 
 fn postgres() -> (CollectionDescription, Vec<TelemetryRecord>) {
-    let statement = DefinitionPayload::sql(
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let statement = DefinitionPayload::sql_with_grammar(
         "UPDATE app.items SET payload='private-pg-log-canary' WHERE item_id=9264",
-        culprit_core::Engine::Postgres,
+        roster.require(&culprit_core::Engine::Postgres).unwrap().grammar(),
     );
     let allocation = PostgresLogFailureObservation {
         position: 0,
@@ -145,6 +146,7 @@ fn capture(
 }
 
 fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut attention = MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some("9007199254740993".into()) },
@@ -157,7 +159,10 @@ fn mssql() -> (CollectionDescription, Vec<TelemetryRecord>) {
         database_id: Some("8".into()),
         database: Some("native-context-only".into()),
         client: Some(ActivityClient { application: Some("native-client-label".into()), user: None, host: None }),
-        statement: DefinitionPayload::sql("SELECT 'private-xe-canary' WHERE 1=42", culprit_core::Engine::Mssql),
+        statement: DefinitionPayload::sql_with_grammar(
+            "SELECT 'private-xe-canary' WHERE 1=42",
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        ),
     };
     assert!(attention.is_valid());
     let wrap = |row: MssqlExtendedEventObservation| {

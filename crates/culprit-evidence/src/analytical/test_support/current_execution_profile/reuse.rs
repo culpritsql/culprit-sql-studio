@@ -17,6 +17,7 @@ fn finish(
     source: CollectionDescription,
     mut rows: Vec<TelemetryRecord>,
 ) -> ExecutionProfileFixture {
+    let roster = culprit_core::builtin_roster();
     let retained = SourceReadFocus::from_followup_input(
         SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
         &fixture.episode,
@@ -26,7 +27,13 @@ fn finish(
     )
     .unwrap()
     .unwrap();
-    let row = ExportedRecord::new(&source, &capture("profile-shared-context", "11"), rows.remove(0)).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture("profile-shared-context", "11"),
+        rows.remove(0),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-shared-context"), &row, 0).unwrap();
     let result = reference.capture_ref();

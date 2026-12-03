@@ -13,8 +13,15 @@ fn project(
     ordinal: usize,
     record: TelemetryRecord,
 ) -> (ExportedRecord, Map<String, Value>) {
+    let roster = culprit_core::builtin_roster();
     let batch = &range.manifest().batches[0];
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        record,
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(range, &batch.batch_id).unwrap().input(ordinal, &row).unwrap();
     let schema = catalog.get(batch.stream).unwrap();
     let values = schema
@@ -138,6 +145,7 @@ async fn eight_long_sql_payloads_require_recovery_and_copied_or_missing_indexed_
 
 #[tokio::test]
 async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_entries_or_empty_ranges() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     let capture = test_support::fixture().0.capture;
@@ -187,7 +195,15 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
         }
         assert!(focus.is_valid());
         assert!(changed.matches_request(&request).is_err());
-        assert!(ExportedRecord::new(&changed, &capture, records[0].clone()).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &changed,
+                &capture,
+                records[0].clone(),
+                roster.require(&changed.target.engine()).unwrap()
+            )
+            .is_err()
+        );
     }
     let bare_request = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::CacheEntryMemory)),
@@ -214,6 +230,7 @@ async fn valid_but_different_focus_and_generic_snapshot_cannot_authorize_native_
 
 #[tokio::test]
 async fn published_and_row_metadata_keep_only_the_focus_key_without_private_selection_context() {
+    let roster = culprit_core::builtin_roster();
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();
     let (mut source, records) = test_support::cache_entry_memory_evidence(test_support::CacheEntryMemoryCase::Complete);
     source.target = DatabaseIdentity::server(
@@ -252,7 +269,13 @@ async fn published_and_row_metadata_keep_only_the_focus_key_without_private_sele
     assert_eq!(public["data"]["focus_key"], focus_key);
     assert_eq!(public["data"].as_object().unwrap().len(), 2);
     assert!(serde_json::from_value::<SourceObservation>(public.clone()).is_err());
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(&range, &range.manifest().batches[0].batch_id).unwrap().input(1, &row).unwrap();
     assert_eq!(input["_culprit"]["focus_key"], focus_key);
     assert_eq!(input["_culprit"]["range_kind"], "focused");

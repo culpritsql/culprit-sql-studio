@@ -14,6 +14,7 @@ use culprit_core::ObservedWaitResource;
 use culprit_core::{Engine, WaitResourceKind};
 
 fn focused_source() -> CollectionDescription {
+    let roster = culprit_core::builtin_roster();
     let mut baseline = test_support::activity_evidence_cases().remove(0).0;
     baseline.target = culprit_core::DatabaseIdentity::server(
         Engine::Mssql,
@@ -23,9 +24,9 @@ fn focused_source() -> CollectionDescription {
         Some("private-native-guid".into()),
     )
     .into();
-    let mut original = test_support::activity_observation(DefinitionPayload::sql(
+    let mut original = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT private_original_query FROM dbo.orders WHERE id=9264",
-        Engine::Mssql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
     ));
     original.database = Some("private-target-db".into());
     original.client = Some(ActivityClient {
@@ -46,7 +47,13 @@ fn focused_source() -> CollectionDescription {
     let at = snapshot.at.clone();
     let epoch = snapshot.epoch.clone().unwrap();
     let capture = test_support::fixture().0.capture;
-    let row = ExportedRecord::new(&baseline, &capture, TelemetryRecord::from(original.clone())).unwrap();
+    let row = ExportedRecord::new_in(
+        &baseline,
+        &capture,
+        TelemetryRecord::from(original.clone()),
+        roster.require(&baseline.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent = DiagnosticEvidenceRef::from_export(&baseline, &digest(b"original private manifest"), &row, 0).unwrap();
     let focus = ActivityWaitFocus {
         participant: ActivityRequestFocus {
@@ -180,6 +187,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
 
 #[test]
 fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sql() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut source = focused_source();
     let SourceObservation::Snapshot {
         header: None,
@@ -199,10 +207,11 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     scope.target = intent.focus.target().clone();
     scope.source = intent.focus.activity_participant().unwrap().source.clone();
     scope.native_epoch = Some(intent.focus.activity_participant().unwrap().epoch.clone());
-    intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement = DefinitionPayload::sql(
-        "SELECT private_qualification_query FROM private_cost_observer WHERE label='private-client'",
-        Engine::Mssql,
-    );
+    intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
+        DefinitionPayload::sql_with_grammar(
+            "SELECT private_qualification_query FROM private_cost_observer WHERE label='private-client'",
+            roster.require(&Engine::Mssql).unwrap().grammar(),
+        );
     intent.qualification.measured_mut().unwrap().read_metrics.native_session_work =
         test_support::native_source_overhead_read_metrics().native_session_work;
     assert!(intent.is_valid());

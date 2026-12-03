@@ -74,7 +74,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
         _ => SELECT,
     };
     let mut cached = cached_definition();
-    cached.statement = cached_payload(sql, DefinitionPayload::sql);
+    cached.statement = cached_payload_sql(sql);
     cached.context.source_text_bytes = cached.statement.source_utf16_bytes.clone();
     let raw = document(case, sql);
     let mut native = MssqlRetainedPlanDefinition {
@@ -87,7 +87,7 @@ pub fn tvp_loop_evidence(case: TvpLoopCase) -> (CollectionDescription, Vec<Telem
         statement_executions: Some("9007199254740993".into()),
         last_start_without_offset: Some("2020-01-01T11:59:58.003".into()),
         database_last_query_plan_stats: Some(true),
-        batch_plan: cached_payload(&raw, DefinitionPayload::plan),
+        batch_plan: cached_payload_plan(&raw),
     };
     let DefinitionPayload::Available { text, .. } = &native.batch_plan.payload else {
         panic!("bounded controlled XML")

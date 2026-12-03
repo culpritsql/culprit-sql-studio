@@ -83,6 +83,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
+        let roster = culprit_core::builtin_roster();
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let recovery = Recovery::capture("fixture:hydration", catalog.digest(), source, records.clone(), 201_001);
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -95,8 +96,13 @@ impl Fixture {
             let mut rows = Vec::new();
             let mut expected = Vec::new();
             for (index, record) in records.iter().filter(|record| record.stream() == batch.stream).enumerate() {
-                let row =
-                    ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
+                let row = ExportedRecord::new_in(
+                    &range.manifest().source,
+                    &range.manifest().capture,
+                    record.clone(),
+                    roster.require(&range.manifest().source.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let values = schema.project(&envelope.input(index + 1, &row).unwrap()).unwrap();
                 expected.push(
                     ExpectedRow::new(projection::digest(&values).unwrap(), schema.encode(&values).unwrap().len())
@@ -181,18 +187,19 @@ fn gaps(range: &CommittedRange) -> EvidenceCapture {
 }
 
 fn two_streams() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let (source, records) = test_support::query_evidence();
     let mut records = records[..2].to_vec();
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
     let columns = (0..500).map(|index| format!("column_{index}")).collect::<Vec<_>>();
     let sql = format!("SELECT {} FROM native_table", columns.join(","));
     query.source_text_bytes = Some(sql.len().to_string());
-    query.sql = DefinitionPayload::sql(&sql, source.target.engine());
+    query.sql = DefinitionPayload::sql_with_grammar(&sql, roster.require(&source.target.engine()).unwrap().grammar());
     let TelemetryRecord::PlanDefinition(plan) = &mut records[1] else { panic!() };
-    plan.plan = DefinitionPayload::plan(
+    plan.plan = DefinitionPayload::plan_in(
         &serde_json::json!({"Plan":{"Node Type":"Seq Scan","Relation Name":"native_table","Output":columns}})
             .to_string(),
-        source.target.engine(),
+        roster.require(&source.target.engine()).unwrap().plan_policy(),
     );
     (source, records)
 }

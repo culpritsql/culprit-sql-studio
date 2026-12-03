@@ -46,6 +46,7 @@ mod tests {
     use super::*;
     #[test]
     fn canonical_input_context_remains_independent_of_type_and_profile_availability() {
+        let roster = culprit_core::builtin_roster();
         for (case, available) in [
             (ExecutionProfileCase::Observed, true),
             (ExecutionProfileCase::Unavailable, true),
@@ -59,7 +60,13 @@ mod tests {
             )
             .unwrap();
             let (source, rows) = current_execution_profile_result_with_input_context(&fixture.focus, &execution, case);
-            let row = ExportedRecord::new(&source, &fixture.capture.capture, rows.into_iter().next().unwrap()).unwrap();
+            let row = ExportedRecord::new_in(
+                &source,
+                &fixture.capture.capture,
+                rows.into_iter().next().unwrap(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-input-context-manifest"), &row, 0)
                     .unwrap();

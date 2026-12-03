@@ -243,6 +243,7 @@ fn user_key(value: &str) -> CacheKeyAttribute {
 }
 
 fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> Vec<CacheEntryStatement> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let count = if case == CacheEntryMemoryCase::EightStatements { MAX_CACHE_ENTRY_STATEMENTS } else { 2 };
     let texts = (0..count)
         .map(|statement| {
@@ -274,7 +275,7 @@ fn statements(original: &CachedStatementContext, case: CacheEntryMemoryCase) -> 
                     reason: if index == 0 { PayloadUnavailable::Restricted } else { PayloadUnavailable::NotCollected },
                 }
             } else {
-                DefinitionPayload::sql(&text, Engine::Mssql)
+                DefinitionPayload::sql_with_grammar(&text, roster.require(&Engine::Mssql).unwrap().grammar())
             };
             CacheEntryStatement { context, statement }
         })

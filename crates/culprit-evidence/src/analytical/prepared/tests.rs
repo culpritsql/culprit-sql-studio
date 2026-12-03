@@ -30,6 +30,7 @@ fn resource_projection_distinguishes_subject_usage_from_shared_context_without_c
 
 #[test]
 fn admission_resource_details_keep_exact_native_counters_and_the_original_receipt_refuses_changed_values() {
+    let roster = culprit_core::builtin_roster();
     use crate::{analytical::test_support, delivery::evidence::RowReceipt};
 
     let (source, records) = test_support::request_memory_evidence_cases()
@@ -59,7 +60,13 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
         })
         .unwrap();
     let (manifest, _) = test_support::fixture();
-    let exported = ExportedRecord::new(&source, &manifest.capture, record.clone()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &manifest.capture,
+        record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let receipt = RowReceipt::from_export(&exported, 1).unwrap();
     let mut batch = manifest.batches[0].clone();
     batch.batch_id = exported.batch_id.clone();
@@ -89,7 +96,9 @@ fn admission_resource_details_keep_exact_native_counters_and_the_original_receip
     };
     grant.resource_observation.as_mut().unwrap().available_kibibytes = Some("0".into());
     assert!(changed.is_valid());
-    let changed = ExportedRecord::new(&source, &manifest.capture, changed).unwrap();
+    let changed =
+        ExportedRecord::new_in(&source, &manifest.capture, changed, roster.require(&source.target.engine()).unwrap())
+            .unwrap();
     assert_ne!(RowReceipt::from_export(&changed, 1).unwrap().payload_digest, receipt.payload_digest);
     assert!(batch.validate_row(&source, &manifest.capture, 1, &changed).is_err());
 }
@@ -148,9 +157,10 @@ fn every_analytical_stream_has_one_complete_bounded_schema_and_checkpoints_stay_
 }
 #[test]
 fn native_activity_keeps_owner_generations_separate_counters_and_bounded_utf8_sql_references() {
-    let mut activity = crate::analytical::test_support::activity_observation(DefinitionPayload::sql(
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mut activity = crate::analytical::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM dbo.orders WHERE token='private-activity-value';", "字段".repeat(1000)),
-        culprit_core::Engine::Mssql,
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
     ));
     activity
         .wait
@@ -220,6 +230,7 @@ fn activity_lock_wait_verdict_projects_unknown_and_native_negative_separately() 
 
 #[test]
 fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metadata_intact() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let column =
         serde_json::from_str::<MssqlColumnDefinition>(include_str!("../../../../../fixtures/telemetry-column.json"))
             .unwrap();
@@ -236,7 +247,10 @@ fn catalog_expressions_and_tuning_bodies_are_references_with_their_native_metada
         hint_id: "1".into(),
         query_id: "7".into(),
         scope: culprit_core::QueryStoreScope::Local,
-        hint: DefinitionPayload::sql(&"x".repeat(200_000), culprit_core::Engine::Mssql),
+        hint: DefinitionPayload::sql_with_grammar(
+            &"x".repeat(200_000),
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        ),
         failures: "9007199254740993".into(),
         last_failure_reason: None,
         native_source: None,

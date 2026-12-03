@@ -3,6 +3,7 @@
 use super::*;
 
 pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let mut case = super::page_server_reads::page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "single_fragment_with_definitions")
@@ -102,8 +103,23 @@ pub fn boxed_query_history_evidence() -> (CollectionDescription, Vec<TelemetryRe
     let source = case.source.completed(SourceCompletion::QueryHistory(Box::new(completed))).unwrap().unwrap();
     let capture = CaptureIdentity { observation_id: "controlled-boxed-original".into(), revision: None };
     for row in &case.records {
-        let original = ExportedRecord::new(&case.source, &capture, row.clone()).unwrap();
-        assert_eq!(ExportedRecord::new(&source, &capture, original.record.clone()).unwrap(), original);
+        let original = ExportedRecord::new_in(
+            &case.source,
+            &capture,
+            row.clone(),
+            roster.require(&case.source.target.engine()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                original.record.clone(),
+                roster.require(&source.target.engine()).unwrap()
+            )
+            .unwrap(),
+            original
+        );
     }
     (source, case.records)
 }

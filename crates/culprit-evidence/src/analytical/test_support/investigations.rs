@@ -23,6 +23,7 @@ pub struct InvestigationFixture {
 }
 
 pub fn investigation_fixture() -> InvestigationFixture {
+    let roster = culprit_core::builtin_roster();
     let (mut baseline_source, mut records) = activity_evidence_cases().remove(0);
     let TelemetryRecord::Activity(mut observation) = records.remove(0) else { unreachable!() };
     observation.waiting_on_lock = None;
@@ -43,8 +44,13 @@ pub fn investigation_fixture() -> InvestigationFixture {
     frame.observations = 1;
     frame.coverage = StateSourceCoverage::collected(baseline_source.source.clone(), 1);
     let capture = fixture().0.capture;
-    let baseline_record =
-        ExportedRecord::new(&baseline_source, &capture, TelemetryRecord::from(observation.as_ref().clone())).unwrap();
+    let baseline_record = ExportedRecord::new_in(
+        &baseline_source,
+        &capture,
+        TelemetryRecord::from(observation.as_ref().clone()),
+        roster.require(&baseline_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(
         &baseline_source,
         &digest(b"investigation-fixture-native-baseline-manifest"),
@@ -93,7 +99,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
         )],
         properties: Default::default(),
     };
-    let record = ExportedRecord::new(
+    let record = ExportedRecord::new_in(
         &source,
         &CaptureIdentity {
             observation_id: "fixture-cost-observation".into(),
@@ -108,6 +114,7 @@ pub fn investigation_fixture() -> InvestigationFixture {
             cost.key().unwrap(),
             culprit_core::ObservationBody::CounterSet(Box::new(cost)),
         )),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
     let component = ComponentVersion::package("fixture-native-reader", "1.0.0", Some("fixture-native-reader-build"));

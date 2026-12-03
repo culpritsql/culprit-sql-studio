@@ -270,12 +270,14 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
                     sequence: (index + 1).to_string(),
                 }),
             };
+            let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+            let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
             let positions = records
                 .iter()
                 .enumerate()
                 .map(|(ordinal, row)| {
                     CapturedSnapshotPosition::from_export(
-                        &ExportedRecord::new(&source, &capture, row.clone()).unwrap(),
+                        &ExportedRecord::new_in(&source, &capture, row.clone(), owner).unwrap(),
                         ordinal as u32,
                     )
                     .unwrap()

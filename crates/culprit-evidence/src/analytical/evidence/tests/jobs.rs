@@ -2,6 +2,7 @@ use super::*;
 use crate::analytical::test_support::jobs_evidence_cases;
 #[tokio::test]
 async fn jobs_reconstruct_from_the_existing_operational_projection_with_original_view_metadata_and_exact_facts() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (index, (source, records)) in jobs_evidence_cases()
         .into_iter()
@@ -20,8 +21,13 @@ async fn jobs_reconstruct_from_the_existing_operational_projection_with_original
             let schema = catalog.get(batch.stream).unwrap();
             assert_eq!(batch.stream, TelemetryStream::OperationalSamples);
             for (index, record) in records.iter().enumerate() {
-                let expected =
-                    ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
+                let expected = ExportedRecord::new_in(
+                    &range.manifest().source,
+                    &range.manifest().capture,
+                    record.clone(),
+                    roster.require(&range.manifest().source.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &expected).unwrap();
                 let values = schema
                     .fields()

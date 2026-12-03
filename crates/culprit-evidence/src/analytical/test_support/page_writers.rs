@@ -226,6 +226,7 @@ fn original_activity(
     page: &PageWaitObservation,
     case: PageWriterCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (mut source, _) = activity_evidence_cases().remove(0);
     source.target = page_source.target.clone();
     source.partition = SourcePartition::InstanceLocal {
@@ -239,7 +240,10 @@ fn original_activity(
     };
     let candidates = (0..2).map(|index| {
         let sql = original_sql(case, index);
-        let mut row = activity_observation(DefinitionPayload::sql(sql, Engine::Mssql));
+        let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
+            sql,
+            roster.require(&Engine::Mssql).unwrap().grammar(),
+        ));
         row.key.session = NativeActivityIdentity { id: "73".into(), generation: "original-writer-login".into() };
         row.key.request = Some(NativeActivityIdentity {
             id: index.to_string(),
@@ -288,6 +292,7 @@ fn candidate(
     selected: &PageWaitWriterRequest,
     target: &MappedPageTarget,
 ) -> PageWaitWriterCandidate {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let missing = match case {
         PageWriterCase::MissingRequest => Some((PageWaitRequestState::Missing, PayloadUnavailable::Missing)),
         PageWriterCase::ChangedRequest => Some((PageWaitRequestState::Changed, PayloadUnavailable::Missing)),
@@ -319,7 +324,7 @@ fn candidate(
     let plan = if relation == PageWriterRelation::Unavailable {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     } else {
-        let payload = DefinitionPayload::plan(&native_plan, Engine::Mssql);
+        let payload = DefinitionPayload::plan_in(&native_plan, roster.require(&Engine::Mssql).unwrap().plan_policy());
         let DefinitionPayload::Available { text, .. } = &payload else { panic!("valid selected native XML") };
         assert!(text.len() > 1024, "the native body requires explicit recovery hydration");
         payload
@@ -417,8 +422,15 @@ pub(super) fn retained(source: &CollectionDescription, rows: &[TelemetryRecord],
 }
 
 pub(super) fn reference(recovery: &Recovery, record: &TelemetryRecord, ordinal: usize) -> DiagnosticEvidenceRef {
+    let roster = culprit_core::builtin_roster();
     let source = &recovery.manifest.source;
-    let row = ExportedRecord::new(source, &recovery.manifest.capture, record.clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        source,
+        &recovery.manifest.capture,
+        record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     DiagnosticEvidenceRef::from_export(source, &recovery.manifest.capture_manifest_sha256, &row, ordinal as u32)
         .unwrap()
 }

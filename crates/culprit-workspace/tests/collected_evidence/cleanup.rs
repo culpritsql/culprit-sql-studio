@@ -113,6 +113,10 @@ async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and
 #[tokio::test]
 async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrelated_fact_families() {
     let (original, records) = cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    let family = culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples;
+    let valid = Fixture::new(original.clone(), records.clone()).await;
+    let capture = valid.read_families(&[family]).await;
+    assert!(collected_resources::cleanup(&capture).is_ok());
     for partition in [
         SourcePartition::Target,
         SourcePartition::InstanceLocal { member: None, epoch: None },
@@ -152,12 +156,13 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
             NativeReadContext::from_snapshot(&source).unwrap().has_qualified_local_owner(),
             "qualified local ownership is vendor-neutral"
         );
-        let fixture = Fixture::new(source, records.clone()).await;
+        let fixture = Fixture::for_foreign_owner_refusal(source, records.clone()).await;
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;
-        assert!(
-            collected_resources::cleanup(&capture).is_err(),
-            "{engine:?} cannot supply the SQL Server native cleanup interpretation"
+        assert_eq!(
+            collected_resources::cleanup(&capture).unwrap_err().detail,
+            Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+            "{engine:?} cannot supply the SQL Server native cleanup interpretation",
         );
     }
     let mut duplicate_rows = records.clone();

@@ -2,11 +2,13 @@ use super::*;
 
 #[tokio::test]
 async fn compiler_publication_preserves_coverage_and_safe_approval_without_original_scope_or_sql() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut fixture = test_support::compiler_admission_investigation_fixture();
-    fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement = DefinitionPayload::sql(
-        "SELECT private_compiler_cost_query FROM private_compiler_cost_observer WHERE label='private-cost-label'",
-        Engine::Mssql,
-    );
+    fixture.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].statement =
+        DefinitionPayload::sql_with_grammar(
+            "SELECT private_compiler_cost_query FROM private_compiler_cost_observer WHERE label='private-cost-label'",
+            roster.require(&Engine::Mssql).unwrap().grammar(),
+        );
     assert!(fixture.intent.is_valid());
     let (source, records) = test_support::compiler_admission_evidence();
     let catalog = PhysicalCatalog::<test_support::JsonProjection>::new().unwrap();

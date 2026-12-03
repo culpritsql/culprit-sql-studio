@@ -34,6 +34,7 @@ impl GroupReplicationCase {
     ];
 }
 pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let group = "aaaaaaaa-0000-4000-8000-000000000001";
     let member = "bbbbbbbb-0000-4000-8000-000000000002";
     let instance = SharedResourceIdentity {
@@ -160,10 +161,11 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
     assert!(group_replication_context(&description).is_ok());
     for record in &records {
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &description,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
-                record.clone()
+                record.clone(),
+                roster.require(&description.target.engine()).unwrap()
             )
             .is_ok()
         );

@@ -110,6 +110,7 @@ fn original(
     rows: &[TelemetryRecord],
     sequence: u64,
 ) -> (DiagnosticCaptureRef, Vec<ExportedRecord>, Vec<DiagnosticEvidenceRef>) {
+    let roster = culprit_core::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: format!("metadata-continuation-{sequence}"),
         revision: Some(CaptureRevision {
@@ -119,8 +120,13 @@ fn original(
         }),
     };
     let manifest = digest(format!("metadata-continuation-fixture-manifest-{sequence}").as_bytes());
-    let exports =
-        rows.iter().map(|row| ExportedRecord::new(source, &capture, row.clone()).unwrap()).collect::<Vec<_>>();
+    let exports = rows
+        .iter()
+        .map(|row| {
+            ExportedRecord::new_in(source, &capture, row.clone(), roster.require(&source.target.engine()).unwrap())
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
     let references = exports
         .iter()
         .enumerate()

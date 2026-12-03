@@ -41,6 +41,7 @@ pub fn blocking_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
 }
 
 pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let mut waiter = participant("42", "SELECT id FROM orders WHERE tenant_id=9264");
     waiter.waiting_on_lock = Some(true);
     waiter.wait = Some(ActivityWait {
@@ -62,7 +63,13 @@ pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<Tele
         vec![waiter.clone().into()],
         850_000,
     );
-    let exported = ExportedRecord::new(&original_source, &recovery.manifest.capture, waiter.clone().into()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &original_source,
+        &recovery.manifest.capture,
+        waiter.clone().into(),
+        roster.require(&original_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let focus = ActivityRequestFocus {
         parent: DiagnosticEvidenceRef::from_export(
             &original_source,
@@ -213,7 +220,11 @@ fn partition() -> SourcePartition {
     }
 }
 fn participant(id: &str, sql: &str) -> ActivityObservation {
-    let mut row = activity_observation(DefinitionPayload::sql(sql, Engine::Postgres));
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
+        sql,
+        roster.require(&Engine::Postgres).unwrap().grammar(),
+    ));
     row.key = ActivityKey {
         session: NativeActivityIdentity { id: id.into(), generation: format!("2020-01-01T11:00:{id}Z") },
         request: Some(NativeActivityIdentity { id: "statement".into(), generation: "2020-01-01T11:59:00Z".into() }),

@@ -46,6 +46,7 @@ pub fn metadata_queue_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
     .collect()
 }
 pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
     let base = if case == MetadataQueueCase::UnverifiedOriginal {
         BlockingCase::UnverifiedOriginal
     } else {
@@ -62,9 +63,9 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
     let mut holder = rows[1].clone();
     holder.key.session.id = "44".into();
     holder.key.session.generation = "2020-01-01T11:00:44Z".into();
-    holder.statement = DefinitionPayload::sql(
+    holder.statement = DefinitionPayload::sql_with_grammar(
         "SELECT id FROM unrelated_current_work WHERE tenant_id=9264",
-        culprit_core::Engine::Postgres,
+        roster.require(&culprit_core::Engine::Postgres).unwrap().grammar(),
     );
     holder.statement_identity = Some(NativeIdentity::new("unrelated-current-holder-statement"));
     holder.client = Some(ActivityClient { application: Some("native-holder-client".into()), user: None, host: None });
@@ -77,8 +78,10 @@ pub fn metadata_queue_evidence(case: MetadataQueueCase) -> (CollectionDescriptio
         holder.statement_identity = None;
         holder.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     }
-    rows[1].statement =
-        DefinitionPayload::sql("LOCK TABLE public.orders IN ACCESS EXCLUSIVE MODE", culprit_core::Engine::Postgres);
+    rows[1].statement = DefinitionPayload::sql_with_grammar(
+        "LOCK TABLE public.orders IN ACCESS EXCLUSIVE MODE",
+        roster.require(&culprit_core::Engine::Postgres).unwrap().grammar(),
+    );
     rows[1].statement_identity = Some(NativeIdentity::new("pending-lock-request"));
     rows[1].client = Some(ActivityClient { application: Some("native-gate-client".into()), user: None, host: None });
     rows[1].waiting_on_lock = Some(true);

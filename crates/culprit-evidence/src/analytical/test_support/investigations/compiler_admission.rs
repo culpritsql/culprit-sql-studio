@@ -3,6 +3,7 @@ use super::*;
 use culprit_core::telemetry::MssqlDataset;
 
 pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
+    let roster = culprit_core::builtin_roster();
     let mut fixture = request_memory_investigation_fixture();
     let TelemetryRecord::Activity(mut original) = fixture.baseline_record.record.clone() else {
         panic!("activity fixture")
@@ -10,10 +11,11 @@ pub fn compiler_admission_investigation_fixture() -> InvestigationFixture {
     let wait = original.wait.as_mut().unwrap();
     wait.class = Some(ActivityWaitClass::CompilationAdmission);
     wait.native_type = Some("RESOURCE_SEMAPHORE_QUERY_COMPILE".into());
-    fixture.baseline_record = ExportedRecord::new(
+    fixture.baseline_record = ExportedRecord::new_in(
         &fixture.baseline_source,
         &fixture.baseline_record.capture,
         TelemetryRecord::Activity(original),
+        roster.require(&fixture.baseline_source.target.engine()).unwrap(),
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(

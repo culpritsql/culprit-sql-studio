@@ -7,6 +7,7 @@ use culprit_core::{Engine, MeasurementScope};
 use std::collections::BTreeMap;
 
 pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     // These are separate controlled native owners before any row/receipt is created. The generic Activity
     // corpus deliberately has unknown role/Target scope and cannot authorize a native source question.
     let mut source = if shared {
@@ -14,9 +15,9 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     } else {
         request_memory_investigation_fixture().baseline_source
     };
-    let mut actor = activity_observation(DefinitionPayload::sql(
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT value FROM dbo.worker_victim WHERE id=4728",
-        Engine::Mssql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
     ));
     actor.waiting_on_lock = None;
     actor.wait = Some(ActivityWait {
@@ -77,9 +78,10 @@ pub fn worker_starvation_basis(shared: bool) -> (CollectionDescription, Vec<Tele
     (source, vec![TelemetryRecord::Operational(row)])
 }
 fn actor(id: &str) -> MssqlWorkerRequest {
-    let mut row = activity_observation(DefinitionPayload::sql(
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         &format!("SELECT value FROM dbo.worker_context WHERE id={id}"),
-        Engine::Mssql,
+        roster.require(&Engine::Mssql).unwrap().grammar(),
     ));
     row.key.session.id = id.into();
     row.key.session.generation = format!("native-login-{id}");
@@ -255,6 +257,7 @@ pub fn worker_starvation_result(
 }
 
 pub fn worker_starvation_evidence(shared: bool) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let (source, rows) = worker_starvation_basis(shared);
     let capture = CaptureIdentity {
         observation_id: "controlled-worker-native-basis".into(),
@@ -264,7 +267,9 @@ pub fn worker_starvation_evidence(shared: bool) -> (CollectionDescription, Vec<T
             sequence: "1".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, rows[0].clone()).unwrap();
+    let row =
+        ExportedRecord::new_in(&source, &capture, rows[0].clone(), roster.require(&source.target.engine()).unwrap())
+            .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-worker-native-basis"), &row, 0).unwrap();
     let focus = SourceReadFocus {
@@ -310,6 +315,7 @@ mod tests {
     use super::*;
     #[test]
     fn worker_basis_declares_its_actual_controlled_native_owner_before_canonical_receipts_and_refuses_unknowns() {
+        let roster = culprit_core::builtin_roster();
         for shared in [false, true] {
             let (source, rows) = worker_starvation_basis(shared);
             let context = SourceReadExecutionScope::context_from_source(&source).unwrap();
@@ -329,7 +335,13 @@ mod tests {
                     sequence: "1".into(),
                 }),
             };
-            let original = ExportedRecord::new(&source, &capture, rows[0].clone()).unwrap();
+            let original = ExportedRecord::new_in(
+                &source,
+                &capture,
+                rows[0].clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-worker-original"), &original, 0)
                     .unwrap();

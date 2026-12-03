@@ -34,6 +34,7 @@ pub fn relational_input_question_fixture_for_owner(
     fixture(case, Some(owner))
 }
 fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalInputQuestionFixture {
+    let roster = culprit_core::builtin_roster();
     let (mut native_source, mut native_rows) = tvp_loop_evidence(case);
     if let Some(owner) = owner {
         native_source.target = owner.target.clone();
@@ -92,10 +93,11 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
             coverage: StateSourceCoverage::collected(focus.source.clone(), 1),
         }),
     };
-    let activity_row = ExportedRecord::new(
+    let activity_row = ExportedRecord::new_in(
         &activity_source,
         &capture("relational-adverse-activity", "1"),
         TelemetryRecord::Activity(Box::new(focus.original.clone())),
+        roster.require(&activity_source.target.engine()).unwrap(),
     )
     .unwrap();
     focus.parent =
@@ -131,8 +133,13 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         plan: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
     };
     work.key = point.key().unwrap();
-    let work_row =
-        ExportedRecord::new(&work_source, &capture("relational-current-work", "2"), work_records.remove(0)).unwrap();
+    let work_row = ExportedRecord::new_in(
+        &work_source,
+        &capture("relational-current-work", "2"),
+        work_records.remove(0),
+        roster.require(&work_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let work_ref =
         DiagnosticEvidenceRef::from_export(&work_source, &digest(b"relational-current-work-manifest"), &work_row, 0)
             .unwrap();
@@ -197,7 +204,13 @@ fn fixture(case: TvpLoopCase, owner: Option<&NativeReadContext>) -> RelationalIn
         .unwrap(),
     )];
     for record in &records {
-        ExportedRecord::new(&source, &capture("relational-selected-result", "3"), record.clone()).unwrap();
+        ExportedRecord::new_in(
+            &source,
+            &capture("relational-selected-result", "3"),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
     }
     RelationalInputQuestionFixture {
         activity_source,

@@ -153,9 +153,10 @@ fn original_source(engine: Engine) -> CollectionDescription {
 }
 
 fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
-    let mut actor = activity_observation(DefinitionPayload::sql(
+    let roster = culprit_core::builtin_roster();
+    let mut actor = activity_observation(DefinitionPayload::sql_with_grammar(
         "CREATE INDEX CONCURRENTLY private_maintenance_index ON private_maintenance_table (id)",
-        source.target.engine(),
+        roster.require(&source.target.engine()).unwrap().grammar(),
     ));
     actor.scope = ActivityScopeBasis::SessionDatabase;
     actor.command = None;
@@ -164,7 +165,13 @@ fn original_focus(source: &CollectionDescription) -> ActivityRequestFocus {
     actor.key.request.as_mut().unwrap().id = "statement".into();
     actor.statement_identity = Some(NativeIdentity::new("private-maintenance-native-statement"));
     let capture = fixture().0.capture;
-    let row = ExportedRecord::new(source, &capture, TelemetryRecord::from(actor)).unwrap();
+    let row = ExportedRecord::new_in(
+        source,
+        &capture,
+        TelemetryRecord::from(actor),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(source, &digest(b"original maintenance manifest"), &row, 0).unwrap();
     let TelemetryRecord::Activity(actor) = row.record else { unreachable!() };

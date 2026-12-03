@@ -198,7 +198,7 @@ async fn custom_source_identity_keeps_authenticated_native_coverage_without_an_e
 #[tokio::test]
 async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semantics() {
     for shape in ["database", "node", "other-native-engine", "other-dataset"] {
-        let (mut source, records) = memory_failure_evidence();
+        let (mut source, mut records) = memory_failure_evidence();
         match shape {
             "database" => {
                 source.target =
@@ -212,10 +212,22 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
                 let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
                 resource.engine = Engine::Postgres;
             }
-            "other-dataset" => native(&mut source).dataset = SnapshotDataset::Settings,
+            "other-dataset" => {
+                let snapshot = native(&mut source);
+                snapshot.dataset = SnapshotDataset::Settings;
+                snapshot.records = 0;
+                for coverage in &mut snapshot.sources {
+                    *coverage = StateSourceCoverage::collected(coverage.source.clone(), 0);
+                }
+                records.clear();
+            }
             _ => unreachable!(),
         }
-        let fixture = Fixture::new(source, records).await;
+        let fixture = if shape == "other-native-engine" {
+            Fixture::for_foreign_owner_refusal(source, records).await
+        } else {
+            Fixture::new(source, records).await
+        };
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let error = collected_resources::memory_failures(&capture).unwrap_err();
         assert_eq!(
@@ -223,6 +235,28 @@ async fn other_subjects_and_datasets_cannot_acquire_native_memory_failure_semant
             Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)),
             "{shape}"
         );
+    }
+}
+
+#[test]
+fn a_settings_header_cannot_drop_the_original_memory_failure_rows() {
+    let (mut source, records) = memory_failure_evidence();
+    assert!(!records.is_empty());
+    native(&mut source).dataset = SnapshotDataset::Settings;
+    let schema = digest(b"memory-failure-stream-refusal");
+    for roster in [culprit_core::Roster::new([Engine::Mssql]).unwrap(), culprit_core::builtin_roster()] {
+        let refusal = test_support::Recovery::try_capture_in(
+            "fixture:offline-analysis",
+            &schema,
+            source.clone(),
+            records.clone(),
+            100_000,
+            roster.require(&Engine::Mssql).unwrap(),
+        )
+        .err()
+        .expect("the original operational rows cannot be archived as settings");
+        assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(refusal.diagnostic().unwrap().locator(), Some("telemetry.fixture.stream_matches_capture"));
     }
 }
 

@@ -51,9 +51,10 @@ impl ExecutionRelationalCase {
     }
 }
 pub fn current_execution_profile_relational_fixture(case: ExecutionRelationalCase) -> ExecutionProfileFixture {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let (source, mut rows) = basis_with_exchange_wait(None);
     let TelemetryRecord::Activity(original) = &mut rows[0] else { panic!() };
-    original.statement = DefinitionPayload::sql(SQL, Engine::Mssql);
+    original.statement = DefinitionPayload::sql_with_grammar(SQL, roster.require(&Engine::Mssql).unwrap().grammar());
     original.statement_identity = Some(
         mssql_request_statement_identity("AABB", (case.prefix().encode_utf16().count() * 2).try_into().unwrap(), -1, 7)
             .unwrap(),
@@ -67,6 +68,7 @@ pub fn current_execution_profile_relational_result(
     execution: &SourceReadExecutionScope,
     case: ExecutionRelationalCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let original = if matches!(case, ExecutionRelationalCase::Ended) {
         ExecutionProfileCase::ChangedRequest
     } else {
@@ -83,7 +85,10 @@ pub fn current_execution_profile_relational_result(
     else {
         panic!()
     };
-    assert_eq!(point.statement, DefinitionPayload::sql(SQL, Engine::Mssql));
+    assert_eq!(
+        point.statement,
+        DefinitionPayload::sql_with_grammar(SQL, roster.require(&Engine::Mssql).unwrap().grammar())
+    );
     let local = matches!(case, ExecutionRelationalCase::LocalTableVariable);
     let unknown =
         matches!(case, ExecutionRelationalCase::UnknownKind | ExecutionRelationalCase::LightweightUnknownKind);
@@ -104,7 +109,7 @@ pub fn current_execution_profile_relational_result(
     context.source_text_bytes =
         Some(((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) * 2).to_string());
     context.source_text_complete = true;
-    *plan = DefinitionPayload::plan(&xml, Engine::Mssql);
+    *plan = DefinitionPayload::plan_in(&xml, roster.require(&Engine::Mssql).unwrap().plan_policy());
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let input = RelationalInput {
         kind: if unknown {

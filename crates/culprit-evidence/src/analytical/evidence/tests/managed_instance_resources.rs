@@ -2,6 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticated_original_clock() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::managed_instance_resource_evidence();
     let recovery =
@@ -9,7 +10,13 @@ async fn managed_instance_interval_projection_keeps_exact_totals_and_authenticat
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
-    let row = ExportedRecord::new(&source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &row).unwrap();
     let values: serde_json::Map<String, serde_json::Value> = schema
         .fields()

@@ -295,12 +295,19 @@ pub fn assert_jobs_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete());
     assert_eq!(capture.source(), source);
     assert_eq!(capture.records().len(), records.len());
     for actual in capture.records() {
         let expected=records.iter().find(|record|matches!((record,&actual.row().record),(TelemetryRecord::Operational(left),TelemetryRecord::Operational(right)) if left.source==right.source&&left.key==right.key)).unwrap();
-        let exported = ExportedRecord::new(source, capture.capture(), expected.clone()).unwrap();
+        let exported = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            expected.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(actual.row(), &exported);
     }
 }

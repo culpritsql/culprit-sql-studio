@@ -32,6 +32,7 @@ pub fn statement_grant_evidence_cases() -> Vec<(StatementGrantCase, CollectionDe
 }
 
 pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut first = native_grant();
     let mut second = first.clone();
     second.context.identity.plan_handle = "0xAABB".into();
@@ -58,7 +59,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
         assert!(text.encode_utf16().count() <= 1024, "within the native reader's statement prefix bound");
         assert!(text.len() > 1024, "the warehouse preview is bounded in UTF-8 bytes");
         first.context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
-        first.statement = DefinitionPayload::sql(&text, Engine::Mssql);
+        first.statement = DefinitionPayload::sql_with_grammar(&text, roster.require(&Engine::Mssql).unwrap().grammar());
     }
     let records = if matches!(case, StatementGrantCase::Empty | StatementGrantCase::UnavailableSource) {
         Vec::new()
@@ -118,6 +119,7 @@ pub fn statement_grant_evidence(case: StatementGrantCase) -> (CollectionDescript
 }
 
 fn native_grant() -> StatementGrantStatistics {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let text = "SELECT value FROM dbo.grant_input WHERE id=9264";
     StatementGrantStatistics {
         context: CachedStatementContext {
@@ -136,7 +138,7 @@ fn native_grant() -> StatementGrantStatistics {
             source_text_bytes: Some((text.encode_utf16().count() * 2).to_string()),
             source_text_complete: true,
         },
-        statement: DefinitionPayload::sql(text, Engine::Mssql),
+        statement: DefinitionPayload::sql_with_grammar(text, roster.require(&Engine::Mssql).unwrap().grammar()),
         available_columns: [
             "execution_count",
             "total_grant_kb",

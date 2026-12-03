@@ -2,6 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_original_native_receipts() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (_, source, records) in test_support::statement_grant_evidence_cases() {
         let recovery =
@@ -10,8 +11,13 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
         for batch in &range.manifest().batches {
             let schema = catalog.get(batch.stream).unwrap();
             for (index, record) in records.iter().enumerate() {
-                let row =
-                    ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
+                let row = ExportedRecord::new_in(
+                    &range.manifest().source,
+                    &range.manifest().capture,
+                    record.clone(),
+                    roster.require(&range.manifest().source.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let fields = row.record.definition_payloads().collect::<Vec<_>>();
                 assert_eq!(fields.len(), 1);
                 assert_eq!(fields[0].pointer, "/record/data/body/data/fact/data/statement");
@@ -36,6 +42,7 @@ async fn cached_grant_facts_use_the_shared_payload_inventory_decoder_and_origina
 
 #[tokio::test]
 async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masquerade_as_complete_native_sql() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, mut records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::Complete);
     let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
@@ -50,13 +57,25 @@ async fn cached_grant_text_is_redacted_at_export_and_utf8_previews_cannot_masque
         DefinitionPayload::Available { sha256: digest(text.as_bytes()), text, redaction_version: REDACTION_VERSION };
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     assert!(!serde_json::to_string(&row.record).unwrap().contains("9264"));
     let (source, records) = test_support::statement_grant_evidence(test_support::StatementGrantCase::LargeStatement);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 190_002);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let schema = catalog.get(batch.stream).unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &row).unwrap();
     let mut values: serde_json::Map<_, _> = schema

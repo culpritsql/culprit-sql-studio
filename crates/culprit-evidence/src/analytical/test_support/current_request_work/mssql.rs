@@ -12,6 +12,7 @@ pub enum MssqlWorkCase {
     NegativeTime,
 }
 pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let fixture = compiler_admission_investigation_fixture();
     let mut focus = fixture.intent.focus.activity_participant().unwrap().clone();
     focus.original.session_context = None;
@@ -23,8 +24,10 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
         Some(NativeActivityIdentity { id: "0".into(), generation: "2020-01-01T11:59:00.0030000".into() });
     focus.statement_identity = mssql_request_statement_identity("AABB", 0, -1, 7).unwrap();
     focus.original.statement_identity = Some(focus.statement_identity.clone());
-    focus.original.statement =
-        DefinitionPayload::sql("SELECT id FROM dbo.items WHERE secret='private-current-request-secret'", Engine::Mssql);
+    focus.original.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT id FROM dbo.items WHERE secret='private-current-request-secret'",
+        roster.require(&Engine::Mssql).unwrap().grammar(),
+    );
     focus.original.database = Some(focus.target.database().unwrap().database.clone());
     focus.original.scope = ActivityScopeBasis::RequestDatabase;
     let mut parent = fixture.baseline_source;
@@ -36,10 +39,11 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
     header.native_rows = 1;
     header.observations = 1;
     header.coverage.records = 1;
-    let row = ExportedRecord::new(
+    let row = ExportedRecord::new_in(
         &parent,
         &fixture.baseline_record.capture,
         TelemetryRecord::Activity(Box::new(focus.original.clone())),
+        roster.require(&parent.target.engine()).unwrap(),
     )
     .unwrap();
     focus.parent =
@@ -78,9 +82,9 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             observed_from: "2020-01-01T12:00:01.2Z".into(),
             observed_until: "2020-01-01T12:00:01.4Z".into(),
             context: Box::new(cache),
-            plan: DefinitionPayload::plan(
+            plan: DefinitionPayload::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM dbo.items WHERE secret='private-current-request-secret'" /></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-                Engine::Mssql,
+                roster.require(&Engine::Mssql).unwrap().plan_policy(),
             ),
         },
     };
@@ -163,10 +167,11 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
             .is_ok()
     );
     for record in &records {
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "controlled-mssql-current-work".into(), revision: None },
             record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
         )
         .unwrap();
     }

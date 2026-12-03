@@ -17,6 +17,7 @@ mod tuning;
 
 #[tokio::test]
 async fn query_reconstruction_keeps_native_closure_outcomes_units_and_redacted_payloads_exact() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::query_evidence();
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 90_000);
@@ -24,7 +25,13 @@ async fn query_reconstruction_keeps_native_closure_outcomes_units_and_redacted_p
     for batch in &range.manifest().batches {
         let schema = catalog.get(batch.stream).unwrap();
         for (index, record) in records.iter().filter(|record| record.stream() == batch.stream).enumerate() {
-            let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record.clone()).unwrap();
+            let row = ExportedRecord::new_in(
+                &range.manifest().source,
+                &range.manifest().capture,
+                record.clone(),
+                roster.require(&range.manifest().source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
             let values = schema
                 .fields()
@@ -51,16 +58,26 @@ fn supported_families_declare_distinct_native_streams() {
 
 #[tokio::test]
 async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied_references_are_rejected() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::request_memory_evidence(
-        DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql),
+        DefinitionPayload::sql_with_grammar(
+            "SELECT payload FROM dbo.orders WHERE customer_id=9264",
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        ),
         true,
     );
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 120_000);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[0].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        records[0].clone(),
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let pointer = row.record.definition_payloads().next().unwrap().pointer;
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &row).unwrap();
     let values: serde_json::Map<_, _> = schema
@@ -89,6 +106,7 @@ async fn inline_grant_payloads_follow_the_typed_inventory_and_conflicting_copied
 
 #[tokio::test]
 async fn typed_operational_reconstruction_preserves_counter_space_scope_epochs_and_unknown_fields() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let recovery = test_support::shared_operational_capture("fixture:test", catalog.digest());
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
@@ -96,7 +114,13 @@ async fn typed_operational_reconstruction_preserves_counter_space_scope_epochs_a
     let batch = &range.manifest().batches[0];
     let schema = catalog.get(batch.stream).unwrap();
     for (index, record) in records.into_iter().enumerate() {
-        let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record).unwrap();
+        let row = ExportedRecord::new_in(
+            &range.manifest().source,
+            &range.manifest().capture,
+            record,
+            roster.require(&range.manifest().source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
         let values = schema
             .fields()

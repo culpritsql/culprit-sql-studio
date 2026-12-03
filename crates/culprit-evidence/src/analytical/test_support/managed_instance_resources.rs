@@ -2,6 +2,7 @@
 use super::*;
 
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let available = MssqlCatalogAvailability::Available;
     let owner = SharedResourceIdentity {
         engine: culprit_core::Engine::Mssql,
@@ -86,7 +87,13 @@ pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<Telem
         })),
     });
     assert!(source.partition_is_consistent());
-    ExportedRecord::new(&source, &fixture().0.capture, row.clone()).unwrap();
+    ExportedRecord::new_in(
+        &source,
+        &fixture().0.capture,
+        row.clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     (source, vec![row])
 }
 
@@ -114,6 +121,7 @@ impl ManagedInstanceResourceCase {
 pub fn managed_instance_resource_case(
     case: ManagedInstanceResourceCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let (mut source, mut rows) = managed_instance_resource_evidence();
     let SourceObservation::SampleHistory {
         scope:
@@ -173,7 +181,13 @@ pub fn managed_instance_resource_case(
     );
     assert!(source.partition_is_consistent());
     for row in &rows {
-        ExportedRecord::new(&source, &fixture().0.capture, row.clone()).unwrap();
+        ExportedRecord::new_in(
+            &source,
+            &fixture().0.capture,
+            row.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
     }
     (source, rows)
 }

@@ -36,6 +36,7 @@ pub fn assert_informational_capture(
     source: &CollectionDescription,
     records: &[TelemetryRecord],
 ) {
+    let roster = culprit_core::builtin_roster();
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());
     assert_eq!(capture.source(), source);
     assert!(capture.reference_coverage().integrity_complete);
@@ -54,7 +55,13 @@ pub fn assert_informational_capture(
             .filter(|row| row.stream() == actual.row().record.stream())
             .nth(actual.row_ordinal() as usize - 1)
             .unwrap();
-        let expected = ExportedRecord::new(source, capture.capture(), record.clone()).unwrap();
+        let expected = ExportedRecord::new_in(
+            source,
+            capture.capture(),
+            record.clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(actual.row(), &expected);
         assert_eq!(actual.native_payload_sha256(), expected.payload_sha256().unwrap());
         if expected.record_id.is_none() {

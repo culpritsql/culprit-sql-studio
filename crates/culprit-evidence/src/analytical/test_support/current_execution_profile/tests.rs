@@ -183,15 +183,20 @@ fn curated_profile_keeps_exact_counters_and_payload_locations_without_exposing_n
 
 #[test]
 fn later_authenticated_request_parent_enrolls_without_rebinding_first_or_recursing_stage_validation() {
+    let roster = culprit_core::builtin_roster();
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
     let mut earlier_source = fixture.basis_source.clone();
     let SourceObservation::Activity { snapshot: header, .. } = &mut earlier_source.observation else { panic!() };
     header.at = "2020-01-01T11:59:59Z".into();
     header.observed_from = header.at.clone();
     header.observed_until = header.at.clone();
-    let earlier =
-        ExportedRecord::new(&earlier_source, &capture("profile-earlier-original", "9"), fixture.basis.record.clone())
-            .unwrap();
+    let earlier = ExportedRecord::new_in(
+        &earlier_source,
+        &capture("profile-earlier-original", "9"),
+        fixture.basis.record.clone(),
+        roster.require(&earlier_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let first =
         DiagnosticEvidenceRef::from_export(&earlier_source, &digest(b"profile-earlier-original"), &earlier, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(

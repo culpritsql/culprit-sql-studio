@@ -28,6 +28,7 @@ impl TableMemoryCase {
     ];
 }
 pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::builtin_roster();
     let target = MssqlObjectIdentity {
         database_id: 7,
         object_id: 100,
@@ -131,10 +132,11 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
     assert!(source.partition_is_consistent());
     for record in &records {
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
-                record.clone()
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap()
             )
             .is_ok()
         );

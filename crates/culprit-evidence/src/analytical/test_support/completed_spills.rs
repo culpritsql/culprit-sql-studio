@@ -12,6 +12,7 @@ pub struct CompletedSpillCase {
 }
 
 pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let mut result = Vec::new();
     for (index, name) in ["unavailable_metric", "native_zero", "recorded_spills"].into_iter().enumerate() {
         let mut runtime = super::cached_runtime_evidence_cases().remove(index);
@@ -107,7 +108,10 @@ pub fn completed_spill_evidence_cases() -> Vec<CompletedSpillCase> {
                 native.statement = MssqlCachedPayload {
                     source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
                     native_sha256: Some(digest(raw.as_bytes())),
-                    payload: DefinitionPayload::sql(&raw, Engine::Mssql),
+                    payload: DefinitionPayload::sql_with_grammar(
+                        &raw,
+                        roster.require(&Engine::Mssql).unwrap().grammar(),
+                    ),
                 };
                 definitions.1[0] = TelemetryRecord::ObjectDefinition(
                     ObjectDefinitionRecord::new(record.source.clone(), fact).unwrap(),
@@ -236,6 +240,7 @@ fn qualify(source: &mut CollectionDescription) {
 fn definition(
     runtime: &(CollectionDescription, Vec<TelemetryRecord>),
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -253,7 +258,7 @@ fn definition(
         statement: MssqlCachedPayload {
             source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
             native_sha256: Some(digest(raw.as_bytes())),
-            payload: DefinitionPayload::sql(raw, Engine::Mssql),
+            payload: DefinitionPayload::sql_with_grammar(raw, roster.require(&Engine::Mssql).unwrap().grammar()),
         },
         estimated_plan: MssqlCachedPayload {
             source_utf16_bytes: None,

@@ -149,6 +149,7 @@ pub fn current_execution_profile_result(
     execution: &SourceReadExecutionScope,
     case: ExecutionProfileCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let request = focus.execution_profile_request().unwrap();
     let context = NativeReadContext {
         target: focus.target.clone(),
@@ -174,7 +175,7 @@ pub fn current_execution_profile_result(
     };
     *observed_from = "2020-01-01T12:00:03.25Z".into();
     *observed_until = "2020-01-01T12:00:03.65Z".into();
-    *plan = DefinitionPayload::plan(XML, Engine::Mssql);
+    *plan = DefinitionPayload::plan_in(XML, roster.require(&Engine::Mssql).unwrap().plan_policy());
     let DefinitionPayload::Available { sha256, .. } = plan else { panic!() };
     let operators = MssqlExecutionOperators::Observed {
         context: cache.clone(),
@@ -190,7 +191,10 @@ pub fn current_execution_profile_result(
             native_operator: "Table Scan".into(),
             object: Some("dbo.items".into()),
             index: None,
-            predicate: DefinitionPayload::sql("[tenant]=(124)", Engine::Mssql),
+            predicate: DefinitionPayload::sql_with_grammar(
+                "[tenant]=(124)",
+                roster.require(&Engine::Mssql).unwrap().grammar(),
+            ),
             seek_predicate: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         }],
     };
@@ -351,8 +355,15 @@ fn fixture_from_basis(
     basis: (CollectionDescription, Vec<TelemetryRecord>),
     result: impl FnOnce(&SourceReadFocus, &SourceReadExecutionScope) -> (CollectionDescription, Vec<TelemetryRecord>),
 ) -> ExecutionProfileFixture {
+    let roster = culprit_core::builtin_roster();
     let (basis_source, mut rows) = basis;
-    let basis = ExportedRecord::new(&basis_source, &capture("profile-original", "1"), rows.remove(0)).unwrap();
+    let basis = ExportedRecord::new_in(
+        &basis_source,
+        &capture("profile-original", "1"),
+        rows.remove(0),
+        roster.require(&basis_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let basis_ref =
         DiagnosticEvidenceRef::from_export(&basis_source, &digest(b"controlled-profile-original"), &basis, 0).unwrap();
     let TelemetryRecord::Activity(actor) = &basis.record else { panic!() };
@@ -369,7 +380,13 @@ fn fixture_from_basis(
         statement_identity: actor.statement_identity.clone().unwrap(),
     };
     let (work_source, mut rows) = current_execution_profile_work(&request);
-    let work = ExportedRecord::new(&work_source, &capture("profile-work", "2"), rows.remove(0)).unwrap();
+    let work = ExportedRecord::new_in(
+        &work_source,
+        &capture("profile-work", "2"),
+        rows.remove(0),
+        roster.require(&work_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let work_ref =
         DiagnosticEvidenceRef::from_export(&work_source, &digest(b"controlled-profile-work"), &work, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
@@ -398,7 +415,13 @@ fn fixture_from_basis(
         SourceReadExecutionScope::from_context(focus.question, &focus.original_context(&basis_source).unwrap())
             .unwrap();
     let (source, mut rows) = result(&focus, &execution);
-    let row = ExportedRecord::new(&source, &capture("profile-result", "3"), rows.remove(0)).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture("profile-result", "3"),
+        rows.remove(0),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-result"), &row, 0).unwrap();
     let capture = reference.capture_ref();

@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 #[tokio::test]
 async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_match_exact_native_receipts() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (source, records) in test_support::diagnostic_evidence_cases() {
         let recovery =
@@ -12,7 +13,13 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch =
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::OperationalSamples).unwrap();
-        let original = ExportedRecord::new(&source, &range.manifest().capture, records[0].clone()).unwrap();
+        let original = ExportedRecord::new_in(
+            &source,
+            &range.manifest().capture,
+            records[0].clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &original).unwrap();
         let schema = catalog.get(batch.stream).unwrap();
         let values: Map<String, Value> = schema
@@ -43,6 +50,7 @@ async fn diagnostic_warehouse_details_restore_only_authenticated_scopes_and_matc
 
 #[test]
 fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkpoint_admission() {
+    let roster = culprit_core::builtin_roster();
     let capture = test_support::fixture().0.capture;
     for (source, records) in test_support::diagnostic_evidence_cases() {
         for shape in ["missing", "unrelated", "wrong-value"] {
@@ -60,7 +68,13 @@ fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkp
             };
             for record in &records {
                 assert!(
-                    ExportedRecord::new(&broken, &capture, record.clone()).is_err(),
+                    ExportedRecord::new_in(
+                        &broken,
+                        &capture,
+                        record.clone(),
+                        roster.require(&broken.target.engine()).unwrap()
+                    )
+                    .is_err(),
                     "{shape}/{:?}",
                     record.stream()
                 );
@@ -71,6 +85,7 @@ fn missing_unrelated_or_wrong_private_scope_bindings_reject_revisions_and_checkp
 
 #[tokio::test]
 async fn source_read_answers_publish_only_closed_consistency_metadata_and_require_the_original_payload() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for case in [
         test_support::IncidentHistoryCase::TemporaryResources,
@@ -82,7 +97,13 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let batch =
             range.manifest().batches.iter().find(|batch| batch.stream == TelemetryStream::OperationalSamples).unwrap();
-        let original = ExportedRecord::new(&source, &range.manifest().capture, records[0].clone()).unwrap();
+        let original = ExportedRecord::new_in(
+            &source,
+            &range.manifest().capture,
+            records[0].clone(),
+            roster.require(&source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let original_bytes = serde_json::to_vec(&original).unwrap();
         let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(1, &original).unwrap();
         let stages = input["record"]["data"]["body"]["data"]["episode"]["source_reads"].as_array().unwrap();
@@ -143,6 +164,7 @@ async fn source_read_answers_publish_only_closed_consistency_metadata_and_requir
 
 #[test]
 fn every_existing_pointer_stage_is_curated_without_publishing_its_original_target_or_scope() {
+    let roster = culprit_core::builtin_roster();
     let fixture = test_support::compiler_admission_investigation_fixture();
     let source = fixture.baseline_source;
     let mut record = fixture.baseline_record.record;
@@ -158,7 +180,8 @@ fn every_existing_pointer_stage_is_curated_without_publishing_its_original_targe
             sequence: "1".into(),
         }),
     };
-    let original = ExportedRecord::new(&source, &capture, record).unwrap();
+    let original =
+        ExportedRecord::new_in(&source, &capture, record, roster.require(&source.target.engine()).unwrap()).unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"log-wait-manifest"), &original, 0).unwrap();
     let focus = SourceReadFocus {
         basis: Box::new(reference),

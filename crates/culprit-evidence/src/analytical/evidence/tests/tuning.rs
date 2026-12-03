@@ -2,6 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavailable_bodies() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     for (_, source, records) in test_support::tuning_evidence_cases() {
         let recovery =
@@ -10,7 +11,13 @@ async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavai
         let batch = &range.manifest().batches[0];
         let schema = catalog.get(batch.stream).unwrap();
         for (index, record) in records.into_iter().enumerate() {
-            let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, record).unwrap();
+            let row = ExportedRecord::new_in(
+                &range.manifest().source,
+                &range.manifest().capture,
+                record,
+                roster.require(&range.manifest().source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(index + 1, &row).unwrap();
             let values = schema
                 .fields()
@@ -36,12 +43,19 @@ async fn tuning_fact_decoder_restores_exact_scopes_definitions_counts_and_unavai
 
 #[tokio::test]
 async fn tuning_payload_previews_require_recovery_and_conflicting_payload_pointers_are_rejected() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let (source, records) = test_support::tuning_evidence(test_support::TuningCase::LargeDefinition);
     let recovery = test_support::Recovery::capture("fixture:test", catalog.digest(), source, records.clone(), 180_001);
     let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
     let batch = &range.manifest().batches[0];
-    let row = ExportedRecord::new(&range.manifest().source, &range.manifest().capture, records[1].clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &range.manifest().source,
+        &range.manifest().capture,
+        records[1].clone(),
+        roster.require(&range.manifest().source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let schema = catalog.get(batch.stream).unwrap();
     let input = Envelope::committed(&range, &batch.batch_id).unwrap().input(2, &row).unwrap();
     let mut values: serde_json::Map<_, _> = schema

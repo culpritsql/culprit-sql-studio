@@ -27,6 +27,7 @@ pub struct OutputBlockingFixture {
     pub records: Vec<TelemetryRecord>,
 }
 pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockingFixture {
+    let roster = culprit_core::builtin_roster();
     let pg = matches!(
         case,
         OutputBlockingCaseFixture::PgRelation
@@ -89,9 +90,9 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
     owner.statement = if case == OutputBlockingCaseFixture::MissingSql {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     } else {
-        DefinitionPayload::sql(
+        DefinitionPayload::sql_with_grammar(
             "SELECT value FROM current_context WHERE token='output-lock-private-canary'",
-            original_source.target.engine(),
+            roster.require(&original_source.target.engine()).unwrap().grammar(),
         )
     };
     let identity = ActivityWaitOwner::Session {
@@ -116,7 +117,13 @@ pub fn output_blocking_fixture(case: OutputBlockingCaseFixture) -> OutputBlockin
         vec![victim.clone().into()],
         940_000,
     );
-    let original = ExportedRecord::new(&original_source, &recovery.manifest.capture, victim.clone().into()).unwrap();
+    let original = ExportedRecord::new_in(
+        &original_source,
+        &recovery.manifest.capture,
+        victim.clone().into(),
+        roster.require(&original_source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&original_source, &recovery.manifest.capture_manifest_sha256, &original, 0)
             .unwrap();

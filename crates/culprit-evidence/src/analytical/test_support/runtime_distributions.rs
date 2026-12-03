@@ -58,7 +58,7 @@ pub fn runtime_distribution_evidence_cases() -> Vec<(CollectionDescription, Vec<
             ],
         ),
         frame(
-            Engine::Postgres,
+            Engine::Mysql,
             vec![point(retained, "2020-01-01T12:00:00.300000000Z")],
             vec![
                 StateSourceCoverage::collected("retained-native-runs".into(), 1),
@@ -119,4 +119,54 @@ fn frame(
         },
         rows,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_distribution_headers_require_the_dataset_owner_even_without_rows() {
+        let cases = runtime_distribution_evidence_cases();
+        assert_eq!(cases[1].1.len(), 1);
+        assert!(cases[2].1.is_empty());
+        let schema = digest(b"schema");
+        let mysql = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+        let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+        let full = culprit_core::builtin_roster();
+        for (source, records) in &cases[1..3] {
+            let mut foreign = source.clone();
+            let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
+            database.engine = Engine::Postgres;
+            for (owned, other) in [(&mysql, &postgres), (&full, &full)] {
+                Recovery::try_capture_in(
+                    "fixture:distributions",
+                    &schema,
+                    source.clone(),
+                    records.clone(),
+                    7,
+                    owned.require(&Engine::Mysql).unwrap(),
+                )
+                .unwrap();
+                let refusal = Recovery::try_capture_in(
+                    "fixture:distributions",
+                    &schema,
+                    foreign.clone(),
+                    records.clone(),
+                    7,
+                    other.require(&Engine::Postgres).unwrap(),
+                )
+                .err()
+                .expect("the MySQL dataset cannot belong to a PostgreSQL capture");
+                assert_eq!(
+                    refusal.detail,
+                    Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+                );
+                assert_eq!(
+                    refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+                    Some("telemetry.export.owner_matches_capture"),
+                );
+            }
+        }
+    }
 }

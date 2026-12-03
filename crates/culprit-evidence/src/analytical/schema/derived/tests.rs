@@ -5,10 +5,14 @@ use serde_json::{Value, json};
 
 #[test]
 fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_header() {
+    let roster = culprit_core::builtin_roster();
     let (source, output) = test_support::derived_diagnosis_output(false, false);
     let capture = test_support::fixture().0.capture;
     for mut record in output.into_records() {
-        assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
+        assert!(
+            ExportedRecord::new_in(&source, &capture, record.clone(), roster.require(&source.target.engine()).unwrap())
+                .is_ok()
+        );
         let display = match &mut record {
             culprit_core::telemetry::TelemetryRecord::DerivedIncident(row) => &mut row.display,
             culprit_core::telemetry::TelemetryRecord::DerivedFinding(row) => &mut row.display,
@@ -16,12 +20,16 @@ fn every_derived_row_rejects_labels_that_differ_from_the_authenticated_analysis_
             _ => unreachable!(),
         };
         display.connection_alias = "Another approved resource alias".into();
-        assert!(ExportedRecord::new(&source, &capture, record).is_err());
+        assert!(
+            ExportedRecord::new_in(&source, &capture, record, roster.require(&source.target.engine()).unwrap())
+                .is_err()
+        );
     }
 }
 
 #[tokio::test]
 async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_and_shared_scope_explicit() {
+    let roster = culprit_core::builtin_roster();
     let catalog = LogicalCatalog::new().unwrap();
     let cases = test_support::derived_diagnosis_evidence_cases();
     assert_eq!(cases.len(), 3);
@@ -31,7 +39,13 @@ async fn derived_projection_is_dispatched_by_the_same_catalog_and_keeps_partial_
         let range = reopen(&recovery, &recovery.manifest.range_id).await.unwrap();
         let SourceObservation::DerivedDiagnosis(header) = &source.observation else { panic!() };
         for record in records {
-            let row = ExportedRecord::new(&source, &range.manifest().capture, record).unwrap();
+            let row = ExportedRecord::new_in(
+                &source,
+                &range.manifest().capture,
+                record,
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let input = Envelope::committed(&range, &row.batch_id).unwrap().input(1, &row).unwrap();
             let schema = catalog.get(row.record.stream()).unwrap();
             let values = schema.project(&input).unwrap();
@@ -108,6 +122,7 @@ fn every_derived_table_requires_the_common_developer_contract_and_does_not_modif
 
 #[test]
 fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_analyzed_query_evidence() {
+    let roster = culprit_core::builtin_roster();
     let (mut source, mut output) = test_support::unresolved_derived_diagnosis_output();
     assert_eq!(output.incidents[0].entry.analysis, culprit_core::telemetry::DiagnosticAnalysisStatus::Unresolved);
     let original = output.incidents[0].entry.evidence[0].reference.clone().unwrap();
@@ -123,7 +138,13 @@ fn authenticated_unresolved_revision_exposes_unopened_ancestry_without_claiming_
     assert!(output.validate().is_ok());
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(output.description.clone()));
     let capture = test_support::fixture().0.capture;
-    let row = ExportedRecord::new(&source, &capture, output.clone().into_records().next().unwrap()).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        output.clone().into_records().next().unwrap(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let culprit_core::telemetry::TelemetryRecord::DerivedIncident(incident) = row.record else { panic!() };
     assert_eq!(incident.entry.original, Some(revision.clone()));
     assert_eq!(incident.entry.evidence[0].reference, Some(original.clone()));
