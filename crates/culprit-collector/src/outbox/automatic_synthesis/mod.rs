@@ -88,16 +88,18 @@ impl OutboxDelivery {
             let attempted = (|| {
                 let mut read = CompletedCaptureRead::synthesis_control(job.primary.clone(), budget, control.clone())?;
                 let primary = files.synthesis_capture(&mut read)?;
-                journal::retain_verified(&mut files.journal.conn, &primary)?;
-                let input = match &job.plan {
-                    Some(plan) => files.replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())?,
+                let (input, plan) = match &job.plan {
+                    Some(plan) => (files.replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())?, None),
                     None => {
                         let (input, plan) = files.plan_synthesis_context(primary, &mut read, roster.as_deref())?;
-                        read.check()?;
-                        journal::store_plan(&mut files.journal.conn, &job, &plan)?;
-                        input
+                        (input, Some(plan))
                     }
                 };
+                read.check()?;
+                journal::retain_verified(&mut files.journal.conn, input.primary())?;
+                if let Some(plan) = plan {
+                    journal::store_plan(&mut files.journal.conn, &job, &plan)?;
+                }
                 files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {

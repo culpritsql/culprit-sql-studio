@@ -707,3 +707,67 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     assert_eq!(code, DeliveryProblem::Integrity.error().code);
     assert!(seen.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn refused_worker_does_not_restore_an_excluded_retention_head() {
+    for exclude in [true, false] {
+        let temporary = tempfile::tempdir().unwrap();
+        let (root, mut outbox) = box_at(&temporary);
+        let seen = Arc::new(Mutex::new(vec![]));
+        let point = commit_pipeline_fixture(Case::Exact).originals.remove(1);
+        let roster = if exclude {
+            culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()
+        } else {
+            culprit_core::builtin_roster()
+        };
+        let owner = point.source.target.engine();
+        let denial = roster.require(&owner).err().map(|error| error.code);
+        let worker = AutomaticSynthesis::new_in(
+            Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+            CompletedCaptureBudget::default(),
+            Arc::new(roster),
+        )
+        .unwrap();
+        install(&mut outbox, &worker).await;
+        let point = captured_fixture(&mut outbox, point.source, point.records).await;
+        let primary = original(&root, &point);
+        outbox
+            .files
+            .run(|| {
+                |files| {
+                    assert_eq!(files.journal.conn.execute("DELETE FROM synthesis_context_heads", []).unwrap(), 1);
+                    assert_eq!(
+                        files
+                            .journal
+                            .conn
+                            .execute("DELETE FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%'", [])
+                            .unwrap(),
+                        1
+                    );
+                    Ok(())
+                }
+            })
+            .await
+            .unwrap();
+        match turn(&outbox, &worker).await {
+            SynthesisTurn::Failed { primary: selected, code } if exclude => {
+                assert_eq!(selected, primary);
+                assert_eq!(Some(code), denial);
+                assert!(seen.lock().unwrap().is_empty());
+            }
+            SynthesisTurn::Committed { primary: selected, queue_retired: true, .. } if !exclude => {
+                assert_eq!(selected, primary);
+                assert_eq!(seen.lock().unwrap().len(), 1);
+            }
+            turn => panic!("unexpected worker decision: {turn:?}"),
+        }
+        let retained: (u32, u32) = outbox.files.run(|| |files| {
+            Ok(files.journal.conn.query_row(
+                "SELECT (SELECT count(*) FROM synthesis_context_heads), (SELECT count(*) FROM diagnostic_pins WHERE owner LIKE 'synthesis:context-head:%')",
+                [], |row| Ok((row.get(0)?, row.get(1)?)),
+            ).unwrap())
+        }).await.unwrap();
+        let expected = u32::from(!exclude);
+        assert_eq!(retained, (expected, expected));
+    }
+}
