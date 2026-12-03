@@ -78,10 +78,11 @@ fn analyze_catalog_originals_impl(
         return Err(locate_error!(invalid()));
     }
 
-    let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || match admitted {
-        Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine),
-        None => Ok(RetainedAccess::Legacy(database.engine)),
-    })?;
+    let (context, engine) =
+        catalogs::CatalogContext::select_catalog_primary(primary, originals, admitted.is_some(), || match admitted {
+            Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine),
+            None => Ok(RetainedAccess::Legacy(database.engine)),
+        })?;
 
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),

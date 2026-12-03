@@ -72,7 +72,7 @@ impl SynthesisInput {
     pub fn display(&self) -> &DerivedDisplayContext {
         &self.display
     }
-    pub fn captures(&self) -> impl Iterator<Item = &SynthesisCapture> {
+    pub fn captures(&self) -> impl Iterator<Item = &SynthesisCapture> + Clone {
         std::iter::once(&self.primary).chain(&self.context)
     }
 }

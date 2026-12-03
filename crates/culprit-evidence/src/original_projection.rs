@@ -75,18 +75,24 @@ impl OriginalOwners {
     }
 }
 
-/// A native original can speak for its own family, even when the roster admits the foreign family too.
-pub fn admit_native_records_in<'a>(
+/// Validate row-to-original structure independently of the caller's roster.
+pub fn validate_native_records<'a>(
     source: &CollectionDescription,
     rows: impl IntoIterator<Item = &'a ExportedRecord>,
-    roster: &Roster,
 ) -> Result<()> {
-    roster.admit_value(source)?;
     let engine = source.target.engine();
+    let mut foreign = false;
     for row in rows {
+        row.record.validate_retained_native_row(source).map_err(|_| locate_error!(invalid()))?;
         let value = OriginalRowOwners { engine, record: &row.record };
-        roster.admit_value(&value)?;
-        culprit_core::OwnerVisitor::walk(&value, &mut |id| *id == engine).map_err(|_| locate_error!(invalid()))?;
+        OwnerVisitor::walk(&value, &mut |id| {
+            foreign |= *id != engine;
+            true
+        })
+        .map_err(|_| locate_error!(invalid()))?;
+    }
+    if foreign {
+        return Err(locate_error!(invalid()));
     }
     Ok(())
 }

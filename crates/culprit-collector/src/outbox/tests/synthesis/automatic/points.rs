@@ -449,6 +449,59 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
 }
 
 #[tokio::test]
+async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyzer() {
+    use culprit_core::{DatabaseIdentity, Engine, Roster};
+    use culprit_evidence::analytical::test_support::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
+
+    let full = culprit_core::builtin_roster;
+    for (foreign, roster) in [
+        (true, full()),
+        (true, Roster::new([Engine::Postgres]).unwrap()),
+        (true, Roster::new([Engine::Sqlite]).unwrap()),
+        (false, full()),
+        (false, Roster::new([Engine::Sqlite]).unwrap()),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let (_, mut outbox) = box_at(&temporary);
+        let (mut source, rows) = mssql_schema_catalog_evidence(MssqlSchemaCatalogCase::Exact)
+            .into_iter()
+            .find(|(source, _)| source.observation.snapshot().unwrap().dataset == SnapshotDataset::CheckConstraints)
+            .unwrap();
+        if foreign {
+            source.target =
+                DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
+            source.partition = SourcePartition::Target;
+        }
+        let owner = source.target.engine();
+        let roster = Arc::new(roster);
+        let seen = Arc::new(Mutex::new(vec![]));
+        let worker = AutomaticSynthesis::new_in(
+            Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+            CompletedCaptureBudget::default(),
+            roster.clone(),
+        )
+        .unwrap();
+        install(&mut outbox, &worker).await;
+        let manifest = captured_fixture(&mut outbox, source, rows).await;
+        assert_eq!(manifest.status, CollectionStatus::Complete);
+        match turn(&outbox, &worker).await {
+            SynthesisTurn::Failed { code, .. } if foreign => {
+                assert_eq!(code, DeliveryProblem::Integrity.error().code);
+                assert!(seen.lock().unwrap().is_empty());
+            }
+            SynthesisTurn::Failed { code, .. } if roster.resolve(&owner).is_err() => {
+                assert_eq!(code, roster.require(&owner).unwrap_err().code);
+                assert!(seen.lock().unwrap().is_empty());
+            }
+            SynthesisTurn::Committed { .. } if !foreign => {
+                assert_eq!(seen.lock().unwrap()[0].primary_rows, 1);
+            }
+            turn => panic!("unexpected worker decision: {turn:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);

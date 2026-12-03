@@ -351,14 +351,20 @@ impl Files {
 }
 
 fn admit_originals<'a>(
-    originals: impl Iterator<Item = &'a SynthesisCapture>,
+    originals: impl Iterator<Item = &'a SynthesisCapture> + Clone,
     read: &CompletedCaptureRead,
     roster: Option<&Roster>,
 ) -> Result<()> {
     read.check()?;
     if let Some(roster) = roster {
+        use culprit_evidence::original_projection::{admit_records_in, validate_native_records};
+        for original in originals.clone() {
+            read.check()?;
+            validate_native_records(original.source(), original.records())?;
+        }
         for original in originals {
-            roster.admit_value(original.source())?;
+            read.check()?;
+            admit_records_in(original.source(), original.records(), roster)?;
         }
     }
     Ok(())

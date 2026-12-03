@@ -66,7 +66,7 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection],
         roster: &Roster,
     ) -> Result<Self> {
-        Self::select_catalog_primary(primary, originals, || {
+        Self::select_catalog_primary(primary, originals, true, || {
             RetainedAccess::resolve(Some(roster), primary.source().target.engine())
         })
         .map(|(context, _)| context)
@@ -77,15 +77,26 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        Self::select_catalog_primary(primary, originals, || Ok(engine)).map(|(context, _)| context)
+        Self::select_catalog_primary(primary, originals, engine.roster().is_some(), || Ok(engine))
+            .map(|(context, _)| context)
     }
 
     pub(super) fn select_catalog_primary<'r>(
         primary: &dyn OriginalProjection,
         originals: &[&dyn OriginalProjection],
+        scoped: bool,
         admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
     ) -> Result<(Self, RetainedAccess<'r>)> {
         let (selection, engine) = selection::heads_including_primary(primary, originals, || {
+            if scoped {
+                for original in std::iter::once(primary)
+                    .chain(originals.iter().skip(1).copied().filter(|original| original.capture() != primary.capture()))
+                {
+                    if selection::dataset(original).is_some() {
+                        validate_rows(original)?;
+                    }
+                }
+            }
             let engine = admit()?;
             if let Some(roster) = engine.roster() {
                 roster.admit_value(primary.source())?;
@@ -101,6 +112,18 @@ impl CatalogContext {
         selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
+        if let Some(roster) = engine.roster() {
+            for (_, original) in &heads {
+                validate_rows(*original)?;
+            }
+            for (_, original) in &heads {
+                culprit_evidence::original_projection::admit_records_in(
+                    original.source(),
+                    original.records().iter().map(|row| row.row()),
+                    roster,
+                )?;
+            }
+        }
         heads.retain(|(_, original)| {
             let complete = complete(*original)
                 && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
@@ -185,6 +208,13 @@ impl CatalogContext {
             self.issues.push(issue);
         }
     }
+}
+
+fn validate_rows(original: &dyn OriginalProjection) -> Result<()> {
+    culprit_evidence::original_projection::validate_native_records(
+        original.source(),
+        original.records().iter().map(|row| row.row()),
+    )
 }
 
 /// Successful delivery alone does not establish a complete native catalog population.

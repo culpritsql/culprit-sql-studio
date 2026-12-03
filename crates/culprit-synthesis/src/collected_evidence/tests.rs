@@ -849,6 +849,68 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
 }
 
 #[tokio::test]
+async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
+    let (source, rows) = test_support::mssql_schema_catalog_evidence(test_support::MssqlSchemaCatalogCase::Exact)
+        .into_iter()
+        .find(|(source, _)| source.observation.snapshot().unwrap().dataset == SnapshotDataset::CheckConstraints)
+        .unwrap();
+    let mut pg = source.clone();
+    pg.target =
+        culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
+    pg.partition = SourcePartition::Target;
+    let foreign =
+        capture_selected(pg, rows.clone(), 431, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await;
+    let mut wrong_dataset = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut wrong_dataset.observation else { panic!("catalog") };
+    snapshot.dataset = SnapshotDataset::Triggers;
+    let wrong_dataset = capture_selected(
+        wrong_dataset,
+        rows.clone(),
+        433,
+        "2020-01-01T11:00:00Z",
+        &[EvidenceFamily::ObjectDefinitions],
+    )
+    .await;
+    let matching =
+        capture_selected(source, rows, 432, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await;
+    let foreign = foreign.verified_original().unwrap();
+    let matching = matching.verified_original().unwrap();
+    let narrow = Roster::new([Engine::Postgres]).unwrap();
+    let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&foreign, &[&foreign], &narrow) else {
+        panic!("the header cannot admit a foreign constraint row");
+    };
+    let restricted_error = serde_json::to_value(error).unwrap();
+    let full = culprit_core::builtin_roster();
+    let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&foreign, &[&foreign], &full) else {
+        panic!("an admitted engine's constraint still cannot belong to another engine's original");
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
+    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    for roster in [&full, &narrow] {
+        let owner = full.require(&Engine::Postgres).unwrap();
+        let error = analyze_catalog_originals_in(&foreign, &[&foreign], &pipeline, roster, owner)
+            .err()
+            .expect("catalog analysis must validate the original before running checks");
+        assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
+    }
+    let wrong_dataset = wrong_dataset.verified_original().unwrap();
+    for roster in [&full, &narrow] {
+        let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&wrong_dataset, &[&wrong_dataset], roster)
+        else {
+            panic!("a constraint row cannot qualify a trigger catalog");
+        };
+        assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
+    }
+    let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&matching, &[&matching], &narrow) else {
+        panic!("the valid SQL Server catalog must still be admitted");
+    };
+    assert_owner_refusal(error, &narrow, Engine::Mssql);
+    let context = catalogs::CatalogContext::from_catalog_primary_in(&matching, &[&matching], &full).unwrap();
+    assert_eq!(context.projected_datasets(), [SnapshotDataset::CheckConstraints]);
+}
+
+#[tokio::test]
 async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission() {
     let mut pg = culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None);
     pg.incarnation = Some("orders".into());
@@ -1069,6 +1131,7 @@ async fn an_exact_foreign_activity_receipt_cannot_contribute_to_an_incident() {
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
 }
+
 #[tokio::test]
 async fn incident_contributors_must_share_the_scope_and_the_rows_typed_owner() {
     let (mut source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);

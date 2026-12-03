@@ -106,6 +106,13 @@ impl EngineFact {
         }
     }
 
+    pub(crate) fn retained_catalog_dataset(&self) -> Option<crate::telemetry::SnapshotDataset> {
+        match self {
+            Self::Mssql(fact) => fact.retained_catalog_dataset(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn redact_definition(&mut self, engine: crate::Engine) -> crate::Result<()> {
         match self {
             Self::Mssql(fact) => fact.redact_definition(engine),

@@ -7,6 +7,18 @@ use crate::facts::EngineFact;
 use crate::telemetry::*;
 
 impl MssqlFact {
+    pub(crate) fn retained_catalog_dataset(&self) -> Option<SnapshotDataset> {
+        match self {
+            Self::MssqlColumn(_) => Some(SnapshotDataset::Columns),
+            Self::MssqlForeignKey(_) => Some(SnapshotDataset::ForeignKeys),
+            Self::MssqlCheckConstraint(_) => Some(SnapshotDataset::CheckConstraints),
+            Self::MssqlDmlTrigger(_) => Some(SnapshotDataset::Triggers),
+            Self::MssqlPartitionBoundary(_) => Some(SnapshotDataset::Partitions),
+            Self::MssqlObject(_) => Some(SnapshotDataset::Objects),
+            _ => None,
+        }
+    }
+
     pub fn table_memory_selection(target: impl Into<Box<MssqlObjectIdentity>>) -> CollectionSelection {
         CollectionSelection::target_snapshot(
             SnapshotDataset::Mssql(MssqlDataset::TableMemory),

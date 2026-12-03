@@ -264,6 +264,26 @@ fn validate_checkpoint(row: &DiagnosticCheckpointPart, source: &CollectionDescri
     Ok(())
 }
 
+impl TelemetryRecord {
+    /// Validate a retained row against the original's native snapshot contract without re-exporting it.
+    pub fn validate_retained_native_row(&self, source: &CollectionDescription) -> Result<()> {
+        match self {
+            Self::Operational(row) => validate_operational(row, source),
+            Self::ObjectDefinition(row) => validate_catalog_dataset(&row.fact, source),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn validate_catalog_dataset(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
+    let ObjectDefinitionFact::Engine(fact) = fact else { return Ok(()) };
+    let Some(expected) = fact.retained_catalog_dataset() else { return Ok(()) };
+    if source.observation.snapshot().is_none_or(|snapshot| snapshot.dataset != expected) {
+        return Err(locate_error!(invalid_page(), "telemetry.replay.catalog_dataset_matches"));
+    }
+    Ok(())
+}
+
 fn validate_operational(row: &Observation, source: &CollectionDescription) -> Result<()> {
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
