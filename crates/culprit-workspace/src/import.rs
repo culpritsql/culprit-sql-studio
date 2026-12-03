@@ -945,6 +945,7 @@ fn to_stored_in(
     };
     let stored = store::StoredConnection {
         id: String::new(),
+        generation: String::new(),
         engine: c.engine,
         environment: c.environment,
         host: host.to_string(),

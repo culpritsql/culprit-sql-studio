@@ -319,26 +319,8 @@ async fn gated_read(
     (response, change.join().unwrap())
 }
 
-fn assert_statement(tool: &str, value: &Value, expected: &str) {
-    let sql = match tool {
-        "query" => &value["query"]["text"],
-        "live" => &value["sessions"][0]["sql"],
-        "blocking" => &value["chains"][0]["tree"]["sql"],
-        _ => unreachable!(),
-    };
-    assert_eq!(sql, expected, "{tool}");
-    if tool == "query" {
-        let compiled = &value["query"]["plan_variants"][0]["compiled_for"];
-        if expected == SQL {
-            assert_eq!(compiled, COMPILED);
-        } else {
-            assert_eq!(compiled, &Value::Null);
-        }
-    }
-}
-
 #[tokio::test]
-async fn in_flight_reads_use_the_current_grant_of_the_same_connection() {
+async fn editing_the_grant_hides_in_flight_reads_of_the_same_connection() {
     for tool in ["query", "live", "blocking"] {
         for (initial, current) in [
             (AgentAccess::Query, AgentAccess::Stats),
@@ -349,16 +331,9 @@ async fn in_flight_reads_use_the_current_grant_of_the_same_connection() {
                 ws.set_agent_access(CONNECTION, current).unwrap();
             })
             .await;
-            if current != AgentAccess::Query {
-                assert_no_literals(&value);
-            }
-            if current == AgentAccess::Off {
-                assert!(error);
-                assert_eq!(value["error"]["code"], "not_found");
-            } else {
-                assert!(!error, "{tool}: {value}");
-                assert_statement(tool, &value, if current == AgentAccess::Query { SQL } else { MASKED });
-            }
+            assert_no_literals(&value);
+            assert!(error, "{tool}: {value}");
+            assert_eq!(value["error"]["code"], "not_found");
         }
     }
 }

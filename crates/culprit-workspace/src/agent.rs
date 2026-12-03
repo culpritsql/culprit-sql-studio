@@ -368,12 +368,11 @@ impl AgentRead<'_> {
 
     fn grant_on_current_route(&self) -> Result<Option<AgentConnectionMetadata>> {
         let route = self.admission.route();
-        let owner = self.workspace.store.list()?.into_iter().find(|(_, row)| row.id == route.stored.id);
-        let Some((name, row)) = owner else { return Ok(None) };
-        if name != route.name || self.workspace.connection_service().require_current_route(route).is_err() {
-            return Ok(None);
-        }
-        Ok(Some(AgentConnectionMetadata::new(name, row)))
+        Ok(self
+            .workspace
+            .connection_service()
+            .current_route_row_locked(route)?
+            .map(|row| AgentConnectionMetadata::new(route.name.clone(), row)))
     }
 
     fn require_visible_grant(&self) -> Result<()> {
@@ -441,22 +440,28 @@ impl AgentRead<'_> {
         crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
     }
 
-    /// Scan only the database that supplied the agent grant.
+    /// Scan only the database that supplied the agent grant. Its own query-log write can advance the grant.
     pub async fn scan(
         &self,
         options: &culprit_core::SnapshotOptions,
         observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+    ) -> Result<(Result<culprit_core::ProviderCall<Box<Report>>>, AgentRead<'_>)> {
         self.require_visible_grant()?;
-        let result = self.workspace.scan_on(self.admission.route(), options, observation).await;
-        self.finish_visible_read(result)
+        let (call, route) =
+            self.workspace.scan_observation_and_route(self.admission.route(), options, None, None, observation).await?;
+        let successor = self.workspace.bind_agent_route(route);
+        successor.require_visible_grant()?;
+        Ok((call.map(|call| call.map(|reports| reports.requested)), successor))
     }
 
-    /// Re-scan and compare the latest report for the captured route.
-    pub async fn verify(&self, ids: &[String]) -> Result<culprit_core::Verification> {
+    /// Re-scan and compare the latest report. The settled outcome, including a failed rescan,
+    /// carries the exact grant that owned it after any query-log update.
+    pub async fn verify(&self, ids: &[String]) -> Result<(Result<culprit_core::Verification>, AgentRead<'_>)> {
         self.require_visible_grant()?;
-        let result = self.workspace.verify_on(self.admission.route(), ids).await;
-        self.finish_visible_read(result)
+        let (verification, route) = self.workspace.verify_on(self.admission.route(), ids).await?;
+        let successor = self.workspace.bind_agent_route(route);
+        successor.require_visible_grant()?;
+        Ok((verification, successor))
     }
 
     pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
@@ -625,16 +630,26 @@ impl Workspace {
         visible: impl FnOnce(AgentAccess) -> bool,
     ) -> Result<Option<AgentRead<'_>>> {
         self.store
-            .get_optional(alias)?
-            .filter(|row| visible(row.agent.unwrap_or_default()))
-            .map(|row| self.bind_agent_read(alias, row))
+            .capture_agent_rows(|rows| {
+                rows.get(alias)
+                    .filter(|row| visible(row.agent.unwrap_or_default()))
+                    .map(|_| alias.to_owned())
+                    .into_iter()
+                    .collect()
+            })?
+            .pop()
+            .map(|(name, row)| self.bind_agent_read(&name, row))
             .transpose()
     }
 
     fn bind_agent_read(&self, alias: &str, row: crate::store::StoredConnection) -> Result<AgentRead<'_>> {
         let route = self.connection_service().agent_route_from(alias, row)?;
+        Ok(self.bind_agent_route(route))
+    }
+
+    fn bind_agent_route(&self, route: crate::connection::SavedRoute) -> AgentRead<'_> {
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
-        Ok(AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) })
+        AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) }
     }
 
     /// Read saved agent metadata without selecting a profile or opening a provider.
@@ -645,9 +660,13 @@ impl Workspace {
     /// Freeze each visible route after testing its grant on one validated store snapshot.
     pub fn visible_agent_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
         self.store
-            .list()?
+            .capture_agent_rows(|rows| {
+                rows.iter()
+                    .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })?
             .into_iter()
-            .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
             .map(|(name, row)| self.bind_agent_read(&name, row))
             .collect()
     }

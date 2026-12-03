@@ -634,6 +634,7 @@ impl Workspace {
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn scan_on(
         &self,
         route: &connection::SavedRoute,
@@ -652,6 +653,17 @@ impl Workspace {
         captured: Option<scan::CapturedScanEvidence>,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        Box::pin(self.scan_observation_and_route(route, options, query_log, captured, observation)).await?.0
+    }
+
+    pub(crate) async fn scan_observation_and_route(
+        &self,
+        route: &connection::SavedRoute,
+        options: &SnapshotOptions,
+        query_log: Option<&std::path::Path>,
+        captured: Option<scan::CapturedScanEvidence>,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
         let connections = self.connection_service();
         connections.require_current_route(route)?;
@@ -660,68 +672,76 @@ impl Workspace {
         let engine = self.roster.require(&stored.engine)?;
         let report_dir = self.paths.reports_dir(&stored.id);
         let saved = stored.query_log.as_deref().map(std::path::Path::new);
-        let found = if query_log.is_none() && saved.is_none() {
-            connections.discover_query_log_on(route, engine)
+        let linked = if query_log.is_none() && saved.is_none() {
+            connections.discover_query_log_on(route, engine)?
         } else {
             None
         };
-        let query_log = query_log.or(saved).or(found.as_deref());
-        let scan = scan::Scan::begin(report_dir, &self.extra_checks, &self.roster, engine);
-        let mut operation = connections.source_operation_on(route, observation).await?;
-        let opened = connections.normal_provider_on(route, engine, operation.observation()).await;
-        let provider = match opened {
-            Ok(provider) => provider,
-            Err(error) => {
-                let settled =
-                    operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await;
-                connections.require_current_route(route)?;
-                return Ok(settled);
+        let found = linked.as_ref().map(|(path, _)| path.as_path());
+        let route = linked.as_ref().map_or(route, |(_, successor)| successor);
+        let query_log = query_log.or(saved).or(found);
+        // Once the log is linked, setup and settlement errors belong to the same successor.
+        let outcome = async {
+            let scan = scan::Scan::begin(report_dir, &self.extra_checks, &self.roster, engine);
+            let mut operation = connections.source_operation_on(route, observation).await?;
+            let opened = connections.normal_provider_on(route, engine, operation.observation()).await;
+            let provider = match opened {
+                Ok(provider) => provider,
+                Err(error) => {
+                    let settled =
+                        operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await;
+                    connections.require_current_route(route)?;
+                    return Ok(settled);
+                }
+            };
+            operation.native_started();
+            let result = async {
+                let snapshots = connections.forget_rejected_on(
+                    name,
+                    Some(route),
+                    provider.snapshot_populations(name, options).await,
+                )?;
+                ensure_source_quiet(provider.as_ref())?;
+                let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
+                scan.collect_inputs(provider.as_ref(), snapshots, name, options, log).await
             }
-        };
-        operation.native_started();
-        let result = async {
-            let snapshots = connections.forget_rejected_on(
-                name,
-                Some(route),
-                provider.snapshot_populations(name, options).await,
-            )?;
-            ensure_source_quiet(provider.as_ref())?;
-            let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
-            scan.collect_inputs(provider.as_ref(), snapshots, name, options, log).await
+            .await;
+            let call = operation.finish_call(result, provider.source_shutdown()).await;
+            drop(provider);
+            connections.require_current_route(route)?;
+            let (result, finalization, acquisition) = call.into_parts();
+            let result = result.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+            let mut collected = match result {
+                Ok(collected) => collected,
+                Err(error) => {
+                    return Ok(culprit_core::ProviderCall::completed(Err(error), finalization, acquisition));
+                }
+            };
+            if let Err(error) = &finalization {
+                return Ok(culprit_core::ProviderCall::unmaterialized_after_finalization(error.clone(), acquisition));
+            }
+            if let Some(summary) = &acquisition {
+                collected.attach_provider_acquisition(summary.clone())?;
+            }
+            if let Some(captured) = captured {
+                collected.attach_captured(captured)?;
+            }
+            connections.require_current_route(route)?;
+            // Posture consumes the captured host and database, without a second selection by alias.
+            let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
+            if self.cloud.recognizes_posture(&connection) {
+                let posture =
+                    crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
+                        .await;
+                collected.attach_cloud_posture(posture);
+            }
+            connections.require_current_route(route)?;
+            let completed = collected.finish().await;
+            connections.require_current_route(route)?;
+            Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
         }
         .await;
-        let call = operation.finish_call(result, provider.source_shutdown()).await;
-        drop(provider);
-        connections.require_current_route(route)?;
-        let (result, finalization, acquisition) = call.into_parts();
-        let result = result.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-        let mut collected = match result {
-            Ok(collected) => collected,
-            Err(error) => {
-                return Ok(culprit_core::ProviderCall::completed(Err(error), finalization, acquisition));
-            }
-        };
-        if let Err(error) = &finalization {
-            return Ok(culprit_core::ProviderCall::unmaterialized_after_finalization(error.clone(), acquisition));
-        }
-        if let Some(summary) = &acquisition {
-            collected.attach_provider_acquisition(summary.clone())?;
-        }
-        if let Some(captured) = captured {
-            collected.attach_captured(captured)?;
-        }
-        connections.require_current_route(route)?;
-        // Posture consumes the captured host and database, without a second selection by alias.
-        let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
-        if self.cloud.recognizes_posture(&connection) {
-            let posture =
-                crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection)).await;
-            collected.attach_cloud_posture(posture);
-        }
-        connections.require_current_route(route)?;
-        let completed = collected.finish().await;
-        connections.require_current_route(route)?;
-        Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
+        Ok((outcome, route.clone()))
     }
 
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a

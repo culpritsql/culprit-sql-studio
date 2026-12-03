@@ -274,7 +274,7 @@ impl Events<'_> {
     fn edit_marks<T>(&self, route: &SavedRoute, edit: impl FnOnce(&std::path::Path) -> Result<T>) -> Result<T> {
         let _lock = crate::private_fs::lock(&self.reports.paths.connections_file())
             .map_err(|error| Error::internal(error.to_string()))?;
-        self.connections.require_current_route(route)?;
+        self.connections.current_route_row_locked(route)?.ok_or_else(culprit_core::SessionActionTarget::changed)?;
         edit(&self.reports.paths.reports_dir(&route.stored.id))
     }
 

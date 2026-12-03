@@ -404,17 +404,29 @@ fn complete_tool(
     observation: Option<culprit_core::ProviderReadObservation>,
     result: culprit_core::Result<tools::ToolOutput, AgentReadFailure>,
 ) -> CompletedTool {
+    let result = match result {
+        Ok(tools::ToolOutput::HiddenScan(error)) => {
+            if let Some(observation) = observation {
+                // Settle internal accounting without disclosing a formerly granted acquisition.
+                let _ = observation.finish_call::<Value>(Err(error.clone()));
+            }
+            return CompletedTool::plain(Err(error));
+        }
+        other => other,
+    };
     match observation {
         None => CompletedTool::operation(result.and_then(|value| match value {
             tools::ToolOutput::Value(value) => Ok(value),
-            tools::ToolOutput::ProviderScan(_) => {
+            tools::ToolOutput::ProviderScan(_) | tools::ToolOutput::HiddenScan(_) => {
                 Err(AgentReadFailure::Ordinary(culprit_core::telemetry::DeliveryProblem::Integrity.error()))
             }
         })),
         Some(observation) => {
             let call = result.map_err(AgentReadFailure::into_error).and_then(|value| match value {
                 tools::ToolOutput::ProviderScan(call) => Ok(call),
-                tools::ToolOutput::Value(_) => Err(culprit_core::telemetry::DeliveryProblem::Integrity.error()),
+                tools::ToolOutput::Value(_) | tools::ToolOutput::HiddenScan(_) => {
+                    Err(culprit_core::telemetry::DeliveryProblem::Integrity.error())
+                }
             });
             let attempt = observation.finish_call(call);
             let acquisition = Some(culprit_workspace::explain_provider_acquisition(attempt.acquisition()));

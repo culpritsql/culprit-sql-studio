@@ -78,6 +78,7 @@ fn prepare_discovered_in(
     };
     let stored = StoredConnection {
         id: String::new(),
+        generation: String::new(),
         engine: d.engine,
         environment: d.environment,
         host: d.host.clone(),

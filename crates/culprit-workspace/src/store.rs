@@ -10,12 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::private_fs;
 
+mod generations;
+use generations::Generations;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct StoredConnection {
     /// Immutable connection identity used for report directories and saved-route checks.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
+    /// Assigned by the workspace's authority state, separate from the declarative connection file.
+    #[serde(skip)]
+    pub generation: String,
     pub engine: Engine,
     pub environment: Environment,
     pub host: String,
@@ -211,9 +217,26 @@ impl Store {
     }
 
     fn load(&self) -> Result<ConnectionsFile> {
+        let (mut file, digest) = self.load_declaration()?;
+        if Generations::beside(&self.file).attach_unchanged(&mut file.connections, &digest) {
+            return Ok(file);
+        }
+        let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
+        self.load_locked()
+    }
+
+    fn load_locked(&self) -> Result<ConnectionsFile> {
+        let (mut file, digest) = self.load_declaration()?;
+        Generations::beside(&self.file).reconcile(&mut file.connections, &digest, &BTreeSet::new())?;
+        Ok(file)
+    }
+
+    fn load_declaration(&self) -> Result<(ConnectionsFile, String)> {
         let text = match fs::read_to_string(&self.file) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ConnectionsFile::default()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
+            }
             Err(error) => return Err(io_error(&self.file, error)),
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
@@ -234,15 +257,17 @@ impl Store {
         for account in &parsed.password_accounts {
             validate_name(account)?;
         }
-        Ok(parsed)
+        Ok((parsed, culprit_core::telemetry::digest(text.as_bytes())))
     }
 
-    fn save(&self, file: &ConnectionsFile) -> Result<()> {
+    fn save(&self, file: &mut ConnectionsFile, written: BTreeSet<&str>) -> Result<()> {
         self.validate_bindings(file)?;
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
         let text = toml::to_string_pretty(file).map_err(|e| Error::internal(e.to_string()))?;
+        let digest = culprit_core::telemetry::digest(text.as_bytes());
+        Generations::beside(&self.file).reconcile(&mut file.connections, &digest, &written)?;
         private_fs::write_atomic(&self.file, text.as_bytes()).map_err(|e| io_error(&self.file, e))
     }
 
@@ -275,7 +300,28 @@ impl Store {
 
     /// Validate the complete store without selecting a connection.
     pub fn check_integrity(&self) -> Result<()> {
-        self.load().map(drop)
+        self.load_declaration().map(drop)
+    }
+
+    /// Decide visibility from one complete declaration, before deriving a route for any selected row.
+    pub(crate) fn capture_agent_rows(
+        &self,
+        select: impl FnOnce(&BTreeMap<String, StoredConnection>) -> Vec<String>,
+    ) -> Result<Vec<(String, StoredConnection)>> {
+        let (mut file, declaration) = self.load_declaration()?;
+        let selected = select(&file.connections);
+        if selected.is_empty() {
+            return Ok(Vec::new());
+        }
+        let generations = Generations::beside(&self.file);
+        if !generations.attach_unchanged(&mut file.connections, &declaration) {
+            let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
+            if self.load_declaration()?.1 != declaration {
+                return Ok(Vec::new());
+            }
+            generations.reconcile(&mut file.connections, &declaration, &BTreeSet::new())?;
+        }
+        Ok(selected.into_iter().filter_map(|name| file.connections.remove(&name).map(|row| (name, row))).collect())
     }
 
     fn disputed_id(&self) -> Error {
@@ -289,6 +335,27 @@ impl Store {
 
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {
         Ok(self.load()?.connections.into_iter().collect())
+    }
+
+    pub(crate) fn list_locked(&self) -> Result<Vec<(String, StoredConnection)>> {
+        Ok(self.load_locked()?.connections.into_iter().collect())
+    }
+
+    pub(crate) fn find_by_id(&self, id: &str) -> Result<Option<(String, StoredConnection)>> {
+        Ok(self.load()?.connections.into_iter().find(|(_, row)| row.id == id))
+    }
+
+    pub(crate) fn find_route_owner(&self, name: &str, id: &str) -> Result<Option<(String, StoredConnection)>> {
+        let saved = self.load()?.connections;
+        // Name presence only distinguishes a vacant alias from a changed route. The owner is selected by id.
+        if !saved.contains_key(name) {
+            return Err(connection_not_found(name));
+        }
+        Ok(saved.into_iter().find(|(_, row)| row.id == id))
+    }
+
+    pub(crate) fn find_by_id_locked(&self, id: &str) -> Result<Option<(String, StoredConnection)>> {
+        Ok(self.load_locked()?.connections.into_iter().find(|(_, row)| row.id == id))
     }
 
     pub fn get(&self, name: &str) -> Result<StoredConnection> {
@@ -307,7 +374,7 @@ impl Store {
         } else {
             validate_name(&connection.id)?;
         }
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         if connection.password_account.as_ref().is_some_and(|account| {
             !file
                 .connections
@@ -316,8 +383,9 @@ impl Store {
         }) {
             return Err(culprit_core::SessionActionTarget::changed());
         }
+        let written_id = connection.id.clone();
         file.connections.insert(name.to_string(), connection);
-        self.save(&file)
+        self.save(&mut file, BTreeSet::from([written_id.as_str()]))
     }
 
     pub(crate) fn insert_or_replace(
@@ -333,7 +401,7 @@ impl Store {
         } else {
             validate_name(&connection.id)?;
         }
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         if !replace && file.connections.contains_key(name) {
             return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = name))
                 .with_hint(culprit_core::t!("engine.connection.replace_hint")));
@@ -344,8 +412,9 @@ impl Store {
         {
             file.new_connection_reservation = None;
         }
+        let written_id = connection.id.clone();
         let previous = file.connections.insert(name.to_string(), connection);
-        self.save(&file)?;
+        self.save(&mut file, BTreeSet::from([written_id.as_str()]))?;
         Ok(previous)
     }
 
@@ -357,7 +426,7 @@ impl Store {
             return Ok(rows);
         }
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         for (name, connection) in &mut rows {
             validate_name(name)?;
             if file.connections.contains_key(name) {
@@ -371,7 +440,8 @@ impl Store {
             }
             file.connections.insert(name.clone(), connection.clone());
         }
-        self.save(&file)?;
+        let written = rows.iter().map(|(_, row)| row.id.as_str()).collect();
+        self.save(&mut file, written)?;
         Ok(rows)
     }
 
@@ -388,15 +458,25 @@ impl Store {
     }
 
     pub(crate) fn try_update<T>(&self, name: &str, edit: impl FnOnce(&mut StoredConnection) -> Result<T>) -> Result<T> {
+        self.try_update_with_row(name, edit).map(|(result, _)| result)
+    }
+
+    pub(crate) fn try_update_with_row<T>(
+        &self,
+        name: &str,
+        edit: impl FnOnce(&mut StoredConnection) -> Result<T>,
+    ) -> Result<(T, StoredConnection)> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         let stored = file
             .connections
             .get_mut(name)
             .ok_or_else(|| Error::not_found(culprit_core::t!("engine.store.not_found", name = name)))?;
         let result = edit(stored)?;
-        self.save(&file)?;
-        Ok(result)
+        let written_id = stored.id.clone();
+        self.save(&mut file, BTreeSet::from([written_id.as_str()]))?;
+        let row = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
+        Ok((result, row))
     }
 
     /// Serialize keychain staging and cleanup independently of the connection metadata's writer lock.
@@ -417,14 +497,14 @@ impl Store {
 
     pub(crate) fn stage_password_account_for(&self, new_id: Option<&str>) -> Result<String> {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         let account = format!("password-{}", new_connection_id());
         if !file.password_accounts.insert(account.clone()) {
             return Err(culprit_core::SessionActionTarget::changed());
         }
         file.new_connection_reservation =
             new_id.map(|id| NewConnectionReservation { id: id.into(), account: account.clone() });
-        self.save(&file)?;
+        self.save(&mut file, BTreeSet::new())?;
         Ok(account)
     }
 
@@ -437,7 +517,7 @@ impl Store {
 
     pub(crate) fn finish_password_cleanup(&self, account: &str) -> Result<()> {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         if file.connections.values().any(|row| row.password_account.as_deref() == Some(account)) {
             return Err(culprit_core::SessionActionTarget::changed());
         }
@@ -445,7 +525,7 @@ impl Store {
             if file.new_connection_reservation.as_ref().is_some_and(|reserved| reserved.account == account) {
                 file.new_connection_reservation = None;
             }
-            self.save(&file)?;
+            self.save(&mut file, BTreeSet::new())?;
         }
         Ok(())
     }
@@ -453,7 +533,7 @@ impl Store {
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(new)?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         if file.connections.contains_key(new) {
             return Err(Error::invalid(culprit_core::t!("engine.store.exists", name = new)));
         }
@@ -461,15 +541,16 @@ impl Store {
             .connections
             .remove(old)
             .ok_or_else(|| Error::not_found(culprit_core::t!("engine.store.not_found", name = old)))?;
+        let written_id = connection.id.clone();
         file.connections.insert(new.to_string(), connection);
-        self.save(&file)
+        self.save(&mut file, BTreeSet::from([written_id.as_str()]))
     }
 
     pub fn remove(&self, name: &str) -> Result<StoredConnection> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
-        let mut file = self.load()?;
+        let mut file = self.load_locked()?;
         let removed = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
-        self.save(&file)?;
+        self.save(&mut file, BTreeSet::new())?;
         Ok(removed)
     }
 }
@@ -648,5 +729,195 @@ mod concurrent_tests {
             assert_eq!(store.get(&format!("c{i}-0")).unwrap().environment, Environment::Production);
         }
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::*;
+    use crate::{AgentAccess, NewConnection, Workspace};
+    use std::sync::Arc;
+
+    fn workspace() -> (tempfile::TempDir, Workspace) {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        for (alias, host) in [("orders", "first.example.test"), ("billing", "second.example.test")] {
+            workspace
+                .add_connection_in(NewConnection {
+                    name: alias.into(),
+                    input: format!("postgres://reader@{host}/store").into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        (home, workspace)
+    }
+
+    fn generation(workspace: &Workspace, alias: &str) -> String {
+        workspace.store.get(alias).unwrap().generation
+    }
+
+    fn state_file(workspace: &Workspace) -> PathBuf {
+        workspace.paths.connections_file().with_extension("generations.json")
+    }
+
+    #[test]
+    fn metadata_validation_and_hidden_grants_do_not_reconcile_generations() {
+        let (_home, workspace) = workspace();
+        let state = state_file(&workspace);
+        fs::remove_file(&state).unwrap();
+
+        workspace.store.check_integrity().unwrap();
+        assert!(workspace.agent_read_if("orders", |_| false).unwrap().is_none());
+        assert!(workspace.visible_agent_reads(|_, _| false).unwrap().is_empty());
+        assert!(!state.exists());
+
+        let grant = workspace.agent_read_if("orders", |_| true).unwrap().unwrap();
+        assert!(state.is_file());
+        assert!(grant.current_grant().unwrap().is_some());
+    }
+
+    #[test]
+    fn edits_reverts_alias_round_trips_and_preferences_invalidate_captured_grants() {
+        let (_home, workspace) = workspace();
+        let fresh = || workspace.agent_read("orders").unwrap();
+        let retained = fresh();
+        let old = workspace.store.get("orders").unwrap();
+        workspace.store.update("orders", |row| row.environment = Environment::Production).unwrap();
+        workspace.store.put("orders", old).unwrap();
+        assert!(retained.current_grant().unwrap().is_none());
+
+        let before_rename = fresh();
+        workspace.store.rename("orders", "renamed").unwrap();
+        workspace.store.rename("renamed", "orders").unwrap();
+        assert!(before_rename.current_grant().unwrap().is_none());
+
+        let before_grant = fresh();
+        workspace.set_agent_access("orders", AgentAccess::Query).unwrap();
+        assert!(before_grant.current_grant().unwrap().is_none());
+        assert_eq!(fresh().current_grant().unwrap().unwrap().agent_access, AgentAccess::Query);
+
+        let before_log = fresh();
+        workspace.store.update("orders", |row| row.no_query_log = true).unwrap();
+        assert!(before_log.current_grant().unwrap().is_none());
+        assert!(fresh().current_grant().unwrap().is_some());
+    }
+
+    #[test]
+    fn identical_application_writes_revoke_only_the_row_that_was_written() {
+        let (home, workspace) = workspace();
+        let second_writer = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let billing = workspace.agent_read("billing").unwrap();
+        let declaration = workspace.paths.connections_file();
+        let before = fs::read(&declaration).unwrap();
+        let orders = workspace.agent_read("orders").unwrap();
+        let original = second_writer.store.get("orders").unwrap();
+
+        second_writer.store.update("orders", |row| row.environment = original.environment).unwrap();
+        assert!(orders.current_grant().unwrap().is_none());
+        let updated = workspace.agent_read("orders").unwrap();
+        assert!(updated.current_grant().unwrap().is_some());
+        assert_eq!(fs::read(&declaration).unwrap(), before);
+
+        second_writer.store.put("orders", original).unwrap();
+        assert!(updated.current_grant().unwrap().is_none());
+        assert!(workspace.agent_read("orders").unwrap().current_grant().unwrap().is_some());
+        assert!(billing.current_grant().unwrap().is_some());
+        assert_eq!(fs::read(&declaration).unwrap(), before);
+    }
+
+    #[test]
+    fn external_replacements_only_revoke_changed_rows_and_identical_bytes_leave_state_alone() {
+        let (_home, workspace) = workspace();
+        let path = workspace.paths.connections_file();
+        let state = state_file(&workspace);
+        let original = fs::read_to_string(&path).unwrap();
+        let original_state = fs::read(&state).unwrap();
+        let orders = workspace.agent_read("orders").unwrap();
+        let billing = workspace.agent_read("billing").unwrap();
+        private_fs::write_atomic(&path, original.as_bytes()).unwrap();
+        assert!(orders.current_grant().unwrap().is_some());
+        assert_eq!(fs::read(&state).unwrap(), original_state);
+        assert!(!original.contains("generation"));
+
+        let reformatted = format!("# Same declaration\n{original}");
+        private_fs::write_atomic(&path, reformatted.as_bytes()).unwrap();
+        assert!(orders.current_grant().unwrap().is_some());
+        assert!(billing.current_grant().unwrap().is_some());
+
+        let changed = original.replace("first.example.test", "edited.example.test");
+        private_fs::write_atomic(&path, changed.as_bytes()).unwrap();
+        assert!(orders.current_grant().unwrap().is_none());
+        assert!(billing.current_grant().unwrap().is_some());
+        assert!(workspace.agent_read("orders").unwrap().current_grant().unwrap().is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    }
+
+    #[test]
+    fn generation_loss_and_corruption_issue_new_authority() {
+        let (_home, workspace) = workspace();
+        for corrupt in [false, true] {
+            let orders = workspace.agent_read("orders").unwrap();
+            let billing = workspace.agent_read("billing").unwrap();
+            let previous = generation(&workspace, "orders");
+            if corrupt {
+                private_fs::write_atomic(&state_file(&workspace), b"corrupt").unwrap();
+            } else {
+                fs::remove_file(state_file(&workspace)).unwrap();
+            }
+            assert!(orders.current_grant().unwrap().is_none());
+            assert!(billing.current_grant().unwrap().is_none());
+            assert_ne!(generation(&workspace, "orders"), previous);
+            assert!(workspace.agent_read("orders").unwrap().current_grant().unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn each_half_written_update_changes_only_the_affected_rows_generation() {
+        for state_first in [false, true] {
+            let (_home, workspace) = workspace();
+            let path = workspace.paths.connections_file();
+            let state = state_file(&workspace);
+            let declaration_before = fs::read(&path).unwrap();
+            let state_before = fs::read(&state).unwrap();
+            let original_orders = workspace.agent_read("orders").unwrap();
+            let original_billing = workspace.agent_read("billing").unwrap();
+            workspace.store.update("orders", |row| row.host = "edited.example.test".into()).unwrap();
+            if state_first {
+                private_fs::write_atomic(&path, &declaration_before).unwrap();
+            } else {
+                private_fs::write_atomic(&state, &state_before).unwrap();
+            }
+            assert!(original_orders.current_grant().unwrap().is_none());
+            assert!(original_billing.current_grant().unwrap().is_some());
+            assert!(workspace.agent_read("orders").unwrap().current_grant().unwrap().is_some());
+        }
+    }
+    #[test]
+    fn restored_generation_files_cannot_revive_a_grant_or_repeat_an_issued_token() {
+        let (_home, workspace) = workspace();
+        workspace.set_environment("orders", Environment::Production).unwrap();
+        let sql = "UPDATE orders SET status = 1";
+        let approval = workspace.prepare_run_approval("orders", &[sql.into()]).unwrap().unwrap();
+        let original = workspace.agent_read("orders").unwrap();
+        let original_generation = generation(&workspace, "orders");
+        let state = state_file(&workspace);
+        let backup = fs::read(&state).unwrap();
+        let conn = workspace.paths.connections_file();
+        let declaration = fs::read(&conn).unwrap();
+        workspace.store.update("orders", |row| row.no_query_log = true).unwrap();
+        let intervening = generation(&workspace, "orders");
+        assert!(original.current_grant().unwrap().is_none());
+
+        private_fs::write_atomic(&conn, &declaration).unwrap();
+        private_fs::write_atomic(&state, &backup).unwrap();
+        let restored = generation(&workspace, "orders");
+        assert_ne!(restored, original_generation);
+        assert_ne!(restored, intervening);
+        // The restored counter did repeat, so the new nonce is the part that prevents reuse.
+        assert_eq!(restored.rsplit_once('-').unwrap().1, intervening.rsplit_once('-').unwrap().1);
+        assert!(original.current_grant().unwrap().is_none());
+        let current = workspace.connection_service().saved_route("orders").unwrap();
+        assert!(workspace.run_approvals.consume(&current, &approval, sql).is_err());
     }
 }

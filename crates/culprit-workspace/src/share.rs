@@ -398,13 +398,13 @@ impl Workspace {
     /// finding the earlier scan had.
     pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, None)?;
-        Box::pin(self.verify_on(&route, ids)).await
+        Box::pin(self.verify_on(&route, ids)).await?.0
     }
 
     /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
     pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
         let route = self.verification_route(name, Some(report_id))?;
-        Box::pin(self.verify_observation_on(&route, Some(report_id), ids)).await
+        Box::pin(self.verify_observation_on(&route, Some(report_id), ids)).await?.0
     }
 
     fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
@@ -421,7 +421,7 @@ impl Workspace {
         &self,
         route: &crate::connection::SavedRoute,
         ids: &[String],
-    ) -> Result<Verification> {
+    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
         Box::pin(self.verify_observation_on(route, None, ids)).await
     }
 
@@ -430,7 +430,7 @@ impl Workspace {
         route: &crate::connection::SavedRoute,
         report_id: Option<&str>,
         ids: &[String],
-    ) -> Result<Verification> {
+    ) -> Result<(Result<Verification>, crate::connection::SavedRoute)> {
         let connections = self.connection_service();
         connections.require_current_route(route)?;
         let name = route.name.as_str();
@@ -448,13 +448,27 @@ impl Workspace {
             options.workload_population = Some(population);
         }
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-        let result = Box::pin(self.scan_observation_on(route, &options, None, None, observation.operation()?)).await;
-        let after = observation.finish_call(result).into_result()?.requested;
-        let ids = ids.to_vec();
-        let verification =
-            crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.as_ref(), &ids))).await;
-        connections.require_current_route(route)?;
-        verification
+        let (result, successor) = match Box::pin(self.scan_observation_and_route(
+            route,
+            &options,
+            None,
+            None,
+            observation.operation()?,
+        ))
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => (Err(error), route.clone()),
+        };
+        let verification = match observation.finish_call(result).into_result() {
+            Ok(after) => {
+                let ids = ids.to_vec();
+                crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.requested.as_ref(), &ids))).await
+            }
+            Err(error) => Err(error),
+        };
+        let verification = connections.require_current_route(&successor).and(verification);
+        Ok((verification, successor))
     }
 }
 

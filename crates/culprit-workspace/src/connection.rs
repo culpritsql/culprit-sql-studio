@@ -42,12 +42,6 @@ pub(crate) struct CachedProvider {
     provider: std::sync::Arc<dyn Provider>,
 }
 
-fn unique_owner<'a>(records: &'a [(String, StoredConnection)], id: &str) -> Option<&'a (String, StoredConnection)> {
-    let mut owners = records.iter().filter(|(_, stored)| stored.id == id);
-    let owner = owners.next()?;
-    owners.next().is_none().then_some(owner)
-}
-
 struct ProbePreparation {
     spec: ConnectionSpec,
     admitted: Option<ResolvedEngine>,
@@ -300,7 +294,7 @@ impl Connections<'_> {
     }
 
     pub(crate) fn connection_by_id(&self, id: &str) -> Result<Option<ConnectionInfo>> {
-        Ok(unique_owner(&self.store.list()?, id).map(|(name, stored)| self.info(name, stored)))
+        Ok(self.store.find_by_id(id)?.map(|(name, stored)| self.info(&name, &stored)))
     }
 
     pub(crate) fn connection_at_route_in(
@@ -399,36 +393,49 @@ impl Connections<'_> {
         &self,
         route: &SavedRoute,
         engine: culprit_core::ResolvedEngine,
-    ) -> Option<std::path::PathBuf> {
+    ) -> Result<Option<(std::path::PathBuf, SavedRoute)>> {
         if route.stored.engine != engine.id() || engine.spec().abilities().sessions {
-            return None;
+            return Ok(None);
         }
-        self.discover_query_log_for_file(&route.name, &route.stored)
+        let Some((path, stored)) = self.discover_query_log_for_file(&route.name, &route.stored) else {
+            return Ok(None);
+        };
+        let successor = SavedRoute {
+            name: route.name.clone(),
+            revision: self.revision_for(&route.name, &stored)?,
+            stored,
+            changed: route.changed,
+        };
+        Ok(Some((path, successor)))
     }
 
-    fn discover_query_log_for_file(&self, name: &str, stored: &StoredConnection) -> Option<std::path::PathBuf> {
+    fn discover_query_log_for_file(
+        &self,
+        name: &str,
+        stored: &StoredConnection,
+    ) -> Option<(std::path::PathBuf, StoredConnection)> {
         if stored.query_log.is_some() || stored.no_query_log {
             return None;
         }
         let revision = self.revision_for(name, stored).ok()?;
         let found = query_log::discover(&culprit_core::expand_home(stored.database.as_deref()?))?;
-        let mut saved = false;
-        self.store
-            .try_update(name, |stored| {
+        let (saved, stored) = self
+            .store
+            .try_update_with_row(name, |stored| {
                 crate::RequestOperation::check_cancellation()?;
                 if self.revision_for(name, stored)? != revision {
                     return Err(store::connection_not_found(name));
                 }
                 if stored.query_log.is_none() && !stored.no_query_log {
                     stored.query_log = Some(found.to_string_lossy().into_owned());
-                    saved = true;
+                    return Ok(true);
                 }
-                Ok(())
+                Ok(false)
             })
             .ok()?;
         saved.then(|| {
             crate::RequestOperation::query_log_linked();
-            found
+            (found, stored)
         })
     }
 
@@ -532,6 +539,7 @@ impl Connections<'_> {
         let password_account = password.map(|password| self.stage_password(password, Some(&id))).transpose()?;
         let stored = StoredConnection {
             id: id.clone(),
+            generation: String::new(),
             engine,
             environment: new.environment,
             host: spec.host,
@@ -700,7 +708,8 @@ impl Connections<'_> {
         let _lock = crate::private_fs::lock(&self.paths.connections_file())
             .map_err(|error| Error::internal(error.to_string()))?;
         let key = store::report_key(id);
-        if !directory.exists() || self.store.list()?.iter().any(|(_, saved)| store::report_key(&saved.id) == key) {
+        if !directory.exists() || self.store.list_locked()?.iter().any(|(_, saved)| store::report_key(&saved.id) == key)
+        {
             return Ok(());
         }
         self.move_to_removed(&directory, &store::safe_file_name(label))
@@ -990,10 +999,10 @@ impl Connections<'_> {
     }
 
     fn revision_for(&self, _name: &str, stored: &StoredConnection) -> Result<String> {
-        let route = route::revision(stored)?;
+        let native = route::revision(stored)?;
         #[cfg(feature = "collector")]
-        let route = self.qualification_bindings.route_revision(_name, &route)?;
-        Ok(route)
+        let native = self.qualification_bindings.route_revision(_name, &native)?;
+        Ok(native)
     }
 
     #[cfg(test)]
@@ -1030,10 +1039,27 @@ impl Connections<'_> {
     }
 
     pub(crate) fn require_current_route(&self, route: &SavedRoute) -> Result<()> {
-        if self.route_revision(&route.name)? != route.revision {
-            return Err((route.changed)(&route.name));
+        let owner = self.store.find_route_owner(&route.name, &route.stored.id)?;
+        self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| (route.changed)(&route.name))
+    }
+
+    pub(crate) fn current_route_row_locked(&self, route: &SavedRoute) -> Result<Option<StoredConnection>> {
+        self.match_route_row(route, self.store.find_by_id_locked(&route.stored.id)?)
+    }
+
+    fn match_route_row(
+        &self,
+        route: &SavedRoute,
+        current: Option<(String, StoredConnection)>,
+    ) -> Result<Option<StoredConnection>> {
+        let Some((name, row)) = current else { return Ok(None) };
+        if name != route.name
+            || row.generation != route.stored.generation
+            || self.revision_for(&name, &row)? != route.revision
+        {
+            return Ok(None);
         }
-        Ok(())
+        Ok(Some(row))
     }
 
     #[cfg(test)]

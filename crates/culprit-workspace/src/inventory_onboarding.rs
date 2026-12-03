@@ -222,6 +222,7 @@ fn stored_connection_from_onboarded(conn: &OnboardedConnection) -> StoredConnect
     let password_env = (conn.auth == AuthKind::Password).then(|| password_env_name(&conn.name));
     StoredConnection {
         id: String::new(),
+        generation: String::new(),
         engine: conn.engine,
         environment: conn.environment,
         host: conn.host.clone(),

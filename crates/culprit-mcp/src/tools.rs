@@ -31,6 +31,8 @@ pub(crate) fn is_native_events_tool(tool: &str) -> bool {
 }
 mod resources;
 pub(crate) mod response;
+#[cfg(test)]
+mod scan_route_tests;
 mod warehouse;
 mod warehouse_plans;
 mod windows;
@@ -727,6 +729,7 @@ fn native_definitions() -> Vec<Tool> {
 pub(crate) enum ToolOutput {
     Value(Value),
     ProviderScan(culprit_core::ProviderCall<Value>),
+    HiddenScan(Error),
 }
 type ToolTask<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult<ToolOutput>> + Send + 'a>>;
 
@@ -737,13 +740,6 @@ where
 {
     Box::pin(async move { factory().await.map(ToolOutput::Value) })
 }
-fn provider_task<'a, F>(factory: impl FnOnce() -> F + Send + 'a) -> ToolTask<'a>
-where
-    F: std::future::Future<Output = ToolResult<culprit_core::ProviderCall<Value>>> + Send + 'a,
-{
-    Box::pin(async move { factory().await.map(ToolOutput::ProviderScan) })
-}
-
 impl CulpritMcp {
     pub(crate) fn dispatch<'a>(
         &'a self,
@@ -769,17 +765,31 @@ impl CulpritMcp {
             LOCAL_CAPTURE_TOOL => tool_task(move || self.analyze_capture(input, operation)),
             NATIVE_EVENTS_TOOL => tool_task(move || self.analyze_event_xml(input.value, operation)),
             NATIVE_EVENTS_XEL_TOOL => tool_task(move || self.analyze_event_xel(input.value, operation)),
-            "scan" => provider_task(move || async move {
+            "scan" => Box::pin(async move {
                 let (a, window) = input.checked(with_window!(ScanArgs))?;
-                let source = self.start_agent_read(&a.connection)?;
+                let source = match self.start_agent_read(&a.connection) {
+                    Ok(source) => source,
+                    Err(error) => return Ok(ToolOutput::HiddenScan(error)),
+                };
+                #[cfg(test)]
+                scan_route_tests::after_grant();
                 let defaults = SnapshotOptions::default();
                 let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
                 let observation =
                     provider_observation.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-                // By name until `scan` takes a captured route.
-                let result = self.ws.scan(&a.connection, &options, observation).await;
-                let call = self.authorized_result(&source, &a.connection, result)?;
-                Ok(call.map(|report| view::findings(&report, None, Severity::Low, 30)))
+                let (call, successor) = match source.scan(&options, observation).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        if let Err(hidden) = self.publication_connection(&source, &a.connection) {
+                            return Ok(ToolOutput::HiddenScan(hidden));
+                        }
+                        return Err(error.into());
+                    }
+                };
+                if let Err(hidden) = self.publication_connection(&successor, &a.connection) {
+                    return Ok(ToolOutput::HiddenScan(hidden));
+                }
+                Ok(ToolOutput::ProviderScan(call?.map(|report| view::findings(&report, None, Severity::Low, 30))))
             }),
             "dashboard" => tool_task(move || async move {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
@@ -953,10 +963,17 @@ impl CulpritMcp {
             "verify" => tool_task(move || async move {
                 let a: VerifyArgs = input.decode()?;
                 let source = self.start_agent_read(&a.connection)?;
-                // By name until `verify` takes a captured route.
-                let result = self.ws.verify(&a.connection, &a.finding_ids.unwrap_or_default()).await;
-                let v = self.authorized_result(&source, &a.connection, result)?;
-                Ok(response::value(&v)?)
+                #[cfg(test)]
+                scan_route_tests::after_grant();
+                let (result, successor) = match source.verify(&a.finding_ids.unwrap_or_default()).await {
+                    Ok(settled) => settled,
+                    Err(error) => {
+                        self.publication_connection(&source, &a.connection)?;
+                        return Err(error.into());
+                    }
+                };
+                let verification = self.authorized_result(&successor, &a.connection, result)?;
+                Ok(response::value(&verification)?)
             }),
             "run_query" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<SqlArgs, _>(Ok)?;

@@ -943,3 +943,57 @@ async fn stale_plan_grant_does_not_open_the_replacement_provider() {
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
     assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_refuses() {
+    use std::{
+        future::{Future, poll_fn},
+        task::Poll,
+    };
+
+    for concurrent_edit in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let file = home.path().join("orders.sqlite3");
+        std::fs::write(&file, b"").unwrap();
+        ws.add_connection_in(NewConnection {
+            name: "orders".into(),
+            input: file.to_string_lossy().into_owned().into(),
+            engine: Some(Engine::Sqlite),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let route = ws.connection_service().saved_route("orders").unwrap();
+        let log = home.path().join("orders.jsonl");
+        std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
+        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+        let permit = ws.source_gate.acquire().await.unwrap();
+        let options = SnapshotOptions::default();
+        let scan = ws.scan_on(&route, &options, observation.operation().unwrap());
+        tokio::pin!(scan);
+        poll_fn(|cx| {
+            assert!(scan.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        let successor = ws.connection_service().saved_route("orders").unwrap();
+        assert_eq!(successor.stored.id, route.stored.id);
+        assert_ne!(successor.stored.generation, route.stored.generation);
+        assert_eq!(successor.stored.query_log.as_deref(), log.to_str());
+        if concurrent_edit {
+            ws.set_environment("orders", culprit_core::Environment::Production).unwrap();
+        }
+        drop(permit);
+        let result = observation.finish_call(scan.await).into_result();
+        let history = ws.report_history("orders").unwrap();
+        if concurrent_edit {
+            assert!(result.is_err());
+            assert!(history.is_empty());
+        } else {
+            assert_eq!(history[0].id, result.unwrap().snapshot.id);
+            ws.connection_service().require_current_route(&successor).unwrap();
+        }
+    }
+}
