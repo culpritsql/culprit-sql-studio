@@ -46,6 +46,24 @@ const NOT_NAMES: &[&str] = &[
     "with",
 ];
 
+/// A name whose token body is already its spelling. Inspection has no escape decoder.
+fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfile) -> Option<&'a str> {
+    match token {
+        Token::Word(name) => Some(name),
+        Token::Quoted(name, close) => {
+            let backslash_escapes = match *close {
+                b'"' => grammar.double_quoted_identifier_backslash_escapes,
+                b'`' => grammar.backtick_identifier_backslash_escapes,
+                _ => false,
+            };
+            let has_backslash_escape = backslash_escapes && name.contains('\\');
+            let has_doubled_delimiter = name.as_bytes().windows(2).any(|pair| pair == [*close, *close]);
+            (!has_backslash_escape && !has_doubled_delimiter).then_some(*name)
+        }
+        _ => None,
+    }
+}
+
 /// Tables a statement reads or writes, as written (`schema.table` or `table`), lower-cased and unquoted. Best effort, for
 /// tying changes (a dropped index, fresh statistics) to the queries they touch; never used to decide what is safe.
 pub fn tables_in(text: &str, engine: Engine) -> Vec<String> {
@@ -119,6 +137,9 @@ pub fn creates_unfiltered_index(text: &str, engine: Engine) -> bool {
 /// Whether an UPDATE's only assignment and returned value are this counter. This establishes only its SQL shape;
 /// application requirements (per-parent numbering, gaps, ordering and atomicity) still need to be checked.
 pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool {
+    let grammar = engine.grammar();
+    let is_counter =
+        |token| identifier_without_escapes(token, grammar).is_some_and(|name| name.eq_ignore_ascii_case(column));
     let Ok(readings) = readings(without_parameter_list(text), engine) else { return false };
     readings.iter().all(|tokens| {
         if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update")) {
@@ -129,7 +150,7 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
         };
         let Some(eq) = tokens[set + 1..].iter().position(|t| *t == Token::Punct('=')) else { return false };
         let lhs = &tokens[set + 1..set + 1 + eq];
-        if !matches!(lhs.last(), Some(Token::Word(w) | Token::Quoted(w, _)) if w.eq_ignore_ascii_case(column)) {
+        if !lhs.last().is_some_and(is_counter) {
             return false;
         }
         let mut depth = 0;
@@ -152,7 +173,7 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
         let Some(at) = tokens.iter().position(
             |t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("output") || w.eq_ignore_ascii_case("returning")),
         ) else {
-            return engine.grammar().counter_update_last_insert_id
+            return grammar.counter_update_last_insert_id
                 && tokens[set + 1..end]
                     .iter()
                     .any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("last_insert_id")));
@@ -165,17 +186,13 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
                     || matches!(t, Token::Semicolon(_))
             })
             .unwrap_or(tail.len());
-        let names: Vec<_> = tail[..stop]
-            .iter()
-            .filter_map(|t| match t {
-                Token::Word(w) | Token::Quoted(w, _) => Some(*w),
-                Token::Punct('.') => None,
-                _ => Some(""),
-            })
-            .collect();
+        let names: Vec<_> = tail[..stop].iter().filter(|t| !matches!(t, Token::Punct('.'))).collect();
         match names.as_slice() {
-            [c] => c.eq_ignore_ascii_case(column),
-            [table, c] => !table.eq_ignore_ascii_case("deleted") && c.eq_ignore_ascii_case(column),
+            [c] => is_counter(c),
+            [table, c] => {
+                identifier_without_escapes(table, grammar).is_some_and(|name| !name.eq_ignore_ascii_case("deleted"))
+                    && is_counter(c)
+            }
             _ => false,
         }
     })
@@ -184,16 +201,13 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
 /// The base table of a write through a simple CTE, where every lexical reading agrees. Joins, unions, nested
 /// sources and otherwise ambiguous CTEs stay unresolved; a display must not invent a table for them.
 pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
-    fn name(tokens: &[Token<'_>], at: &mut usize) -> Option<String> {
+    fn name(tokens: &[Token<'_>], at: &mut usize, grammar: &GrammarProfile) -> Option<String> {
         let mut parts = Vec::new();
         loop {
-            let part = match tokens.get(*at)? {
-                Token::Word(w) | Token::Quoted(w, _) if !w.starts_with('@') => *w,
-                _ => return None,
-            };
+            let part = identifier_without_escapes(tokens.get(*at)?, grammar)?;
             // The display target is a dotted string, so a dot inside a quoted part cannot be represented without
             // ambiguity. Keep that uncommon shape unresolved instead of naming the wrong base table.
-            if part.contains('.') || part.contains([']', '"', '`']) {
+            if part.starts_with('@') || part.contains(['.', ']', '"', '`']) {
                 return None;
             }
             parts.push(part.to_string());
@@ -205,7 +219,7 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
         }
         Some(parts.join("."))
     }
-    fn read(tokens: &[Token<'_>]) -> Option<String> {
+    fn read(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<String> {
         let tokens = &tokens[tokens.iter().take_while(|t| matches!(t, Token::Semicolon(_))).count()..];
         let word = |i: usize, k: &str| matches!(tokens.get(i), Some(Token::Word(w)) if w.eq_ignore_ascii_case(k));
         if !word(0, "with") {
@@ -214,7 +228,7 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
         let mut at = if word(1, "recursive") { 2 } else { 1 };
         let mut ctes: Vec<(String, Option<String>)> = Vec::new();
         loop {
-            let cte = name(tokens, &mut at)?;
+            let cte = name(tokens, &mut at, grammar)?;
             if !word(at, "as") {
                 return None;
             }
@@ -262,7 +276,7 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
             let base = if let [(i, Token::Word(w))] = sources.as_slice() {
                 if w.eq_ignore_ascii_case("from") {
                     let mut from = i + 1;
-                    let n = name(body, &mut from)?;
+                    let n = name(body, &mut from, grammar)?;
                     let mut depth = 0;
                     let ambiguous = body[from..]
                         .iter()
@@ -313,12 +327,13 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
         if word(at, "from") {
             at += 1;
         }
-        let target = name(tokens, &mut at)?;
+        let target = name(tokens, &mut at, grammar)?;
         ctes.into_iter().find(|(c, _)| c.eq_ignore_ascii_case(&target))?.1
     }
     let readings = readings(without_parameter_list(text), engine).ok()?;
-    let first = read(readings.first()?)?;
-    readings.iter().all(|t| read(t).as_deref() == Some(first.as_str())).then_some(first)
+    let grammar = engine.grammar();
+    let first = read(readings.first()?, grammar)?;
+    readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
 
 /// Resolve display targets centrally for every provider, including saved reports and injected snapshots.
@@ -346,15 +361,14 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
         _ => None,
     };
     let keyword = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.iter().any(|k| w.eq_ignore_ascii_case(k)));
-    // A dotted name starting at `i`: its last two parts, and where it ends.
-    let name_at = |mut i: usize| -> Option<(String, usize)> {
-        let mut parts = Vec::new();
+    // Find the whole reference even if we can't report its name, so inspection can continue after it.
+    let name_at = |mut i: usize| -> Option<(Option<String>, usize)> {
+        let start = i;
         loop {
             let (w, quoted) = word(i)?;
             if !quoted && (w.starts_with('@') || NOT_NAMES.iter().any(|k| w.eq_ignore_ascii_case(k))) {
                 return None;
             }
-            parts.push(w.to_ascii_lowercase());
             i += 1;
             if tokens.get(i) == Some(&Token::Punct('.')) && word(i + 1).is_some() {
                 i += 1;
@@ -362,8 +376,14 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
                 break;
             }
         }
-        let keep = parts.len().saturating_sub(2);
-        Some((parts[keep..].join("."), i))
+        // Check every component before retaining only the last two.
+        let name = tokens[start..i]
+            .iter()
+            .step_by(2)
+            .map(|token| identifier_without_escapes(token, grammar))
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts[parts.len().saturating_sub(2)..].join(".").to_ascii_lowercase());
+        Some((name, i))
     };
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut i = 0;
@@ -391,14 +411,18 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
             if keyword(i, &["as"]) {
                 i += 1;
             }
-            let mut alias = None;
-            if let Some((a, quoted)) = word(i)
+            let alias = if let Some((a, quoted)) = word(i)
                 && (quoted || !NOT_NAMES.iter().any(|k| a.eq_ignore_ascii_case(k)))
             {
-                alias = Some(a.to_ascii_lowercase());
+                let alias = identifier_without_escapes(&tokens[i], grammar).map(str::to_ascii_lowercase);
                 i += 1;
+                alias
+            } else {
+                None
+            };
+            if let Some(name) = name {
+                out.push((name, alias));
             }
-            out.push((name, alias));
             if tokens.get(i) == Some(&Token::Punct(',')) {
                 i += 1;
                 continue;

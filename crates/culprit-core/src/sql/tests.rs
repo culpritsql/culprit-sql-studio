@@ -222,6 +222,44 @@ fn tables_a_statement_touches() {
     assert!(tables_in("SELECT 'unterminated FROM x", Engine::Postgres).is_empty());
 }
 
+#[test]
+fn relation_inspection_keeps_unambiguous_quoted_names() {
+    for (engine, sql, table, alias) in [
+        (Engine::Clickhouse, r#"SELECT * FROM "sample" AS "label""#, "sample", "label"),
+        (Engine::Postgres, r#"SELECT * FROM "sample\name" AS "label\name""#, r"sample\name", r"label\name"),
+    ] {
+        assert_eq!(tables_in(sql, engine), [table]);
+        assert_eq!(table_aliases(sql, engine), [(alias.to_owned(), table.to_owned())]);
+    }
+}
+
+#[test]
+fn relation_inspection_omits_escaped_table_components() {
+    let queries = [
+        r#"SELECT * FROM "sample\"name" AS label"#,
+        r#"SELECT * FROM "sample\"schema".items AS label"#,
+        r#"SELECT * FROM db."sample\"name" AS label"#,
+        r#"SELECT * FROM "sample\"db".db.items AS label"#,
+        r"SELECT * FROM `sample\`name` AS label",
+        r#"SELECT * FROM db."sample\"name" AS label, items AS kept"#,
+    ];
+    let actual = queries.map(|sql| (tables_in(sql, Engine::Clickhouse), table_aliases(sql, Engine::Clickhouse)));
+    let mut expected = std::array::from_fn(|_| (Vec::new(), Vec::new()));
+    expected[5] = (vec!["items".to_owned()], vec![("kept".to_owned(), "items".to_owned())]);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn relation_inspection_keeps_the_table_without_its_escaped_alias() {
+    let queries = [
+        r#"SELECT * FROM items AS "sample\"alias""#,
+        r"SELECT * FROM items AS `sample\`alias`",
+        r#"SELECT * FROM items AS "sample""alias""#,
+    ];
+    let actual = queries.map(|sql| (tables_in(sql, Engine::Clickhouse), table_aliases(sql, Engine::Clickhouse)));
+    assert_eq!(actual, std::array::from_fn(|_| (vec!["items".to_owned()], Vec::new())));
+}
+
 const ALL: [Engine; 3] = [Engine::Mssql, Engine::Postgres, Engine::Mysql];
 
 #[test]
@@ -625,6 +663,25 @@ fn compound_updates_are_never_isolated_allocators() {
     assert!(isolated_counter_update("UPDATE orders SET n = n + 1 RETURNING n", Engine::Postgres, "n"));
     assert!(isolated_counter_update("UPDATE orders SET n = LAST_INSERT_ID(n + 1) WHERE id = ?", Engine::Mysql, "n"));
     assert!(isolated_counter_update("UPDATE orders SET n = n + 1 RETURNING n", Engine::Sqlite, "n"));
+}
+
+#[test]
+fn counter_shape_declines_undecoded_quoted_names() {
+    let cases = [
+        (r#"UPDATE items SET "sample""count" = 1 RETURNING "sample""count""#, r#"sample""count"#),
+        (r#"UPDATE items SET n = 1 RETURNING "sample""table".n"#, "n"),
+        (r#"UPDATE items SET "sample\count" = 1 RETURNING "sample\count""#, r"sample\count"),
+    ];
+    assert_eq!(cases.map(|(sql, column)| isolated_counter_update(sql, Engine::Postgres, column)), [false, false, true]);
+}
+
+#[test]
+fn cte_targets_decline_undecoded_quoted_names() {
+    let sql = r#"WITH pending AS (SELECT * FROM "sample\name") UPDATE pending SET n = 1"#;
+    assert_eq!(
+        [Engine::Clickhouse, Engine::Postgres].map(|engine| cte_write_target(sql, engine)),
+        [None, Some(r"sample\name".to_owned())],
+    );
 }
 
 #[test]
@@ -1128,6 +1185,23 @@ fn read_admission_follows_double_quoted_name_escapes() {
         [Engine::Clickhouse, Engine::Postgres]
             .map(|engine| read_only_statement(sql, engine).map_err(|error| error.detail)),
         [Ok(sql), Err(Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnclosedQuote))))],
+    );
+}
+
+#[test]
+fn clickhouse_quoted_name_boundaries() {
+    use super::lexer::{Token, lex_for_grammar};
+
+    let grammar = Engine::Clickhouse.grammar();
+    let lex = |sql| lex_for_grammar(sql, grammar, grammar.modes[0]);
+    assert_eq!(
+        lex(r#""sample\\", label"#),
+        Ok(vec![Token::Quoted(r"sample\\", b'"'), Token::Punct(','), Token::Word("label")]),
+    );
+    assert_eq!(lex(r#""sample\""#), Err(LexError::UnclosedQuote));
+    assert_eq!(
+        lex(r#"`sample\`name`"label\"name""#),
+        Ok(vec![Token::Quoted(r"sample\`name", b'`'), Token::Quoted(r#"label\"name"#, b'"')]),
     );
 }
 
