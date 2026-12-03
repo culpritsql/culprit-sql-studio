@@ -56,27 +56,58 @@ pub fn describe_connection_security(
     }
 }
 
-fn ca_is_compatible(
-    security: &ConnectionSecuritySpec,
-    mode: Option<&ConnectionSecurityMode>,
-    ca: &str,
-    trust_override: bool,
-) -> bool {
-    // When every mode uses a CA, a native-only mode spelling cannot change its applicability.
-    let uses_ca = mode.map_or_else(|| security.modes.iter().all(|mode| mode.uses_ca), |mode| mode.uses_ca);
-    uses_ca
-        && (!trust_override || ca.trim().is_empty())
-        && (!security.is_system_ca(ca) || mode.is_some_and(|mode| mode.verifies_identity))
+impl ConnectionSecuritySpec {
+    /// Check that the selected mode can honour the supplied certificate options.
+    /// A native connector can pass the mode it decoded into its own configuration.
+    pub fn validate_certificate_options(
+        &self,
+        mode: Option<&ConnectionSecurityMode>,
+        ca: Option<&str>,
+        hostname: Option<&str>,
+        trust_override: bool,
+    ) -> Result<()> {
+        let supplied = trust_override || ca.is_some() || hostname.is_some();
+        // A native-only spelling can carry a CA if all modes use one.
+        let uses_ca = mode.map_or_else(|| self.modes.iter().all(|mode| mode.uses_ca), |mode| mode.uses_ca);
+        if (trust_override
+            && (!mode.is_some_and(|mode| mode.allows_trust_certificate) || self.trust_certificate_option.is_none()))
+            || (hostname.is_some() && self.hostname_option.is_none())
+            || ca.is_some_and(|ca| {
+                !uses_ca
+                    || (trust_override && !ca.is_empty())
+                    || (self.is_system_ca(ca) && !mode.is_some_and(|mode| mode.verifies_identity))
+            })
+            || (supplied && mode.is_some_and(|mode| !mode.certificate_options))
+        {
+            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+        }
+        Ok(())
+    }
 }
 
-/// Check whether the CLI's parsed route can use its CA, without rewriting the native options.
-pub fn validate_connection_ca(spec: &ConnectionSpec) -> Result<()> {
+/// Check the route's effective TLS policy without rewriting its raw options.
+pub fn validate_connection_security(spec: &ConnectionSpec) -> Result<()> {
     let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
     let info = describe_connection_security(&security, spec);
-    if let Some(ca) = info.settings.ca_certificate.as_deref()
-        && !ca_is_compatible(&security, security.mode(&info.effective_mode), ca, info.settings.trust_server_certificate)
-    {
-        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+    let mode = security.mode(&info.effective_mode);
+    // A native client can receive a raw path as supplied, including a whitespace-only filename.
+    let ca = security.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
+    security.validate_certificate_options(
+        mode,
+        ca,
+        info.settings.certificate_hostname.as_deref(),
+        info.settings.trust_server_certificate,
+    )?;
+    validate_verified_authentication(&info, mode, info.settings.trust_server_certificate)
+}
+
+fn validate_verified_authentication(
+    info: &ConnectionSecurityInfo,
+    mode: Option<&ConnectionSecurityMode>,
+    trust_override: bool,
+) -> Result<()> {
+    if info.requires_verified_tls && (mode.is_none_or(|mode| !mode.verifies_identity) || trust_override) {
+        return Err(Error::invalid(t!("core.connection_security.verified_required")));
     }
     Ok(())
 }
@@ -87,23 +118,13 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     let mode = security
         .mode(value)
         .ok_or_else(|| Error::invalid(t!("core.connection_security.unknown_mode", mode = value)))?;
-    let supplied_certificate_options = settings.ca_certificate.is_some()
-        || settings.certificate_hostname.is_some()
-        || settings.trust_server_certificate;
-    if (settings.trust_server_certificate
-        && (!mode.allows_trust_certificate || security.trust_certificate_option.is_none()))
-        || (settings.certificate_hostname.is_some() && security.hostname_option.is_none())
-        || settings
-            .ca_certificate
-            .as_deref()
-            .is_some_and(|ca| !ca_is_compatible(security, Some(mode), ca.trim(), settings.trust_server_certificate))
-        || (!mode.certificate_options && supplied_certificate_options)
-    {
-        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
-    }
-    if info.requires_verified_tls && (!mode.verifies_identity || settings.trust_server_certificate) {
-        return Err(Error::invalid(t!("core.connection_security.verified_required")));
-    }
+    security.validate_certificate_options(
+        Some(mode),
+        settings.ca_certificate.as_deref().map(str::trim),
+        settings.certificate_hostname.as_deref(),
+        settings.trust_server_certificate,
+    )?;
+    validate_verified_authentication(&info, Some(mode), settings.trust_server_certificate)?;
     let mut names = vec![security.mode_option.as_str()];
     names.extend(security.mode_aliases.iter().map(String::as_str));
     names.extend(security.ca_aliases.iter().map(String::as_str));

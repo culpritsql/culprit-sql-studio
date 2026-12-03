@@ -808,6 +808,19 @@ mod tests {
     }
 
     #[test]
+    fn require_with_a_ca_keeps_chain_verification() {
+        let path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+        let mut input = spec(Some("require"));
+        input.options.insert("sslrootcert".into(), path.into());
+        let (mode, verification, ca) = tls_policy(&input).unwrap();
+        assert!(matches!(mode, SslMode::Require));
+        assert_eq!(verification, Verification::Chain);
+        assert_eq!(ca, Some(path));
+        assert!(Connector::new(&input).is_ok());
+    }
+
+    #[test]
     fn canonical_wire_modes_choose_the_expected_verification() {
         for (value, check) in [
             ("disable", (SslMode::Disable, Verification::None)),

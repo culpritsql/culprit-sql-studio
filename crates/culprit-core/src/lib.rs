@@ -55,7 +55,7 @@ pub use connection::{
 pub use connection_security::route::describe_connection_security;
 pub use connection_security::{
     ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
-    apply_connection_security, connection_security,
+    apply_connection_security, connection_security, validate_connection_security,
 };
 pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,

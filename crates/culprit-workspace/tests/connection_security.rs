@@ -67,15 +67,14 @@ impl Provider for Probe {
 }
 
 #[test]
-fn raw_tls_options_survive_until_a_structured_object_replaces_them() {
+fn structured_security_replaces_raw_options_before_validation() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
     let input = "mysql://reader@db.example/orders?sslmode=DISABLED&ssl-ca=legacy-ca.pem";
     let raw =
-        ws.add_connection(NewConnection { name: "raw".into(), input: input.into(), ..Default::default() }).unwrap();
-    let raw = raw.security.unwrap().settings;
-    assert_eq!(raw.mode.as_deref(), Some("DISABLED"));
-    assert_eq!(raw.ca_certificate.as_deref(), Some("legacy-ca.pem"));
+        ws.add_connection(NewConnection { name: "raw".into(), input: input.into(), ..Default::default() }).unwrap_err();
+    assert_unsupported_certificates(raw);
+    assert!(ws.connections().unwrap().is_empty());
 
     let replaced = ws
         .add_connection(NewConnection {
@@ -153,11 +152,10 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
 async fn absent_security_keeps_legacy_and_unknown_tls_options_in_test_and_save() {
     for mode in ["verify_identity", "future-tls-mode"] {
         let home = tempfile::tempdir().unwrap();
-        let options = BTreeMap::from([
-            ("SSL-MODE".into(), mode.into()),
-            ("SSL-CA".into(), "legacy-ca.pem".into()),
-            ("region".into(), "eu-west-1".into()),
-        ]);
+        let mut options = BTreeMap::from([("SSL-MODE".into(), mode.into()), ("region".into(), "eu-west-1".into())]);
+        if mode == "verify_identity" {
+            options.insert("SSL-CA".into(), "legacy-ca.pem".into());
+        }
         let expected = options.clone();
         let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
             Engine::Mysql,
@@ -441,7 +439,7 @@ async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
         let input = format!("{scheme}://reader@db.example/orders");
         let raw = format!("{input}?sslmode=require&sslrootcert=system");
         let legacy = || NewConnection { name: "legacy".into(), input: raw.as_str().into(), ..Default::default() };
-        ws.add_connection(legacy()).unwrap();
+        seed_legacy_tls(&ws, &input, &legacy());
         let before = std::fs::read(ws.paths().connections_file()).unwrap();
 
         let security = ConnectionSecurity {
@@ -453,9 +451,9 @@ async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
         let error = ws.set_connection_settings("legacy", &settings).unwrap_err();
         assert_unsupported_certificates(error);
 
-        let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail at the connector");
+        let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
         assert_unsupported_certificates(error);
-        let error = ws.provider("legacy").await.err().expect("the stored row must fail at the connector");
+        let error = ws.provider("legacy").await.err().expect("the stored row must fail before opening a provider");
         assert_unsupported_certificates(error);
         assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
     }
@@ -472,7 +470,7 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
         ..Default::default()
     }
     };
-    ws.add_connection(legacy()).unwrap();
+    seed_legacy_tls(&ws, "mssql://reader@db.example/orders", &legacy());
     let before = std::fs::read(ws.paths().connections_file()).unwrap();
     let settings = ConnectionSettings {
         environment: Environment::Staging,
@@ -484,14 +482,187 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
         }),
     };
     assert_unsupported_certificates(ws.set_connection_settings("legacy", &settings).unwrap_err());
-    let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail at the connector");
+    let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
     assert_unsupported_certificates(error);
-    let error = ws.provider("legacy").await.err().expect("the stored row must fail at the connector");
+    let error = ws.provider("legacy").await.err().expect("the stored row must fail before opening a provider");
     assert_unsupported_certificates(error);
     assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
+}
+
+fn seed_legacy_tls(ws: &Workspace, valid_input: &str, legacy: &NewConnection) {
+    ws.add_connection(NewConnection { name: legacy.name.clone(), input: valid_input.into(), ..Default::default() })
+        .unwrap();
+    let options = culprit_workspace::connstr::parse(legacy.input.expose_secret()).unwrap().options;
+    Store::new(ws.paths()).update(&legacy.name, |stored| stored.options = options).unwrap();
 }
 
 fn assert_unsupported_certificates(error: Error) {
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("core.connection_security.unsupported_certificate_options"));
+    assert_eq!(error.hint, None);
+}
+
+#[tokio::test]
+async fn raw_postgres_prefer_with_ca_is_refused_by_parse_test_and_add() {
+    assert_raw_tls_refusal(
+        Engine::Postgres,
+        "postgres://reader:password@orders.example.test/orders?sslmode=prefer&sslrootcert=/tmp/orders-ca.pem",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn raw_sql_server_strict_with_trust_override_is_refused_by_parse_test_and_add() {
+    assert_raw_tls_refusal(
+        Engine::Mssql,
+        "mssql://reader:password@db.example/orders?encrypt=strict&trustServerCertificate=true",
+    )
+    .await;
+}
+
+async fn assert_raw_tls_refusal(engine: Engine, input: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let constructions = Arc::new(AtomicUsize::new(0));
+    let observed = constructions.clone();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()))
+        .with_provider(
+            engine,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(move |_, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(Probe { engine, started: None, released: Arc::new(AtomicUsize::new(0)) }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+    let new = NewConnection { name: "draft".into(), input: input.into(), ..Default::default() };
+    let parsed = culprit_workspace::parse_connection(input, None);
+    let parsed_with_ssh = culprit_workspace::parse_connection_with_ssh(input, None);
+    let probed = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.test_connection(&new, operation).await
+    })
+    .await;
+    let saved = ws.add_connection(new);
+    let outcomes = [parsed.err(), parsed_with_ssh.err(), probed.err(), saved.err()];
+    assert!(
+        outcomes.iter().all(Option::is_some),
+        "{engine:?}: expected Parse, Parse with SSH, Test, and Add to refuse, got {outcomes:?}",
+    );
+    for error in outcomes.into_iter().flatten() {
+        assert_unsupported_certificates(error);
+    }
+    assert_eq!(constructions.load(Ordering::SeqCst), 0);
+    assert!(ws.connections().unwrap().is_empty());
+}
+
+#[test]
+fn public_raw_save_refuses_the_system_ca_without_identity_verification() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let result = ws.add_connection(NewConnection {
+        name: "draft".into(),
+        input: "postgres://reader@orders.example.test/orders?sslmode=require&sslrootcert=system".into(),
+        ..Default::default()
+    });
+    let error = result.expect_err("public raw save accepted Require with the system selector");
+    assert_unsupported_certificates(error);
+    assert!(ws.connections().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_a_write() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Postgres,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(|_, _| Err(Error::new(ErrorCode::ConnectionFailed, "unexpected provider construction"))),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    ws.add_connection(NewConnection {
+        name: "legacy".into(),
+        input: "postgres://reader@orders.example.test/orders".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    Store::new(ws.paths())
+        .update("legacy", |stored| {
+            stored.options.insert("sslmode".into(), "prefer".into());
+            stored.options.insert("sslrootcert".into(), "/tmp/orders-ca.pem".into());
+        })
+        .unwrap();
+    let file = ws.paths().connections_file();
+    let before = std::fs::read(&file).unwrap();
+    let settings = ConnectionSettings { environment: Environment::Production, security: None };
+    let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.test_connection_settings("legacy", &settings, operation).await
+    })
+    .await;
+    let saved = ws.set_connection_settings("legacy", &settings);
+    assert!(saved.is_err(), "saved settings accepted legacy Prefer with a CA");
+    assert_unsupported_certificates(saved.unwrap_err());
+    assert_unsupported_certificates(tested.unwrap_err());
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+#[cfg(feature = "mssql")]
+#[tokio::test]
+async fn stored_sql_server_strict_with_trust_override_fails_at_connector() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: "legacy".into(),
+        input: "mssql://reader@db.example/orders?encrypt=strict".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    Store::new(ws.paths())
+        .update("legacy", |stored| {
+            stored.options.insert("trustServerCertificate".into(), "true".into());
+        })
+        .unwrap();
+    let persisted = Store::new(ws.paths()).get("legacy").unwrap();
+    let opened = culprit_mssql_provider::MssqlProvider::new(&persisted.spec());
+    let error = opened.err().expect("native provider accepted a legacy Strict route with certificate bypass");
+    assert_unsupported_certificates(error);
+    assert_unsupported_certificates(ws.provider("legacy").await.err().unwrap());
+}
+
+#[tokio::test]
+async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+    for (name, input, mode, trust_override, ca) in [
+        (
+            "chain",
+            format!("postgres://reader@orders.example.test/orders?sslmode=require&sslrootcert={ca}"),
+            "require",
+            false,
+            Some(ca),
+        ),
+        (
+            "mandatory",
+            "mssql://reader@db.example/orders?encrypt=true&trustServerCertificate=true".into(),
+            "true",
+            true,
+            None,
+        ),
+        ("strict", "mssql://reader@db.example/orders?encrypt=strict".into(), "strict", false, None),
+    ] {
+        let parsed = culprit_workspace::parse_connection(&input, None).unwrap().security.unwrap();
+        assert_eq!(parsed.effective_mode, mode);
+        assert_eq!(parsed.settings.trust_server_certificate, trust_override);
+        assert_eq!(parsed.settings.ca_certificate.as_deref(), ca);
+        let new = NewConnection { name: name.into(), input: input.as_str().into(), ..Default::default() };
+        assert!(ws.provider_for(&new).await.is_ok(), "{name}");
+        let saved = ws.add_connection(new).unwrap().security.unwrap();
+        assert_eq!(saved, parsed);
+        assert!(ws.provider(name).await.is_ok(), "{name}");
+    }
 }

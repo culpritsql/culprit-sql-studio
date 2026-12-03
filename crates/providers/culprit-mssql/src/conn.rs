@@ -74,17 +74,19 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
     if spec.host.trim().is_empty() {
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
     }
+    let port = Engine::Mssql.network_port(spec.port)?;
+    let auth = auth_method(spec)?;
     let mut config = Config::new();
+    configure_tls(&mut config, spec)?;
     config.host(spec.host.trim());
-    config.port(culprit_core::Engine::Mssql.network_port(spec.port)?);
+    config.port(port);
     if let Some(database) = spec.database.as_deref().filter(|d| !d.is_empty()) {
         config.database(database);
     }
     config.application_name("culprit");
     config.handshake_timeout(Some(HANDSHAKE_TIMEOUT));
     config.command_timeout(Some(COMMAND_TIMEOUT));
-    config.authentication(auth_method(spec)?);
-    configure_tls(&mut config, spec)?;
+    config.authentication(auth);
     if spec.option("applicationIntent").is_some_and(|v| v.eq_ignore_ascii_case("readonly")) {
         config.readonly(true);
     }
@@ -122,38 +124,40 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
 }
 
 fn configure_tls(config: &mut Config, spec: &ConnectionSpec) -> Result<EncryptionLevel> {
-    let (level, trust_any_certificate) = encryption_policy(spec)?;
+    let security = Engine::Mssql.spec().connection_security().expect("SQL Server has network security settings");
+    let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
     let ca = spec.option("trustServerCertificateCA").filter(|path| !path.is_empty());
-    if trust_any_certificate && ca.is_some() {
-        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
-    }
+    let hostname = spec.option("hostNameInCertificate");
+    security.validate_certificate_options(security.mode(mode), ca, hostname, trust_any_certificate)?;
     config.encryption(level);
     if trust_any_certificate {
         config.trust_cert();
     } else if let Some(path) = ca {
         config.trust_cert_ca(path);
     }
-    if let Some(name) = spec.option("hostNameInCertificate") {
+    if let Some(name) = hostname {
         config.hostname_in_certificate(name);
     }
     Ok(level)
 }
 
-fn encryption_policy(spec: &ConnectionSpec) -> Result<(EncryptionLevel, bool)> {
+fn encryption_policy(
+    spec: &ConnectionSpec,
+    security: &culprit_core::ConnectionSecuritySpec,
+) -> Result<(EncryptionLevel, &'static str, bool)> {
     let entra = spec.auth == AuthKind::Entra;
     let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
     if entra && trust_any_certificate {
         return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
             .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
     }
-    let security = Engine::Mssql.spec().connection_security().expect("SQL Server has network security settings");
     let value = spec.option("encrypt").unwrap_or(&security.default_mode);
-    let level = match value.trim().to_ascii_lowercase().as_str() {
-        "strict" => EncryptionLevel::Strict,
-        "false" | "no" | "0" | "optional" if !entra => EncryptionLevel::Off,
-        _ => EncryptionLevel::Required,
+    let (level, mode) = match value.trim().to_ascii_lowercase().as_str() {
+        "strict" => (EncryptionLevel::Strict, "strict"),
+        "false" | "no" | "0" | "optional" if !entra => (EncryptionLevel::Off, "false"),
+        _ => (EncryptionLevel::Required, "true"),
     };
-    Ok((level, trust_any_certificate))
+    Ok((level, mode, trust_any_certificate))
 }
 
 /// Report the native encryption setting without opening a native connection.
@@ -646,6 +650,25 @@ mod tests {
         let error = build_config(&input).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+    }
+
+    #[test]
+    fn native_strict_rejects_trust_override_but_accepts_verified_strict_and_mandatory_override() {
+        let mut input = spec();
+        input.options.insert("encrypt".into(), "Strict".into());
+        input.options.insert("trustServerCertificate".into(), "true".into());
+        let mut config = Config::new();
+        let before = format!("{config:?}");
+        let error = configure_tls(&mut config, &input).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
+        assert_eq!(error.hint, None);
+        assert_eq!(format!("{config:?}"), before);
+        input.options.remove("trustServerCertificate");
+        assert!(matches!(configure_tls(&mut config, &input).unwrap(), EncryptionLevel::Strict));
+        input.options.insert("encrypt".into(), "true".into());
+        input.options.insert("trustServerCertificate".into(), "true".into());
+        assert!(matches!(configure_tls(&mut Config::new(), &input).unwrap(), EncryptionLevel::Required));
     }
 
     #[test]

@@ -337,11 +337,9 @@ impl Connections<'_> {
 
     pub(crate) fn set_connection_settings(&self, name: &str, settings: &ConnectionSettings) -> Result<ConnectionInfo> {
         self.store.try_update(name, |stored| {
-            if let Some(security) = &settings.security {
-                let mut spec = stored.spec();
-                culprit_core::apply_connection_security(&mut spec, security)?;
-                stored.options = spec.options;
-            }
+            let mut spec = stored.spec();
+            prepare_security(&mut spec, settings.security.as_ref())?;
+            stored.options = spec.options;
             stored.environment = settings.environment;
             Ok(())
         })?;
@@ -365,9 +363,7 @@ impl Connections<'_> {
         let route = self.saved_route(name)?;
         self.require_current_route(&route)?;
         let mut spec = route.stored.spec();
-        if let Some(security) = &settings.security {
-            culprit_core::apply_connection_security(&mut spec, security)?;
-        }
+        prepare_security(&mut spec, settings.security.as_ref())?;
         spec.environment = settings.environment;
         self.materialize_certificates(&mut spec)?;
         self.ssh.attach(&mut spec)?;
@@ -603,6 +599,9 @@ impl Connections<'_> {
         rows: Vec<(String, StoredConnection)>,
         retire: &mut dyn FnMut(),
     ) -> Result<Vec<ConnectionInfo>> {
+        for (_, row) in &rows {
+            culprit_core::validate_connection_security(&row.spec())?;
+        }
         #[cfg(test)]
         batch_save_test::before_commit();
         let committed = self.store.insert_batch(rows)?;
@@ -819,6 +818,7 @@ impl Connections<'_> {
     ) -> Result<ConnectionSpec> {
         let mut spec = stored.spec();
         spec.ssh = ssh;
+        culprit_core::validate_connection_security(&spec)?;
         self.materialize_certificates(&mut spec)?;
         self.ssh.attach(&mut spec)?;
         self.resolve_secrets(name, stored, &mut spec).await?;
@@ -1041,6 +1041,13 @@ fn with_password_cleanup_warning(error: Error, warning: Option<&str>) -> Error {
     }
 }
 
+fn prepare_security(spec: &mut ConnectionSpec, settings: Option<&culprit_core::ConnectionSecurity>) -> Result<()> {
+    match settings {
+        Some(settings) => culprit_core::apply_connection_security(spec, settings),
+        None => culprit_core::validate_connection_security(spec),
+    }
+}
+
 fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
     let mut spec = connstr::parse_as(new.input.expose_secret(), new.engine)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
@@ -1065,9 +1072,7 @@ fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
     {
         spec.database = Some(absolute.to_string_lossy().into_owned());
     }
-    if let Some(security) = &new.security {
-        culprit_core::apply_connection_security(&mut spec, security)?;
-    }
+    prepare_security(&mut spec, new.security.as_ref())?;
     spec.environment = new.environment;
     spec.ssh = new.ssh.clone();
     crate::ssh::validate_spec(&mut spec)?;
@@ -1077,6 +1082,7 @@ fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
 /// What `input` connects to, read as `engine` wherever the text leaves the engine open (see `connstr::parse_as`).
 pub(crate) fn parse_connection(input: &str, engine: Option<Engine>, via_ssh: bool) -> Result<ParsedConnection> {
     let spec = connstr::parse_as(input, engine)?;
+    culprit_core::validate_connection_security(&spec)?;
     let hint = discover::infer_environment(&format!("{} {}", spec.host, spec.database.as_deref().unwrap_or_default()));
     let environment = match hint {
         Environment::Production | Environment::Staging => hint,
