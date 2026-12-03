@@ -32,6 +32,8 @@ impl Investigation {
     }
 
     async fn with_context(owner: ActivityWaitOwner, statement: DefinitionPayload, earlier_lock: bool) -> Self {
+        let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
         let (mut page_source, records) = page_wait_evidence_cases().remove(0);
         let mut page = observations(&records)[0].clone();
         page.request.statement_identity = page.statement_identity.clone();
@@ -67,8 +69,10 @@ impl Investigation {
         assert!(parent.is_read_complete(), "{:?}", parent.gaps());
         let original = original_focus(&parent);
         // This SQL is later requester context. It cannot be copied into an original blocking-session reference.
-        page.request.statement =
-            DefinitionPayload::sql("SELECT later_waiter_current_sql_canary", culprit_core::Engine::Mssql);
+        page.request.statement = DefinitionPayload::sql_with_grammar(
+            "SELECT later_waiter_current_sql_canary",
+            mssql_payload_owner.grammar(),
+        );
         page_source.partition = local_partition();
         let SourceObservation::Snapshot {
             mut snapshot,
@@ -119,10 +123,13 @@ fn local_partition() -> SourcePartition {
 }
 
 fn owner_context(index: u32) -> ActivityObservation {
-    let mut owner = culprit_evidence::analytical::test_support::activity_observation(DefinitionPayload::sql(
-        "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
-        culprit_core::Engine::Mssql,
-    ));
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let mut owner =
+        culprit_evidence::analytical::test_support::activity_observation(DefinitionPayload::sql_with_grammar(
+            "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
+            mssql_payload_owner.grammar(),
+        ));
     owner.key.session = NativeActivityIdentity { id: "57".into(), generation: "original-owner-login".into() };
     owner.key.request =
         Some(NativeActivityIdentity { id: index.to_string(), generation: format!("original-owner-request-{index}") });
@@ -346,13 +353,17 @@ async fn authenticated_primary_cannot_replace_original_capture_manifest_scope_ro
 
 #[tokio::test]
 async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_for_the_original_parent() {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let investigation = Investigation::new().await;
     let (_, page) = investigation.page_capture().await;
     let mut rows = investigation.parent_rows.clone();
     for record in &mut rows {
         let TelemetryRecord::Activity(row) = record else { unreachable!() };
-        row.statement =
-            DefinitionPayload::sql("SELECT substituted_current_owner_sql_canary", culprit_core::Engine::Mssql);
+        row.statement = DefinitionPayload::sql_with_grammar(
+            "SELECT substituted_current_owner_sql_canary",
+            mssql_payload_owner.grammar(),
+        );
         row.request_counters.as_mut().unwrap().cpu_ms = Some("123456".into());
     }
     let later = Fixture::with_sequence(investigation.parent.source().clone(), rows, PARENT_SEQUENCE + 100).await;
@@ -455,9 +466,11 @@ async fn empty_focused_page_results_still_require_the_exact_original_activity_ro
 
 #[tokio::test]
 async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_another_archive_read() {
-    let sql = DefinitionPayload::sql(
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let sql = DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer_id=9264",
-        culprit_core::Engine::Mssql,
+        mssql_payload_owner.grammar(),
     );
     let investigation = Investigation::with_statement(
         ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch },
@@ -510,9 +523,14 @@ async fn recorded_waiter_sql_survives_missing_changed_and_ended_lookup_without_a
 
 #[tokio::test]
 async fn a_present_original_sql_row_in_an_incomplete_frame_cannot_be_promoted_from_its_positive_prefix() {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let investigation = Investigation::with_statement(
         ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch },
-        DefinitionPayload::sql("SELECT recorded_waiter_payload FROM dbo.orders", culprit_core::Engine::Mssql),
+        DefinitionPayload::sql_with_grammar(
+            "SELECT recorded_waiter_payload FROM dbo.orders",
+            mssql_payload_owner.grammar(),
+        ),
     )
     .await;
     let (_, page) = investigation.page_capture().await;
@@ -572,9 +590,14 @@ async fn absent_original_warehouse_row_cannot_authorize_a_changed_focus_copy_or_
 }
 
 async fn task_investigation() -> Investigation {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let mut investigation = Investigation::with_context(
         ActivityWaitOwner::Session { id: "57".into(), generation: Some("original-owner-login".into()) },
-        DefinitionPayload::sql("SELECT original_task_request WHERE customer=9264", culprit_core::Engine::Mssql),
+        DefinitionPayload::sql_with_grammar(
+            "SELECT original_task_request WHERE customer=9264",
+            mssql_payload_owner.grammar(),
+        ),
         true,
     )
     .await;

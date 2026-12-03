@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::{Engine, MaintenanceDirection, SourceState, telemetry::*};
+use culprit_core::{MaintenanceDirection, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
@@ -8,15 +8,19 @@ use culprit_evidence::analytical::test_support::maintenance_activity_evidence;
 use culprit_workspace::collected_resources;
 
 fn recorded() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (mut source, mut records) = activity_evidence_cases().remove(0);
     records.truncate(2);
     let TelemetryRecord::Activity(maintenance) = &mut records[0] else { unreachable!() };
-    maintenance.statement = DefinitionPayload::sql("ALTER INDEX ix ON dbo.orders REBUILD", Engine::Mssql);
+    maintenance.statement =
+        DefinitionPayload::sql_with_grammar("ALTER INDEX ix ON dbo.orders REBUILD", mssql_payload_owner.grammar());
     maintenance.wait = None;
     maintenance.waiting_on_lock = Some(false);
     let owner = maintenance.key.session.clone();
     let TelemetryRecord::Activity(waiter) = &mut records[1] else { unreachable!() };
-    waiter.statement = DefinitionPayload::sql("SELECT payload FROM dbo.orders", Engine::Mssql);
+    waiter.statement =
+        DefinitionPayload::sql_with_grammar("SELECT payload FROM dbo.orders", mssql_payload_owner.grammar());
     waiter.statement_identity = Some(NativeIdentity::new("waiter-current-statement"));
     waiter.blocking_status = ActivityBlockingStatus::Known;
     waiter.waiting_on_lock = Some(true);
@@ -127,11 +131,15 @@ async fn an_omitted_waiter_preserves_positive_maintenance_without_inventing_an_o
 
 #[tokio::test]
 async fn a_truncated_sql_projection_stays_a_gap_until_explicit_authenticated_payload_hydration() {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, mut records) = recorded();
     let TelemetryRecord::Activity(row) = &mut records[0] else { unreachable!() };
     let included = (0..200).map(|index| format!("included_{index}")).collect::<Vec<_>>().join(",");
-    row.statement =
-        DefinitionPayload::sql(&format!("CREATE INDEX ix ON dbo.orders (id) INCLUDE ({included})"), Engine::Mssql);
+    row.statement = DefinitionPayload::sql_with_grammar(
+        &format!("CREATE INDEX ix ON dbo.orders (id) INCLUDE ({included})"),
+        mssql_payload_owner.grammar(),
+    );
     assert!(matches!(&row.statement, DefinitionPayload::Available { text, .. } if text.len() > 1024));
     let fixture = Fixture::new(source, records).await;
     let before = fixture.recovery_object_reads();

@@ -13,7 +13,12 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     definition.identity.query_id = "native-space-statement".into();
     definition.id = definition.identity.definition_id(&source).unwrap();
     let sql = "SELECT value FROM readings WHERE id = $1";
-    definition.sql = DefinitionPayload::sql(sql, engine);
+    definition.sql = {
+        let id = engine;
+        let roster = culprit_core::Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
+        DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+    };
     definition.source_text_bytes = Some(sql.len().to_string());
     let reference =
         NativeDefinitionReference { native: definition.identity.native(), definition_id: Some(definition.id.clone()) };

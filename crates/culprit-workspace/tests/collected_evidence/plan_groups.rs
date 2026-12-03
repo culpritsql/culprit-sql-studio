@@ -269,6 +269,8 @@ async fn a_missing_runtime_fragment_withholds_the_denominator_even_after_cohort_
 #[cfg(feature = "yugabyte")]
 #[tokio::test]
 async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_native_json() {
+    let yugabyte_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let yugabyte_payload_owner = yugabyte_payload_roster.require(&culprit_core::Engine::Yugabyte).unwrap();
     let (mut source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
     database.engine = culprit_core::Engine::Yugabyte;
@@ -285,9 +287,9 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
                 ids.insert(plan.id.clone(), id.clone());
                 plan.id = id;
                 plan.query_definition_id = Some(plan.identity.query.definition_id(&source).unwrap());
-                plan.plan = DefinitionPayload::plan(
+                plan.plan = DefinitionPayload::plan_in(
                     include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
-                    culprit_core::Engine::Yugabyte,
+                    yugabyte_payload_owner.plan_policy(),
                 );
             }
             _ => (),
@@ -325,18 +327,20 @@ async fn query_history_uses_its_authenticated_yugabyte_parser_for_unmarked_nativ
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_in_either_archive_output() {
+    let postgres_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let postgres_payload_owner = postgres_payload_roster.require(&culprit_core::Engine::Postgres).unwrap();
     let native_plan = include_str!("../insights/pg-heap-fetches.json");
     let (source, mut records) = query_cohort_evidence(QueryCohortCase::PlanVariation);
     for record in &mut records {
         match record {
             TelemetryRecord::QueryDefinition(query) => {
-                query.sql = DefinitionPayload::sql(
+                query.sql = DefinitionPayload::sql_with_grammar(
                     "SELECT customer_id FROM public.events WHERE customer_id < 2000",
-                    culprit_core::Engine::Postgres,
+                    postgres_payload_owner.grammar(),
                 );
             }
             TelemetryRecord::PlanDefinition(plan) => {
-                plan.plan = DefinitionPayload::plan(native_plan, culprit_core::Engine::Postgres);
+                plan.plan = DefinitionPayload::plan_in(native_plan, postgres_payload_owner.plan_policy());
             }
             _ => (),
         }
@@ -417,7 +421,7 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
         if let TelemetryRecord::ObjectDefinition(row) = record
             && let ObjectDefinitionFact::RetainedPlan(native) = &mut row.fact
         {
-            native.definition.plan = DefinitionPayload::plan(native_plan, culprit_core::Engine::Postgres);
+            native.definition.plan = DefinitionPayload::plan_in(native_plan, postgres_payload_owner.plan_policy());
             *row = ObjectDefinitionRecord::new(row.source.clone(), row.fact.clone()).unwrap();
         }
     }

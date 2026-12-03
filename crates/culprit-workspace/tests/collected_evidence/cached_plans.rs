@@ -36,10 +36,12 @@ fn replace_fact(record: &mut TelemetryRecord, change: impl FnOnce(&mut ObjectDef
 }
 
 fn payload(raw: &str) -> MssqlCachedPayload {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: DefinitionPayload::plan(raw, Engine::Mssql),
+        payload: DefinitionPayload::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
 }
 
@@ -547,6 +549,8 @@ async fn generic_definitions_preserve_unsupported_rows_and_native_counters_witho
 
 #[tokio::test]
 async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_independent_counter_scope() {
+    let yugabyte_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let yugabyte_payload_owner = yugabyte_payload_roster.require(&culprit_core::Engine::Yugabyte).unwrap();
     let (mut source, records) = case(2);
     let CollectionTarget::Database(database) = &mut source.target else { panic!("selected database") };
     database.engine = Engine::Yugabyte;
@@ -575,9 +579,9 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     native.definition.id = native.definition.identity.definition_id(&source).unwrap();
     native.definition.query_definition_id = None;
     native.definition.native_properties = [("cache".into(), native_source.into())].into();
-    native.definition.plan = DefinitionPayload::plan(
+    native.definition.plan = DefinitionPayload::plan_in(
         include_str!("../../../providers/culprit-yugabyte/tests/data/qpm.json"),
-        Engine::Yugabyte,
+        yugabyte_payload_owner.plan_policy(),
     );
     native.counters.identity = NativeIdentity::new(&native.definition.id).qualified("node", node);
     native.counters.scope = MeasurementScope::Node;

@@ -682,12 +682,14 @@ async fn an_empty_shared_focused_result_still_requires_the_original_native_membe
 
 #[tokio::test]
 async fn restricted_and_recovery_only_page_sql_follow_the_existing_payload_inventory_and_proof_rules() {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let columns = (0..400).map(|column| format!("field_{column}")).collect::<Vec<_>>().join(", ");
     for statement in [
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
-        DefinitionPayload::sql(
+        DefinitionPayload::sql_with_grammar(
             &format!("SELECT {columns} FROM dbo.orders WHERE customer_id=9264"),
-            culprit_core::Engine::Mssql,
+            mssql_payload_owner.grammar(),
         ),
     ] {
         let recovery_only = matches!(&statement, DefinitionPayload::Available { text, .. } if text.len() > 1024);

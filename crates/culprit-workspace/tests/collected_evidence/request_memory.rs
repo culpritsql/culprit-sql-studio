@@ -284,12 +284,14 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
 
 #[tokio::test]
 async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_bypass_payload_proofs() {
+    let mssql_payload_roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let mssql_payload_owner = mssql_payload_roster.require(&culprit_core::Engine::Mssql).unwrap();
     let columns = (0..400).map(|column| format!("field_{column}")).collect::<Vec<_>>().join(", ");
     for statement in [
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
-        DefinitionPayload::sql(
+        DefinitionPayload::sql_with_grammar(
             &format!("SELECT {columns} FROM dbo.orders WHERE customer_id=9264"),
-            culprit_core::Engine::Mssql,
+            mssql_payload_owner.grammar(),
         ),
     ] {
         for native_statement_observed in [false, true] {

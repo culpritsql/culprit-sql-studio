@@ -33,7 +33,12 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
             .collect(),
     });
     let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
-    query.sql = DefinitionPayload::sql("SELECT * FROM dbo.Orders WHERE CustomerId=@id", source.target.engine());
+    query.sql = {
+        let id = source.target.engine();
+        let roster = culprit_core::Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
+        DefinitionPayload::sql_with_grammar("SELECT * FROM dbo.Orders WHERE CustomerId=@id", owner.grammar())
+    };
     let TelemetryRecord::QueryRuntime(runtime) = &mut records[1] else { panic!() };
     runtime.executions = "100".into();
     runtime.metrics = vec![
