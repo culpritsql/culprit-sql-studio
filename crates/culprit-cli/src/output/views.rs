@@ -4,22 +4,40 @@ use culprit_plans::view::{StepShare, hottest_step_in};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
+use std::fmt::Write as _;
+
+fn plan_json(view: culprit_core::engines::PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
+    let mut value = json!(view.wire());
+    value["raw"] = Value::Null;
+    value["insights"] = json!(found);
+    if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
+        value["actual"] = json!(summary);
+    }
+    value
+}
 
 impl Out {
     pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) {
+        let found = insights::insight_set_in(view);
+        self.render_plan(view, found.insights(), |insight| found.stated_share(insight));
+    }
+
+    pub fn prepared_plan(&self, plan: &culprit_workspace::PreparedPlan) {
+        self.render_plan(plan.view(), plan.insights(), |insight| plan.stated_share(insight));
+    }
+
+    fn render_plan(
+        &self,
+        view: culprit_core::engines::PlanView<'_>,
+        found: &culprit_core::PlanInsights,
+        stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
+    ) {
         let input = PlanInput::Resolved(view);
         let plan = view.wire();
-        let found = insights::insight_set_in(view);
-        let summary = culprit_core::actual::actual_summary_in(view);
         if self.format == Format::Json {
-            let mut value = json!(plan);
-            value["raw"] = Value::Null;
-            value["insights"] = json!(found.insights());
-            if let Some(summary) = &summary {
-                value["actual"] = json!(summary);
-            }
-            return self.json(&value);
+            return self.json(&plan_json(view, found));
         }
+        let summary = culprit_core::actual::actual_summary_in(view);
         let own = culprit_core::self_times(plan);
         match (&summary, &own) {
             (Some(s), Some(_)) => {
@@ -87,7 +105,7 @@ impl Out {
             }
         }
         let total_time = own.as_ref().map(|t| t.values().sum::<f64>()).filter(|t| *t > 0.0);
-        let flagged: Vec<u32> = found.insights().items.iter().filter_map(|i| i.nodes.first().copied()).collect();
+        let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
         self.plan_node(input, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
         if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step_in(view) {
             println!(
@@ -109,7 +127,7 @@ impl Out {
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
-        self.plan_insights(&found);
+        print!("{}", self.plan_insights_text(found, stated_share));
         if let Some(schema) = culprit_plans::view::plan_type_schema_in(view) {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);
@@ -120,13 +138,17 @@ impl Out {
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
-    fn plan_insights(&self, admitted: &culprit_plans::insights::AdmittedInsights<'_>) {
-        println!();
-        let found = admitted.insights();
+    fn plan_insights_text(
+        &self,
+        found: &culprit_core::PlanInsights,
+        stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
+    ) -> String {
+        let mut text = String::from("\n");
         if found.items.is_empty() {
-            println!("{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
+            let _ = writeln!(text, "{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
         } else {
-            println!("{}", self.paint(BOLD, &t!("cli.plan.insights", count = found.items.len().to_string())));
+            let _ =
+                writeln!(text, "{}", self.paint(BOLD, &t!("cli.plan.insights", count = found.items.len().to_string())));
         }
         for i in &found.items {
             let badge = match i.severity {
@@ -137,27 +159,34 @@ impl Out {
             let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
-            let share = match admitted.stated_share(i) {
+            let share = match stated_share(i) {
                 Some(share) => format!("{} · ", t!("cli.plan.share_of_work", share = format::percent(share))),
                 None => String::new(),
             };
-            println!(
+            let _ = writeln!(
+                text,
                 "\n{badge}  {}  {}",
                 self.paint(BOLD, &i.title),
                 self.paint(DIM, &format!("· {share}{} · {operator}", i.rule))
             );
-            println!("        {}", i.detail);
-            println!("        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);
+            let _ = writeln!(text, "        {}", i.detail);
+            let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.fix")), i.fix);
             if let Some(sql) = &i.fix_sql {
                 for line in sql.lines() {
-                    println!("            {}", self.paint(DIM, line));
+                    let _ = writeln!(text, "            {}", self.paint(DIM, line));
                 }
             }
-            println!("        {} {}", self.paint(BOLD, &t!("cli.verify")), i.verify);
+            let _ = writeln!(text, "        {} {}", self.paint(BOLD, &t!("cli.verify")), i.verify);
         }
         if let Some(note) = &found.note {
-            println!("\n{}", self.paint(DIM, note));
+            let _ = writeln!(text, "\n{}", self.paint(DIM, note));
         }
+        text
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepared_insight_output(&self, plan: &culprit_workspace::PreparedPlan) -> (Value, String) {
+        (plan_json(plan.view(), plan.insights()), self.plan_insights_text(plan.insights(), |i| plan.stated_share(i)))
     }
 
     fn plan_node(

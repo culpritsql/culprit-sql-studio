@@ -29,6 +29,39 @@ pub(crate) struct QueryPlanSelection {
     pub plan: Plan,
     pub policy: PlanPolicy,
     pub from_report: bool,
+    retained: bool,
+}
+
+/// A checked plan and the presentation Workspace prepared for its acquisition.
+/// The wire plan is immutable here, so annotations cannot be replaced after preparation.
+pub struct PreparedPlan {
+    plan: Plan,
+    policy: PlanPolicy,
+    retained: bool,
+}
+
+impl PreparedPlan {
+    fn open(plan: Plan, roster: &culprit_core::Roster, retained: bool) -> Result<Self> {
+        let policy = culprit_plans::admission::PlanRoster::new(roster, &[]).open(&plan)?.policy();
+        Ok(Self { plan, policy, retained })
+    }
+
+    pub fn view(&self) -> PlanView<'_> {
+        PlanView::open(&self.plan, self.policy).expect("the prepared plan is held immutably")
+    }
+
+    pub fn insights(&self) -> &culprit_core::PlanInsights {
+        self.plan.insights.as_ref().expect("Workspace prepares the insights before publication")
+    }
+
+    pub fn stated_share(&self, insight: &culprit_core::PlanInsight) -> Option<f64> {
+        let index = self.insights().items.iter().position(|item| std::ptr::eq(item, insight))?;
+        self.plan.view.as_ref()?.insights.get(index)?.share
+    }
+
+    pub fn acquisition_note(&self) -> Option<&str> {
+        self.retained.then(|| self.insights().note.as_deref()).flatten()
+    }
 }
 
 impl Execution<'_> {
@@ -496,7 +529,7 @@ impl Execution<'_> {
         let result = self.query_plan_from(route, query_id, plan_id, report).await;
         self.connections.require_current_route(route)?;
         let mut selected = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
-        selected.plan =
+        (selected.plan, selected.retained) =
             self.contextual_plan(selected.plan, selected.policy, report.map(|r| &r.snapshot), query_id, plan_id)?;
         self.connections.require_current_route(route)?;
         Ok(selected)
@@ -509,13 +542,13 @@ impl Execution<'_> {
         snapshot: Option<&culprit_core::Snapshot>,
         query_id: &str,
         plan_id: Option<&str>,
-    ) -> Result<Plan> {
+    ) -> Result<(Plan, bool)> {
         #[cfg(all(test, feature = "collector"))]
         CONTEXTUAL_PLAN_ENTERED.set(true);
         if let Some(execution) = &plan.facts.recorded_execution {
             let note = t!("engine.execution.retained.sample", start = &execution.start, end = &execution.end);
             culprit_checks::present_retained_plan_in(&mut plan, &note, policy)?;
-            return Ok(plan);
+            return Ok((plan, true));
         }
         if let Some(snapshot) = snapshot {
             if let Some(history) = snapshot
@@ -526,7 +559,7 @@ impl Execution<'_> {
                 .filter(|h| h.kind == culprit_core::PlanHistoryKind::Cache && plan_id.is_some())
             {
                 culprit_checks::present_retained_plan_in(&mut plan, history.note.text(), policy)?;
-                return Ok(plan);
+                return Ok((plan, true));
             }
             let engine = self.reports.roster.require(&snapshot.server.engine)?;
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
@@ -549,7 +582,7 @@ impl Execution<'_> {
                     Some(EngineAccess::admitted(engine)),
                 ));
                 present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
-                return Ok(plan);
+                return Ok((plan, false));
             }
             plan = culprit_plans::insights::mark_plan_in(view, admitted)?;
         }
@@ -571,7 +604,7 @@ impl Execution<'_> {
         plan.insights =
             Some(culprit_plans::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
         present_plan_in(&mut plan, policy, None)?;
-        Ok(plan)
+        Ok((plan, false))
     }
 
     fn bind_plan(&self, plan: Plan) -> Result<(Plan, PlanPolicy)> {
@@ -588,7 +621,7 @@ impl Execution<'_> {
     ) -> Result<QueryPlanSelection> {
         let name = route.name.as_str();
         let bind = |plan, from_report| {
-            self.bind_plan(plan).map(|(plan, policy)| QueryPlanSelection { plan, policy, from_report })
+            self.bind_plan(plan).map(|(plan, policy)| QueryPlanSelection { plan, policy, from_report, retained: false })
         };
         if let Some(id) = plan_id
             && let Some(history) = report
@@ -1069,6 +1102,31 @@ fn present_plan_in(
 }
 
 impl crate::Workspace {
+    /// Fetch and present a query plan without discarding its checked acquisition context.
+    pub async fn query_plan_for_display(
+        &self,
+        name: &str,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<PreparedPlan> {
+        let execution = self.execution_service();
+        let route = execution.connections.saved_route(name)?;
+        let report = execution.query_report_on(&route, None).await?;
+        let selection = execution.select_query_plan_on(&route, report.as_ref(), query_id, plan_id).await?;
+        PreparedPlan::open(selection.plan, self.roster(), selection.retained)
+    }
+
+    /// The last actual plan with its independently retained execution presentation.
+    pub async fn last_actual_plan_for_display(
+        &self,
+        name: &str,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<PreparedPlan> {
+        let plan = self.last_actual_plan(name, query_id, plan_id).await?;
+        PreparedPlan::open(plan, self.roster(), true)
+    }
+
     /// Capture the saved route and exact ordered statements before the editor asks for consent.
     pub fn prepare_run_approval(&self, name: &str, statements: &[String]) -> Result<Option<String>> {
         let execution = self.execution_service();

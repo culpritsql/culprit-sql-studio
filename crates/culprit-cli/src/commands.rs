@@ -180,20 +180,22 @@ pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>,
 }
 
 pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Result<u8> {
-    let plan = if args.last_actual {
+    if args.last_actual || args.query_id.is_some() && !args.analyze && args.with_index.is_empty() {
         let query_id = args.query_id.as_deref().unwrap_or_default();
-        ws.last_actual_plan(&args.connection, query_id, args.plan_id.as_deref()).await?
-    } else if args.query_id.is_some() && !args.analyze && args.with_index.is_empty() {
-        let query_id = args.query_id.as_deref().unwrap_or_default();
-        ws.query_plan(&args.connection, query_id, args.plan_id.as_deref()).await?
-    } else {
-        let sql = explain_sql(ws, &args)?;
-        if !args.with_index.is_empty() {
-            ws.explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+        let plan = if args.last_actual {
+            ws.last_actual_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
         } else {
-            let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-            ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
-        }
+            ws.query_plan_for_display(&args.connection, query_id, args.plan_id.as_deref()).await?
+        };
+        out.prepared_plan(&plan);
+        return Ok(0);
+    }
+    let sql = explain_sql(ws, &args)?;
+    let plan = if !args.with_index.is_empty() {
+        ws.explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+    } else {
+        let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
+        ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
     };
     out.plan_in(ws.plan_view(&plan)?);
     Ok(0)

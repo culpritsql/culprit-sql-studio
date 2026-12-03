@@ -728,7 +728,7 @@ pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
 /// The plan and the insights rendered from it form one presentation input.
 pub struct AdmittedInsights<'a> {
     plan: PlanView<'a>,
-    insights: std::borrow::Cow<'a, PlanInsights>,
+    insights: PlanInsights,
 }
 
 impl<'a> AdmittedInsights<'a> {
@@ -746,18 +746,9 @@ impl<'a> AdmittedInsights<'a> {
     }
 }
 
+/// Derive evidence from this plan under its admitted policy. Saved annotations are output, not proof.
 pub fn insight_set_in(view: PlanView<'_>) -> AdmittedInsights<'_> {
-    let insights = view
-        .wire()
-        .insights
-        .as_ref()
-        .map_or_else(|| std::borrow::Cow::Owned(annotate_resolved(view)), std::borrow::Cow::Borrowed);
-    AdmittedInsights { plan: view, insights }
-}
-
-/// The share the admitted plan can state for this insight, excluding fixed weights and guessed costs.
-pub fn stated_share_in(view: PlanView<'_>, insight: &PlanInsight) -> Option<f64> {
-    insight_set_in(view).stated_share(insight)
+    AdmittedInsights { plan: view, insights: annotate_resolved(view) }
 }
 
 pub(crate) fn stated_share_for(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {

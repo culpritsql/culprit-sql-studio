@@ -80,11 +80,16 @@ impl Provider for LiveReplay {
 }
 
 fn disclosure_fixture(tag: &str, gate: Option<Arc<ReadGate>>) -> Fixture {
+    disclosure_fixture_with_plan(tag, gate, |_| {})
+}
+
+fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: impl FnOnce(&mut Plan)) -> Fixture {
     let mut saved = report();
     let query = saved.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == QUERY_ID).unwrap();
     query.text = SQL.into();
     query.parameters = Some(PARAMETERS.into());
     query.plans[0].compiled = Some(COMPILED.into());
+    edit(query.plan.as_mut().unwrap());
     let saved = Arc::new(saved);
     let replay = saved.clone();
     let factory: culprit_workspace::ProviderFactory =
@@ -160,6 +165,34 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
         }
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         assert_eq!(success(&s, tool, args.clone()).await, original, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
+    let f = disclosure_fixture_with_plan("retained-plan-advice", None, |plan| {
+        plan.index_hints.push(culprit_core::PlanIndexHint {
+            table: "dbo.orders".into(),
+            equality: vec!["status".into()],
+            inequality: vec![],
+            include: vec![],
+            impact_pct: 75.0,
+        });
+        plan.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
+            start: "2026-11-22T12:00:00Z".into(),
+            end: "2026-11-22T12:01:00Z".into(),
+        });
+    });
+    let s = server(&f, Options::default());
+    let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
+    let detail = success(&s, "plan_insights", args.clone()).await;
+    let summary = success(&s, "query_plan", args).await;
+    assert_eq!(detail["note"], summary["note"]);
+    assert!(detail["note"].as_str().unwrap().contains("2026-11-22T12:00:00Z"));
+    for reply in [&detail, &summary] {
+        let items = reply["insights"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["rule"] == "missing-index-hint"));
+        assert!(items.iter().all(|i| i["severity"] == "low" && i["fix_sql"].is_null()));
     }
 }
 

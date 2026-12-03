@@ -580,15 +580,35 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
     assert!(export::finding_no_share_reason_in(view, &other_view.wire().root, Some(&matched)).is_none());
     assert!(export::no_share_reason_in(view, &view.wire().root, Some(&matched)).is_some());
     assert_eq!(view::with_insights_in(view, &matched).unwrap().query.unwrap().query_id, row.id);
+}
 
-    let mut plan = scan_plan(Engine::Mssql, "public.orders", 2_000.0);
-    let insight = unrelated_insight(plan.root.id);
-    plan.insights = Some(insights::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None });
+#[test]
+fn scoped_insights_rederive_evidence_from_the_admitted_plan() {
+    let roster = builtin_roster();
+    let mut plan = scan_plan(Engine::Mssql, "dbo.orders", 2_000.0);
+    plan.root.kind = NodeKind::Spool;
+    plan.root.op = "Index Spool".into();
+    plan.root.detail = Some("Eager Spool".into());
+    let mut scan = scan_plan(Engine::Mssql, "dbo.orders", 100.0).root;
+    scan.id = plan.root.id + 1;
+    scan.est_rows = 10_000.0;
+    plan.root.children.push(scan);
+
+    let supplied = unrelated_insight(plan.root.id);
+    // Model the wire boundary: the caller can fill the cached annotations but owns no analysis proof.
+    plan.insights = Some(insights::PlanInsights { scan_context: None, items: vec![supplied], note: None });
+    let wire = serde_json::to_string(&plan).unwrap();
+    let plan: Plan = serde_json::from_str(&wire).unwrap();
     let view = PlanView::resolve(&plan, &roster).unwrap();
-    assert_eq!(insights::stated_share_in(view, &plan.insights.as_ref().unwrap().items[0]), Some(0.6));
-    let mut foreign = insight;
-    foreign.impact = 0.9;
-    assert!(insights::stated_share_in(view, &foreign).is_none());
+    let admitted = insights::insight_set_in(view);
+    let supplied = &plan.insights.as_ref().unwrap().items[0];
+    assert!(admitted.stated_share(supplied).is_none());
+    assert!(!admitted.insights().items.iter().any(|item| item.rule == supplied.rule));
+
+    let actual = admitted.insights().items.iter().find(|item| item.rule == "eager-spool").unwrap();
+    assert_eq!(actual.nodes, [plan.root.id]);
+    assert!(admitted.stated_share(actual).is_some());
+    assert!(admitted.stated_share(&actual.clone()).is_none());
 }
 
 #[test]

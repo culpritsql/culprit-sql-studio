@@ -73,7 +73,7 @@ PLAN_ENTRIES = {
     "insights/statistics.rs": {"stale_index_statistics_in": "insights::stale_index_statistics_in"},
     "insights/conversions.rs": {"conversion_evidence_in": None},
     "insights/mod.rs": {
-        "stated_share_in": "", "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
+        "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
         "whole_read_matters_in": None, "runs_cheaply_in": None, "has_insight_in": None, "working_step_in": None,
     },
     "plan_diff.rs": {"plan_diff_for_views": "", "plan_diff_in": None},

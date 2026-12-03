@@ -52,7 +52,10 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
     match command {
         PlanCommand::Show { source } => {
             let (plan, _) = load(ws, &plan_roster, &source, false).await?;
-            out.plan_in(ws.plan_view(plan.plan())?);
+            match &plan {
+                LoadedPlan::Prepared(plan) => out.prepared_plan(plan),
+                _ => out.plan_in(ws.plan_view(plan.plan())?),
+            }
         }
         PlanCommand::Diff { a, b } => {
             if a == "-" && b == "-" {
@@ -104,6 +107,7 @@ fn sides() -> (String, String) {
 enum LoadedPlan {
     Submitted(Box<Plan>),
     Selected(Box<SelectedPlanComparison>),
+    Prepared(Box<culprit_workspace::PreparedPlan>),
 }
 
 impl LoadedPlan {
@@ -111,6 +115,7 @@ impl LoadedPlan {
         match self {
             Self::Submitted(plan) => plan,
             Self::Selected(selection) => selection.plan(),
+            Self::Prepared(plan) => plan.view().wire(),
         }
     }
 
@@ -118,6 +123,7 @@ impl LoadedPlan {
         match self {
             Self::Submitted(plan) => ComparisonOperand::Submitted(plan),
             Self::Selected(selection) => ComparisonOperand::Selected(selection),
+            Self::Prepared(plan) => ComparisonOperand::Submitted(plan.view().wire()),
         }
     }
 }
@@ -158,7 +164,8 @@ async fn load(
         let selected = ws.query_plan_for_comparison(connection, query_id, plan_id).await?;
         return Ok((LoadedPlan::Selected(Box::new(selected)), name));
     }
-    Ok((submitted(ws.query_plan(connection, query_id, plan_id).await?), name))
+    let prepared = ws.query_plan_for_display(connection, query_id, plan_id).await?;
+    Ok((LoadedPlan::Prepared(Box::new(prepared)), name))
 }
 
 #[cfg(test)]
@@ -199,25 +206,29 @@ mod tests {
         }
 
         async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
+            if (query, plan) == ("provider-query", "retained-plan") {
+                let mut retained = plans::parse_plan(
+                    r#"{"Plan":{"Node Type":"Index Only Scan","Relation Name":"orders","Schema":"public","Total Cost":17,"Heap Fetches":5000,"Actual Rows":10000,"Actual Loops":1}}"#,
+                )?;
+                retained.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
+                    start: "2026-11-22T12:00:00Z".into(),
+                    end: "2026-11-22T12:01:00Z".into(),
+                });
+                return Ok(Some(retained));
+            }
             assert_eq!((query, plan), ("provider-query", "provider-plan"));
             self.0.stored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             plans::parse_plan(r#"{"Plan":{"Node Type":"Sort","Total Cost":23}}"#).map(Some)
         }
     }
 
-    #[tokio::test]
-    async fn diff_and_share_fetch_the_same_plans_as_query_plan() {
-        use std::sync::atomic::Ordering::Relaxed;
-
-        let directory = std::env::temp_dir().join(format!("culprit-comparison-provider-{}", std::process::id()));
-        let calls = Arc::new(ComparisonCalls::default());
-        let counted = calls.clone();
-        let ws = Workspace::open_in(&directory, Arc::new(culprit_core::builtin_roster())).with_provider(
+    fn comparison_workspace(directory: &Path, calls: Arc<ComparisonCalls>) -> Workspace {
+        let ws = Workspace::open_in(directory, Arc::new(culprit_core::builtin_roster())).with_provider(
             culprit_core::Engine::Postgres,
             culprit_workspace::ProviderRegistration::new(
-                Arc::new(move |_, _| {
-                    Ok(Box::new(ComparisonProvider(counted.clone())) as Box<dyn culprit_core::Provider>)
-                }),
+                Arc::new(
+                    move |_, _| Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_core::Provider>),
+                ),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
             )
@@ -230,6 +241,16 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        ws
+    }
+
+    #[tokio::test]
+    async fn diff_and_share_fetch_the_same_plans_as_query_plan() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let directory = std::env::temp_dir().join(format!("culprit-comparison-provider-{}", std::process::id()));
+        let calls = Arc::new(ComparisonCalls::default());
+        let ws = comparison_workspace(&directory, calls.clone());
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
         report.evidence = None;
@@ -268,6 +289,31 @@ mod tests {
         let contents = std::fs::read_to_string(exported).unwrap();
         assert!(contents.contains("Index Scan") && contents.contains("Sort") && !contents.contains("Seq Scan"));
         assert_eq!((calls.explained.load(Relaxed), calls.stored.load(Relaxed)), (3, 3));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn show_keeps_the_retained_acquisition_note_without_standalone_fix_sql() {
+        let directory = std::env::temp_dir().join(format!("culprit-retained-plan-{}", std::process::id()));
+        let ws = comparison_workspace(&directory, Arc::new(ComparisonCalls::default()));
+        let roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
+        let (loaded, _) = load(&ws, &roster, "saved:provider-query:retained-plan", false).await.unwrap();
+        let LoadedPlan::Prepared(plan) = loaded else { panic!("retained lookup must carry its preparation") };
+        let standalone = plans::insights::insight_set_in(plan.view());
+        assert!(
+            standalone
+                .insights()
+                .items
+                .iter()
+                .any(|i| i.fix_sql.as_deref().is_some_and(|sql| sql.starts_with("VACUUM")))
+        );
+        let (json, text) = Out::new(crate::output::Format::Text).prepared_insight_output(&plan);
+        let note = json["insights"]["note"].as_str().unwrap();
+        assert!(note.contains("2026-11-22T12:00:00Z") && text.contains(note));
+        assert!(!text.contains("VACUUM (ANALYZE)"));
+        let items = json["insights"]["items"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["rule"] == "heap-fetches"));
+        assert!(items.iter().all(|i| i["severity"] == "low" && i["fix_sql"].is_null()));
         std::fs::remove_dir_all(directory).unwrap();
     }
 

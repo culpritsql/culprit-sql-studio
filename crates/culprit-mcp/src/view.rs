@@ -379,9 +379,20 @@ fn plan_tree_in(view: PlanView<'_>) -> String {
 }
 
 pub fn plan_insights_in(view: PlanView<'_>) -> Value {
-    let plan = view.wire();
     let admitted = insights::insight_set_in(view);
-    let found = admitted.insights();
+    plan_insights_with(view, admitted.insights(), |insight| admitted.stated_share(insight))
+}
+
+pub fn prepared_plan_insights(plan: &culprit_workspace::PreparedPlan) -> Value {
+    plan_insights_with(plan.view(), plan.insights(), |insight| plan.stated_share(insight))
+}
+
+fn plan_insights_with(
+    view: PlanView<'_>,
+    found: &culprit_core::PlanInsights,
+    stated_share: impl Fn(&culprit_core::PlanInsight) -> Option<f64>,
+) -> Value {
+    let plan = view.wire();
     json!({
         "engine": plan.engine,
         "kind": plan.kind,
@@ -390,7 +401,7 @@ pub fn plan_insights_in(view: PlanView<'_>) -> Value {
             "severity": i.severity,
             // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": admitted.stated_share(i).map(|s| round(s, 3)),
+            "impact": stated_share(i).map(|s| round(s, 3)),
             "operators": i.nodes,
             "title": i.title,
             "detail": i.detail,
@@ -404,8 +415,22 @@ pub fn plan_insights_in(view: PlanView<'_>) -> Value {
 }
 
 pub fn plan_in(view: PlanView<'_>) -> Value {
+    let admitted = insights::insight_set_in(view);
+    plan_with_insights(view, admitted.insights())
+}
+
+pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan) -> Value {
+    let found = plan.insights();
+    let mut value = plan_with_insights(plan.view(), found);
+    if let Some(note) = plan.acquisition_note() {
+        value["note"] = json!(note);
+    }
+    value
+}
+
+fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
     let plan = view.wire();
-    let mut value = plan_value(view);
+    let mut value = plan_value(view, found);
     if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
         value["actual"] = json!({
             "elapsed_ms": summary.elapsed_ms.map(|v| round(v, 1)),
@@ -482,10 +507,8 @@ fn request_page_server_reads(report: &culprit_core::page_server_read_report::Pag
     })
 }
 
-fn plan_value(view: PlanView<'_>) -> Value {
+fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
     let plan = view.wire();
-    let admitted = insights::insight_set_in(view);
-    let found = admitted.insights();
     json!({
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,

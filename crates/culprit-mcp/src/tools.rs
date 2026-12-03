@@ -797,9 +797,9 @@ impl CulpritMcp {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&a.connection)?;
                 // By name until `query_plan` takes a captured route.
-                let result = self.ws.query_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let result = self.ws.query_plan_for_display(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
-                Ok(view::plan_in(self.ws.plan_view(&plan)?))
+                Ok(view::prepared_plan(&plan))
             }),
             "plan_insights" => tool_task(move || async move {
                 let ((connection, selector), receipt) = input.prepare(|a: PlanInsightsArgs| {
@@ -820,8 +820,9 @@ impl CulpritMcp {
                     PlanSelector::Saved { id, plan } => {
                         let source = self.start_agent_read(&connection)?;
                         // By name until `query_plan` takes a captured route.
-                        let plan = self.ws.query_plan(&connection, &id, plan.as_deref()).await;
-                        self.authorized_result(&source, &connection, plan)?
+                        let plan = self.ws.query_plan_for_display(&connection, &id, plan.as_deref()).await;
+                        let plan = self.authorized_result(&source, &connection, plan)?;
+                        return Ok(view::prepared_plan_insights(&plan));
                     }
                     PlanSelector::Sql(text) => {
                         let source = self.start_agent_read(&connection)?;
@@ -838,9 +839,10 @@ impl CulpritMcp {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&a.connection)?;
                 // By name until `last_actual_plan` takes a captured route.
-                let result = self.ws.last_actual_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let result =
+                    self.ws.last_actual_plan_for_display(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
-                Ok(view::plan_in(self.ws.plan_view(&plan)?))
+                Ok(view::prepared_plan(&plan))
             }),
             "query_progress" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
