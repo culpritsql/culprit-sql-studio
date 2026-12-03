@@ -1,7 +1,7 @@
 //! A retained closure and its exact original participant are authenticated under one local read owner.
 use super::{
-    OutboxDelivery,
-    completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
+    Files, OutboxDelivery,
+    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest},
 };
 use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
@@ -145,15 +145,15 @@ impl CompletedBlocking {
 
 impl OutboxDelivery {
     /// One Activity capture uses the same canonical worker, journal binding and final cancellation check.
-    pub async fn with_completed_activity<T: Send + 'static>(
+    pub async fn with_completed_activity<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(CompletedActivity) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::activity_lookup(lookup, budget, operation)?;
+        let read = CompletedCaptureRead::activity_lookup(lookup.into(), budget, operation)?;
         self.with_capture_worker(read, worker_guard, move |files, read| {
             project(CompletedActivity::from_completed(files.completed_capture(read)?)?)
         })
@@ -161,29 +161,101 @@ impl OutboxDelivery {
     }
 
     /// No new worker or verifier: both exact captures share the existing lock, cancellation and cumulative budget.
-    pub async fn with_completed_blocking<T: Send + 'static>(
+    pub async fn with_completed_blocking<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.read_blocking(lookup.into(), budget, operation, worker_guard, None, project).await
+    }
+
+    pub async fn with_completed_blocking_in<'a, T: Send + 'static>(
+        &self,
+        lookup: impl Into<CaptureLookup<'a>>,
+        budget: CompletedCaptureBudget,
+        operation: OperationHandle,
+        worker_guard: impl Send + 'static,
+        engine: culprit_core::ResolvedEngine,
+        project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.read_blocking(lookup.into(), budget, operation, worker_guard, Some(engine), project).await
+    }
+
+    async fn read_blocking<T: Send + 'static>(
+        &self,
+        lookup: CaptureLookup<'_>,
+        budget: CompletedCaptureBudget,
+        operation: OperationHandle,
+        worker_guard: impl Send + 'static,
+        engine: Option<culprit_core::ResolvedEngine>,
+        project: impl FnOnce(CompletedBlocking) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let read = CompletedCaptureRead::activity_lookup(lookup, budget, operation)?;
-        let connection = lookup.connection.to_owned();
         self.with_capture_worker(read, worker_guard, move |files, read| {
+            if read.is_owned() || engine.is_some() {
+                return project(files.scoped_blocking(read, engine)?);
+            }
             let followup = CompletedActivity::from_completed(files.completed_capture(read)?)?;
             let Some(result) = followup.source().observation.activity_blocking_result() else {
                 return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
             };
             let parent = result.focus.parent.capture_ref();
-            read.select_activity_reference(&connection, parent)?;
+            read.select_activity_reference(parent)?;
             let original = CompletedActivity::from_completed(files.completed_capture(read)?)?;
             project(CompletedBlocking::new(original, followup, read.bytes_read)?)
         })
         .await
     }
 }
+
+impl Files {
+    fn scoped_blocking(
+        &mut self,
+        read: &mut CompletedCaptureRead,
+        engine: Option<culprit_core::ResolvedEngine>,
+    ) -> Result<CompletedBlocking> {
+        let (followup, followup_manifest) = self.authenticate_completed_capture(read)?;
+        read.select_activity_reference(parent_reference(&followup_manifest)?)?;
+        let (original, original_manifest) = self.authenticate_completed_capture(read)?;
+
+        if let Some(engine) = engine {
+            let access = culprit_core::EngineAccess::admitted(engine);
+            for manifest in [&followup_manifest, &original_manifest] {
+                let source = manifest.manifest.description.as_ref().ok_or_else(invalid)?;
+                access.require_owner(source.target.engine())?;
+            }
+        }
+
+        // Verify both seals before listing either body. Consume the same manifest bytes so their
+        // verification stays inside the cumulative budget and each manifest is charged only once.
+        let parent_request = std::mem::replace(
+            &mut read.request,
+            ReadRequest::ActivityLookup { observation_id: followup.identity.observation_id.clone() },
+        );
+        let followup = self.read_completed_payload(&followup, Some(followup_manifest), read)?;
+        read.request = parent_request;
+        let original = self.read_completed_payload(&original, Some(original_manifest), read)?;
+        CompletedBlocking::new(
+            CompletedActivity::from_completed(original)?,
+            CompletedActivity::from_completed(followup)?,
+            read.bytes_read,
+        )
+    }
+}
+
+pub(super) fn parent_reference(manifest: &super::artifacts::AuthenticatedManifest) -> Result<DiagnosticCaptureRef> {
+    manifest
+        .manifest
+        .description
+        .as_ref()
+        .and_then(|source| source.observation.activity_blocking_result())
+        .map(|result| result.focus.parent.capture_ref())
+        .ok_or_else(|| locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+}
+
 fn invalid() -> culprit_core::Error {
     DeliveryProblem::Integrity.error()
 }

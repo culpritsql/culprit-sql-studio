@@ -1,4 +1,5 @@
 //! Streaming proof of the exact files a journal commit or replay will reference.
+use super::saved_binding::{ManifestRead, SavedBindingSeal, sealed_manifest_value};
 use super::{MANIFEST_LIMIT, journal::Capture, problem, storage};
 use crate::failure::{io_failure, io_failure_at};
 use culprit_core::locate_error;
@@ -15,6 +16,7 @@ const RECORD_FILE_ERRORS: RecordFileErrors = RecordFileErrors { integrity, stora
 #[cfg(test)]
 thread_local! {
     static VALIDATION_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static ARTIFACT_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(test)]
 pub(super) fn validation_count() -> usize {
@@ -39,7 +41,7 @@ impl ValidatedCapture {
 pub(super) fn manifest_observed(
     directory: &Path,
     observer: &mut dyn VerificationObserver,
-) -> Result<Option<(CollectionManifest, Vec<u8>)>> {
+) -> Result<Option<(ManifestRead, Vec<u8>)>> {
     observer.check()?;
     let path = directory.join("manifest.json");
     let input = match durable_fs::regular_file(&path) {
@@ -60,28 +62,43 @@ pub(super) fn manifest_observed(
     input.finish()?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "outbox.manifest.json_decodes"))?;
-    let manifest: CollectionManifest = serde_json::from_value(value.clone())
+    let manifest: ManifestRead = serde_json::from_value(value.clone())
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.shape_decodes"))?;
-    if serde_json::to_value(&manifest).map_err(|_| locate_error!(integrity(), "outbox.manifest.shape_encodes"))?
-        != value
-    {
+    if sealed_manifest_value(&manifest)? != value {
         return Err(locate_error!(integrity(), "outbox.manifest.canonical"));
     }
     Ok(Some((manifest, bytes)))
 }
 
 pub(super) fn validate(directory: &Path, capture: &Capture, destination: Option<&Path>) -> Result<ValidatedCapture> {
-    validate_observed(directory, capture, destination, &mut NoObservation)
+    validate_observed(directory, capture, destination, None, &mut NoObservation)
 }
 
 pub(super) fn validate_observed(
     directory: &Path,
     capture: &Capture,
     destination: Option<&Path>,
+    expected_seal: Option<&str>,
     observer: &mut dyn VerificationObserver,
 ) -> Result<ValidatedCapture> {
     #[cfg(test)]
     VALIDATION_COUNT.with(|count| count.set(count.get() + 1));
+    let manifest = read_authenticated_manifest(directory, capture, expected_seal, observer)?;
+    validate_authenticated_payload(directory, capture, manifest, destination, observer)
+}
+
+pub(super) struct AuthenticatedManifest {
+    pub manifest: CollectionManifest,
+    pub bytes: Vec<u8>,
+    pub digest: String,
+}
+
+pub(super) fn read_authenticated_manifest(
+    directory: &Path,
+    capture: &Capture,
+    expected_seal: Option<&str>,
+    observer: &mut dyn VerificationObserver,
+) -> Result<AuthenticatedManifest> {
     observer.check()?;
     if !std::fs::symlink_metadata(directory)
         .map_err(|io| io_failure_at(locate_error!(integrity(), "outbox.artifacts.directory_metadata"), &io, directory))?
@@ -90,6 +107,25 @@ pub(super) fn validate_observed(
     {
         return Err(locate_error!(integrity(), "outbox.artifacts.directory_type"));
     }
+    let (sealed, manifest_bytes) =
+        manifest_observed(directory, observer)?.ok_or_else(|| locate_error!(integrity(), "outbox.manifest.exists"))?;
+    SavedBindingSeal::require_matches(sealed.local_saved_binding.as_ref(), capture)?;
+    let manifest_digest = digest(&manifest_bytes);
+    if let Some(expected) = expected_seal.filter(|_| sealed.local_saved_binding.is_some()) {
+        super::journal::require_manifest_digest(Some(expected), &manifest_digest)?;
+    }
+    Ok(AuthenticatedManifest { manifest: sealed.manifest, bytes: manifest_bytes, digest: manifest_digest })
+}
+
+pub(super) fn validate_authenticated_payload(
+    directory: &Path,
+    capture: &Capture,
+    authenticated: AuthenticatedManifest,
+    destination: Option<&Path>,
+    observer: &mut dyn VerificationObserver,
+) -> Result<ValidatedCapture> {
+    let AuthenticatedManifest { manifest, bytes: manifest_bytes, digest: manifest_sha } = authenticated;
+    observer.check()?;
     let streams = capture.request.collection().streams();
     let mut names: HashSet<String> = streams.iter().map(|stream| stream.file_name().into()).collect();
     names.insert("manifest.json".into());
@@ -112,8 +148,6 @@ pub(super) fn validate_observed(
     if !names.is_empty() {
         return Err(locate_error!(integrity(), "outbox.artifacts.expected_files_present"));
     }
-    let (manifest, manifest_bytes) =
-        manifest_observed(directory, observer)?.ok_or_else(|| locate_error!(integrity(), "outbox.manifest.exists"))?;
     observer.manifest(&manifest)?;
     if manifest.format_version != EXPORT_FORMAT_VERSION {
         return Err(locate_error!(problem(OutboxProblem::UnsupportedFormat), "outbox.manifest.format"));
@@ -175,6 +209,8 @@ pub(super) fn validate_observed(
         if bytes > u64::from(manifest.request.budget.total_bytes) {
             return Err(locate_error!(integrity(), "outbox.artifacts.total_bytes_bounded"));
         }
+        #[cfg(test)]
+        ARTIFACT_OPENS.with(|count| count.set(count.get() + 1));
         crate::record_verification::verify_file(
             directory,
             file,
@@ -190,7 +226,6 @@ pub(super) fn validate_observed(
         return Err(locate_error!(integrity(), "outbox.manifest.references_match"));
     }
     observer.check()?;
-    let manifest_sha = digest(&manifest_bytes);
     bytes += manifest_bytes.len() as u64;
     Ok(ValidatedCapture {
         manifest,

@@ -38,13 +38,14 @@ async fn real_local_metadata_tool_inspects_success_failed_no_source_and_pending_
                 selection: CollectionSelection::plain_activity(),
                 budget: Default::default(),
             };
-            let lease = fixture.outbox.as_mut().unwrap().reserve("local-evidence", &request).await.unwrap();
+            let route = culprit_collector::analytical::test_support::fixture_capture_route("local-evidence");
+            let lease =
+                fixture.outbox.as_mut().unwrap().reserve_saved("local-evidence", &request, route).await.unwrap();
             let (error, pending) =
                 analyze(&server, &lease.identity().observation_id, LocalCaptureAnalysisKind::SourceOverhead).await;
-            assert!(!error);
-            assert_eq!(pending["source_overhead"]["kind"], "unavailable");
-            assert!(pending["seal"].is_null());
-            assert!(pending["source_overhead"].get("report").is_none());
+            assert!(error, "{pending}");
+            assert_eq!(pending["error"]["code"], "not_found");
+            assert!(pending.get("source_overhead").is_none());
             lease.finish().await.unwrap();
         }
     }

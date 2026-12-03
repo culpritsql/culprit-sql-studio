@@ -38,8 +38,10 @@ impl PreparedRange {
             .take(128 * 1024 + 1)
             .read_to_end(&mut native_manifest_bytes)
             .map_err(|io| io_failure(locate_error!(DeliveryProblem::Storage.error()), &io))?;
+        let recorded = serde_json::from_slice::<crate::outbox::saved_binding::ManifestRead>(&native_manifest_bytes)
+            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
         if native_manifest_bytes.len() > 128 * 1024
-            || serde_json::from_slice::<serde_json::Value>(&native_manifest_bytes)
+            || serde_json::to_value(&recorded.manifest)
                 .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
                 != serde_json::to_value(manifest).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?
         {

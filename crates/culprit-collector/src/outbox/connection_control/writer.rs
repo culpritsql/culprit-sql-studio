@@ -34,16 +34,24 @@ impl Files {
         let pending = read_pending(&self.journal.conn, &id)?.ok_or_else(|| locate_error!(integrity()))?;
         let snapshot = pending.snapshot.as_ref().ok_or_else(|| locate_error!(integrity()))?.clone();
         let request = request(&pending)?;
+        let binding = self.connection_output_binding(&snapshot.original)?;
         let reservation = match pending.output.as_ref() {
-            Some(output) => self.resume_connection_output(&request, output)?,
+            Some(output) => self.resume_connection_output(&request, output, binding.as_ref())?,
             None => {
-                let reservation = self.reserve(&pending.registration.target.name, &request)?;
+                let reservation =
+                    self.reserve_with_connection(&pending.registration.target.name, &request, None, binding.as_ref())?;
                 // The same reserve transaction already retained the exact output association before files exist.
                 reservation
             }
         };
         let identity = reservation.entry.identity.clone();
-        let mut files = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
+        let mut files = ObservationFiles::create_bound(
+            &reservation.directory,
+            request,
+            identity.clone(),
+            None,
+            crate::outbox::saved_binding::SavedBindingSeal::for_capture(&reservation.entry),
+        )?;
         files.describe(CollectionDescription {
             target: CollectionTarget::ConfiguredConnection(pending.registration.target),
             partition: SourcePartition::Target,
@@ -64,14 +72,29 @@ impl Files {
         self.finish(reservation)?;
         Ok(Some(identity))
     }
+
+    fn connection_output_binding(
+        &self,
+        original: &DiagnosticAttemptReceipt,
+    ) -> Result<Option<super::super::completed_capture::CaptureBinding>> {
+        let id = &original.capture.observation_id;
+        let capture = self.journal.capture(id)?;
+        if capture.identity != original.capture || self.journal.manifest_seal(id)? != original.manifest_sha256 {
+            return Err(locate_error!(integrity()));
+        }
+        self.inherited_binding([id.clone()])
+    }
+
     fn resume_connection_output(
         &mut self,
         request: &CollectionRequest,
         identity: &CaptureIdentity,
+        binding: Option<&super::super::completed_capture::CaptureBinding>,
     ) -> Result<Reservation> {
         let capture = self.journal.capture(&identity.observation_id)?;
         if capture.identity != *identity
             || capture.request != *request
+            || capture.binding.as_ref() != binding
             || capture.source_work != SourceWorkState::Quiescent
             || !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
             || self.archive_range(&identity.observation_id)?.is_some()

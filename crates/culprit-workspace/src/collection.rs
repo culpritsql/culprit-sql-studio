@@ -50,6 +50,13 @@ impl SourceFactory for AuthenticatedSource<'_> {
     fn investigation_intent(&self) -> Option<&culprit_core::telemetry::DiagnosticInvestigationIntent> {
         self.selection.admission().and_then(|admitted| admitted.investigation.as_ref())
     }
+    fn authorize_observation(&self) -> Result<()> {
+        if let Some(route) = self.configured_route {
+            self.workspace.connection_service().require_current_route(route)?;
+        }
+        Ok(())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         let admitted = self.selection.admission();
         if let Some(admitted) = admitted {
@@ -74,7 +81,14 @@ impl SourceFactory for AuthenticatedSource<'_> {
                 if !DiagnosticInvestigationLineage::from_intent(intent)?.matches_request(request) {
                     return Err(CollectionStop::SourceChanged.error());
                 }
-                let route = connections.saved_route(self.name)?;
+                let captured;
+                let route = match self.configured_route {
+                    Some(route) => route,
+                    None => {
+                        captured = connections.saved_route(self.name)?;
+                        &captured
+                    }
+                };
                 if !connections
                     .connection_registration_at_in(self.name, &route.stored, Some(self.workspace.roster()))?
                     .verify_builtin_safety(policy)?
@@ -82,7 +96,7 @@ impl SourceFactory for AuthenticatedSource<'_> {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 Some(SourceProfileAdmission::for_builtin(
-                    route.revision,
+                    route.revision.clone(),
                     policy.as_ref().clone(),
                     Some(scope.as_ref().clone()),
                     request.budget.clone(),
@@ -101,10 +115,19 @@ impl SourceFactory for AuthenticatedSource<'_> {
                     .await;
             }
             SourceSelection::Ordinary { admitted: Some(admitted) } => {
-                connections.provider_admitted_in(self.name, admitted, self.workspace.roster()).await?
+                if let Some(route) = self.configured_route {
+                    connections.provider_admitted_on(route, admitted, self.workspace.roster()).await?
+                } else {
+                    connections.provider_admitted_in(self.name, admitted, self.workspace.roster()).await?
+                }
             }
             SourceSelection::Ordinary { admitted: None } => {
-                std::sync::Arc::from(connections.provider_in(self.name, self.workspace.roster()).await?)
+                let provider = if let Some(route) = self.configured_route {
+                    connections.provider_at_route_in(route, self.workspace.roster()).await?
+                } else {
+                    connections.provider_in(self.name, self.workspace.roster()).await?
+                };
+                std::sync::Arc::from(provider)
             }
         };
         if let Some(admitted) = admitted {
@@ -294,8 +317,15 @@ impl Workspace {
             if investigation.as_ref().is_some_and(|owner| !owner.matches_request(&request)) {
                 return Err(CollectionStop::InvalidPage.error());
             }
+            let route = self.connection_service().saved_route(name)?.for_collection();
+            if admitted
+                .and_then(|source| source.route_revision.as_deref())
+                .is_some_and(|expected| expected != route.revision)
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
             if let Some(focus) = request.selection.focus() {
-                let (source, row) = outbox.diagnostic_evidence(&focus.parent).await?;
+                let (source, row) = outbox.diagnostic_evidence_for_saved(&focus.parent, &route.stored.id).await?;
                 let TelemetryRecord::Activity(original) = &row.record else {
                     return Err(CollectionStop::InvalidPage.error());
                 };
@@ -306,20 +336,22 @@ impl Workspace {
             if let Some(intent) = admitted.and_then(|admitted| admitted.investigation.as_ref())
                 && let culprit_core::telemetry::DiagnosticExecutionBinding::Shared { owner } = &intent.execution
             {
-                let (source, row) = outbox.diagnostic_evidence(owner).await?;
+                let (source, row) = outbox.diagnostic_evidence_for_saved(owner, &route.stored.id).await?;
                 if !intent.matches_shared_owner(&source, &row) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
             }
-            let route = self.connection_service().saved_route(name)?;
             let admission = SourceAdmission::acquire(self.collection_admission_path()).await?;
+            self.connection_service().require_current_route(&route)?;
             let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
                 && !request.collection().is_local_output()
                 && !request.selection.requires_authenticated_parent();
+            let binding =
+                culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
             let mut lease = if observe_connection {
-                outbox.reserve_connection(name, &request, &route.revision, route.stored.engine).await?
+                outbox.reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine).await?
             } else {
-                outbox.reserve(name, &request).await?
+                outbox.reserve_saved(name, &request, binding).await?
             };
             let directory = lease.directory().to_owned();
             let identity = lease.identity().clone();
@@ -330,7 +362,7 @@ impl Workspace {
                 admission: &admission,
                 observation_id: &identity.observation_id,
                 selection: SourceSelection::Ordinary { admitted },
-                configured_route: observe_connection.then_some(&route),
+                configured_route: Some(&route),
             };
             let capture_started = std::time::Instant::now();
             let result = capture::collect_diagnosed(
@@ -352,7 +384,10 @@ impl Workspace {
                 Ok(_) => culprit_core::telemetry::CollectorCaptureOutcome::Returned,
                 Err(error) => culprit_core::telemetry::CollectorCaptureOutcome::Failed { code: error.code },
             };
-            let finished = lease.finish_observed(outcome, capture_started.elapsed().as_secs_f64() * 1000.0).await;
+            let authority =
+                crate::connection::CaptureRoutePublication::new(self.connection_service().durable_routes(), route);
+            let finished =
+                lease.finish_observed_in(outcome, capture_started.elapsed().as_secs_f64() * 1000.0, authority).await;
             // Even failed collection/storage leaves an allocated identity. Only the exact existing manifest can
             // add its digest; an invalid artifact must not erase that identity or native shutdown uncertainty.
             attempt = Some(outbox.attempt_receipt(&identity, investigation.as_ref()).await?);

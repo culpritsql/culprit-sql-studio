@@ -8,7 +8,7 @@ async fn analyze(reader: &OutboxCaptureReader, id: &str) -> Result<LocalBlocking
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Blocking,

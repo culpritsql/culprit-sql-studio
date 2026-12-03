@@ -11,7 +11,7 @@ use culprit_core::{Result, telemetry::*};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use std::{collections::BTreeSet, path::Path};
 
-const JOURNAL_VERSION: i64 = 37;
+const JOURNAL_VERSION: i64 = 38;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 
@@ -23,6 +23,7 @@ pub(super) struct Journal {
 }
 #[derive(Clone)]
 pub(super) struct Capture {
+    pub binding: Option<super::completed_capture::CaptureBinding>,
     pub identity: CaptureIdentity,
     pub connection: String,
     pub request: CollectionRequest,
@@ -43,6 +44,13 @@ impl Capture {
             .and_then(|bytes| bytes.checked_add(self.request_bytes))
             .ok_or_else(|| locate_error!(problem(OutboxProblem::Capacity)))
     }
+}
+
+pub(super) fn require_manifest_digest(expected: Option<&str>, actual: &str) -> Result<()> {
+    if expected != Some(actual) {
+        return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.manifest_digest_matches"));
+    }
+    Ok(())
 }
 
 impl Journal {
@@ -76,12 +84,16 @@ impl Journal {
         tx.execute_batch(&format!("PRAGMA application_id={APPLICATION_ID};
           CREATE TABLE metadata(id TEXT PRIMARY KEY, limits_json TEXT NOT NULL, owner_epoch INTEGER NOT NULL, sequence INTEGER NOT NULL,diagnostic_gc_generation INTEGER NOT NULL CHECK(diagnostic_gc_generation>=0),original_history_complete INTEGER NOT NULL CHECK(original_history_complete IN(0,1)),original_history_generation INTEGER NOT NULL CHECK(original_history_generation>=0));
           CREATE TABLE captures(observation_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,sequence INTEGER NOT NULL,
-            connection TEXT NOT NULL,collection TEXT NOT NULL,request_json TEXT NOT NULL CHECK(length(CAST(request_json AS BLOB))<={MAX_REQUEST_BYTES}),state TEXT NOT NULL,
+            connection TEXT NOT NULL,
+            saved_id TEXT CHECK(length(saved_id) BETWEEN 1 AND 64),
+            saved_generation TEXT CHECK(length(saved_generation)=49),
+            collection TEXT NOT NULL,request_json TEXT NOT NULL CHECK(length(CAST(request_json AS BLOB))<={MAX_REQUEST_BYTES}),state TEXT NOT NULL,
             source_work TEXT NOT NULL,charged_bytes INTEGER NOT NULL CHECK(charged_bytes>=0),problem TEXT,quarantine_rule TEXT,
             manifest_sha TEXT,range_json TEXT,archive_range TEXT,archive_digest TEXT,
             connection_pending_json TEXT CHECK(length(CAST(connection_pending_json AS BLOB))<=69632),
             connection_empty_original INTEGER NOT NULL DEFAULT 0 CHECK(connection_empty_original IN(0,1)),
             connection_result_json TEXT CHECK(length(CAST(connection_result_json AS BLOB))<=69632),
+            CHECK(saved_id IS NOT NULL OR saved_generation IS NULL),
             CHECK(connection_pending_json IS NULL OR connection_result_json IS NULL), UNIQUE(epoch,sequence));
           CREATE TABLE batches(batch_id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES captures(observation_id),
             stream TEXT NOT NULL,file TEXT NOT NULL,sha TEXT NOT NULL,rows INTEGER NOT NULL,bytes INTEGER NOT NULL);
@@ -116,7 +128,27 @@ impl Journal {
     }
     pub(super) fn open(path: &Path, id: &str, owner: bool) -> Result<Self> {
         let inspection_lock = if owner { None } else { crate::journal_open::inspection_lock(path) };
+        Self::open_with_inspection(path, id, owner, inspection_lock, false)
+    }
+
+    /// Scoped denials must not acquire the outbox's owner or inspection lock.
+    pub(super) fn open_scoped(path: &Path, id: &str) -> Result<Self> {
+        Self::open_with_inspection(path, id, false, None, true)
+    }
+
+    fn open_with_inspection(
+        path: &Path,
+        id: &str,
+        owner: bool,
+        inspection_lock: Option<std::fs::File>,
+        scoped: bool,
+    ) -> Result<Self> {
         let preflight = crate::journal_open::read_only(path, owner || inspection_lock.is_some(), storage)?;
+        if scoped {
+            preflight
+                .busy_timeout(std::time::Duration::ZERO)
+                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        }
         let version: i64 = preflight
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -134,7 +166,9 @@ impl Journal {
         } else {
             preflight
         };
-        configure_connection(&conn)?;
+        if !scoped {
+            configure_connection(&conn)?;
+        }
         let identities: u32 = conn
             .query_row("SELECT count(*) FROM metadata", [], |row| row.get(0))
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
@@ -160,6 +194,7 @@ impl Journal {
         request: &CollectionRequest,
         owner_epoch: &mut Option<i64>,
         control: Option<&super::connection_control::Registration>,
+        binding: Option<&super::completed_capture::CaptureBinding>,
     ) -> Result<Capture> {
         let request_json = encode_request(request)?;
         let request_bytes = request_json.len() as u64;
@@ -229,9 +264,9 @@ impl Journal {
         } else {
             SourceWorkState::NotStarted
         };
-        tx.execute("INSERT INTO captures(observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,collection)
-          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![identity.observation_id,epoch,sequence,connection,request_json,
-            encode(&OutboxCaptureState::Capturing)?,encode(&source_work)?,bytes_to_sql(charge)?,encode(&request.collection())?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.execute("INSERT INTO captures(observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,collection,saved_id,saved_generation)
+          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![identity.observation_id,epoch,sequence,connection,request_json,
+            encode(&OutboxCaptureState::Capturing)?,encode(&source_work)?,bytes_to_sql(charge)?,encode(&request.collection())?,binding.map(|r| r.id.as_str()),binding.and_then(|r| r.generation.as_deref())]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         if let Some(control) = control {
             tx.execute(
                 "UPDATE captures SET connection_pending_json=?1 WHERE observation_id=?2",
@@ -241,14 +276,7 @@ impl Journal {
             super::connection_control::pin(&tx, &identity.observation_id)?;
         }
         super::connection_control::allocated_output(&tx, request, &identity)?;
-        let mut prerequisites = std::collections::BTreeSet::new();
-        if let Some(focus) = DiagnosticFocus::from_selection(&request.selection) {
-            prerequisites.extend(focus.references().map(|reference| reference.capture.observation_id.clone()));
-        }
-        if let Some(activity) = super::mssql::task_activity(&request.selection) {
-            prerequisites.insert(activity.capture.observation_id.clone());
-        }
-        for parent in prerequisites {
+        for parent in super::saved_binding::prerequisites(&request.selection) {
             tx.execute(
                 "INSERT INTO diagnostic_pins VALUES(?1,?2)",
                 params![format!("focus:{}", identity.observation_id), parent],
@@ -258,6 +286,7 @@ impl Journal {
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         *owner_epoch = Some(epoch);
         Ok(Capture {
+            binding: binding.cloned(),
             identity,
             connection: connection.into(),
             request: request.clone(),
@@ -269,11 +298,23 @@ impl Journal {
             request_bytes,
         })
     }
+    pub(super) fn capture_owner(&self, observation_id: &str, id: &str, revision: Option<&str>) -> Result<()> {
+        let matches: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM captures WHERE observation_id=?1 AND saved_id=?2 AND (?3 IS NULL OR saved_generation=?3))",
+            params![observation_id, id, revision],
+            |row| row.get(0),
+        ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        if !matches {
+            return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
+        }
+        Ok(())
+    }
+
     pub(super) fn capture(&self, id: &str) -> Result<Capture> {
         if !valid_id(id) {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
-        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule FROM captures WHERE observation_id=?1").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut stmt=self.conn.prepare("SELECT epoch,sequence,connection,request_json,state,source_work,charged_bytes,problem,quarantine_rule,saved_id,saved_generation FROM captures WHERE observation_id=?1").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut rows = stmt.query([id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let row = rows
             .next()
@@ -298,7 +339,13 @@ impl Journal {
         } else {
             None
         };
+        let saved_id: Option<String> =
+            row.get(9).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let saved_generation: Option<String> =
+            row.get(10).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let binding = saved_id.map(|id| super::completed_capture::CaptureBinding { id, generation: saved_generation });
         Ok(Capture {
+            binding,
             identity: CaptureIdentity {
                 observation_id: id.into(),
                 revision: Some(CaptureRevision {
@@ -352,6 +399,7 @@ impl Journal {
     ) -> Result<Transaction<'a>> {
         let current = self.capture(&capture.identity.observation_id)?;
         if current.identity != capture.identity
+            || current.binding != capture.binding
             || current.state != OutboxCaptureState::Capturing
             || current.source_work != SourceWorkState::Quiescent
         {
@@ -409,20 +457,14 @@ impl Journal {
         }
         Ok(tx)
     }
+    pub(super) fn manifest_seal(&self, id: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT manifest_sha FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage(), "outbox.receipt.manifest_digest_read"), &sqlite))
+    }
     pub(super) fn check_receipt(&self, capture: &Capture, validated: &ValidatedCapture) -> Result<()> {
-        let stored: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT manifest_sha FROM captures WHERE observation_id=?1",
-                [&capture.identity.observation_id],
-                |row| row.get(0),
-            )
-            .map_err(|sqlite| {
-                sqlite_failure(locate_error!(storage(), "outbox.receipt.manifest_digest_read"), &sqlite)
-            })?;
-        if stored.as_deref() != Some(&validated.manifest_sha) {
-            return Err(locate_error!(problem(OutboxProblem::Integrity), "outbox.receipt.manifest_digest_matches"));
-        }
+        let stored = self.manifest_seal(&capture.identity.observation_id)?;
+        require_manifest_digest(stored.as_deref(), &validated.manifest_sha)?;
         let mut stmt = self
             .conn
             .prepare("SELECT batch_id,stream,file,sha,rows,bytes FROM batches WHERE observation_id=?1 ORDER BY stream")

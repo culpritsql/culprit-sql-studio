@@ -13,6 +13,13 @@ use std::{
     },
 };
 
+/// A synthetic saved route for the shared offline originals. Each test can supply a real saved route instead.
+pub const FIXTURE_ROUTE_GENERATION: &str = "185da8315d3f53df590a4175edb59a52-0000000000000001";
+
+pub fn fixture_capture_route(id: &str) -> crate::outbox::CaptureRoute<'_> {
+    crate::outbox::CaptureRoute { id, generation: FIXTURE_ROUTE_GENERATION }
+}
+
 /// The source closes before this fixture exposes a durable result; retaining the fixture retains its temporary files.
 pub struct LocalCaptureFixture {
     pub outbox: Option<Outbox>,
@@ -205,6 +212,14 @@ impl LocalCaptureFixture {
         Self::source_acquisition_for("local-evidence", case).await
     }
     pub async fn source_acquisition_for(connection: &str, case: SourceAcquisitionCase) -> Self {
+        Self::source_acquisition_on(connection, case, Some(fixture_capture_route(connection))).await
+    }
+
+    pub async fn source_acquisition_on(
+        connection: &str,
+        case: SourceAcquisitionCase,
+        route: Option<crate::outbox::CaptureRoute<'_>>,
+    ) -> Self {
         let source = culprit_evidence::analytical::test_support::page_server_read_evidence_cases().remove(0).source;
         let records = vec![];
         let temporary = tempfile::tempdir().unwrap();
@@ -223,7 +238,7 @@ impl LocalCaptureFixture {
                 SourceShutdown::Quiescent
             },
             Some(case),
-            connection,
+            (connection, route),
         )
         .await;
         Self { outbox: Some(outbox), directory, capture_directory, manifest, _temporary: temporary }
@@ -262,10 +277,48 @@ impl LocalCaptureFixture {
     }
 
     async fn capture_with_synthesis(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        shutdown: SourceShutdown,
+        automatic: Option<&crate::synthesis::AutomaticSynthesis>,
+    ) -> Self {
+        Self::capture_on(
+            source,
+            records,
+            shutdown,
+            automatic,
+            fixture_capture_route("local-evidence"),
+            fixture_capture_route("local-evidence"),
+        )
+        .await
+    }
+
+    pub async fn with_shutdown_on(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        shutdown: SourceShutdown,
+        route: crate::outbox::CaptureRoute<'_>,
+    ) -> Self {
+        Self::capture_on(source, records, shutdown, None, route, route).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn activity_with_bound_parent(
+        source: CollectionDescription,
+        rows: Vec<TelemetryRecord>,
+        child: crate::outbox::CaptureRoute<'_>,
+        parent: crate::outbox::CaptureRoute<'_>,
+    ) -> Self {
+        Self::capture_on(source, rows, SourceShutdown::Quiescent, None, child, parent).await
+    }
+
+    async fn capture_on(
         mut source: CollectionDescription,
         records: Vec<TelemetryRecord>,
         shutdown: SourceShutdown,
         automatic: Option<&crate::synthesis::AutomaticSynthesis>,
+        route: crate::outbox::CaptureRoute<'_>,
+        parent_route: crate::outbox::CaptureRoute<'_>,
     ) -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let directory = temporary.path().join("outbox");
@@ -276,9 +329,18 @@ impl LocalCaptureFixture {
                     .unwrap();
             outbox.register_automatic_synthesis(automatic, operation.handle(), ()).await.unwrap();
         }
-        retain_focused_parent(&mut outbox, &mut source).await;
+        retain_focused_parent_on(&mut outbox, &mut source, parent_route).await;
         let selection = selection(&source);
-        let (capture_directory, manifest) = collect_original(&mut outbox, source, records, selection, shutdown).await;
+        let (capture_directory, manifest) = collect_original_mode(
+            &mut outbox,
+            source,
+            records,
+            selection,
+            shutdown,
+            None,
+            ("local-evidence", Some(route)),
+        )
+        .await;
         Self { outbox: Some(outbox), directory, capture_directory, manifest, _temporary: temporary }
     }
 
@@ -416,7 +478,16 @@ async fn collect_original(
     selection: CollectionSelection,
     shutdown: SourceShutdown,
 ) -> (PathBuf, CollectionManifest) {
-    collect_original_mode(outbox, source, records, selection, shutdown, None, "local-evidence").await
+    collect_original_mode(
+        outbox,
+        source,
+        records,
+        selection,
+        shutdown,
+        None,
+        ("local-evidence", Some(fixture_capture_route("local-evidence"))),
+    )
+    .await
 }
 async fn collect_original_mode(
     outbox: &mut Outbox,
@@ -425,7 +496,7 @@ async fn collect_original_mode(
     selection: CollectionSelection,
     shutdown: SourceShutdown,
     acquisition: Option<SourceAcquisitionCase>,
-    connection: &str,
+    (connection, route): (&str, Option<crate::outbox::CaptureRoute<'_>>),
 ) -> (PathBuf, CollectionManifest) {
     let request = CollectionRequest {
         subject: match &source.target {
@@ -438,7 +509,11 @@ async fn collect_original_mode(
     };
     let closed = Arc::new(AtomicBool::new(false));
     let factory = OriginalSource { source, records, shutdown, closed: closed.clone(), acquisition };
-    let mut lease = outbox.reserve(connection, &request).await.unwrap();
+    let mut lease = match route {
+        Some(route) => outbox.reserve_saved(connection, &request, route).await,
+        None => outbox.reserve(connection, &request).await,
+    }
+    .unwrap();
     let capture_directory = lease.directory().to_owned();
     let result = capture::collect(
         &culprit_read::admission::SourceGate::default(),
@@ -470,6 +545,14 @@ async fn collect_original_mode(
 /// Controlled focused rows acquire their real prerequisite before the selected capture is sealed. This is a
 /// local ownership fixture, not native execution/cost qualification or a replacement source of actor identity.
 async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescription) {
+    retain_focused_parent_on(outbox, source, fixture_capture_route("local-evidence")).await
+}
+
+async fn retain_focused_parent_on(
+    outbox: &mut Outbox,
+    source: &mut CollectionDescription,
+    route: crate::outbox::CaptureRoute<'_>,
+) {
     let focus = match &mut source.observation {
         SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
             &mut result.focus
@@ -515,12 +598,14 @@ async fn retain_focused_parent(outbox: &mut Outbox, source: &mut CollectionDescr
             coverage: StateSourceCoverage::observed(focus.source.clone(), 1, false),
         }),
     };
-    let (directory, manifest) = collect_original(
+    let (directory, manifest) = collect_original_mode(
         outbox,
         original,
         vec![TelemetryRecord::from(focus.original.clone())],
         CollectionSelection::plain_activity(),
         SourceShutdown::Quiescent,
+        None,
+        ("local-evidence", Some(route)),
     )
     .await;
     assert_eq!(manifest.status, CollectionStatus::Complete);

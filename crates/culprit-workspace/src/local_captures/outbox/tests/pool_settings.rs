@@ -5,7 +5,7 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -63,7 +63,7 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
     assert!(
         reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

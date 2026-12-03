@@ -9,7 +9,7 @@ async fn analyze(
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(

@@ -112,7 +112,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let calls = Arc::new(AtomicUsize::new(0));
         let workspace = workspace(&fixture, calls.clone(), None);
-        let reader = OutboxCaptureReader::delivery(
+        let reader = OutboxLocalCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
         )
@@ -123,11 +123,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
             &workspace,
             &args(&[]).unwrap(),
             &reader,
-            CapturedOriginal {
-                attach: mssql::captured_action,
-                observation_id: &fixture.manifest.capture.observation_id,
-                analysis: kind,
-            },
+            CapturedOriginal { observation_id: &fixture.manifest.capture.observation_id, analysis: kind },
             &cancellation,
         )
         .await
@@ -158,7 +154,7 @@ fn captured_scan_concrete_controllers_and_completed_outputs_are_bounded_before_n
             |(workspace, args, reader, original, cancel, observation): (
                 &'static Workspace,
                 &'static crate::ScanArgs,
-                &'static dyn LocalCaptureReader,
+                &'static dyn LocalCaptureIdReader,
                 CapturedOriginal<'static>,
                 &'static CollectionCancellation,
                 culprit_core::ProviderOperationObservation,

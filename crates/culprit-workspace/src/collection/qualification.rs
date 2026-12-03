@@ -204,6 +204,12 @@ impl NativeQualificationSource for LiveIssuer<'_> {
             configured_route: None,
         })
     }
+    fn saved_route(&self) -> Option<culprit_collector::outbox::CaptureRoute<'_>> {
+        Some(culprit_collector::outbox::CaptureRoute {
+            id: &self.route.stored.id,
+            generation: &self.route.stored.generation,
+        })
+    }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision> {
         self.workspace.connection_service().require_current_route(&self.route)?;
         let decision =

@@ -6,7 +6,7 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
@@ -85,10 +85,31 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
         selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
-    let lease = outbox.reserve("local-evidence", &request).await.unwrap();
+    let lease = outbox
+        .reserve_saved(
+            "local-evidence",
+            &request,
+            culprit_collector::analytical::test_support::fixture_capture_route("local-evidence"),
+        )
+        .await
+        .unwrap();
     let id = lease.identity().observation_id.clone();
-    let reader = OutboxCaptureReader::directory(path, Default::default()).unwrap();
-    let result = analyze(&reader, "local-evidence", &id).await.unwrap();
+    let reader = OutboxCaptureReader::directory(path.clone(), Default::default()).unwrap();
+    assert!(capture_scope_denied(&analyze(&reader, "local-evidence", &id).await.unwrap_err()));
+    let local = OutboxLocalCaptureReader::directory(path, Default::default()).unwrap();
+    let guard = OperationGuard::new(local.timeout()).unwrap();
+    let result = local
+        .analyze(LocalCaptureByIdRequest {
+            connection: "local-evidence",
+            connection_id: "local-evidence",
+            observation_id: &id,
+            analysis: LocalCaptureAnalysisKind::SourceOverhead,
+            operation: guard.handle(),
+        })
+        .await
+        .unwrap()
+        .into_analysis();
+    let LocalCapturedAnalysis::SourceOverhead(result) = result else { panic!("the requested metadata") };
     assert!(result.original().is_none());
     assert!(matches!(result.report(),HistoricalSourceOverhead::Unavailable{reason}
         if reason==&culprit_core::t!("view.source_overhead.initial_missing")));
@@ -108,7 +129,7 @@ async fn cancellation_at_projection_withdraws_publication_and_keeps_the_same_gat
     }));
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,

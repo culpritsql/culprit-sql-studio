@@ -4,7 +4,7 @@ use culprit_core::{
     limits::OperationHandle,
     telemetry::{CollectionStop, DeliveryProblem},
 };
-use culprit_workspace::{LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis};
+use culprit_workspace::{LocalCaptureAnalysisKind, LocalCapturedAnalysis};
 
 mod blocking;
 mod context;
@@ -60,14 +60,15 @@ impl CulpritMcp {
         receipt.admit()?;
         let source = self.start_agent_read(&args.connection)?;
         let result = reader
-            .analyze(LocalCaptureRequest {
-                connection: &args.connection,
-                route: Some(source.local_capture_route()),
-                observation_id: &args.observation_id,
-                operation: operation.clone(),
-                analysis: args.analysis,
-            })
-            .await;
+            .analyze_authorized(source.local_capture_request(&args.observation_id, args.analysis, operation.clone()))
+            .await
+            .map_err(|error| {
+                if culprit_workspace::capture_scope_denied(&error) {
+                    hidden_connection(&args.connection)
+                } else {
+                    error
+                }
+            });
         let analysis = self.authorized_result(&source, &args.connection, result)?;
         if analysis.kind() != args.analysis {
             return Err(DeliveryProblem::InvalidContract.error().into());

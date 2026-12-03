@@ -18,6 +18,9 @@ use crate::{
 mod discovery;
 mod route;
 #[cfg(feature = "collector")]
+pub(crate) use route::CaptureRoutePublication;
+
+#[cfg(feature = "collector")]
 pub(crate) use route::revision as native_revision_for;
 pub(crate) use route::{RouteStore, SavedRoute};
 
@@ -1077,9 +1080,9 @@ impl Connections<'_> {
 
     async fn spec_at_route_in(&self, route: &SavedRoute, engine: Option<ResolvedEngine>) -> Result<ConnectionSpec> {
         self.require_current_route(route)?;
-        let spec = self.saved_spec_in(&route.name, &route.stored, route.stored.ssh.clone(), engine).await?;
+        let spec = self.saved_spec_in(&route.name, &route.stored, route.stored.ssh.clone(), engine).await;
         self.require_current_route(route)?;
-        Ok(spec)
+        spec
     }
     pub(crate) async fn normal_provider_on(
         &self,
@@ -1105,8 +1108,7 @@ impl Connections<'_> {
     pub(crate) async fn provider_at_route_in(&self, route: &SavedRoute, roster: &Roster) -> Result<Box<dyn Provider>> {
         self.require_current_route(route)?;
         let engine = roster.require(&route.stored.engine)?;
-        let spec = self.saved_spec_in(&route.name, &route.stored, route.stored.ssh.clone(), Some(engine)).await?;
-        self.require_current_route(route)?;
+        let spec = self.spec_at_route_in(route, Some(engine)).await?;
         self.open_provider_in(&spec, engine)
     }
     #[cfg(feature = "collector")]
@@ -1119,8 +1121,7 @@ impl Connections<'_> {
     ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
         self.require_current_route(route)?;
         let engine = roster.require(&route.stored.engine)?;
-        let spec = self.saved_spec_in(&route.name, &route.stored, route.stored.ssh.clone(), Some(engine)).await?;
-        self.require_current_route(route)?;
+        let spec = self.spec_at_route_in(route, Some(engine)).await?;
         registration.qualification_source(&spec, request)
     }
 
@@ -1147,19 +1148,40 @@ impl Connections<'_> {
         route_change_test::after_snapshot();
         let current = self.route_revision(name)?;
         let revision = self.revision_for(name, &stored)?;
-        if admission.route_revision.as_deref().is_some_and(|expected| expected != revision) || current != revision {
+        if current != revision {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
+        let route = SavedRoute {
+            name: name.into(),
+            stored,
+            revision,
+            changed: |_| culprit_core::telemetry::CollectionStop::SourceChanged.error(),
+            required_access: None,
+        };
+        self.provider_admitted_on(&route, admission, roster).await
+    }
+
+    #[cfg(feature = "collector")]
+    pub(crate) async fn provider_admitted_on(
+        &self,
+        route: &SavedRoute,
+        admission: &culprit_collector::fleet::FleetSourceAdmission,
+        roster: &Roster,
+    ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
-        let (spec, engine) = tokio::time::timeout_at(admission.window.start_before(), async {
-            let engine = Some(roster.require(&stored.engine)?);
-            let spec = self.saved_spec_in(name, &stored, stored.ssh.clone(), engine).await?;
-            Ok::<_, Error>((spec, engine))
-        })
-        .await
-        .map_err(|_| culprit_core::telemetry::CollectionStop::TimedOut.error())??;
+        let mut route = route.clone();
+        route.changed = |_| culprit_core::telemetry::CollectionStop::SourceChanged.error();
+        self.require_current_route(&route)?;
+        if admission.route_revision.as_deref().is_some_and(|expected| expected != route.revision) {
+            return Err((route.changed)(&route.name));
+        }
+        let engine = roster.require(&route.stored.engine)?;
+        let spec =
+            tokio::time::timeout_at(admission.window.start_before(), self.spec_at_route_in(&route, Some(engine))).await;
+        self.require_current_route(&route)?;
+        let spec = spec.map_err(|_| culprit_core::telemetry::CollectionStop::TimedOut.error())??;
         admission.window.check_start()?;
-        self.open_or_reuse_provider(name, &revision, &spec, engine)
+        self.open_or_reuse_provider(&route.name, &route.revision, &spec, Some(engine))
     }
 
     async fn provider_from_saved(

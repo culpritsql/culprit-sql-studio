@@ -45,17 +45,29 @@ pub(crate) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 pub(crate) struct ObservationFiles {
     directory: PathBuf,
     pub(crate) manifest: CollectionManifest,
+    local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
     references: ObservationReferences,
 }
 
 impl ObservationFiles {
+    #[cfg(test)]
     pub(crate) fn create(
         directory: &Path,
         request: CollectionRequest,
         capture: CaptureIdentity,
         investigation: Option<DiagnosticInvestigationLineage>,
+    ) -> Result<Self> {
+        Self::create_bound(directory, request, capture, investigation, None)
+    }
+
+    pub(crate) fn create_bound(
+        directory: &Path,
+        request: CollectionRequest,
+        capture: CaptureIdentity,
+        investigation: Option<DiagnosticInvestigationLineage>,
+        local_saved_binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
         if investigation.as_ref().is_some_and(|lineage| !lineage.matches_request(&request)) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
@@ -63,6 +75,7 @@ impl ObservationFiles {
         let streams = request.collection().streams();
         let mut writer = Self {
             directory: directory.into(),
+            local_saved_binding,
             manifest: CollectionManifest {
                 format_version: EXPORT_FORMAT_VERSION,
                 capture: capture.clone(),
@@ -436,7 +449,11 @@ impl ObservationFiles {
         self.publish_manifest(&self.manifest_bytes()?)
     }
     fn manifest_bytes(&self) -> Result<Vec<u8>> {
-        durable_fs::json_bytes(&self.manifest, MAX_MANIFEST_BYTES).map_err(|_| locate_error!(file_error()))
+        let manifest = crate::outbox::saved_binding::ManifestWithBinding {
+            manifest: &self.manifest,
+            local_saved_binding: self.local_saved_binding.as_ref(),
+        };
+        durable_fs::json_bytes(&manifest, MAX_MANIFEST_BYTES).map_err(|_| locate_error!(file_error()))
     }
     fn publish_manifest(&self, bytes: &[u8]) -> Result<()> {
         let path = self.directory.join("manifest.json");

@@ -55,12 +55,13 @@ impl ObservationReader for Reader {
 }
 
 async fn retained_parent(path: &Path) -> (Outbox, ActivityWaitFocus, Arc<AtomicU32>) {
-    retained_parent_on_member(path, None).await
+    retained_parent_for_route(path, None, None).await
 }
 
-async fn retained_parent_on_member(
+async fn retained_parent_for_route(
     path: &Path,
     member: Option<SharedResourceIdentity>,
+    binding: Option<culprit_collector::outbox::CaptureRoute<'_>>,
 ) -> (Outbox, ActivityWaitFocus, Arc<AtomicU32>) {
     let mut outbox = Outbox::create(path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
@@ -98,7 +99,11 @@ async fn retained_parent_on_member(
             ..Default::default()
         },
     };
-    let mut lease = outbox.reserve("retained-baseline", &request).await.unwrap();
+    let mut lease = if let Some(binding) = binding {
+        outbox.reserve_saved("retained-baseline", &request, binding).await.unwrap()
+    } else {
+        outbox.reserve("retained-baseline", &request).await.unwrap()
+    };
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
     let manifest = capture::collect(
@@ -148,6 +153,19 @@ fn request(focus: ActivityWaitFocus) -> CollectionRequest {
     request.validate().unwrap();
     request
 }
+fn fixture_collection_route(workspace: &Workspace) -> crate::connection::SavedRoute {
+    let name = "fixture";
+    workspace
+        .add_connection_in(crate::NewConnection {
+            name: name.into(),
+            input: "mssql://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    workspace.connection_service().saved_route(name).unwrap()
+}
+
 fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {
     assert!(!workspace.collection_admission_path().exists(), "native admission must not begin");
     assert!(!workspace.source_gate.is_closed(), "refusing a focus must not fence unrelated future work");
@@ -155,12 +173,15 @@ fn assert_no_workspace_work(workspace: &Workspace, directory: &Path) {
 }
 
 #[tokio::test]
-async fn forged_original_clock_or_receipt_fails_before_missing_route_or_capture_admission() {
+async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before_native_work() {
     let root = tempfile::tempdir().unwrap();
-    let (mut outbox, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
-    assert_eq!(workspace.connection("missing-route").unwrap_err().code, ErrorCode::NotFound);
+    let route = fixture_collection_route(&workspace);
+    let binding =
+        culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+    let (mut outbox, focus, native_calls) =
+        retained_parent_for_route(&root.path().join("outbox"), None, Some(binding)).await;
     for changed in ["original", "native-clock", "receipt"] {
         let mut forged = focus.clone();
         match changed {
@@ -171,7 +192,7 @@ async fn forged_original_clock_or_receipt_fails_before_missing_route_or_capture_
         }
         assert!(forged.is_valid(), "{changed} is structurally valid but not the retained original");
         let error = workspace
-            .collect_into_outbox("missing-route", request(forged), &mut outbox, &CollectionCancellation::default())
+            .collect_into_outbox(&route.name, request(forged), &mut outbox, &CollectionCancellation::default())
             .await
             .unwrap_err();
         assert!(
@@ -182,7 +203,8 @@ async fn forged_original_clock_or_receipt_fails_before_missing_route_or_capture_
             ),
             "{changed}: {error:?}"
         );
-        assert_no_workspace_work(&workspace, &workspace_path);
+        assert!(!workspace.collection_admission_path().exists());
+        assert!(!workspace.source_gate.is_closed());
         assert_eq!(outbox.status(10, None).await.unwrap().captures, 1, "{changed} must not reserve a capture");
         assert_eq!(native_calls.load(Ordering::SeqCst), 2);
     }

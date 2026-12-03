@@ -1,7 +1,7 @@
 //! Local byte authentication uses the existing Outbox owner. It never opens a database or grants cost approval.
 use super::{
     OutboxDelivery,
-    completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
+    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
     problem,
 };
 #[cfg(test)]
@@ -189,9 +189,9 @@ impl OutboxDelivery {
 
     /// The same worker owns lookup, authentication and projection under the caller's original operation.
     /// Its lifetime guard is released after exclusive Files access, including postcheck failure and unwind.
-    pub async fn with_completed_snapshot<T: Send + 'static>(
+    pub async fn with_completed_snapshot<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         dataset: SnapshotDataset,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
@@ -203,16 +203,16 @@ impl OutboxDelivery {
 
     /// An explicit logical analysis may accept several native datasets, authenticated by the same original worker.
     /// The nonempty selection must be unique and retain one stream layout; native scope and rows remain unchanged.
-    pub async fn with_completed_snapshots<T: Send + 'static>(
+    pub async fn with_completed_snapshots<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         datasets: &[SnapshotDataset],
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(CompletedSnapshot) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::snapshot_lookup(lookup, datasets, budget, operation)?;
+        let read = CompletedCaptureRead::snapshot_lookup(lookup.into(), datasets, budget, operation)?;
         self.with_completed_capture(read, worker_guard, move |completed| {
             project(CompletedSnapshot::from_completed(completed)?)
         })

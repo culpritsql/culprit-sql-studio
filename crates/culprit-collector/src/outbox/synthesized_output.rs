@@ -88,13 +88,23 @@ impl Files {
                 ..Default::default()
             },
         };
-        let reservation = self.reserve(input.primary().connection(), &request)?;
+        let binding = self.inherited_binding(
+            diagnosis.description.inputs.iter().map(|original| original.capture.capture.observation_id.clone()),
+        )?;
+        let reservation =
+            self.reserve_with_connection(input.primary().connection(), &request, None, binding.as_ref())?;
         let identity = reservation.entry.identity.clone();
         self.journal.conn.execute(
             "INSERT INTO synthesized_outputs(analysis_id,primary_observation_id,observation_id,output_digest,result_json) VALUES(?1,?2,?3,?4,NULL)",
             params![analysis_id, input.primary().original().capture.observation_id, identity.observation_id, output_digest],
         ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let mut files = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
+        let mut files = ObservationFiles::create_bound(
+            &reservation.directory,
+            request,
+            identity.clone(),
+            None,
+            crate::outbox::saved_binding::SavedBindingSeal::for_capture(&reservation.entry),
+        )?;
         let DerivedDiagnosis { description, incidents, findings, changes } = diagnosis;
         files.describe(CollectionDescription {
             target: input.primary().source().target.clone(),

@@ -1,7 +1,7 @@
 //! An original local history read has neither warehouse publication authority nor a live database owner.
 use super::{
     OutboxDelivery,
-    completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
+    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
@@ -114,16 +114,16 @@ impl OutboxDelivery {
     /// Lookup, queue and verification share the caller's original operation deadline. The journal supplies the
     /// actual receipt; a guessed capture ID cannot change its connection, original manifest or native scope.
     /// The lifetime guard stays with that worker until exclusive Files access has ended.
-    pub async fn with_completed_query_history<T: Send + 'static>(
+    pub async fn with_completed_query_history<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         selection: QueryHistoryReadKind,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(CompletedQueryHistory) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::query_history(lookup, selection, budget, operation)?;
+        let read = CompletedCaptureRead::query_history(lookup.into(), selection, budget, operation)?;
         self.with_completed_capture(read, worker_guard, move |completed| project(CompletedQueryHistory { completed }))
             .await
     }

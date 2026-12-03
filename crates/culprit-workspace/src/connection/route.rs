@@ -15,6 +15,12 @@ impl SavedRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }
 
+    #[cfg(feature = "collector")]
+    pub(crate) fn for_collection(mut self) -> Self {
+        self.changed = |_| culprit_core::telemetry::CollectionStop::SourceChanged.error();
+        self
+    }
+
     pub(crate) fn require_query(&mut self) {
         self.required_access = Some(crate::AgentAccess::Query);
     }
@@ -67,6 +73,33 @@ impl RouteStore {
             #[cfg(feature = "collector")]
             _qualifications: qualifications,
         })
+    }
+}
+
+#[cfg(feature = "collector")]
+pub(crate) struct CaptureRoutePublication {
+    routes: RouteStore,
+    route: SavedRoute,
+}
+
+#[cfg(feature = "collector")]
+impl CaptureRoutePublication {
+    pub(crate) fn new(routes: RouteStore, route: SavedRoute) -> Self {
+        Self { routes, route }
+    }
+
+    #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
+    pub(crate) fn recheck(&self) -> Result<()> {
+        let _current = self.routes.lock_current(&self.route)?;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "collector")]
+impl culprit_collector::outbox::CapturePublication for CaptureRoutePublication {
+    fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _current = self.routes.lock_current(&self.route)?;
+        capture()
     }
 }
 

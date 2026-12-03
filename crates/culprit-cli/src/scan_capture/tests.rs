@@ -12,7 +12,7 @@ use culprit_core::{
 };
 use culprit_evidence::analytical::test_support::MemoryClerkCase;
 use culprit_evidence::analytical::test_support::memory_clerk_evidence;
-use culprit_workspace::{LocalCaptureTask, NewConnection, ProviderRegistration};
+use culprit_workspace::{LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, ProviderRegistration};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -21,7 +21,6 @@ use tokio::sync::Notify;
 
 fn clerk_original(observation_id: &str) -> CapturedOriginal<'_> {
     CapturedOriginal {
-        attach: mssql::captured_action,
         observation_id,
         analysis: LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
@@ -156,6 +155,9 @@ fn workspace_with_incarnation(
             ..Default::default()
         })
         .unwrap();
+    culprit_workspace::store::Store::new(workspace.paths())
+        .update("local-evidence", |row| row.id = "local-evidence".into())
+        .unwrap();
     workspace
 }
 
@@ -245,11 +247,11 @@ struct AwaitedReader {
     release: Notify,
     settled: AtomicUsize,
 }
-impl LocalCaptureReader for AwaitedReader {
+impl LocalCaptureIdReader for AwaitedReader {
     fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(5)
     }
-    fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+    fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
         Box::pin(async move {
             self.started.notify_one();
             self.release.notified().await;
@@ -267,13 +269,8 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), None);
     let reader = AwaitedReader { started: Notify::new(), release: Notify::new(), settled: AtomicUsize::new(0) };
     let cancellation = CollectionCancellation::default();
-    let reading = read(
-        &workspace,
-        &reader,
-        "local-evidence",
-        clerk_original(&fixture.manifest.capture.observation_id),
-        &cancellation,
-    );
+    let route = workspace.capture_local_scan("local-evidence").unwrap();
+    let reading = read(&route, &reader, clerk_original(&fixture.manifest.capture.observation_id), &cancellation);
     let signal = async {
         reader.started.notified().await;
         Ok(())
@@ -290,14 +287,14 @@ async fn local_cli_cancellation_awaits_the_same_reader_and_preserves_unconfirmed
 }
 
 struct CompletedReader {
-    result: Mutex<Option<LocalCapturedAnalysis>>,
+    result: Mutex<Option<LocalCaptureById>>,
     cancellation_on_completion: CollectionCancellation,
 }
-impl LocalCaptureReader for CompletedReader {
+impl LocalCaptureIdReader for CompletedReader {
     fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(5)
     }
-    fn analyze<'a>(&'a self, _: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+    fn analyze<'a>(&'a self, _: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
         Box::pin(async move {
             self.cancellation_on_completion.cancel();
             Ok(self.result.lock().unwrap().take().unwrap())
@@ -305,24 +302,16 @@ impl LocalCaptureReader for CompletedReader {
     }
 }
 
-async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> culprit_workspace::LocalMemoryClerks {
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
-    let captured = read(
-        workspace,
-        &reader,
-        "local-evidence",
-        clerk_original(&fixture.manifest.capture.observation_id),
-        &CollectionCancellation::default(),
+async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> LocalCaptureById {
+    let reader = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
     )
-    .await
     .unwrap();
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured
-    else {
-        panic!("requested clerk original")
-    };
-    captured
+    let route = workspace.capture_local_scan("local-evidence").unwrap();
+    read(&route, &reader, clerk_original(&fixture.manifest.capture.observation_id), &CollectionCancellation::default())
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -333,9 +322,7 @@ async fn simultaneous_local_success_and_cancellation_cannot_enter_the_scan_facto
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(
-            original(&workspace, &fixture).await,
-        )))),
+        result: Mutex::new(Some(original(&workspace, &fixture).await)),
         cancellation_on_completion: cancellation.clone(),
     };
     let error = observed_captured_scan(
@@ -358,7 +345,11 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
-    let captured = original(&workspace, &fixture).await;
+    let captured = original(&workspace, &fixture).await.into_analysis();
+    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(captured)) = captured
+    else {
+        panic!("requested clerk original");
+    };
     let cancellation = CollectionCancellation::default();
     cancellation.cancel();
     let mut constructed = false;
@@ -385,9 +376,7 @@ async fn an_already_ready_signal_precedes_even_an_immediately_ready_local_origin
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let cancellation = CollectionCancellation::default();
     let reader = CompletedReader {
-        result: Mutex::new(Some(LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(
-            original(&workspace, &fixture).await,
-        )))),
+        result: Mutex::new(Some(original(&workspace, &fixture).await)),
         cancellation_on_completion: CollectionCancellation::default(),
     };
     let parsed = args(&[]).unwrap();
@@ -411,9 +400,11 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
     let pending = Arc::new(PendingScan::default());
     let calls = Arc::new(AtomicUsize::new(0));
     let workspace = workspace(&fixture, calls.clone(), Some(pending.clone()));
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+    )
+    .unwrap();
     let cancellation = CollectionCancellation::default();
     let parsed = args(&[]).unwrap();
     let action = observed_captured_scan(
@@ -479,7 +470,7 @@ async fn a_signal_delivery_error_does_not_replace_the_original_unconfirmed_reade
 async fn observed_captured_scan(
     workspace: &Workspace,
     args: &crate::ScanArgs,
-    reader: &dyn LocalCaptureReader,
+    reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
     cancellation: &CollectionCancellation,
 ) -> Result<Box<Report>> {
@@ -500,4 +491,114 @@ async fn observed_scan(workspace: &Workspace, args: &crate::ScanArgs) -> Result<
     let owner = workspace.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
     let result = super::scan(workspace, args, owner.operation()?).await;
     owner.finish_call(result).into_result()
+}
+
+#[tokio::test]
+async fn attaching_a_local_original_never_scans_a_replacement_alias() {
+    struct ReplaceAfterRead<'w> {
+        workspace: &'w Workspace,
+        reader: OutboxLocalCaptureReader,
+    }
+    impl LocalCaptureIdReader for ReplaceAfterRead<'_> {
+        fn timeout(&self) -> std::time::Duration {
+            self.reader.timeout()
+        }
+        fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
+            Box::pin(async move {
+                let selected = self.reader.analyze(request).await?;
+                self.workspace.replace_connection_in(NewConnection {
+                    name: "local-evidence".into(),
+                    input: "mssql://reader@replacement.example.test/orders".into(),
+                    engine: Some(Engine::Mssql),
+                    auth: Some(AuthKind::None),
+                    ..Default::default()
+                })?;
+                Ok(selected)
+            })
+        }
+    }
+
+    let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let workspace = workspace(&fixture, starts.clone(), None);
+    let reader = ReplaceAfterRead {
+        workspace: &workspace,
+        reader: OutboxLocalCaptureReader::delivery(
+            fixture.outbox.as_ref().unwrap().delivery(),
+            CompletedCaptureBudget::default(),
+        )
+        .unwrap(),
+    };
+    let result = observed_captured_scan(
+        &workspace,
+        &args(&[]).unwrap(),
+        &reader,
+        clerk_original(&fixture.manifest.capture.observation_id),
+        &CollectionCancellation::default(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert!(workspace.report_history("local-evidence").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_renamed_saved_id_can_still_attach_its_original() {
+    let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let workspace = workspace(&fixture, calls.clone(), None);
+    workspace.rename_connection("local-evidence", "renamed").unwrap();
+    let mut renamed = args(&[]).unwrap();
+    renamed.connection = "renamed".into();
+    let reader = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+    )
+    .unwrap();
+    let report = observed_captured_scan(
+        &workspace,
+        &renamed,
+        &reader,
+        clerk_original(&fixture.manifest.capture.observation_id),
+        &CollectionCancellation::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        culprit_core::facts::mssql::memory_clerks(&report.snapshot).unwrap().origin.capture.capture,
+        fixture.manifest.capture,
+    );
+}
+
+#[tokio::test]
+async fn a_local_original_cannot_be_attached_under_another_saved_id() {
+    let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let pending = Arc::new(PendingScan::default());
+    let workspace = workspace(&fixture, starts.clone(), Some(pending.clone()));
+    workspace
+        .add_connection_in(NewConnection {
+            name: "other".into(),
+            input: "Server=fixture.invalid;Database=fixture".into(),
+            engine: Some(Engine::Mssql),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let captured = original(&workspace, &fixture).await;
+    let other = workspace.capture_local_scan("other").unwrap();
+    assert_ne!(other.saved_id(), captured.saved_id());
+    let options = SnapshotOptions::default();
+    let attached = observe(&workspace, async |operation| other.attach(&options, None, captured, operation).await);
+    let error = tokio::select! {
+        _ = pending.started.notified() => panic!("a foreign original reached a native scan"),
+        result = tokio::time::timeout(std::time::Duration::from_secs(60), attached) => result.unwrap().unwrap_err(),
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(pending.factories.load(Ordering::SeqCst), 0);
 }

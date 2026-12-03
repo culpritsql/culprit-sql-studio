@@ -13,7 +13,7 @@ async fn snapshot(
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
             analysis: kind,
@@ -148,8 +148,8 @@ async fn neither_kind_can_relabel_another_dataset_or_borrow_a_different_saved_co
             Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
         );
         assert_eq!(
-            snapshot(&reader, id, "other-connection", kind).await.unwrap_err().detail,
-            Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture))
+            snapshot(&reader, id, "other-connection", kind).await.unwrap_err().code,
+            culprit_core::ErrorCode::NotFound
         );
         assert!(snapshot(&reader, id, "local-evidence", kind).await.is_ok());
     }

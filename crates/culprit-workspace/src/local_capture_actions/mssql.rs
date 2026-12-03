@@ -1,6 +1,41 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
 
+#[cfg(feature = "collector")]
+pub(super) fn capture_scan_evidence(captured: LocalCapturedAnalysis) -> Result<crate::scan::CapturedScanEvidence> {
+    use crate::MssqlCapturedAnalysis as Mssql;
+    use crate::scan::CapturedScanEvidence as Evidence;
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Kind;
+    use culprit_core::telemetry::MssqlChangeCaptureFamily;
+
+    match captured {
+        LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) => {
+            Evidence::managed_instance_resources(resources.into_read())
+        }
+        LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) => Evidence::memory_clerks(clerks.into_read()),
+        LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) => {
+            Evidence::hyperscale_log_components(components.into_read())
+        }
+        LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) => Evidence::pool_settings(pool.into_read()),
+        LocalCapturedAnalysis::Snapshot(snapshot) => match snapshot.report().kind() {
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::InstanceResources) => {
+                Evidence::numa_nodes(snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::Cdc) => {
+                Evidence::change_capture(MssqlChangeCaptureFamily::Cdc, snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::ChangeFeed) => {
+                Evidence::change_capture(MssqlChangeCaptureFamily::ChangeFeed, snapshot.into_read())
+            }
+            crate::LocalCaptureAnalysisKind::Mssql(Kind::TempdbMetadataMemory) => {
+                Evidence::tempdb_metadata_memory(snapshot.into_read())
+            }
+            _ => Err(DeliveryProblem::InvalidContract.error()),
+        },
+        _ => Err(DeliveryProblem::InvalidContract.error()),
+    }
+}
+
 impl Workspace {
     /// Reuse one exact authenticated Indexes original after the ordinary scan owner settles.
     pub async fn scan_with_captured_indexed_views(

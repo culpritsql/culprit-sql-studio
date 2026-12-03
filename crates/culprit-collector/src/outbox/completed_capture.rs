@@ -3,7 +3,7 @@ use super::{Files, OutboxDelivery, artifacts, problem, valid_id};
 use culprit_core::locate_error;
 use culprit_core::{Error, ErrorDetail, Result, limits::OperationHandle, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 const DEFAULT_ROWS: u32 = 10_000;
@@ -12,12 +12,101 @@ pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// One explicitly delegated local identity pair. The owning worker checks the original journal; this value
-/// establishes neither source ownership nor a database/member correlation by itself.
+/// The immutable saved connection and its exact generation at collection admission.
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureRoute<'a> {
+    pub id: &'a str,
+    pub generation: &'a str,
+}
+impl CaptureRoute<'_> {
+    pub(super) fn validate(self) -> Result<()> {
+        if self.id.is_empty()
+            || self.id.len() > 64
+            || self.id.starts_with('.')
+            || !self.id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+            || !valid_generation(self.generation)
+        {
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+        }
+        Ok(())
+    }
+}
+
+fn valid_generation(value: &str) -> bool {
+    let Some((incarnation, counter)) = value.split_once('-') else { return false };
+    incarnation.len() == 32
+        && incarnation.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        && counter.len() == 16
+        && counter.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        && u64::from_str_radix(counter, 16).is_ok_and(|value| value > 0)
+}
+
+/// A derived capture can have one owner without a single common generation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CaptureBinding {
+    pub id: String,
+    pub generation: Option<String>,
+}
+impl From<CaptureRoute<'_>> for CaptureBinding {
+    fn from(route: CaptureRoute<'_>) -> Self {
+        Self { id: route.id.into(), generation: Some(route.generation.into()) }
+    }
+}
+
+/// A trusted local lookup identifies a saved connection independently of the current revision.
 #[derive(Clone, Copy, Debug)]
 pub struct CompletedCaptureLookup<'a> {
-    pub connection: &'a str,
+    pub connection_id: &'a str,
     pub observation_id: &'a str,
+}
+
+/// An agent supplies the exact route that granted access. Aliases play no part in this comparison.
+#[derive(Clone, Copy, Debug)]
+pub struct ScopedCaptureLookup<'a> {
+    pub route: CaptureRoute<'a>,
+    pub observation_id: &'a str,
+}
+
+pub type CaptureReadAuthority = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct CaptureLookup<'a> {
+    owner: CaptureOwner<'a>,
+    observation_id: &'a str,
+    authority: Option<CaptureReadAuthority>,
+}
+#[derive(Clone, Copy, Debug)]
+enum CaptureOwner<'a> {
+    Local(&'a str),
+    Scoped(CaptureRoute<'a>),
+}
+impl<'a> From<CompletedCaptureLookup<'a>> for CaptureLookup<'a> {
+    fn from(lookup: CompletedCaptureLookup<'a>) -> Self {
+        Self {
+            owner: CaptureOwner::Local(lookup.connection_id),
+            observation_id: lookup.observation_id,
+            authority: None,
+        }
+    }
+}
+impl<'a> From<ScopedCaptureLookup<'a>> for CaptureLookup<'a> {
+    fn from(lookup: ScopedCaptureLookup<'a>) -> Self {
+        Self { owner: CaptureOwner::Scoped(lookup.route), observation_id: lookup.observation_id, authority: None }
+    }
+}
+impl CaptureLookup<'_> {
+    pub fn with_authority(mut self, authority: CaptureReadAuthority) -> Self {
+        self.authority = Some(authority);
+        self
+    }
+
+    fn binding(&self) -> (String, Option<String>) {
+        match self.owner {
+            CaptureOwner::Local(id) => (id.into(), None),
+            CaptureOwner::Scoped(route) => (route.id.into(), Some(route.generation.into())),
+        }
+    }
 }
 
 /// Independent storage-read allowance. These limits never change native collection or cost qualification.
@@ -95,18 +184,18 @@ impl ReadControl {
 
 pub(super) enum ReadRequest {
     Qualification { connection: String, attempt: DiagnosticAttemptReceipt, collection: TelemetryCollection },
-    SourceOverhead { connection: String, observation_id: String },
+    SourceOverhead { observation_id: String },
     Snapshot { attempt: DiagnosticAttemptReceipt, dataset: SnapshotDataset },
-    SnapshotLookup { connection: String, observation_id: String, datasets: Vec<SnapshotDataset> },
-    QueryHistory { connection: String, observation_id: String, selection: super::QueryHistoryReadKind },
-    ResourceSamples { connection: String, observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
-    DiagnosticsLookup { connection: String, observation_id: String },
-    ActivityLookup { connection: String, observation_id: String },
-    ActivityReference { connection: String, reference: DiagnosticCaptureRef },
+    SnapshotLookup { observation_id: String, datasets: Vec<SnapshotDataset> },
+    QueryHistory { observation_id: String, selection: super::QueryHistoryReadKind },
+    ResourceSamples { connection: Option<String>, observation_id: String, attempt: Option<DiagnosticAttemptReceipt> },
+    DiagnosticsLookup { observation_id: String },
+    ActivityLookup { observation_id: String },
+    ActivityReference { reference: DiagnosticCaptureRef },
     SynthesisReference { reference: DiagnosticCaptureRef },
 }
 impl ReadRequest {
-    fn observation_id(&self) -> &str {
+    pub(super) fn observation_id(&self) -> &str {
         match self {
             Self::Snapshot { attempt, .. } | Self::Qualification { attempt, .. } => &attempt.capture.observation_id,
             Self::SourceOverhead { observation_id, .. }
@@ -146,6 +235,8 @@ pub(super) struct CompletedCaptureRead {
     pub bytes_read: u64,
     selected_rows: u32,
     required_connection: Option<String>,
+    owner: Option<(String, Option<String>)>,
+    authority: Option<CaptureReadAuthority>,
 }
 impl CompletedCaptureRead {
     pub fn qualification(
@@ -167,15 +258,12 @@ impl CompletedCaptureRead {
         Ok(Self::new(request, ReadControl::Collection { cancellation, deadline }, budget))
     }
     pub fn source_overhead(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::SourceOverhead {
-                connection: lookup.connection.into(),
-                observation_id: lookup.observation_id.into(),
-            },
+            ReadRequest::SourceOverhead { observation_id: lookup.observation_id.into() },
             lookup,
             budget,
             operation,
@@ -183,13 +271,13 @@ impl CompletedCaptureRead {
     }
 
     pub fn resource_samples(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
             ReadRequest::ResourceSamples {
-                connection: lookup.connection.into(),
+                connection: None,
                 observation_id: lookup.observation_id.into(),
                 attempt: None,
             },
@@ -213,37 +301,31 @@ impl CompletedCaptureRead {
             .checked_add(budget.timeout)
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
         let request = ReadRequest::ResourceSamples {
-            connection: connection.into(),
+            connection: Some(connection.into()),
             observation_id: attempt.capture.observation_id.clone(),
             attempt: Some(attempt),
         };
         Ok(Self::new(request, ReadControl::Collection { cancellation, deadline }, budget))
     }
     pub fn diagnostics_lookup(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::DiagnosticsLookup {
-                connection: lookup.connection.into(),
-                observation_id: lookup.observation_id.into(),
-            },
+            ReadRequest::DiagnosticsLookup { observation_id: lookup.observation_id.into() },
             lookup,
             budget,
             operation,
         )
     }
     pub fn activity_lookup(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::ActivityLookup {
-                connection: lookup.connection.into(),
-                observation_id: lookup.observation_id.into(),
-            },
+            ReadRequest::ActivityLookup { observation_id: lookup.observation_id.into() },
             lookup,
             budget,
             operation,
@@ -251,13 +333,12 @@ impl CompletedCaptureRead {
     }
 
     /// Select the exact prerequisite without replacing the original deadline or cumulative row/byte counters.
-    pub fn select_activity_reference(&mut self, connection: &str, reference: DiagnosticCaptureRef) -> Result<()> {
+    pub fn select_activity_reference(&mut self, reference: DiagnosticCaptureRef) -> Result<()> {
         self.check()?;
-        validate_connection(connection)?;
         if !reference.is_valid() || !valid_id(&reference.capture.observation_id) {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
-        self.request = ReadRequest::ActivityReference { connection: connection.into(), reference };
+        self.request = ReadRequest::ActivityReference { reference };
         Ok(())
     }
     pub fn synthesis_reference(
@@ -316,17 +397,13 @@ impl CompletedCaptureRead {
     }
 
     pub fn query_history(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         selection: super::QueryHistoryReadKind,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         Self::lookup(
-            ReadRequest::QueryHistory {
-                connection: lookup.connection.into(),
-                observation_id: lookup.observation_id.into(),
-                selection,
-            },
+            ReadRequest::QueryHistory { observation_id: lookup.observation_id.into(), selection },
             lookup,
             budget,
             operation,
@@ -334,7 +411,7 @@ impl CompletedCaptureRead {
     }
 
     pub fn snapshot_lookup(
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         datasets: &[SnapshotDataset],
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
@@ -348,11 +425,7 @@ impl CompletedCaptureRead {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Self::lookup(
-            ReadRequest::SnapshotLookup {
-                connection: lookup.connection.into(),
-                observation_id: lookup.observation_id.into(),
-                datasets: datasets.to_vec(),
-            },
+            ReadRequest::SnapshotLookup { observation_id: lookup.observation_id.into(), datasets: datasets.to_vec() },
             lookup,
             budget,
             operation,
@@ -377,19 +450,48 @@ impl CompletedCaptureRead {
 
     fn lookup(
         request: ReadRequest,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
     ) -> Result<Self> {
         let budget = budget.validate()?;
-        validate_connection(lookup.connection)?;
+        match lookup.owner {
+            CaptureOwner::Local(id) => validate_connection(id)?,
+            CaptureOwner::Scoped(route) => route.validate()?,
+        }
         if !valid_id(lookup.observation_id) {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         let deadline = Instant::now()
             .checked_add(budget.timeout.min(operation.remaining()))
             .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
-        Ok(Self::new(request, ReadControl::Operation { operation, deadline }, budget))
+        let mut read = Self::new(request, ReadControl::Operation { operation, deadline }, budget);
+        read.owner = Some(lookup.binding());
+        read.authority = lookup.authority;
+        Ok(read)
+    }
+
+    pub(super) fn require_owner(&self, journal: &super::journal::Journal) -> Result<()> {
+        if let Some((id, revision)) = &self.owner {
+            journal.capture_owner(self.request.observation_id(), id, revision.as_deref())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_owned(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    pub(super) fn is_scoped(&self) -> bool {
+        self.owner.as_ref().is_some_and(|(_, generation)| generation.is_some())
+    }
+
+    pub(super) fn check_worker_authority(&self) -> Result<()> {
+        self.check()?;
+        if let Some(authority) = &self.authority {
+            authority()?;
+        }
+        Ok(())
     }
 
     fn new(request: ReadRequest, control: ReadControl, budget: CompletedCaptureBudget) -> Self {
@@ -401,6 +503,8 @@ impl CompletedCaptureRead {
             bytes_read: 0,
             selected_rows: 0,
             required_connection: None,
+            owner: None,
+            authority: None,
         }
     }
 }
@@ -409,6 +513,11 @@ impl artifacts::VerificationObserver for CompletedCaptureRead {
         self.control.check()
     }
     fn caller_refused(&self, error: &Error) -> bool {
+        if self.owner.as_ref().is_some_and(|(_, generation)| generation.is_some())
+            && super::is_capture_binding_mismatch(error)
+        {
+            return true;
+        }
         matches!(
             error.detail,
             Some(ErrorDetail::Delivery(
@@ -551,7 +660,11 @@ impl OutboxDelivery {
         project: impl FnOnce(&mut Files, &mut CompletedCaptureRead) -> Result<CaptureWork<T>> + Send + 'static,
     ) -> Result<T> {
         let control = read.control.clone();
-        self.with_read_operation(control, worker_guard, move |files, _| project(files, &mut read)).await
+        self.with_read_operation(control, worker_guard, move |files, _| {
+            read.check_worker_authority()?;
+            project(files, &mut read)
+        })
+        .await
     }
 
     /// Queue metadata and canonical body verification share the original absolute control and worker owner.
@@ -579,44 +692,93 @@ impl OutboxDelivery {
             .await
     }
 }
-impl Files {
-    pub(super) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
-        read.check()?;
-        let started_bytes = read.bytes_read;
-        let capture = self.journal.capture(read.request.observation_id())?;
-        if read.required_connection.as_ref().is_some_and(|connection| capture.connection != *connection) {
+pub(super) fn authenticate_completed_capture(
+    root: &std::path::Path,
+    journal: &super::journal::Journal,
+    read: &mut CompletedCaptureRead,
+) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+    let capture = selected_completed_capture(journal, read)?;
+    let seal = super::preflight_seal(journal, &capture)?;
+    let authenticated = artifacts::read_authenticated_manifest(
+        &root.join("captures").join(&capture.identity.observation_id),
+        &capture,
+        seal.as_deref(),
+        read,
+    )?;
+    if authenticated.manifest.capture != capture.identity || authenticated.manifest.request != capture.request {
+        return Err(locate_error!(integrity()));
+    }
+    if let ReadRequest::ActivityReference { reference } = &read.request {
+        let source = authenticated.manifest.description.as_ref().ok_or_else(|| locate_error!(integrity()))?;
+        if authenticated.digest != reference.manifest_sha256
+            || source.captured_range()?.scope_id != reference.source_scope_id
+        {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+    }
+    Ok((capture, authenticated))
+}
+
+fn selected_completed_capture(
+    journal: &super::journal::Journal,
+    read: &CompletedCaptureRead,
+) -> Result<super::journal::Capture> {
+    read.check_worker_authority()?;
+    read.require_owner(journal)?;
+    let capture = journal.capture(read.request.observation_id())?;
+    if read.required_connection.as_ref().is_some_and(|connection| capture.connection != *connection) {
+        return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
+    }
+    match &read.request {
+        ReadRequest::ResourceSamples { attempt: Some(attempt), .. }
+        | ReadRequest::Snapshot { attempt, .. }
+        | ReadRequest::Qualification { attempt, .. }
+            if capture.identity != attempt.capture =>
+        {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        ReadRequest::ActivityReference { reference, .. } | ReadRequest::SynthesisReference { reference }
+            if capture.identity != reference.capture =>
+        {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        ReadRequest::Qualification { connection, .. }
+        | ReadRequest::ResourceSamples { connection: Some(connection), .. }
+            if capture.connection != *connection =>
+        {
             return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
         }
-        match &read.request {
-            ReadRequest::ResourceSamples { attempt: Some(attempt), .. }
-            | ReadRequest::Snapshot { attempt, .. }
-            | ReadRequest::Qualification { attempt, .. }
-                if capture.identity != attempt.capture =>
-            {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
-            }
-            ReadRequest::ActivityReference { reference, .. } | ReadRequest::SynthesisReference { reference }
-                if capture.identity != reference.capture =>
-            {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
-            }
-            ReadRequest::Qualification { connection, .. }
-            | ReadRequest::SnapshotLookup { connection, .. }
-            | ReadRequest::QueryHistory { connection, .. }
-            | ReadRequest::ResourceSamples { connection, .. }
-            | ReadRequest::DiagnosticsLookup { connection, .. }
-            | ReadRequest::ActivityLookup { connection, .. }
-            | ReadRequest::ActivityReference { connection, .. }
-                if capture.connection != *connection =>
-            {
-                return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
-            }
-            _ => (),
-        }
-        if capture.state != OutboxCaptureState::Ready || capture.source_work != SourceWorkState::Quiescent {
-            return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
-        }
-        let validated = self.validated_observed(&capture.identity.observation_id, read)?;
+        _ => (),
+    }
+    if capture.state != OutboxCaptureState::Ready || capture.source_work != SourceWorkState::Quiescent {
+        return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
+    }
+    Ok(capture)
+}
+
+impl Files {
+    pub(super) fn completed_capture(&mut self, read: &mut CompletedCaptureRead) -> Result<CompletedCapture> {
+        let capture = selected_completed_capture(&self.journal, read)?;
+        self.read_completed_payload(&capture, None, read)
+    }
+
+    pub(super) fn authenticate_completed_capture(
+        &self,
+        read: &mut CompletedCaptureRead,
+    ) -> Result<(super::journal::Capture, artifacts::AuthenticatedManifest)> {
+        authenticate_completed_capture(&self.root, &self.journal, read)
+    }
+
+    pub(super) fn read_completed_payload(
+        &mut self,
+        capture: &super::journal::Capture,
+        authenticated: Option<artifacts::AuthenticatedManifest>,
+        read: &mut CompletedCaptureRead,
+    ) -> Result<CompletedCapture> {
+        read.check_worker_authority()?;
+        let precharged = authenticated.as_ref().map_or(0, |manifest| manifest.bytes.len() as u64);
+        let started_bytes = read.bytes_read;
+        let validated = self.validated_capture_observed(capture, authenticated, read)?;
         read.check()?;
         if let ReadRequest::Snapshot { attempt, .. }
         | ReadRequest::Qualification { attempt, .. }
@@ -627,7 +789,7 @@ impl Files {
         }
         let manifest = validated.manifest;
         let source = manifest.description.ok_or_else(|| locate_error!(integrity()))?;
-        let connection = capture.connection;
+        let connection = capture.connection.clone();
         let capture = DiagnosticCaptureRef {
             capture: manifest.capture,
             manifest_sha256: validated.manifest_sha,
@@ -660,7 +822,11 @@ impl Files {
             references: manifest.references,
             collected_from: manifest.started_at,
             collected_until: manifest.finished_at.ok_or_else(|| locate_error!(integrity()))?,
-            bytes_read: read.bytes_read.checked_sub(started_bytes).ok_or_else(|| locate_error!(integrity()))?,
+            bytes_read: read
+                .bytes_read
+                .checked_sub(started_bytes)
+                .and_then(|bytes| bytes.checked_add(precharged))
+                .ok_or_else(|| locate_error!(integrity()))?,
         })
     }
 }

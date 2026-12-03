@@ -3,7 +3,9 @@ use super::{
     Files, Outbox, OutboxDelivery,
     artifacts::VerificationObserver,
     attempts,
-    completed_capture::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead, ReadRequest},
+    completed_capture::{
+        CaptureLookup, CompletedCaptureBudget, CompletedCaptureRead, ReadRequest, authenticate_completed_capture,
+    },
     journal, problem, read_identity,
 };
 use crate::failure::sqlite_failure;
@@ -38,23 +40,62 @@ impl InspectedCaptureManifest {
     }
 }
 impl Outbox {
-    /// No exclusive capture lock, native payload or credentials. Started work retains the host's gate.
-    pub async fn with_inspected_manifest<T: Send + 'static>(
+    /// An owner-free journal check before a scoped request joins a body-reader queue.
+    pub async fn preflight_scoped_capture(
         directory: &Path,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
+        budget: CompletedCaptureBudget,
+        operation: OperationHandle,
+        focused: bool,
+    ) -> Result<()> {
+        let mut read = CompletedCaptureRead::activity_lookup(lookup, budget, operation)?;
+        if !read.is_owned() {
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+        }
+        let directory = directory.to_owned();
+        let language = culprit_core::i18n::current();
+        tokio::task::spawn_blocking(move || {
+            culprit_core::i18n::scope(&language.code, || {
+                read.check_worker_authority()?;
+                let identity = read_identity(&directory)?;
+                let journal = journal::Journal::open_scoped(&directory.join("journal.sqlite3"), &identity.id)?;
+                read.require_owner(&journal)?;
+                if focused {
+                    let (_, followup) = authenticate_completed_capture(&directory, &journal, &mut read)?;
+                    let reference = super::completed_blocking::parent_reference(&followup)?;
+                    read.select_activity_reference(reference)?;
+                    authenticate_completed_capture(&directory, &journal, &mut read)?;
+                } else {
+                    let capture = journal.capture(read.request.observation_id())?;
+                    if manifest_seal(&journal, &capture.identity.observation_id)?.is_none() {
+                        return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
+                    }
+                    attempts::read_manifest_observed(&directory, &journal, &capture, &mut read)?;
+                }
+                read.check_worker_authority()
+            })
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+    }
+
+    /// No exclusive capture lock, native payload or credentials. Started work retains the host's gate.
+    pub async fn with_inspected_manifest<'a, T: Send + 'static>(
+        directory: &Path,
+        lookup: impl Into<CaptureLookup<'a>>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(Option<InspectedCaptureManifest>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let mut read = CompletedCaptureRead::source_overhead(lookup, budget, operation)?;
+        let mut read = CompletedCaptureRead::source_overhead(lookup.into(), budget, operation)?;
         read.check()?;
         let directory = directory.to_owned();
         let language = culprit_core::i18n::current();
         tokio::task::spawn_blocking(move || {
             let _guard = worker_guard;
             culprit_core::i18n::scope(&language.code, || {
-                read.check()?;
+                read.check_worker_authority()?;
                 let identity = read_identity(&directory)?;
                 let journal = journal::Journal::open(&directory.join("journal.sqlite3"), &identity.id, false)?;
                 let original = inspect(&directory, &journal, &mut read)?;
@@ -68,16 +109,27 @@ impl Outbox {
     }
 }
 impl OutboxDelivery {
-    /// The same serialized Files worker performs original lookup, bounded read and postcheck through projection.
-    pub async fn with_inspected_manifest<T: Send + 'static>(
+    /// The preflight samples the journal without waiting for the serialized body worker.
+    pub async fn preflight_scoped_capture(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: CaptureLookup<'_>,
+        budget: CompletedCaptureBudget,
+        operation: OperationHandle,
+        focused: bool,
+    ) -> Result<()> {
+        Outbox::preflight_scoped_capture(&self.root, lookup, budget, operation, focused).await
+    }
+
+    /// The same serialized Files worker performs original lookup, bounded read and postcheck through projection.
+    pub async fn with_inspected_manifest<'a, T: Send + 'static>(
+        &self,
+        lookup: impl Into<CaptureLookup<'a>>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(Option<InspectedCaptureManifest>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::source_overhead(lookup, budget, operation)?;
+        let read = CompletedCaptureRead::source_overhead(lookup.into(), budget, operation)?;
         self.with_capture_worker(read, worker_guard, move |files, read| project(files.inspected_manifest(read)?)).await
     }
 }
@@ -92,19 +144,20 @@ fn inspect(
     read: &mut CompletedCaptureRead,
 ) -> Result<Option<InspectedCaptureManifest>> {
     read.check()?;
-    let ReadRequest::SourceOverhead { connection, observation_id } = &read.request else {
+    let ReadRequest::SourceOverhead { observation_id } = &read.request else {
         return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
     };
-    let connection = connection.clone();
     let observation_id = observation_id.clone();
+    read.require_owner(journal)?;
     let before = journal.capture(&observation_id)?;
-    if before.connection != connection {
+    let before_seal = manifest_seal(journal, &observation_id)?;
+    if read.is_scoped() && before_seal.is_none() && before.state != OutboxCaptureState::Ready {
         return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
     }
-    let before_seal = manifest_seal(journal, &observation_id)?;
     let original = attempts::read_manifest_observed(root, journal, &before, read)?;
     read.check()?;
-    recheck(journal, &before, &connection, before_seal.as_deref())?;
+    read.require_owner(journal)?;
+    recheck(journal, &before, before_seal.as_deref())?;
     read.check()?;
     original
         .map(|original| {
@@ -114,7 +167,7 @@ fn inspect(
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
             }
             Ok(InspectedCaptureManifest {
-                connection,
+                connection: before.connection,
                 manifest: original.manifest,
                 sha256: original.sha256,
                 sealed: original.sealed,
@@ -123,18 +176,13 @@ fn inspect(
         })
         .transpose()
 }
-fn recheck(
-    journal: &journal::Journal,
-    before: &journal::Capture,
-    connection: &str,
-    before_seal: Option<&str>,
-) -> Result<()> {
+fn recheck(journal: &journal::Journal, before: &journal::Capture, before_seal: Option<&str>) -> Result<()> {
     let after = journal.capture(&before.identity.observation_id)?;
     let after_seal = manifest_seal(journal, &before.identity.observation_id)?;
     if before.identity != after.identity
         || before.request != after.request
         || before.connection != after.connection
-        || after.connection != connection
+        || before.binding != after.binding
         || before.state != after.state
         || before.source_work != after.source_work
         || before_seal != after_seal.as_deref()

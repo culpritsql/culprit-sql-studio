@@ -1,4 +1,7 @@
 //! Saved originals come from the real local Outbox boundary; the later scan never supplies native authority.
+fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
+    crate::LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+}
 use super::*;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis,
@@ -31,7 +34,7 @@ async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     };
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: kind,

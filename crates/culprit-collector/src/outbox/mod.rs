@@ -6,7 +6,10 @@ mod completed_diagnostics;
 pub use completed_diagnostics::CompletedDiagnostics;
 mod completed_capture;
 mod completed_qualification;
-pub use completed_capture::{CompletedCaptureBudget, CompletedCaptureLookup};
+pub use completed_capture::{
+    CaptureLookup, CaptureReadAuthority, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup,
+    ScopedCaptureLookup,
+};
 pub use completed_qualification::CompletedQualificationOriginal;
 mod completed_query_history;
 pub use completed_query_history::{CompletedQueryHistory, QueryHistoryReadKind};
@@ -41,7 +44,9 @@ pub use qualifications::{
     NativeQualificationRequest, NativeQualificationSource, QualificationBindingsRead,
 };
 mod runtime;
-pub use runtime::{CaptureLease, Outbox, OutboxDelivery};
+pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
+pub(crate) mod saved_binding;
+pub use saved_binding::is_capture_binding_mismatch;
 
 /// Bounded startup details and current rule totals for the whole Outbox.
 #[derive(Default)]
@@ -113,6 +118,16 @@ impl OriginalHistoryWitness {
 struct Reservation {
     entry: journal::Capture,
     directory: PathBuf,
+}
+
+fn preflight_seal(journal: &journal::Journal, capture: &journal::Capture) -> Result<Option<String>> {
+    if capture.binding.is_none() {
+        return Ok(None);
+    }
+    let seal = journal
+        .manifest_seal(&capture.identity.observation_id)?
+        .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
+    Ok(Some(seal))
 }
 
 impl Files {
@@ -281,21 +296,37 @@ impl Files {
         observer: &mut dyn artifacts::VerificationObserver,
     ) -> Result<artifacts::ValidatedCapture> {
         let capture = self.journal.capture(observation_id)?;
+        self.validated_capture_observed(&capture, None, observer)
+    }
+
+    fn validated_capture_observed(
+        &mut self,
+        capture: &journal::Capture,
+        authenticated: Option<artifacts::AuthenticatedManifest>,
+        observer: &mut dyn artifacts::VerificationObserver,
+    ) -> Result<artifacts::ValidatedCapture> {
         if capture.state != OutboxCaptureState::Ready {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        let verified = artifacts::validate_observed(&self.directory(observation_id), &capture, None, observer)
-            .and_then(|validated| {
-                self.journal.check_receipt(&capture, &validated)?;
-                observer.check()?;
-                Ok(validated)
-            });
+        let directory = self.directory(&capture.identity.observation_id);
+        let verified = match authenticated {
+            Some(manifest) => artifacts::validate_authenticated_payload(&directory, capture, manifest, None, observer),
+            None => {
+                let seal = preflight_seal(&self.journal, capture)?;
+                artifacts::validate_observed(&directory, capture, None, seal.as_deref(), observer)
+            }
+        }
+        .and_then(|validated| {
+            self.journal.check_receipt(capture, &validated)?;
+            observer.check()?;
+            Ok(validated)
+        });
         match verified {
             Ok(validated) => Ok(validated),
             Err(error) if observer.caller_refused(&error) => Err(error),
             Err(error) => {
                 self.journal.quarantine(
-                    &capture,
+                    capture,
                     capture.charged_bytes,
                     crate::quarantine::code_rule(&error).as_ref(),
                 )?;
@@ -334,7 +365,14 @@ impl Files {
         }
         durable_fs::create_directory(destination)
             .map_err(|io| io_failure_at(locate_error!(storage()), &io, destination))?;
-        let validated = artifacts::validate(&path.join("captures").join(observation_id), &capture, Some(destination))?;
+        let seal = preflight_seal(&journal, &capture)?;
+        let validated = artifacts::validate_observed(
+            &path.join("captures").join(observation_id),
+            &capture,
+            Some(destination),
+            seal.as_deref(),
+            &mut artifacts::NoObservation,
+        )?;
         journal.check_receipt(&capture, &validated)?;
         let manifest_path = destination.join("manifest.json");
         durable_fs::publish(&manifest_path, &validated.manifest_bytes)
@@ -349,13 +387,14 @@ impl Files {
     }
 
     pub fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<Reservation> {
-        self.reserve_with_connection(connection, request, None)
+        self.reserve_with_connection(connection, request, None, None)
     }
     fn reserve_with_connection(
         &mut self,
         connection: &str,
         request: &CollectionRequest,
         control: Option<&connection_control::Registration>,
+        binding: Option<&completed_capture::CaptureBinding>,
     ) -> Result<Reservation> {
         if matches!(self.authority, RevisionAuthority::Recovery { .. })
             && (self.epoch.is_none() || !request.collection().is_local_output() && !self.native_epoch_enabled)
@@ -367,6 +406,18 @@ impl Files {
         if connection.is_empty() || connection.len() > 256 || connection.chars().any(char::is_control) {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
+        let binding = match binding {
+            Some(binding)
+                if request.selection.requires_authenticated_parent() && !request.collection().is_local_output() =>
+            {
+                let parents = saved_binding::prerequisites(&request.selection);
+                for parent in &parents {
+                    self.require_parent_owner(parent, &binding.id)?;
+                }
+                saved_binding::intersection(Some(binding.clone()), self.inherited_binding(parents)?)
+            }
+            binding => binding.cloned(),
+        };
         if !self.recovered || !self.journal.unfinished()?.is_empty() {
             self.recover()?;
         }
@@ -377,7 +428,7 @@ impl Files {
         {
             self.verify_focus_parent(focus)?;
         }
-        let capture = self.journal.reserve(connection, request, &mut self.epoch, control)?;
+        let capture = self.journal.reserve(connection, request, &mut self.epoch, control, binding.as_ref())?;
         if !request.collection().is_local_output() {
             self.native_reservation_started = true;
         }
@@ -461,6 +512,14 @@ impl Files {
     fn finish(&mut self, reservation: Reservation) -> Result<()> {
         self.finish_with_connection(reservation, None)
     }
+    fn refuse_publication(&mut self, entry: &journal::Capture) -> Result<()> {
+        let capture = self.journal.capture(&entry.identity.observation_id)?;
+        if capture.identity != entry.identity || capture.state != OutboxCaptureState::Capturing {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        self.journal.fail_with_manifest(&capture, OutboxCaptureState::Incomplete, None, capture.charged_bytes, None)
+    }
+
     fn finish_with_connection(
         &mut self,
         reservation: Reservation,

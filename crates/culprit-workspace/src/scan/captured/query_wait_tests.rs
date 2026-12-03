@@ -1,3 +1,6 @@
+fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
+    crate::LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+}
 use super::*;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
@@ -15,7 +18,7 @@ async fn original() -> Box<CapturedQueryHistoryRead> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::QueryWaitFragments,
@@ -29,9 +32,15 @@ async fn original() -> Box<CapturedQueryHistoryRead> {
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json"))).unwrap()
 }
+
+fn replay_roster() -> Roster {
+    // The SQL Server snapshot retains a separately acquired PostgreSQL history fixture.
+    Roster::new([Engine::Mssql, Engine::Postgres]).unwrap()
+}
+
 #[tokio::test]
 async fn saved_wait_original_replays_with_original_database_interval_and_fragments_after_route_drift() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = replay_roster();
     let owner = roster.require(&Engine::Mssql).unwrap();
     let read = original().await;
     let expected = read.description.clone();
@@ -61,7 +70,7 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
 }
 #[tokio::test]
 async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_history_as_one_indivisible_input() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = replay_roster();
     let owner = roster.require(&Engine::Mssql).unwrap();
     let read = original().await;
     let mut snapshot = snapshot();
@@ -102,7 +111,7 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::RuntimeFragments,
@@ -115,7 +124,7 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
 }
 #[tokio::test]
 async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clocks_and_share_withdrawal() {
-    let roster = Roster::new([Engine::Mssql]).unwrap();
+    let roster = replay_roster();
     let owner = roster.require(&Engine::Mssql).unwrap();
     let runtime = runtime_original().await;
     let waits = original().await;

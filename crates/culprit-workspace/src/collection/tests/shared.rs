@@ -5,10 +5,15 @@ use culprit_evidence::analytical::test_support::shared_investigation_fixture;
 #[tokio::test]
 async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_credentials_or_allocation() {
     let root = tempfile::tempdir().unwrap();
+    let workspace_path = root.path().join("workspace");
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let route = fixture_collection_route(&workspace);
+    let binding =
+        culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
     let fixture = shared_investigation_fixture();
     let CollectionTarget::Shared(member) = &fixture.owner_source.target else { panic!() };
     let (mut outbox, focus, native_calls) =
-        retained_parent_on_member(&root.path().join("outbox"), Some(member.clone())).await;
+        retained_parent_for_route(&root.path().join("outbox"), Some(member.clone()), Some(binding)).await;
     let input = outbox
         .diagnostic_input(&focus.participant().parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
@@ -45,15 +50,13 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     };
     let admitted = FleetSourceAdmission {
         window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &request.budget).unwrap(),
-        route_revision: Some("fixture-saved-route".into()),
+        route_revision: Some(route.revision.clone()),
         investigation: Some(intent),
         profile: None,
     };
-    let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
     let outcome = workspace
         .collect_into_outbox_admitted(
-            "missing-route",
+            &route.name,
             request.clone(),
             &mut outbox,
             &CollectionCancellation::default(),
@@ -68,7 +71,8 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     );
     assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
     assert!(outcome.attempt.is_none());
-    assert_no_workspace_work(&workspace, &workspace_path);
+    assert!(!workspace.collection_admission_path().exists());
+    assert!(!workspace.source_gate.is_closed());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
     assert_eq!(native_calls.load(Ordering::SeqCst), 2);
 
@@ -79,5 +83,6 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
     assert!(!output.exists());
-    assert_no_workspace_work(&workspace, &workspace_path);
+    assert!(!workspace.collection_admission_path().exists());
+    assert!(!workspace.source_gate.is_closed());
 }

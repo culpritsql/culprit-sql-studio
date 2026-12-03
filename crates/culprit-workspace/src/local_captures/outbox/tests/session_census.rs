@@ -6,7 +6,7 @@ async fn census(reader: &OutboxCaptureReader, id: &str) -> Result<LocalSessionCe
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::SessionCensus,
@@ -70,7 +70,7 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
         }
         let error = reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route(if cancelled { "local-evidence" } else { "another-connection" })),
                 connection: if cancelled { "local-evidence" } else { "another-connection" },
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::SessionCensus,
@@ -78,14 +78,12 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
             })
             .await
             .unwrap_err();
-        assert_eq!(
-            error.detail,
-            Some(if cancelled {
-                ErrorDetail::CollectionStopped(CollectionStop::Cancelled)
-            } else {
-                ErrorDetail::Outbox(OutboxProblem::MissingCapture)
-            })
-        );
+        if cancelled {
+            assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
+        } else {
+            assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+            assert!(error.detail.is_none());
+        }
     }
     let small = OutboxCaptureReader::directory(
         fixture.directory.clone(),

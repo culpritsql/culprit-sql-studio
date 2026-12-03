@@ -32,7 +32,14 @@ impl Fixture {
             inventory: dir.path().join("rotation.json"),
             decoder: Decoder::Postgres(postgres::Format::Json),
         };
-        let feed = BoundFeed { config, resource, route_revision: digest(b"saved-route"), id: digest(b"file-feed") };
+        let feed = BoundFeed {
+            config,
+            resource,
+            route_revision: digest(b"saved-route"),
+            generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+            connection_id: "postgres".into(),
+            id: digest(b"file-feed"),
+        };
         Self { dir, feed, request, epoch: "2026-11-28T01:00:00Z".into() }
     }
     fn inventory(&self, segments: &[(u32, &str, Option<u64>)]) {
@@ -54,7 +61,7 @@ impl Fixture {
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed
-            .capture("route", &self.request, outbox, &CollectionCancellation::default(), &admission, &mut work)
+            .capture("route", &self.request, outbox, &CollectionCancellation::default(), &admission, &mut work, None)
             .await
             .map(|result| result.manifest)
     }
@@ -172,7 +179,7 @@ async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() 
         let mut work = SourceWorkState::NotStarted;
         let error = fixture
             .feed
-            .capture("route", &fixture.request, &mut outbox, &signal, &admission, &mut work)
+            .capture("route", &fixture.request, &mut outbox, &signal, &admission, &mut work, None)
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), expected);
@@ -225,6 +232,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
             ssh: None,
         })
         .unwrap();
+    let connection_id = workspace.connection_id("postgres").unwrap();
     let target = &mut config.inventory.targets[0];
     target.id = fixture.feed.config.target.clone();
     target.connection = "postgres".into();
@@ -264,7 +272,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
         .delivery()
         .with_completed_diagnostics(
             culprit_collector::outbox::CompletedCaptureLookup {
-                connection: "postgres",
+                connection_id: &connection_id,
                 observation_id: &diagnosis.capture.observation_id,
             },
             budget,
@@ -358,4 +366,43 @@ async fn real_postgres_rotation_preserves_each_native_sqlstate_once_per_format()
         }
         assert_eq!(seen, ["53200", "40001"]);
     }
+}
+
+#[tokio::test]
+async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_position() {
+    let fixture = Fixture::new();
+    let event = line("53200");
+    fs::write(fixture.path("first.json"), &event).unwrap();
+    fixture.inventory(&[(0, "first.json", None)]);
+    let workspace = Workspace::open_in(fixture.path("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let name = "route";
+    workspace
+        .add_connection_in(crate::NewConnection {
+            name: name.into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let connections = workspace.connection_service();
+    let route = connections.saved_route(name).unwrap().for_collection();
+    let mut outbox = fixture.outbox().await;
+    let lease = outbox
+        .reserve_saved(
+            name,
+            &fixture.request,
+            culprit_collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation },
+        )
+        .await
+        .unwrap();
+    let authority = crate::connection::CaptureRoutePublication::new(connections.durable_routes(), route);
+    let (page, rows) = segments::read(&fixture.feed, None, limits(&fixture.request.budget)).unwrap();
+    assert_eq!(rows.len(), 1);
+    workspace.set_environment(name, culprit_core::Environment::Production).unwrap();
+    let error = lease.finish_file_page_in(page, rows, authority).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(outbox.file_feed_position(&fixture.feed.id).await.unwrap().is_none());
+    let status = outbox.status(8, None).await.unwrap();
+    assert_eq!(status.ready, 0);
+    assert_eq!(status.entries[0].state, OutboxCaptureState::Incomplete);
 }

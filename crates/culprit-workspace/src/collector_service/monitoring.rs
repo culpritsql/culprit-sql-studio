@@ -426,7 +426,9 @@ impl FleetBackend for EnrolledBackend<'_> {
         cancellation: &CollectionCancellation,
         mut admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome {
-        if let Some(outcome) = self.file_feeds.capture(connection, &request, outbox, cancellation, &admission).await {
+        if let Some(outcome) =
+            self.file_feeds.capture(self.workspace, connection, &request, outbox, cancellation, &admission).await
+        {
             return outcome;
         }
         if self.file_feeds.file_only(connection) {

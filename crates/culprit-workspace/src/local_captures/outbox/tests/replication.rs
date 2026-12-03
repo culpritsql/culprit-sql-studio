@@ -5,7 +5,7 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route(connection)),
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Replication,
@@ -70,7 +70,7 @@ async fn local_replication_refuses_wrong_saved_connection_exhausted_budget_and_c
     assert!(
         reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: id,
                 analysis: LocalCaptureAnalysisKind::Replication,

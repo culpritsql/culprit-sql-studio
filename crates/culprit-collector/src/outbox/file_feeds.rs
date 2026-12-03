@@ -153,8 +153,13 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let mut files =
-            ObservationFiles::create(&reservation.directory, capture.request.clone(), capture.identity.clone(), None)?;
+        let mut files = ObservationFiles::create_bound(
+            &reservation.directory,
+            capture.request.clone(),
+            capture.identity.clone(),
+            None,
+            super::saved_binding::SavedBindingSeal::for_capture(capture),
+        )?;
         files.describe(source)?;
         files.write_stream(0, records)?;
         files.confirm_source(SourceCompletion::Verified)?;
@@ -328,7 +333,7 @@ mod tests {
             let path = root.path().join("outbox");
             drop(Files::create(&path, OutboxLimits::default()).unwrap());
             let database = path.join("journal.sqlite3");
-            leave_abandoned_wal(&database, 36);
+            leave_abandoned_wal(&database, 37);
             let before = sidecars(&database);
             let error =
                 if inspect { Files::inspect(&path, 1, None).err().unwrap() } else { Files::open(&path).err().unwrap() };

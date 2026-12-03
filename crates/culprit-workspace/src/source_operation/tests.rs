@@ -1189,7 +1189,7 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
             successor
         };
         assert_eq!(successor.local_capture_route().id, original.local_capture_route().id);
-        assert_ne!(successor.local_capture_route().revision, original.local_capture_route().revision);
+        assert_ne!(successor.local_capture_route().generation, original.local_capture_route().generation);
         assert!(original.current_grant().unwrap().is_none());
         assert!(successor.dashboard(None, false).await.is_ok());
 

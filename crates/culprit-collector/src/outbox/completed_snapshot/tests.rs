@@ -86,7 +86,14 @@ impl Fixture {
             budget: CollectionBudget::default(),
         };
         assert!(source.matches_request(&request).is_ok());
-        let mut lease = outbox.reserve("owned-source", &request).await.unwrap();
+        let mut lease = outbox
+            .reserve_saved(
+                "owned-source",
+                &request,
+                crate::analytical::test_support::fixture_capture_route("owned-source"),
+            )
+            .await
+            .unwrap();
         let directory = lease.directory().to_owned();
         let capture = lease.identity().clone();
         let factory = FixtureSource { source, records, shutdown };

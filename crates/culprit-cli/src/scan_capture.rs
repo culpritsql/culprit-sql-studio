@@ -8,8 +8,8 @@ use culprit_core::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{
-    LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
-    Workspace,
+    LocalCaptureAnalysisKind, LocalCaptureById, LocalCaptureByIdRequest, LocalCaptureIdReader, LocalCaptureScan,
+    OutboxLocalCaptureReader, Workspace,
 };
 use std::{future::Future, path::PathBuf, pin::Pin};
 
@@ -26,17 +26,8 @@ pub(crate) struct CapturedScanArgs {
     mssql: mssql::CapturedArgs,
 }
 
-type AttachCapture = for<'a> fn(
-    &'a Workspace,
-    &'a crate::ScanArgs,
-    &'a culprit_core::SnapshotOptions,
-    LocalCapturedAnalysis,
-    culprit_core::ProviderOperationObservation,
-) -> ScanTask<'a>;
-
 #[derive(Clone, Copy)]
 struct CapturedOriginal<'a> {
-    attach: AttachCapture,
     observation_id: &'a str,
     analysis: LocalCaptureAnalysisKind,
 }
@@ -45,7 +36,6 @@ impl CapturedScanArgs {
         let source_overhead = self.source_overhead_capture.as_deref().map(|observation_id| CapturedOriginal {
             observation_id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
-            attach: attach_source_overhead,
         });
         let mut selected = source_overhead.into_iter().chain(self.mssql.selections());
         let original = selected.next();
@@ -75,7 +65,7 @@ async fn scan_body(
                 .await
         }
         (Some(directory), Some(original)) => {
-            let reader = OutboxCaptureReader::directory(directory.clone(), CompletedCaptureBudget::default())?;
+            let reader = OutboxLocalCaptureReader::directory(directory.clone(), CompletedCaptureBudget::default())?;
             let cancellation = CollectionCancellation::default();
             let action = captured_scan(workspace, args, &reader, original, &cancellation, observation);
             crate::collection_shutdown::run(&cancellation, action).await
@@ -87,7 +77,7 @@ async fn scan_body(
 fn captured_scan<'a>(
     workspace: &'a Workspace,
     args: &'a crate::ScanArgs,
-    reader: &'a dyn LocalCaptureReader,
+    reader: &'a dyn LocalCaptureIdReader,
     original: CapturedOriginal<'a>,
     cancellation: &'a CollectionCancellation,
     observation: culprit_core::ProviderOperationObservation,
@@ -97,36 +87,18 @@ fn captured_scan<'a>(
 async fn captured_scan_body(
     workspace: &Workspace,
     args: &crate::ScanArgs,
-    reader: &dyn LocalCaptureReader,
+    reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
     cancellation: &CollectionCancellation,
     observation: culprit_core::ProviderOperationObservation,
 ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
-    let captured = read(workspace, reader, &args.connection, original, cancellation).await?;
+    let route = workspace.capture_local_scan(&args.connection)?;
+    let captured = read(&route, reader, original, cancellation).await?;
     let options = args.snapshot_options();
-    // The owning cancellation check precedes construction, just as for every existing scan action.
-    scan_until_cancelled(cancellation, || (original.attach)(workspace, args, &options, captured, observation)).await
+    scan_until_cancelled(cancellation, || route.attach(&options, args.query_log.as_deref(), captured, observation))
+        .await
 }
 
-/// Select one future without an all-arm async frame or inline completed reports. No task is detached.
-fn attach_source_overhead<'a>(
-    workspace: &'a Workspace,
-    args: &'a crate::ScanArgs,
-    options: &'a culprit_core::SnapshotOptions,
-    captured: LocalCapturedAnalysis,
-    observation: culprit_core::ProviderOperationObservation,
-) -> ScanTask<'a> {
-    let LocalCapturedAnalysis::SourceOverhead(captured) = captured else {
-        return Box::pin(std::future::ready(Err(DeliveryProblem::InvalidContract.error())));
-    };
-    boxed_report(workspace.scan_with_captured_source_overhead(
-        &args.connection,
-        options,
-        args.query_log.as_deref(),
-        *captured,
-        observation,
-    ))
-}
 /// The selected public scan may return a large Report; only this adapter transports it into CLI ownership.
 fn boxed_report<'a>(work: impl Future<Output = Result<culprit_core::ProviderCall<Box<Report>>>> + 'a) -> ScanTask<'a> {
     Box::pin(work)
@@ -157,23 +129,19 @@ fn ensure_not_cancelled(cancellation: &CollectionCancellation) -> Result<()> {
 }
 
 async fn read(
-    workspace: &Workspace,
-    reader: &dyn LocalCaptureReader,
-    connection: &str,
+    route: &LocalCaptureScan<'_>,
+    reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
     cancellation: &CollectionCancellation,
-) -> Result<LocalCapturedAnalysis> {
+) -> Result<LocalCaptureById> {
     let guard = OperationGuard::new(reader.timeout())?;
-    let reading = workspace.analyze_local_capture(
-        reader,
-        LocalCaptureRequest {
-            route: None,
-            connection,
-            observation_id: original.observation_id,
-            analysis: original.analysis,
-            operation: guard.handle(),
-        },
-    );
+    let reading = reader.analyze(LocalCaptureByIdRequest {
+        connection: route.label(),
+        connection_id: route.saved_id(),
+        observation_id: original.observation_id,
+        analysis: original.analysis,
+        operation: guard.handle(),
+    });
     tokio::pin!(reading);
     let result = tokio::select! {
         biased;

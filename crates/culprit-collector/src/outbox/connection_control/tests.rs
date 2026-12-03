@@ -227,6 +227,43 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
     drop(outbox);
     let mut outbox = Outbox::open(&path).unwrap();
     outbox.recover().await.unwrap();
+    let output_id = output.observation_id.clone();
+    let (marker, pending_path) = outbox
+        .files
+        .run(|| {
+            let id = output_id.clone();
+            move |files| {
+                let path = files.directory(&id);
+                std::fs::create_dir_all(&path).unwrap();
+                let marker = path.join(".manifest.json.new");
+                std::fs::write(&marker, b"unfinished draft").unwrap();
+                files
+                    .journal
+                    .conn
+                    .execute("UPDATE captures SET saved_id='fixture-other' WHERE observation_id=?1", [&id])
+                    .unwrap();
+                Ok((marker, path))
+            }
+        })
+        .await
+        .unwrap();
+    assert!(outbox.files.run(|| |files| files.materialize_connection_control()).await.is_err());
+    assert_eq!(std::fs::read(&marker).unwrap(), b"unfinished draft");
+    assert!(!pending_path.join("manifest.json").exists());
+    outbox
+        .files
+        .run(|| {
+            move |files| {
+                files
+                    .journal
+                    .conn
+                    .execute("UPDATE captures SET saved_id=NULL WHERE observation_id=?1", [&output_id])
+                    .unwrap();
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
     assert_eq!(materialized(&outbox).await, output);
     assert_eq!(record(&mut outbox, &path, &output).await, snapshot);
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);

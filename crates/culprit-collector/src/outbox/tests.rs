@@ -788,3 +788,40 @@ async fn forged_quarantine_rows_are_validated_and_distinct_rule_counts_are_bound
     assert!(body.contains("culprit_collector_quarantined_current{owner=\"outbox\",rule=\"overflow\"} 5\n"));
     assert!(!body.contains("collector::file:12"));
 }
+
+#[tokio::test]
+async fn the_previous_journal_format_is_refused_before_any_capture_read() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("outbox");
+    drop(Outbox::create(&path, OutboxLimits::default()).unwrap());
+    let database = path.join("journal.sqlite3");
+    fs::remove_file(&database).unwrap();
+    let identity = super::read_identity(&path).unwrap();
+    let writer = rusqlite::Connection::open(&database).unwrap();
+    writer.execute_batch(include_str!("tests/journal-v37.sql")).unwrap();
+    writer
+        .execute(
+            "INSERT INTO metadata VALUES (?1,?2,1,1,0,1,0)",
+            rusqlite::params![identity.id, journal::encode(&OutboxLimits::default()).unwrap()],
+        )
+        .unwrap();
+    let original = request();
+    writer.execute(
+        "INSERT INTO captures(observation_id,epoch,sequence,connection,request_json,state,source_work,charged_bytes,collection)
+          VALUES (?1,1,1,'saved-fixture',?2,'\"capturing\"','\"not-started\"',?3,?4)",
+        rusqlite::params![
+            "a".repeat(32),
+            journal::encode(&original).unwrap(),
+            journal::encode(&original).unwrap().len() as i64
+                + CAPTURE_ALLOWANCE as i64
+                + i64::from(original.budget.total_bytes),
+            journal::encode(&original.collection()).unwrap()
+        ],
+    ).unwrap();
+    drop(writer);
+
+    let before = fs::read(&database).unwrap();
+    assert_eq!(kind(&Outbox::open(&path).err().unwrap()), OutboxProblem::UnsupportedFormat);
+    assert_eq!(kind(&Outbox::inspect(&path, 1, None).await.unwrap_err()), OutboxProblem::UnsupportedFormat);
+    assert_eq!(fs::read(database).unwrap(), before);
+}

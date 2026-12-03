@@ -13,7 +13,7 @@ async fn table_catalog_action_keeps_the_exact_original_owner_counts_and_local_re
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let result = reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -57,7 +57,7 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
     assert!(
         reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -73,7 +73,7 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
     assert!(
         reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -98,7 +98,7 @@ async fn temporal_configuration_action_uses_original_table_body_and_never_anothe
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let result = reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

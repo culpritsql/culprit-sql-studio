@@ -11,7 +11,7 @@ use std::{future::Future, pin::Pin, time::Duration};
 #[cfg(feature = "collector")]
 mod outbox;
 #[cfg(feature = "collector")]
-pub use outbox::OutboxCaptureReader;
+pub use outbox::{OutboxCaptureReader, OutboxLocalCaptureReader};
 mod operational;
 pub use operational::{LocalOperationalCapture, LocalSnapshotAnalysis};
 mod blocking;
@@ -32,7 +32,7 @@ pub use session_census::LocalSessionCensus;
 /// The saved row supplying the grant for a scoped local capture request.
 pub struct LocalCaptureRoute<'a> {
     pub id: &'a str,
-    pub revision: &'a str,
+    pub generation: &'a str,
 }
 
 /// The host delegates one saved connection; the reader independently checks the original journal association.
@@ -40,6 +40,16 @@ pub struct LocalCaptureRoute<'a> {
 pub struct LocalCaptureRequest<'a> {
     pub connection: &'a str,
     pub route: Option<LocalCaptureRoute<'a>>,
+    pub observation_id: &'a str,
+    pub analysis: LocalCaptureAnalysisKind,
+    pub operation: OperationHandle,
+}
+
+/// Trusted local access through the immutable saved id, even after an edit changes its route revision.
+#[cfg(feature = "collector")]
+pub struct LocalCaptureByIdRequest<'a> {
+    pub connection: &'a str,
+    pub connection_id: &'a str,
     pub observation_id: &'a str,
     pub analysis: LocalCaptureAnalysisKind,
     pub operation: OperationHandle,
@@ -75,10 +85,84 @@ impl LocalCapturedAnalysis {
     }
 }
 
+/// Trusted local readers are given a saved id and cannot be installed as agent readers.
+#[cfg(feature = "collector")]
+pub trait LocalCaptureIdReader: Send + Sync {
+    fn timeout(&self) -> Duration;
+    fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a>;
+}
+
+#[cfg(feature = "collector")]
+pub type LocalCaptureIdTask<'a> = Pin<Box<dyn Future<Output = Result<LocalCaptureById>> + Send + 'a>>;
+
+/// A local analysis and the saved identity checked by the outbox when it opened the original.
+#[cfg(feature = "collector")]
+#[derive(Debug)]
+pub struct LocalCaptureById {
+    saved_id: String,
+    analysis: LocalCapturedAnalysis,
+}
+
+#[cfg(feature = "collector")]
+impl LocalCaptureById {
+    pub fn saved_id(&self) -> &str {
+        &self.saved_id
+    }
+
+    pub fn into_analysis(self) -> LocalCapturedAnalysis {
+        self.analysis
+    }
+}
+
 /// The default host has no local-capture capability. Installing this interface grants no native source rights.
 pub trait LocalCaptureReader: Send + Sync {
     fn timeout(&self) -> Duration;
     fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a>;
+
+    fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+        Box::pin(async move {
+            (request.authority.check)()?;
+            self.analyze(request.lookup()).await
+        })
+    }
+}
+
+/// A selection made with one captured grant, including the saved owner of the lookup.
+pub struct AuthorizedLocalCaptureRequest<'a> {
+    pub(crate) authority: CaptureReadAuthority,
+    pub(crate) observation_id: &'a str,
+    pub(crate) analysis: LocalCaptureAnalysisKind,
+    pub(crate) operation: OperationHandle,
+}
+
+impl AuthorizedLocalCaptureRequest<'_> {
+    fn lookup(&self) -> LocalCaptureRequest<'_> {
+        LocalCaptureRequest {
+            connection: &self.authority.alias,
+            route: Some(LocalCaptureRoute { id: &self.authority.id, generation: &self.authority.generation }),
+            observation_id: self.observation_id,
+            analysis: self.analysis,
+            operation: self.operation.clone(),
+        }
+    }
+}
+
+pub(crate) struct CaptureReadAuthority {
+    pub(crate) alias: String,
+    pub(crate) id: String,
+    pub(crate) generation: String,
+    pub(crate) check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
+}
+
+/// A denied scope is distinct from an error reading an admitted original.
+pub fn capture_scope_denied(error: &culprit_core::Error) -> bool {
+    error.detail == Some(culprit_core::ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::MissingCapture))
+        || error.diagnostic().and_then(|diagnostic| diagnostic.locator())
+            == Some("workspace.local_capture.route_denied")
+}
+
+pub(crate) fn denied_capture_scope(name: &str) -> culprit_core::Error {
+    culprit_core::locate_error!(crate::store::connection_not_found(name), "workspace.local_capture.route_denied")
 }
 
 /// Fresh reanalysis of canonical local originals, never deserialized from a report cache or a warehouse wrapper.

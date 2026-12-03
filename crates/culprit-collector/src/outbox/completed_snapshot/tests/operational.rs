@@ -1,4 +1,5 @@
 use super::*;
+use crate::outbox::CompletedCaptureLookup;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod hyperscale_log_components;
@@ -101,7 +102,7 @@ async fn connection_and_dataset_authority_are_checked_inside_the_same_original_r
     let error = delivery
         .with_completed_snapshot::<()>(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
@@ -150,7 +151,7 @@ async fn operational_lookup_honors_cancellation_and_deadline_before_projecting_p
         .delivery()
         .with_completed_snapshot::<()>(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             SnapshotDataset::Operational,
@@ -171,7 +172,7 @@ async fn operational_lookup_honors_cancellation_and_deadline_before_projecting_p
     let reading = tokio::spawn(async move {
         delivery
             .with_completed_snapshot::<()>(
-                CompletedCaptureLookup { connection: "local-evidence", observation_id: &id },
+                CompletedCaptureLookup { connection_id: "local-evidence", observation_id: &id },
                 SnapshotDataset::Operational,
                 CompletedCaptureBudget { timeout: Duration::from_millis(1), ..Default::default() },
                 operation,
@@ -202,7 +203,7 @@ async fn cancellation_after_verification_cannot_publish_a_finished_operational_p
         .delivery()
         .with_completed_snapshot(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             SnapshotDataset::Operational,
@@ -242,7 +243,7 @@ async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_a
             .delivery()
             .with_completed_snapshots(
                 CompletedCaptureLookup {
-                    connection: "local-evidence",
+                    connection_id: "local-evidence",
                     observation_id: &fixture.manifest.capture.observation_id,
                 },
                 &datasets,
@@ -262,7 +263,7 @@ async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_a
         .delivery()
         .with_completed_snapshots(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             &[SnapshotDataset::Operational, SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)],

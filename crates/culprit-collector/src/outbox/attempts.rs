@@ -83,13 +83,15 @@ pub(super) fn read_manifest_observed(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_failure_at(locate_error!(storage()), &error, &directory)),
     }
-    let Some((manifest, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
+    let Some((sealed, bytes)) = artifacts::manifest_observed(&directory, observer)? else {
         if sealed_sha.is_some() {
             return Err(locate_error!(integrity()));
         }
         validate_initial_manifest_absence(&directory)?;
         return Ok(None);
     };
+    super::saved_binding::SavedBindingSeal::require_matches(sealed.local_saved_binding.as_ref(), capture)?;
+    let manifest = sealed.manifest;
     if manifest.format_version != EXPORT_FORMAT_VERSION
         || manifest.capture != capture.identity
         || manifest.request != capture.request

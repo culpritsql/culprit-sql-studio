@@ -9,13 +9,13 @@ use culprit_core::{
 impl OutboxCaptureReader {
     pub(super) fn metadata_projection(
         &self,
-        connection: String,
+        label: String,
     ) -> impl FnOnce(Option<InspectedCaptureManifest>) -> Result<LocalCapturedAnalysis> + Send + 'static {
         #[cfg(test)]
         let boundary = self.projection_boundary.clone();
         move |capture| {
             let result =
-                explain(connection, capture).map(|analysis| LocalCapturedAnalysis::SourceOverhead(Box::new(analysis)));
+                explain(label, capture).map(|analysis| LocalCapturedAnalysis::SourceOverhead(Box::new(analysis)));
             #[cfg(test)]
             if let Some(boundary) = boundary {
                 boundary()?;
@@ -24,19 +24,17 @@ impl OutboxCaptureReader {
         }
     }
 }
-fn explain(connection: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
+fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
     let Some(capture) = capture else {
         let reason = message!("view.source_overhead.initial_missing");
         return Ok(LocalSourceOverhead {
-            connection,
+            connection: label,
             bytes_read: 0,
             original: RecordedSourceAcquisition::Unavailable { reason: reason.clone() },
             report: HistoricalSourceOverhead::Unavailable { reason: reason.render() },
         });
     };
-    if capture.connection() != connection {
-        return Err(DeliveryProblem::Integrity.error());
-    }
+    let connection = capture.connection().to_owned();
     let evidence = SourceOverheadEvidence::from_manifest(capture.manifest());
     // Validate raw authority/metrics once before retaining only the curated, display-only allowlist.
     culprit_checks::source_overhead::explain(&evidence)?;

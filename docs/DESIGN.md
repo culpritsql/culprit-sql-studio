@@ -89,6 +89,11 @@ For a recorded query incident, the fleet collector attaches an automatic focused
   Edits made and reverted byte-for-byte before Culprit sees them are invisible. Use Culprit to make changes when
   you need to invalidate existing grants.
 
+  A local capture's authenticated manifest binds its exact observation and outbox to that saved id and generation.
+  Culprit checks the manifest against the journal before opening captured evidence for an agent. The workspace files
+  and outbox remain inside the local owner's trust boundary. Someone who can rewrite both the journal and the
+  captured files consistently can already open those files directly.
+
 ### Connected header
 
 One line that answers "what am I looking at, and can I trust it":

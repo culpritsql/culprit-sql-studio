@@ -6,11 +6,12 @@ use crate::{
 };
 use culprit_core::locate_error;
 use culprit_core::{Result, telemetry::*};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 pub struct Outbox {
     pub(super) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
+    root: Arc<Path>,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -18,7 +19,13 @@ pub struct Outbox {
 pub struct OutboxDelivery {
     files: BlockingState<Files>,
     recovery_store_id: Option<String>,
+    pub(super) root: Arc<Path>,
 }
+/// A host may fence publication with the authority captured before the source was read.
+pub trait CapturePublication: Send + 'static {
+    fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T>;
+}
+
 pub struct CaptureLease<'a> {
     pub(super) outbox: &'a mut Outbox,
     reservation: Reservation,
@@ -179,6 +186,24 @@ impl Outbox {
             })
             .await
     }
+    /// Authenticate the exact parent and its saved owner on the worker before selecting native evidence.
+    pub async fn diagnostic_evidence_for_saved(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+        saved_id: &str,
+    ) -> Result<(CollectionDescription, ExportedRecord)> {
+        self.files
+            .run(|| {
+                let reference = reference.clone();
+                let saved_id = saved_id.to_owned();
+                move |files| {
+                    files.require_exact_parent(&reference.capture_ref(), &saved_id)?;
+                    files.diagnostic_reference(&reference)
+                }
+            })
+            .await
+    }
+
     /// Select an authenticated positive native row; an empty shared baseline cannot establish owner evidence.
     pub async fn diagnostic_owner(
         &self,
@@ -271,7 +296,12 @@ impl Outbox {
             super::RevisionAuthority::Local => None,
             super::RevisionAuthority::Recovery { store_id } => Some(store_id.clone()),
         };
-        Self { files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))), recovery_store_id }
+        let root = Arc::from(files.root.as_path());
+        Self {
+            files: BlockingState::new(files, || locate_error!(problem(OutboxProblem::Storage))),
+            recovery_store_id,
+            root,
+        }
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -292,7 +322,11 @@ impl Outbox {
             .await
     }
     pub fn delivery(&self) -> OutboxDelivery {
-        OutboxDelivery { files: self.files.clone(), recovery_store_id: self.recovery_store_id.clone() }
+        OutboxDelivery {
+            files: self.files.clone(),
+            recovery_store_id: self.recovery_store_id.clone(),
+            root: self.root.clone(),
+        }
     }
     pub async fn inspect(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         let path = path.to_owned();
@@ -354,29 +388,75 @@ impl Outbox {
     /// Observe an already-scheduled baseline attempt using frozen configured metadata, without native work.
     pub async fn reserve_connection(
         &mut self,
-        connection: &str,
+        label: &str,
         request: &CollectionRequest,
         route_revision: &str,
         engine: culprit_core::Engine,
     ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, None, Some((route_revision, engine))).await
+    }
+
+    pub async fn reserve_saved_connection(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: super::CaptureRoute<'_>,
+        native_revision: &str,
+        engine: culprit_core::Engine,
+    ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, Some(route), Some((native_revision, engine))).await
+    }
+
+    /// An admitted saved route without connection-control instrumentation.
+    pub async fn reserve_saved(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: super::CaptureRoute<'_>,
+    ) -> Result<CaptureLease<'_>> {
+        self.reserve_bound(label, request, Some(route), None).await
+    }
+
+    async fn reserve_bound(
+        &mut self,
+        label: &str,
+        request: &CollectionRequest,
+        route: Option<super::CaptureRoute<'_>>,
+        control: Option<(&str, culprit_core::Engine)>,
+    ) -> Result<CaptureLease<'_>> {
+        let label = label.to_owned();
+        let request = request.clone();
+        let route = route.map(|route| (route.id.to_owned(), route.generation.to_owned()));
+        let control = control.map(|(revision, engine)| (revision.to_owned(), engine));
         let reservation = self
             .files
-            .run(|| {
-                let connection = connection.to_owned();
-                let request = request.clone();
-                let revision = route_revision.to_owned();
+            .run(move || {
                 move |files| {
-                    if request.collection().is_local_output() || request.selection.requires_authenticated_parent() {
-                        return Err(locate_error!(super::problem(OutboxProblem::Integrity)));
-                    }
-                    let control =
-                        super::connection_control::registration(&files.journal.id, &revision, &connection, engine)?;
-                    files.reserve_with_connection(&connection, &request, Some(&control))
+                    let route = route
+                        .as_ref()
+                        .map(|(id, generation)| {
+                            let route = super::CaptureRoute { id, generation };
+                            route.validate()?;
+                            Ok::<_, culprit_core::Error>(super::completed_capture::CaptureBinding::from(route))
+                        })
+                        .transpose()?;
+                    let control = control
+                        .map(|(revision, engine)| {
+                            if request.collection().is_local_output()
+                                || request.selection.requires_authenticated_parent()
+                            {
+                                return Err(locate_error!(super::problem(OutboxProblem::Integrity)));
+                            }
+                            super::connection_control::registration(&files.journal.id, &revision, &label, engine)
+                        })
+                        .transpose()?;
+                    files.reserve_with_connection(&label, &request, control.as_ref(), route.as_ref())
                 }
             })
             .await?;
         Ok(CaptureLease { outbox: self, reservation })
     }
+
     pub async fn reserve(&mut self, connection: &str, request: &CollectionRequest) -> Result<CaptureLease<'_>> {
         let reservation = self
             .files
@@ -471,6 +551,10 @@ impl OutboxDelivery {
     }
 }
 impl CaptureLease<'_> {
+    pub(crate) fn binding_seal(&self) -> Option<super::saved_binding::SavedBindingSeal> {
+        super::saved_binding::SavedBindingSeal::for_capture(&self.reservation.entry)
+    }
+
     pub fn identity(&self) -> &CaptureIdentity {
         &self.reservation.entry.identity
     }
@@ -501,6 +585,44 @@ impl CaptureLease<'_> {
         let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;
         self.outbox.files.run(|| move |files| files.finish_with_connection(self.reservation, Some(completion))).await
     }
+    pub async fn finish_observed_in(
+        self,
+        outcome: CollectorCaptureOutcome,
+        elapsed_ms: f64,
+        authority: impl CapturePublication,
+    ) -> Result<()> {
+        let completion = super::connection_control::Completion::new(outcome, elapsed_ms)?;
+        self.publish_in(authority, move |files, reservation| {
+            files.finish_with_connection(reservation, Some(completion))
+        })
+        .await
+    }
+
+    async fn publish_in<T: Send + 'static>(
+        self,
+        authority: impl CapturePublication,
+        publish: impl FnOnce(&mut Files, Reservation) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.outbox
+            .files
+            .run(|| {
+                move |files| {
+                    let entry = self.reservation.entry.clone();
+                    let mut attempted = false;
+                    let result = authority.publish(|| {
+                        attempted = true;
+                        publish(files, self.reservation)
+                    });
+                    if !attempted {
+                        // Refused evidence is terminal even if a complete manifest was written during settlement.
+                        files.refuse_publication(&entry)?;
+                    }
+                    result
+                }
+            })
+            .await
+    }
+
     /// Commit an already closed, bounded file read through the ordinary original-evidence transaction.
     pub async fn finish_file_page(
         self,
@@ -517,6 +639,15 @@ impl CaptureLease<'_> {
     ) -> Result<crate::capture::CaptureResult> {
         self.outbox.files.run(|| move |files| files.write_file_page(self.reservation, source, records)).await
     }
+    pub async fn finish_file_page_in(
+        self,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        authority: impl CapturePublication,
+    ) -> Result<crate::capture::CaptureResult> {
+        self.publish_in(authority, move |files, reservation| files.write_file_page(reservation, source, records)).await
+    }
+
     pub async fn finish(self) -> Result<()> {
         self.outbox.files.run(|| move |files| files.finish(self.reservation)).await
     }

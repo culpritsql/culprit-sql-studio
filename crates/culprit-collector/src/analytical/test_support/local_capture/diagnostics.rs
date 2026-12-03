@@ -3,8 +3,17 @@ use crate::outbox::DiagnosticUpdate;
 
 impl LocalCaptureFixture {
     pub async fn diagnostic_history(resolved: bool) -> Self {
+        let binding = fixture_capture_route("local-evidence");
+        Self::diagnostic_history_on(resolved, binding, binding).await
+    }
+
+    pub async fn diagnostic_history_on(
+        resolved: bool,
+        baseline: crate::outbox::CaptureRoute<'_>,
+        followup: crate::outbox::CaptureRoute<'_>,
+    ) -> Self {
         let (source, rows) = activity_evidence_cases().remove(0);
-        let mut fixture = Self::activity(source, rows).await;
+        let mut fixture = Self::with_shutdown_on(source, rows, SourceShutdown::Quiescent, baseline).await;
         let outbox = fixture.outbox.as_mut().unwrap();
         let input = outbox
             .diagnostic_input(&fixture.manifest.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
@@ -38,12 +47,14 @@ impl LocalCaptureFixture {
             frame.native_rows = 0;
             frame.observations = 0;
             frame.coverage = StateSourceCoverage::observed(empty.source.clone(), 0, true);
-            let (_, manifest) = collect_original(
+            let (_, manifest) = collect_original_mode(
                 outbox,
                 empty,
                 vec![],
                 CollectionSelection::plain_activity(),
                 SourceShutdown::Quiescent,
+                None,
+                ("local-evidence", Some(followup)),
             )
             .await;
             let input =

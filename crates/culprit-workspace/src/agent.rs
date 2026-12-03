@@ -347,7 +347,41 @@ impl AgentRead<'_> {
 
     pub fn local_capture_route(&self) -> crate::LocalCaptureRoute<'_> {
         let route = self.admission.route();
-        crate::LocalCaptureRoute { id: &route.stored.id, revision: &route.revision }
+        crate::LocalCaptureRoute { id: &route.stored.id, generation: &route.stored.generation }
+    }
+
+    pub fn local_capture_request<'a>(
+        &self,
+        observation_id: &'a str,
+        analysis: crate::LocalCaptureAnalysisKind,
+        operation: culprit_core::limits::OperationHandle,
+    ) -> crate::AuthorizedLocalCaptureRequest<'a> {
+        let route = self.admission.route();
+        let id = route.stored.id.clone();
+        let generation = route.stored.generation.clone();
+        let alias = route.name.clone();
+        let store = crate::store::Store::new(&self.workspace.paths);
+        let check = std::sync::Arc::new(move || {
+            let current = store.find_by_id(&id).ok().flatten();
+            if current.is_some_and(|(name, row)| {
+                alias == name && generation == row.generation && row.agent.unwrap_or_default() != AgentAccess::Off
+            }) {
+                Ok(())
+            } else {
+                Err(crate::local_captures::denied_capture_scope(&alias))
+            }
+        });
+        crate::AuthorizedLocalCaptureRequest {
+            authority: crate::local_captures::CaptureReadAuthority {
+                alias: route.name.clone(),
+                id: route.stored.id.clone(),
+                generation: route.stored.generation.clone(),
+                check,
+            },
+            observation_id,
+            analysis,
+            operation,
+        }
     }
 
     fn reports_directory(&self) -> PathBuf {

@@ -11,7 +11,7 @@ async fn analyze_original(workspace: &Workspace, captured: &Captured) -> LocalSn
         .analyze_local_capture(
             &reader,
             LocalCaptureRequest {
-                route: None,
+                route: Some(local_capture_fixture_route("shop")),
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

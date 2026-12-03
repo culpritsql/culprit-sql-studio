@@ -13,11 +13,15 @@ use culprit_core::{ErrorDetail, limits::OperationGuard, query_store_statement_re
 use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
 mod snapshots;
 
+fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
+    LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+}
+
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -187,7 +191,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("different-connection")),
             connection: "different-connection",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -197,13 +201,13 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
         })
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
     let permit = reader.readers.acquire().await.unwrap();
     let operation = guard.handle();
     drop(guard);
     let error = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -239,3 +243,249 @@ mod managed_instance_resources;
 mod wait_counters;
 
 mod incident_history;
+
+#[tokio::test]
+async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projection() {
+    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    use culprit_core::ErrorCode;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let home = tempfile::tempdir().unwrap();
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let connection = "local-evidence";
+    let draft =
+        |input: &str| crate::NewConnection { name: connection.into(), input: input.into(), ..Default::default() };
+    workspace.add_connection_in(draft("mssql://reader@original.example.test/orders")).unwrap();
+    let grant = workspace.agent_read(connection).unwrap();
+    let route = grant.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        connection,
+        SourceAcquisitionCase::Complete,
+        Some(CaptureRoute { id: route.id, generation: route.generation }),
+    )
+    .await;
+    let projections = Arc::new(AtomicUsize::new(0));
+    let mut reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
+            .unwrap();
+    reader.projection_boundary = Some(Arc::new({
+        let projections = projections.clone();
+        move || {
+            projections.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }));
+    let operation = OperationGuard::new(reader.timeout()).unwrap();
+    let request = |route| LocalCaptureRequest {
+        connection,
+        route: Some(route),
+        observation_id: &fixture.manifest.capture.observation_id,
+        operation: operation.handle(),
+        analysis: LocalCaptureAnalysisKind::SourceOverhead,
+    };
+
+    reader.analyze(request(grant.local_capture_route())).await.unwrap();
+    assert_eq!(projections.load(Ordering::SeqCst), 1);
+
+    // Remove the artifact after the successful control. No refusal below may attempt to inspect it.
+    let path = fixture.capture_directory.join("manifest.json");
+    let held = fixture.capture_directory.join("held-for-test.json");
+    std::fs::rename(&path, &held).unwrap();
+    workspace.set_environment(connection, culprit_core::Environment::Production).unwrap();
+    let edited = workspace.agent_read(connection).unwrap();
+    let refused = reader.analyze(request(edited.local_capture_route())).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
+    workspace.replace_connection_in(draft("mssql://reader@replacement.example.test/orders")).unwrap();
+    let replacement = workspace.agent_read(connection).unwrap();
+    let refused = reader.analyze(request(replacement.local_capture_route())).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(projections.load(Ordering::SeqCst), 1, "read the predecessor's original");
+    std::fs::rename(held, path).unwrap();
+
+    let local = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+    )
+    .unwrap();
+    local
+        .analyze(LocalCaptureByIdRequest {
+            connection,
+            connection_id: route.id,
+            observation_id: &fixture.manifest.capture.observation_id,
+            operation: operation.handle(),
+            analysis: LocalCaptureAnalysisKind::SourceOverhead,
+        })
+        .await
+        .unwrap();
+
+    let unbound = LocalCaptureFixture::source_acquisition_on(connection, SourceAcquisitionCase::Complete, None).await;
+    let unbound_reader =
+        OutboxCaptureReader::delivery(unbound.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
+            .unwrap();
+    let refusal = unbound_reader
+        .analyze(LocalCaptureRequest {
+            observation_id: &unbound.manifest.capture.observation_id,
+            ..request(grant.local_capture_route())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_reads_wait() {
+    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    for name in ["first", "second"] {
+        workspace
+            .add_connection_in(crate::NewConnection {
+                name: name.into(),
+                input: "mssql://reader@fixture.example.test/orders".into(),
+                auth: Some(culprit_core::AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let first = workspace.agent_read("first").unwrap();
+    let second = workspace.agent_read("second").unwrap();
+    let route = second.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        "second",
+        SourceAcquisitionCase::Complete,
+        Some(CaptureRoute { id: route.id, generation: route.generation }),
+    )
+    .await;
+    let mut reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
+            .unwrap();
+    let projections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reached = projections.clone();
+    reader.projection_boundary = Some(Arc::new(move || {
+        reached.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }));
+    let operation = OperationGuard::new(Duration::from_secs(60)).unwrap();
+    let id = &fixture.manifest.capture.observation_id;
+    let held = reader.readers.try_acquire().unwrap();
+    let result = reader
+        .analyze_authorized(first.local_capture_request(
+            id,
+            LocalCaptureAnalysisKind::SourceOverhead,
+            operation.handle(),
+        ))
+        .await;
+    assert!(capture_scope_denied(&result.unwrap_err()));
+    assert_eq!(projections.load(std::sync::atomic::Ordering::SeqCst), 0);
+    drop(held);
+    assert!(
+        reader
+            .analyze_authorized(second.local_capture_request(
+                id,
+                LocalCaptureAnalysisKind::SourceOverhead,
+                operation.handle()
+            ))
+            .await
+            .is_ok()
+    );
+    assert_eq!(projections.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a_reader() {
+    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    for name in ["original", "substitute"] {
+        workspace
+            .add_connection_in(crate::NewConnection {
+                name: name.into(),
+                input: "mssql://reader@fixture.example.test/orders".into(),
+                auth: Some(culprit_core::AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    let original = workspace.agent_read("original").unwrap();
+    let substitute = workspace.agent_read("substitute").unwrap();
+    let route = original.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        "original",
+        SourceAcquisitionCase::Complete,
+        Some(CaptureRoute { id: route.id, generation: route.generation }),
+    )
+    .await;
+    let reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let id = &fixture.manifest.capture.observation_id;
+    let kind = LocalCaptureAnalysisKind::SourceOverhead;
+    assert!(reader.analyze_authorized(original.local_capture_request(id, kind, guard.handle())).await.is_ok());
+
+    let route = substitute.local_capture_route();
+    let journal = rusqlite::Connection::open(fixture.directory.join("journal.sqlite3")).unwrap();
+    journal
+        .execute(
+            "UPDATE captures SET saved_id=?1,saved_generation=?2 WHERE observation_id=?3",
+            [route.id, route.generation, id],
+        )
+        .unwrap();
+    let _occupied = reader.readers.try_acquire().unwrap();
+    let denied = tokio::time::timeout(
+        Duration::from_secs(5),
+        reader.analyze_authorized(substitute.local_capture_request(id, kind, guard.handle())),
+    )
+    .await
+    .expect("denied capture must not enter the reader queue")
+    .unwrap_err();
+    assert!(capture_scope_denied(&denied));
+}
+
+#[tokio::test]
+async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
+    use culprit_collector::analytical::test_support::SourceAcquisitionCase;
+    let home = tempfile::tempdir().unwrap();
+    let workspace = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let name = "capture-owner";
+    workspace
+        .add_connection_in(crate::NewConnection {
+            name: name.into(),
+            input: "mssql://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let held = workspace.agent_read(name).unwrap();
+    let route = held.local_capture_route();
+    let fixture = LocalCaptureFixture::source_acquisition_on(
+        name,
+        SourceAcquisitionCase::Complete,
+        Some(CaptureRoute { id: route.id, generation: route.generation }),
+    )
+    .await;
+    let reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let observation = fixture.manifest.capture.observation_id.as_str();
+    let analyze = || {
+        reader.analyze_authorized(held.local_capture_request(
+            observation,
+            LocalCaptureAnalysisKind::SourceOverhead,
+            guard.handle(),
+        ))
+    };
+    assert!(analyze().await.is_ok());
+
+    let declaration = workspace.paths().connections_file();
+    let authority = declaration.with_extension("generations.json");
+    let before = std::fs::read(&declaration).unwrap();
+    let generations = std::fs::read(&authority).unwrap();
+    workspace.set_agent_access(name, crate::AgentAccess::Off).unwrap();
+    assert!(capture_scope_denied(&analyze().await.unwrap_err()));
+    std::fs::write(declaration, before).unwrap();
+    std::fs::write(authority, generations).unwrap();
+
+    assert!(capture_scope_denied(&analyze().await.unwrap_err()));
+    let fresh = workspace.agent_read(name).unwrap();
+    assert_ne!(fresh.local_capture_route().generation, route.generation);
+}

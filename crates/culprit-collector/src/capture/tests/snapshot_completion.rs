@@ -1,6 +1,6 @@
 //! Scripted native lifecycle only; owned provider fixtures separately establish live compatibility.
 use super::*;
-use crate::outbox::Outbox;
+use crate::outbox::{CapturePublication, Outbox};
 use culprit_evidence::analytical::test_support;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
@@ -13,6 +13,8 @@ enum Mode {
     LateError,
     CancelAfterPrefix,
     ChangeBytes,
+    RevokedBeforeObservation,
+    RevokedAtClose,
 }
 
 struct Script {
@@ -34,6 +36,14 @@ impl Reader {
 }
 #[async_trait::async_trait]
 impl SourceFactory for Arc<Script> {
+    fn authorize_observation(&self) -> Result<()> {
+        if matches!(self.mode, Mode::RevokedBeforeObservation) {
+            assert!(self.calls.lock().unwrap().is_empty());
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         Ok(Box::new(SnapshotSource::new(Reader { script: self.clone(), pending: self.rows.clone().into() }, request)?))
     }
@@ -126,6 +136,18 @@ struct Captured {
     calls: Vec<&'static str>,
     ready: Option<u32>,
 }
+struct Publication(Arc<Script>);
+
+impl CapturePublication for Publication {
+    fn publish<T>(self, capture: impl FnOnce() -> Result<T>) -> Result<T> {
+        if matches!(self.0.mode, Mode::RevokedAtClose) {
+            assert_eq!(self.0.calls.lock().unwrap().last(), Some(&"close"));
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        capture()
+    }
+}
+
 async fn capture(mode: Mode, into_outbox: bool) -> Captured {
     let root = tempfile::tempdir().unwrap();
     let mut outbox = into_outbox.then(|| Outbox::create(&root.path().join("outbox"), OutboxLimits::default()).unwrap());
@@ -166,7 +188,13 @@ async fn capture(mode: Mode, into_outbox: bool) -> Captured {
         Err(error) => panic!("scripted capture failed unexpectedly: {error:?}"),
     };
     if let Some(lease) = lease {
-        lease.finish().await.unwrap();
+        let finished =
+            lease.finish_observed_in(CollectorCaptureOutcome::Returned, 1.0, Publication(script.clone())).await;
+        if matches!(mode, Mode::RevokedAtClose) {
+            assert_eq!(CollectionStop::from_error(&finished.unwrap_err()), CollectionStop::SourceChanged);
+        } else {
+            finished.unwrap();
+        }
     }
     let ready = match outbox {
         Some(outbox) => Some(outbox.status(8, None).await.unwrap().ready),
@@ -226,4 +254,19 @@ async fn final_disk_proof_runs_after_the_original_close_and_rejects_changed_byte
         assert_eq!(capture.calls.iter().filter(|call| **call == "close").count(), 1);
         assert_eq!(capture.ready, outbox.then_some(0));
     }
+}
+
+#[tokio::test]
+async fn revoked_capture_authority_prevents_native_start_or_publication_without_losing_settlement() {
+    let capture_at_start = capture(Mode::RevokedBeforeObservation, true).await;
+    assert_eq!(capture_at_start.calls, ["close"]);
+    assert_eq!(capture_at_start.manifest.status, CollectionStatus::Incomplete(CollectionStop::SourceChanged));
+    assert_eq!(capture_at_start.ready, Some(0));
+
+    let capture_at_close = capture(Mode::RevokedAtClose, true).await;
+    assert_eq!(capture_at_close.calls, ["describe", "begin", "next", "next", "recheck", "close"]);
+    assert_eq!(capture_at_close.manifest.status, CollectionStatus::Complete);
+    assert_eq!(capture_at_close.ready, Some(0));
+    let outbox = Outbox::open(&capture_at_close._root.path().join("outbox")).unwrap();
+    assert!(outbox.delivery().next_archive().await.unwrap().is_none());
 }

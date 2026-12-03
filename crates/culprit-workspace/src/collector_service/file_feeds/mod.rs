@@ -141,6 +141,8 @@ struct BoundFeed {
     config: FileFeedConfig,
     resource: SharedResourceIdentity,
     route_revision: String,
+    generation: String,
+    connection_id: String,
     id: String,
 }
 
@@ -157,14 +159,24 @@ impl Assignments {
                 return Err(invalid());
             }
             let route_revision = route.revision;
+            let generation = route.stored.generation;
+            let connection_id = route.stored.id;
             let id = feed.id(resource)?;
             if file_only_route(config, &target.connection) {
                 assignments.file_only.insert(target.connection.clone());
             }
             let key = collection_key(&target.connection, &target.subject, feed.collection())?;
-            assignments
-                .feeds
-                .insert(key, BoundFeed { config: feed.clone(), resource: resource.clone(), route_revision, id });
+            assignments.feeds.insert(
+                key,
+                BoundFeed {
+                    config: feed.clone(),
+                    resource: resource.clone(),
+                    route_revision,
+                    generation,
+                    connection_id,
+                    id,
+                },
+            );
         }
         Ok(assignments)
     }
@@ -190,6 +202,7 @@ impl Assignments {
 
     pub(super) async fn capture(
         &self,
+        workspace: &Workspace,
         connection: &str,
         request: &CollectionRequest,
         outbox: &mut Outbox,
@@ -205,7 +218,19 @@ impl Assignments {
             return None;
         }
         let mut source_work = SourceWorkState::NotStarted;
-        let result = feed.capture(connection, request, outbox, cancellation, admission, &mut source_work).await;
+        let result = async {
+            let connections = workspace.connection_service();
+            let route = connections.saved_route(connection)?.for_collection();
+            if route.stored.id != feed.connection_id
+                || route.stored.generation != feed.generation
+                || route.revision != feed.route_revision
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            let authority = crate::connection::CaptureRoutePublication::new(connections.durable_routes(), route);
+            feed.capture(connection, request, outbox, cancellation, admission, &mut source_work, Some(authority)).await
+        }
+        .await;
         let (result, diagnostic) = match result {
             Ok(capture) => (Ok(capture.manifest), capture.diagnostic),
             Err(error) => (Err(error), None),
@@ -215,6 +240,7 @@ impl Assignments {
 }
 
 impl BoundFeed {
+    #[allow(clippy::too_many_arguments)] // The feed shares source admission and settlement with the fleet.
     async fn capture(
         &self,
         connection: &str,
@@ -223,6 +249,7 @@ impl BoundFeed {
         cancellation: &CollectionCancellation,
         admission: &FleetSourceAdmission,
         source_work: &mut SourceWorkState,
+        authority: Option<crate::connection::CaptureRoutePublication>,
     ) -> Result<culprit_collector::capture::CaptureResult> {
         admission.window.check_start()?;
         if cancellation.is_cancelled() {
@@ -232,7 +259,8 @@ impl BoundFeed {
             return Err(CollectionStop::SourceChanged.error());
         }
         let previous = outbox.file_feed_position(&self.id).await?;
-        let lease = outbox.reserve(connection, request).await?;
+        let route = culprit_collector::outbox::CaptureRoute { id: &self.connection_id, generation: &self.generation };
+        let lease = outbox.reserve_saved(connection, request, route).await?;
         let limits = limits(&request.budget);
         let window = admission.window;
         let feed = self.clone();
@@ -244,6 +272,9 @@ impl BoundFeed {
             if stop.is_cancelled() {
                 return Err(CollectionStop::Cancelled.error());
             }
+            if let Some(authority) = &authority {
+                authority.recheck()?;
+            }
             let page = segments::read(&feed, previous, limits)?;
             if tokio::time::Instant::now() >= window.finish_before() {
                 return Err(CollectionStop::TimedOut.error());
@@ -251,14 +282,15 @@ impl BoundFeed {
             if stop.is_cancelled() {
                 return Err(CollectionStop::Cancelled.error());
             }
-            Ok(page)
+            Ok((page, authority))
         })
         .await;
         *source_work = SourceWorkState::Quiescent;
         match result {
-            Ok((source, records)) if !cancellation.is_cancelled() => {
-                lease.finish_file_page_diagnosed(source, records).await
-            }
+            Ok(((source, records), authority)) if !cancellation.is_cancelled() => match authority {
+                Some(authority) => lease.finish_file_page_in(source, records, authority).await,
+                None => lease.finish_file_page_diagnosed(source, records).await,
+            },
             other => {
                 lease.finish().await?;
                 Err(other.err().unwrap_or_else(|| CollectionStop::Cancelled.error()))

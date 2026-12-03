@@ -6,7 +6,8 @@ use culprit_checks::{
     query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
 };
 use culprit_collector::outbox::{
-    CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory, CompletedSnapshot, Outbox, OutboxDelivery,
+    CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
+    CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
 };
 use culprit_core::telemetry::*;
 use std::{path::PathBuf, sync::Arc};
@@ -29,6 +30,34 @@ pub struct OutboxCaptureReader {
     readers: Arc<Semaphore>,
     #[cfg(test)]
     projection_boundary: Option<ProjectionBoundary>,
+}
+
+/// Trusted local access by saved connection id. This type does not implement the agent reader interface.
+pub struct OutboxLocalCaptureReader(OutboxCaptureReader);
+
+impl OutboxLocalCaptureReader {
+    pub fn directory(directory: PathBuf, budget: CompletedCaptureBudget) -> Result<Self> {
+        OutboxCaptureReader::directory(directory, budget).map(Self)
+    }
+
+    pub fn delivery(delivery: OutboxDelivery, budget: CompletedCaptureBudget) -> Result<Self> {
+        OutboxCaptureReader::delivery(delivery, budget).map(Self)
+    }
+}
+
+impl LocalCaptureIdReader for OutboxLocalCaptureReader {
+    fn timeout(&self) -> Duration {
+        self.0.timeout()
+    }
+
+    fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
+        Box::pin(async move {
+            let lookup =
+                CompletedCaptureLookup { connection_id: request.connection_id, observation_id: request.observation_id };
+            let analysis = self.0.read(lookup.into(), request.connection, request.analysis, request.operation).await?;
+            Ok(LocalCaptureById { saved_id: request.connection_id.into(), analysis })
+        })
+    }
 }
 
 /// Last async ownership releases the directory lock before its share of the reader permit.
@@ -61,41 +90,47 @@ impl OutboxCaptureReader {
         })
     }
 
-    async fn read(&self, request: LocalCaptureRequest<'_>) -> Result<LocalCapturedAnalysis> {
-        check(&request.operation)?;
-        let permit = tokio::time::timeout(request.operation.remaining(), self.readers.clone().acquire_owned())
+    async fn read(
+        &self,
+        lookup: CaptureLookup<'_>,
+        label: &str,
+        analysis: LocalCaptureAnalysisKind,
+        operation: culprit_core::limits::OperationHandle,
+    ) -> Result<LocalCapturedAnalysis> {
+        check(&operation)?;
+        let permit = tokio::time::timeout(operation.remaining(), self.readers.clone().acquire_owned())
             .await
-            .map_err(|_| stopped(&request.operation))?
+            .map_err(|_| stopped(&operation))?
             .map_err(|_| DeliveryProblem::Storage.error())?;
-        check(&request.operation)?;
+        check(&operation)?;
         let permit = Arc::new(permit);
-        if matches!(request.analysis.read_plan(), LocalCaptureReadPlan::SourceOverhead)
+        if matches!(analysis.read_plan(), LocalCaptureReadPlan::SourceOverhead)
             && let LocalOutbox::Directory(directory) = &self.source
         {
-            let lookup =
-                CompletedCaptureLookup { connection: request.connection, observation_id: request.observation_id };
             return Outbox::with_inspected_manifest(
                 directory,
                 lookup,
                 self.budget,
-                request.operation,
+                operation,
                 permit,
-                self.metadata_projection(request.connection.into()),
+                self.metadata_projection(label.to_owned()),
             )
             .await;
         }
         match &self.source {
-            LocalOutbox::Delivery(delivery) => self.project(delivery, request, permit.clone()).await,
+            LocalOutbox::Delivery(delivery) => {
+                self.project(delivery, lookup, label, analysis, operation, permit.clone()).await
+            }
             LocalOutbox::Directory(directory) => {
                 let directory = directory.clone();
-                let operation = request.operation.clone();
+                let worker_operation = operation.clone();
                 let language = culprit_core::i18n::current();
                 // The permit stays with started blocking work, including if its RPC caller is dropped.
                 let (outbox, permit) = tokio::task::spawn_blocking(move || {
                     culprit_core::i18n::scope(&language.code, || {
-                        check(&operation)?;
+                        check(&worker_operation)?;
                         let outbox = Outbox::open(&directory)?;
-                        check(&operation)?;
+                        check(&worker_operation)?;
                         Ok::<_, culprit_core::Error>((outbox, permit))
                     })
                 })
@@ -103,7 +138,8 @@ impl OutboxCaptureReader {
                 .map_err(|_| DeliveryProblem::Storage.error())??;
                 let ownership = DirectoryOwnership { outbox, permit };
                 let delivery = ownership.outbox.delivery();
-                let result = self.project(&delivery, request, ownership.permit.clone()).await;
+                let result =
+                    self.project(&delivery, lookup, label, analysis, operation, ownership.permit.clone()).await;
                 drop(delivery);
                 drop(ownership);
                 result
@@ -114,16 +150,18 @@ impl OutboxCaptureReader {
     async fn project(
         &self,
         delivery: &OutboxDelivery,
-        request: LocalCaptureRequest<'_>,
+        lookup: CaptureLookup<'_>,
+        label: &str,
+        analysis: LocalCaptureAnalysisKind,
+        operation: culprit_core::limits::OperationHandle,
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<LocalCapturedAnalysis> {
         #[cfg(test)]
         let boundary = self.projection_boundary.clone();
-        let lookup = CompletedCaptureLookup { connection: request.connection, observation_id: request.observation_id };
-        match request.analysis.read_plan() {
+        match analysis.read_plan() {
             LocalCaptureReadPlan::IncidentHistory => {
                 delivery
-                    .with_completed_diagnostics(lookup, self.budget, request.operation, permit, move |capture| {
+                    .with_completed_diagnostics(lookup, self.budget, operation, permit, move |capture| {
                         if capture.records().len() != capture.row_ordinals().len() {
                             return Err(invalid());
                         }
@@ -156,16 +194,16 @@ impl OutboxCaptureReader {
                     .with_inspected_manifest(
                         lookup,
                         self.budget,
-                        request.operation,
+                        operation,
                         permit,
-                        self.metadata_projection(request.connection.into()),
+                        self.metadata_projection(label.to_owned()),
                     )
                     .await
             }
             LocalCaptureReadPlan::ResourceSamples => {
                 delivery
-                    .with_completed_resource_samples(lookup, self.budget, request.operation, permit, move |capture| {
-                        let result = mssql::resource_samples(request.analysis, capture);
+                    .with_completed_resource_samples(lookup, self.budget, operation, permit, move |capture| {
+                        let result = mssql::resource_samples(analysis, capture);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -181,7 +219,7 @@ impl OutboxCaptureReader {
                         lookup,
                         SnapshotDataset::Replication,
                         self.budget,
-                        request.operation,
+                        operation,
                         permit,
                         move |capture| {
                             let result = explain_replication(capture)
@@ -201,47 +239,32 @@ impl OutboxCaptureReader {
                 } else {
                     culprit_collector::outbox::QueryHistoryReadKind::Waits
                 };
-                let analysis = request.analysis;
                 delivery
-                    .with_completed_query_history(
-                        lookup,
-                        selection,
-                        self.budget,
-                        request.operation,
-                        permit,
-                        move |capture| {
-                            let result = explain_history(capture, analysis);
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
+                    .with_completed_query_history(lookup, selection, self.budget, operation, permit, move |capture| {
+                        let result = explain_history(capture, analysis);
+                        #[cfg(test)]
+                        if let Some(boundary) = boundary {
+                            boundary()?;
+                        }
+                        result
+                    })
                     .await
             }
             LocalCaptureReadPlan::Snapshot(datasets) => {
                 delivery
-                    .with_completed_snapshots(
-                        lookup,
-                        datasets,
-                        self.budget,
-                        request.operation,
-                        permit,
-                        move |capture| {
-                            let result = explain_operational(capture, request.analysis);
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
+                    .with_completed_snapshots(lookup, datasets, self.budget, operation, permit, move |capture| {
+                        let result = explain_operational(capture, analysis);
+                        #[cfg(test)]
+                        if let Some(boundary) = boundary {
+                            boundary()?;
+                        }
+                        result
+                    })
                     .await
             }
             LocalCaptureReadPlan::Activity => {
                 delivery
-                    .with_completed_activity(lookup, self.budget, request.operation, permit, move |capture| {
+                    .with_completed_activity(lookup, self.budget, operation, permit, move |capture| {
                         let original = blocking::local_read(capture)?;
                         let report = Box::new(culprit_checks::session_census::explain_frame(&original.frame()?)?);
                         #[cfg(test)]
@@ -254,7 +277,7 @@ impl OutboxCaptureReader {
             }
             LocalCaptureReadPlan::Blocking => {
                 delivery
-                    .with_completed_blocking(lookup, self.budget, request.operation, permit, move |capture| {
+                    .with_completed_blocking(lookup, self.budget, operation, permit, move |capture| {
                         let result = blocking::explain(capture)
                             .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
                         #[cfg(test)]
@@ -273,7 +296,51 @@ impl LocalCaptureReader for OutboxCaptureReader {
         self.budget.timeout
     }
     fn analyze<'a>(&'a self, request: LocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
-        Box::pin(self.read(request))
+        Box::pin(self.analyze_scoped(request, None))
+    }
+
+    fn analyze_authorized<'a>(&'a self, request: AuthorizedLocalCaptureRequest<'a>) -> LocalCaptureTask<'a> {
+        Box::pin(async move { self.analyze_scoped(request.lookup(), Some(&request.authority)).await })
+    }
+}
+
+impl OutboxCaptureReader {
+    async fn analyze_scoped(
+        &self,
+        request: LocalCaptureRequest<'_>,
+        authority: Option<&CaptureReadAuthority>,
+    ) -> Result<LocalCapturedAnalysis> {
+        let route = request.route.ok_or_else(|| denied_capture_scope(request.connection))?;
+        let mut lookup: CaptureLookup<'_> = ScopedCaptureLookup {
+            route: CaptureRoute { id: route.id, generation: route.generation },
+            observation_id: request.observation_id,
+        }
+        .into();
+        let result = async {
+            if let Some(authority) = authority {
+                lookup = lookup.with_authority(authority.check.clone());
+                let preflight = lookup.clone();
+                let focused = matches!(request.analysis.read_plan(), LocalCaptureReadPlan::Blocking);
+                let operation = request.operation.clone();
+                match &self.source {
+                    LocalOutbox::Directory(directory) => {
+                        Outbox::preflight_scoped_capture(directory, preflight, self.budget, operation, focused).await?
+                    }
+                    LocalOutbox::Delivery(delivery) => {
+                        delivery.preflight_scoped_capture(preflight, self.budget, operation, focused).await?
+                    }
+                }
+            }
+            self.read(lookup, request.connection, request.analysis, request.operation).await
+        }
+        .await;
+        result.map_err(|error| {
+            if capture_scope_denied(&error) || culprit_collector::outbox::is_capture_binding_mismatch(&error) {
+                denied_capture_scope(request.connection)
+            } else {
+                error
+            }
+        })
     }
 }
 

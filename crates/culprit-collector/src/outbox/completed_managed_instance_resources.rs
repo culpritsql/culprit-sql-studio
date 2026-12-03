@@ -1,7 +1,7 @@
 //! The existing canonical worker authenticates one selected `TelemetryStream::ResourceSamples` capture and its saved connection.
 use super::{
     OutboxDelivery,
-    completed_capture::{CompletedCapture, CompletedCaptureBudget, CompletedCaptureLookup, CompletedCaptureRead},
+    completed_capture::{CaptureLookup, CompletedCapture, CompletedCaptureBudget, CompletedCaptureRead},
 };
 use culprit_core::locate_error;
 use culprit_core::{Result, limits::OperationHandle, telemetry::*};
@@ -58,15 +58,15 @@ impl CompletedResourceSamples {
     }
 }
 impl OutboxDelivery {
-    pub async fn with_completed_resource_samples<T: Send + 'static>(
+    pub async fn with_completed_resource_samples<'a, T: Send + 'static>(
         &self,
-        lookup: CompletedCaptureLookup<'_>,
+        lookup: impl Into<CaptureLookup<'a>>,
         budget: CompletedCaptureBudget,
         operation: OperationHandle,
         worker_guard: impl Send + 'static,
         project: impl FnOnce(CompletedResourceSamples) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let read = CompletedCaptureRead::resource_samples(lookup, budget, operation)?;
+        let read = CompletedCaptureRead::resource_samples(lookup.into(), budget, operation)?;
         self.with_completed_capture(read, worker_guard, move |completed| {
             project(CompletedResourceSamples { completed })
         })

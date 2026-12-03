@@ -152,7 +152,7 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
     let mut first = Some(tokio::spawn(async move {
         first_reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &id,
                 analysis,
@@ -172,7 +172,7 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
     let waker = Waker::from(release.clone());
     let second_guard = OperationGuard::new(reader.timeout()).unwrap();
     let mut queued = reader.analyze(LocalCaptureRequest {
-        route: None,
+        route: Some(fixture_route("local-evidence")),
         connection: "local-evidence",
         observation_id: &fixture.manifest.capture.observation_id,
         analysis,

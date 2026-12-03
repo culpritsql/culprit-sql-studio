@@ -82,3 +82,54 @@ impl Workspace {
 mod mssql;
 
 mod mysql;
+
+/// The selected saved row owns both the trusted local lookup key and the later native scan.
+#[cfg(feature = "collector")]
+pub struct LocalCaptureScan<'a> {
+    workspace: &'a Workspace,
+    route: crate::connection::SavedRoute,
+}
+
+#[cfg(feature = "collector")]
+impl Workspace {
+    pub fn capture_local_scan(&self, alias: &str) -> Result<LocalCaptureScan<'_>> {
+        let route = self.connection_service().saved_route(alias)?;
+        Ok(LocalCaptureScan { workspace: self, route })
+    }
+}
+
+#[cfg(feature = "collector")]
+impl LocalCaptureScan<'_> {
+    pub fn label(&self) -> &str {
+        &self.route.name
+    }
+
+    pub fn saved_id(&self) -> &str {
+        &self.route.stored.id
+    }
+
+    pub async fn attach(
+        self,
+        options: &SnapshotOptions,
+        query_log: Option<&Path>,
+        captured: crate::LocalCaptureById,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        self.workspace.connection_service().require_current_route(&self.route)?;
+        if captured.saved_id() != self.saved_id() {
+            return Err(DeliveryProblem::InvalidContract.error());
+        }
+        let evidence = match captured.into_analysis() {
+            LocalCapturedAnalysis::SourceOverhead(source) => {
+                if source.original().is_none_or(|original| !original.is_saveable()) {
+                    return Err(DeliveryProblem::InvalidContract.error());
+                }
+                crate::scan::CapturedScanEvidence::source_acquisition(source.into_saved()?)
+            }
+            native => mssql::capture_scan_evidence(native),
+        }?;
+        Box::pin(self.workspace.scan_observation_on(&self.route, options, query_log, Some(evidence), observation))
+            .await
+            .map(crate::provider_reads::requested_call)
+    }
+}

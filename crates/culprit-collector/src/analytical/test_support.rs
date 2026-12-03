@@ -22,7 +22,10 @@ pub async fn released_spool(
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::*;
 mod local_capture;
-pub use local_capture::{LocalCaptureFixture, LocalSnapshotCase, SourceAcquisitionCase, local_snapshot_evidence_cases};
+pub use local_capture::{
+    FIXTURE_ROUTE_GENERATION, LocalCaptureFixture, LocalSnapshotCase, SourceAcquisitionCase, fixture_capture_route,
+    local_snapshot_evidence_cases,
+};
 mod local_recovery;
 pub use local_recovery::collected_resource_recovery;
 

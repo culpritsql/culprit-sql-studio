@@ -110,7 +110,10 @@ pub(in crate::fleet::investigations) async fn latest_history_episode(
         .outbox
         .delivery()
         .with_completed_diagnostics(
-            CompletedCaptureLookup { connection: &latest.connection, observation_id: &latest.capture.observation_id },
+            CompletedCaptureLookup {
+                connection_id: &latest.connection,
+                observation_id: &latest.capture.observation_id,
+            },
             CompletedCaptureBudget::default(),
             operation.handle(),
             (),

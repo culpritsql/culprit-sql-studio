@@ -28,6 +28,13 @@ fn workspace_with_mysql_originals(
     workspace_with_roster(batch, shutdown, roster)
 }
 
+fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute<'_> {
+    culprit_workspace::LocalCaptureRoute {
+        id,
+        generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+    }
+}
+
 #[derive(Clone)]
 struct CapturedRows {
     source: CollectionDescription,
@@ -124,7 +131,8 @@ impl Captured {
             },
             budget: CollectionBudget::default(),
         };
-        let mut lease = outbox.reserve(connection, &request).await.unwrap();
+        let route = culprit_collector::analytical::test_support::fixture_capture_route(connection);
+        let mut lease = outbox.reserve_saved(connection, &request, route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();
         let source = CapturedRows { source, records: rows.clone() };

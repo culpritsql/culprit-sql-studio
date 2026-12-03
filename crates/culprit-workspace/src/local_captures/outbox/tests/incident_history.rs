@@ -4,7 +4,7 @@ async fn history(reader: &OutboxCaptureReader, fixture: &LocalCaptureFixture) ->
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     match reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::IncidentHistory,
@@ -55,7 +55,7 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("foreign")),
             connection: "foreign",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::IncidentHistory,
@@ -63,14 +63,14 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
         })
         .await
         .unwrap_err();
-    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+    assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let operation = guard.handle();
     drop(guard);
     assert_eq!(
         reader
             .analyze(LocalCaptureRequest {
-                route: None,
+                route: Some(fixture_route("local-evidence")),
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::IncidentHistory,

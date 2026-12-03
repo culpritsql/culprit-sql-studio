@@ -104,6 +104,10 @@ pub trait SourceFactory: Send + Sync {
     fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
         None
     }
+    /// Recheck route authority after the durable start transition and before the first native read.
+    fn authorize_observation(&self) -> Result<()> {
+        Ok(())
+    }
     /// Authenticate and configure a lazy source. Native database work belongs to describe/read/verify, where the
     /// controller owns admission and durable cancellation state; opening a factory must not issue database queries.
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>>;
@@ -149,7 +153,8 @@ pub async fn collect_diagnosed(
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let window = factory.admission_window();
-    let files = ObservationWriter::create(output.to_owned(), request.clone(), capture, investigation).await?;
+    let binding = lease.as_deref().and_then(CaptureLease::binding_seal);
+    let files = ObservationWriter::create(output.to_owned(), request.clone(), capture, investigation, binding).await?;
     collect_prepared(admission, factory, request, files, cancellation, lease, window).await
 }
 
@@ -192,13 +197,17 @@ async fn collect_prepared(
             return Err(error);
         }
     };
-    if let Some(lease) = &mut lease {
-        lease.source_started().await?;
-    }
     admission.begin()?;
-    let result = match window.map(|window| window.check_start()).transpose() {
+    let started = match &mut lease {
+        Some(lease) => lease.source_started().await,
+        None => Ok(()),
+    };
+    let ready = started
+        .and_then(|()| window.map(|window| window.check_start()).transpose())
+        .and_then(|_| factory.authorize_observation());
+    let result = match ready {
         Err(error) => Err(error),
-        Ok(_) => tokio::select! {
+        Ok(()) => tokio::select! {
             biased;
             _=cancellation.cancelled()=>Err(locate_error!(CollectionStop::Cancelled.error(), "capture.observe.cancelled")),
             _=tokio::time::sleep_until(deadline)=>Err(locate_error!(CollectionStop::TimedOut.error(), "capture.observe.deadline")),

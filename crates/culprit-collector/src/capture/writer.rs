@@ -19,11 +19,13 @@ impl ObservationWriter {
         request: CollectionRequest,
         capture: CaptureIdentity,
         investigation: Option<DiagnosticInvestigationLineage>,
+        binding: Option<crate::outbox::saved_binding::SavedBindingSeal>,
     ) -> Result<Self> {
-        let files =
-            tokio::task::spawn_blocking(move || ObservationFiles::create(&directory, request, capture, investigation))
-                .await
-                .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
+        let files = tokio::task::spawn_blocking(move || {
+            ObservationFiles::create_bound(&directory, request, capture, investigation, binding)
+        })
+        .await
+        .map_err(|_| locate_error!(CollectionStop::StorageFailed.error()))??;
         Ok(Self { files: Arc::new(Mutex::new(Some(files))) })
     }
     pub async fn apply<T: Send + 'static>(
@@ -78,6 +80,7 @@ mod tests {
             directory.path().join("capture"),
             request,
             culprit_read::admission::observation_identity().unwrap(),
+            None,
             None,
         )
         .await

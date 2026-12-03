@@ -1,5 +1,6 @@
 use super::*;
 use crate::analytical::test_support::LocalCaptureFixture;
+use crate::outbox::CompletedCaptureLookup;
 use culprit_core::{ErrorDetail, limits::OperationGuard};
 use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
 use std::time::Duration;
@@ -17,7 +18,7 @@ async fn read(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> 
         .delivery()
         .with_completed_query_history(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             QueryHistoryReadKind::Runtime,
@@ -90,7 +91,7 @@ async fn journal_connection_and_settled_owner_cannot_be_substituted_by_tool_argu
         .delivery()
         .with_completed_query_history(
             CompletedCaptureLookup {
-                connection: "foreign-connection",
+                connection_id: "foreign-connection",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             QueryHistoryReadKind::Runtime,
@@ -123,7 +124,7 @@ async fn cancelled_lookup_and_post_verification_projection_never_publish_success
         .delivery()
         .with_completed_query_history::<()>(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             QueryHistoryReadKind::Runtime,
@@ -144,7 +145,7 @@ async fn cancelled_lookup_and_post_verification_projection_never_publish_success
         .delivery()
         .with_completed_query_history(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             QueryHistoryReadKind::Runtime,
@@ -177,7 +178,7 @@ async fn original_deadline_and_cancellation_include_waiting_for_the_existing_out
         let running = tokio::spawn(async move {
             delivery
                 .with_completed_query_history::<()>(
-                    CompletedCaptureLookup { connection: "local-evidence", observation_id: &id },
+                    CompletedCaptureLookup { connection_id: "local-evidence", observation_id: &id },
                     QueryHistoryReadKind::Runtime,
                     CompletedCaptureBudget::default(),
                     operation,
@@ -217,7 +218,7 @@ async fn a_started_canonical_worker_is_joined_before_a_cancelled_projection_can_
     let running = tokio::spawn(async move {
         delivery
             .with_completed_query_history(
-                CompletedCaptureLookup { connection: "local-evidence", observation_id: &id },
+                CompletedCaptureLookup { connection_id: "local-evidence", observation_id: &id },
                 QueryHistoryReadKind::Runtime,
                 CompletedCaptureBudget::default(),
                 operation,

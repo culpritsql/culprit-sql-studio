@@ -29,6 +29,36 @@ fn local_budget() -> CollectionBudget {
     }
 }
 
+fn diagnostic_attempts(update: &DiagnosticUpdate) -> impl Iterator<Item = &DiagnosticAttemptReceipt> {
+    update.revisions.iter().filter_map(|revision| revision.investigation.as_ref()?.attempt.as_ref())
+}
+
+fn diagnostic_originals<'a>(
+    input: &'a DiagnosticInput,
+    update: &'a DiagnosticUpdate,
+) -> impl Iterator<Item = String> + 'a {
+    let episodes = update
+        .checkpoint
+        .episodes
+        .iter()
+        .chain(&update.historical_episodes)
+        .chain(update.revisions.iter().map(|revision| &revision.episode));
+    let recoveries = episodes
+        .clone()
+        .filter_map(|episode| episode.recovery.as_ref())
+        .map(|recovery| recovery.capture().capture.observation_id.clone());
+    let investigations = diagnostic_attempts(update)
+        .filter(|attempt| attempt.manifest_sha256.is_some())
+        .map(|attempt| attempt.capture.observation_id.clone());
+    let references = episodes
+        .flat_map(super::journal::episode_references)
+        .chain(update.revisions.iter().flat_map(|revision| &revision.inputs));
+    std::iter::once(input.parent.capture.observation_id.clone())
+        .chain(recoveries)
+        .chain(investigations)
+        .chain(references.map(|reference| reference.capture_ref().capture.observation_id))
+}
+
 impl Files {
     pub(in crate::outbox) fn commit_diagnostics(
         &mut self,
@@ -92,7 +122,11 @@ impl Files {
             },
             budget,
         };
-        let reservation = self.reserve(&input.connection, &request)?;
+        let binding = self
+            .inherited_binding(diagnostic_originals(&input, &update))?
+            // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.
+            .filter(|_| diagnostic_attempts(&update).all(|attempt| attempt.manifest_sha256.is_some()));
+        let reservation = self.reserve_with_connection(&input.connection, &request, None, binding.as_ref())?;
         let identity = reservation.entry.identity.clone();
         let source = CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
@@ -132,7 +166,13 @@ impl Files {
                 ],
             )
             .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let mut files = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
+        let mut files = ObservationFiles::create_bound(
+            &reservation.directory,
+            request,
+            identity.clone(),
+            None,
+            crate::outbox::saved_binding::SavedBindingSeal::for_capture(&reservation.entry),
+        )?;
         files.describe(source)?;
         let records = update
             .revisions

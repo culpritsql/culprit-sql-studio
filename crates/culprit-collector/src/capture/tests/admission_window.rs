@@ -116,6 +116,7 @@ async fn prepared(path: &Path, request: &CollectionRequest) -> ObservationWriter
         request.clone(),
         culprit_read::admission::observation_identity().unwrap(),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -213,7 +214,7 @@ fn late_source_lease_write_withholds_observe_and_closes_the_created_source_once(
             crate::outbox::Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
         let mut lease = outbox.reserve("fixture", &request).await.unwrap();
         let files =
-            ObservationWriter::create(lease.directory().into(), request.clone(), lease.identity().clone(), None)
+            ObservationWriter::create(lease.directory().into(), request.clone(), lease.identity().clone(), None, None)
                 .await
                 .unwrap();
         let factory = factory(&request, Duration::ZERO, Close::QuietAfter(Duration::ZERO));

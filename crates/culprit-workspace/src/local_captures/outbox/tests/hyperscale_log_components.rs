@@ -8,7 +8,7 @@ async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalHyperscaleLogComp
     let guard = OperationGuard::new(reader.timeout())?;
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -88,7 +88,7 @@ async fn component_analysis_cannot_borrow_the_operational_dataset_or_a_foreign_c
         assert!(
             reader
                 .analyze(LocalCaptureRequest {
-                    route: None,
+                    route: Some(fixture_route(connection)),
                     connection,
                     observation_id: &fixture.manifest.capture.observation_id,
                     analysis,

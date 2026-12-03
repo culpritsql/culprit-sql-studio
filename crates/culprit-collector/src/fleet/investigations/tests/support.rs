@@ -457,7 +457,9 @@ impl FleetBackend for Backend {
                 failure: investigation.then_some(self.focus_failure).flatten(),
                 auth_failure: investigation && self.focus_auth_failure,
             };
-            let mut lease = outbox.reserve(connection, &request).await?;
+            let mut lease = outbox
+                .reserve_saved(connection, &request, crate::analytical::test_support::fixture_capture_route(connection))
+                .await?;
             let capture = lease.identity().clone();
             attempt = Some(DiagnosticAttemptReceipt { capture: capture.clone(), manifest_sha256: None });
             let owner = factory.intent.as_ref().map(DiagnosticInvestigationLineage::from_intent).transpose()?;
@@ -902,7 +904,10 @@ async fn capture_artifact(outbox: &mut Outbox, frame: Frame) -> (CollectionManif
         },
         budget: CollectionBudget { page_rows: 32, ..Default::default() },
     };
-    let mut lease = outbox.reserve("saved-source", &request).await.unwrap();
+    let mut lease = outbox
+        .reserve_saved("saved-source", &request, crate::analytical::test_support::fixture_capture_route("saved-source"))
+        .await
+        .unwrap();
     let capture = lease.identity().clone();
     let directory = lease.directory().to_owned();
     let manifest = collect(

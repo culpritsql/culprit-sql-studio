@@ -71,6 +71,7 @@ async fn cancellation_closes_native_work_before_waiting_for_stalled_artifact_io(
         request.clone(),
         culprit_read::admission::observation_identity().unwrap(),
         None,
+        None,
     )
     .await
     .unwrap();

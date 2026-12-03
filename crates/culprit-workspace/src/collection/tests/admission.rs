@@ -358,7 +358,7 @@ async fn a_mutated_saved_route_or_expired_start_fails_before_ssh_authentication_
 }
 
 #[tokio::test(start_paused = true)]
-async fn admitted_authentication_and_factory_share_one_frozen_saved_route_during_concurrent_edits() {
+async fn admitted_authentication_keeps_the_captured_route_and_never_opens_after_a_concurrent_edit() {
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
     state.hold_authentication.store(true, Ordering::SeqCst);
@@ -387,15 +387,16 @@ async fn admitted_authentication_and_factory_share_one_frozen_saved_route_during
         })
         .unwrap();
     state.release.notify_one();
-    drop(provider.await.unwrap());
+    let error = provider.await.err().expect("a changed route must not reach the provider");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(*state.requests.lock().unwrap(), vec![original.clone()]);
-    assert_eq!(*state.constructed.lock().unwrap(), vec![original]);
+    assert!(state.constructed.lock().unwrap().is_empty());
     assert_ne!(
         workspace.connection_service().route_revision("pilot").unwrap(),
         admission.route_revision.as_deref().unwrap()
     );
     assert_eq!(state.authentication.load(Ordering::SeqCst), 1);
-    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     assert_eq!(state.sources.load(Ordering::SeqCst), 0);
     assert_eq!(state.secret_accesses.load(Ordering::SeqCst), 0);
 }
@@ -419,6 +420,42 @@ async fn authentication_that_outlives_the_reserved_start_never_reaches_the_lazy_
     assert!(!state.active_authentication.load(Ordering::SeqCst));
     state.release.notify_one();
     assert_no_source(&state);
+}
+
+#[tokio::test]
+async fn bound_collection_rechecks_its_route_before_consuming_credentials() {
+    for (edit, fails) in [(true, false), (true, true), (false, true), (false, false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = Arc::new(Boundaries::default());
+        state.hold_authentication.store(true, Ordering::SeqCst);
+        state.authentication_failure.store(fails, Ordering::SeqCst);
+        let workspace = configured(directory.path(), &state);
+        let admission = admitted(&workspace);
+        let cancellation = CollectionCancellation::default();
+        let mut outbox = Outbox::create(&directory.path().join("outbox"), Default::default()).unwrap();
+        let collection =
+            workspace.collect_into_outbox_admitted("pilot", baseline_request(), &mut outbox, &cancellation, &admission);
+        let mut collection = Box::pin(tokio::time::timeout(Duration::from_secs(60), collection));
+        tokio::select! {
+            _ = state.entered.notified() => {}
+            _ = &mut collection => panic!("the authenticated source did not wait for credentials"),
+        }
+        if edit {
+            workspace.store.update("pilot", |row| row.no_query_log = !row.no_query_log).unwrap();
+        }
+        state.release.notify_one();
+        let outcome = collection.await.expect("admitted collection did not settle");
+        assert_eq!(state.factories.load(Ordering::SeqCst), u32::from(!edit && !fails));
+        if edit {
+            assert_eq!(CollectionStop::from_error(&outcome.result.unwrap_err()), CollectionStop::SourceChanged);
+        } else if fails {
+            assert_eq!(outcome.result.unwrap_err().message, "fixture authentication rejected");
+        } else {
+            assert_eq!(outcome.result.unwrap_err().message, unused().message);
+            assert_eq!(state.descriptions.load(Ordering::SeqCst), 1);
+            assert_eq!(state.closes.load(Ordering::SeqCst), 1);
+        }
+    }
 }
 
 #[tokio::test]

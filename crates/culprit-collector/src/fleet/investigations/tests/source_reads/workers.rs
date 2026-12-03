@@ -64,7 +64,7 @@ async fn answered(runtime: &Runtime) -> DiagnosticEpisode {
         .delivery()
         .with_completed_diagnostics(
             crate::outbox::CompletedCaptureLookup {
-                connection: &latest.connection,
+                connection_id: &latest.connection,
                 observation_id: &latest.capture.observation_id,
             },
             crate::outbox::CompletedCaptureBudget::default(),

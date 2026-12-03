@@ -1,4 +1,5 @@
 use super::*;
+use crate::outbox::CompletedCaptureLookup;
 use crate::{
     analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
     collection_files::ObservationFiles,
@@ -27,7 +28,7 @@ async fn inspect(
     let guard = OperationGuard::new(budget.timeout).unwrap();
     Outbox::with_inspected_manifest(
         path,
-        CompletedCaptureLookup { connection, observation_id: id },
+        CompletedCaptureLookup { connection_id: connection, observation_id: id },
         budget,
         guard.handle(),
         (),
@@ -62,12 +63,28 @@ async fn sealed_success_failure_and_native_debt_are_independent_from_ready_publi
         }
         if case == SourceAcquisitionCase::Failed {
             assert!(original.manifest().description.is_none());
-            let next = outbox.reserve("local-evidence", &request()).await.unwrap();
+            let next = outbox
+                .reserve_saved(
+                    "local-evidence",
+                    &request(),
+                    crate::analytical::test_support::fixture_capture_route("local-evidence"),
+                )
+                .await
+                .unwrap();
             assert_ne!(next.identity(), &fixture.manifest.capture);
             next.finish().await.unwrap();
         }
         if case == SourceAcquisitionCase::Unconfirmed {
-            assert!(outbox.reserve("local-evidence", &request()).await.is_err());
+            assert!(
+                outbox
+                    .reserve_saved(
+                        "local-evidence",
+                        &request(),
+                        crate::analytical::test_support::fixture_capture_route("local-evidence")
+                    )
+                    .await
+                    .is_err()
+            );
         }
     }
 }
@@ -113,13 +130,46 @@ async fn initial_absence_and_active_provisional_metadata_remain_unknown_and_canc
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("outbox");
     let mut outbox = Outbox::create(&directory, Default::default()).unwrap();
-    let lease = outbox.reserve("local-evidence", &request()).await.unwrap();
+    let lease = outbox
+        .reserve_saved(
+            "local-evidence",
+            &request(),
+            crate::analytical::test_support::fixture_capture_route("local-evidence"),
+        )
+        .await
+        .unwrap();
     let id = lease.identity().observation_id.clone();
+    let assert_unsealed_is_hidden = || async {
+        let guard = OperationGuard::new(Duration::from_secs(30)).unwrap();
+        let denied = Outbox::with_inspected_manifest(
+            &directory,
+            crate::outbox::ScopedCaptureLookup {
+                route: crate::analytical::test_support::fixture_capture_route("local-evidence"),
+                observation_id: &id,
+            },
+            Default::default(),
+            guard.handle(),
+            (),
+            |_| -> Result<()> { panic!("a scoped reader reached the unsealed projection") },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(denied.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+    };
     assert!(inspect(&directory, "local-evidence", &id, Default::default()).await.unwrap().is_none());
-    let files = ObservationFiles::create(lease.directory(), request(), lease.identity().clone(), None).unwrap();
+    assert_unsealed_is_hidden().await;
+    let files = ObservationFiles::create_bound(
+        lease.directory(),
+        request(),
+        lease.identity().clone(),
+        None,
+        lease.binding_seal(),
+    )
+    .unwrap();
     let provisional = inspect(&directory, "local-evidence", &id, Default::default()).await.unwrap().unwrap();
     assert!(!provisional.is_sealed());
     assert!(provisional.manifest().finished_at.is_none());
+    assert_unsealed_is_hidden().await;
     let guard = OperationGuard::new(Duration::from_secs(5)).unwrap();
     let operation = guard.handle();
     drop(guard);
@@ -128,7 +178,7 @@ async fn initial_absence_and_active_provisional_metadata_remain_unknown_and_canc
     assert!(
         Outbox::with_inspected_manifest(
             &directory,
-            CompletedCaptureLookup { connection: "local-evidence", observation_id: &id },
+            CompletedCaptureLookup { connection_id: "local-evidence", observation_id: &id },
             Default::default(),
             operation,
             (),
@@ -180,17 +230,26 @@ async fn sealing_and_journal_route_changes_between_original_read_and_recheck_ref
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("outbox");
     let mut outbox = Outbox::create(&path, Default::default()).unwrap();
-    let lease = outbox.reserve("local-evidence", &request()).await.unwrap();
+    let lease = outbox
+        .reserve_saved(
+            "local-evidence",
+            &request(),
+            crate::analytical::test_support::fixture_capture_route("local-evidence"),
+        )
+        .await
+        .unwrap();
     let id = lease.identity().observation_id.clone();
     let directory = lease.directory().to_owned();
-    let files = ObservationFiles::create(&directory, request(), lease.identity().clone(), None).unwrap();
+    let files =
+        ObservationFiles::create_bound(&directory, request(), lease.identity().clone(), None, lease.binding_seal())
+            .unwrap();
     let identity = read_identity(&path).unwrap();
     let journal = journal::Journal::open(&path.join("journal.sqlite3"), &identity.id, false).unwrap();
     let before = journal.capture(&id).unwrap();
     let seal = manifest_seal(&journal, &id).unwrap();
     let guard = OperationGuard::new(Duration::from_secs(5)).unwrap();
     let mut read = CompletedCaptureRead::source_overhead(
-        CompletedCaptureLookup { connection: "local-evidence", observation_id: &id },
+        CompletedCaptureLookup { connection_id: "local-evidence", observation_id: &id }.into(),
         Default::default(),
         guard.handle(),
     )
@@ -200,10 +259,10 @@ async fn sealing_and_journal_route_changes_between_original_read_and_recheck_ref
     files.finish(0).unwrap();
     lease.finish().await.unwrap();
     assert!(manifest_seal(&journal, &id).unwrap().is_some());
-    assert!(recheck(&journal, &before, "local-evidence", seal.as_deref()).is_err());
+    assert!(recheck(&journal, &before, seal.as_deref()).is_err());
     let before = journal.capture(&id).unwrap();
     let seal = manifest_seal(&journal, &id).unwrap();
     let writer = rusqlite::Connection::open(path.join("journal.sqlite3")).unwrap();
     writer.execute("UPDATE captures SET connection='foreign' WHERE observation_id=?1", [&id]).unwrap();
-    assert!(recheck(&journal, &before, "local-evidence", seal.as_deref()).is_err());
+    assert!(recheck(&journal, &before, seal.as_deref()).is_err());
 }

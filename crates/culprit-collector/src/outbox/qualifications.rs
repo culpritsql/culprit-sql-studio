@@ -42,6 +42,9 @@ pub struct NativeQualificationOutcome {
 /// The source factory must observe native work through the same reader that performs the recipe.
 pub trait NativeQualificationSource: Send + Sync {
     fn source_factory<'a>(&'a self, capture: &'a CaptureIdentity) -> Box<dyn SourceFactory + 'a>;
+    fn saved_route(&self) -> Option<super::CaptureRoute<'_>> {
+        None
+    }
     fn assess(&self, evidence: NativeQualificationEvidence<'_>) -> Result<NativeQualificationDecision>;
 }
 
@@ -190,7 +193,10 @@ impl Outbox {
         if input.cancellation.is_cancelled() {
             return Err(locate_error!(CollectionStop::Cancelled.error()));
         }
-        let mut lease = self.reserve(input.connection, &input.request).await?;
+        let mut lease = match source.saved_route() {
+            Some(route) => self.reserve_saved(input.connection, &input.request, route).await?,
+            None => self.reserve(input.connection, &input.request).await?,
+        };
         let identity = lease.identity().clone();
         let directory = lease.directory().to_owned();
         let factory = source.source_factory(&identity);

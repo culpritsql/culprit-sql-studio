@@ -1,6 +1,5 @@
 use super::*;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
-use culprit_workspace::MssqlCapturedAnalysis;
 
 #[derive(Args, Default)]
 pub(super) struct CapturedArgs {
@@ -38,93 +37,7 @@ impl CapturedArgs {
             id.map(|observation_id| CapturedOriginal {
                 observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(kind),
-                attach: captured_action,
             })
         })
-    }
-}
-pub(super) fn captured_action<'a>(
-    workspace: &'a Workspace,
-    args: &'a crate::ScanArgs,
-    options: &'a culprit_core::SnapshotOptions,
-    captured: LocalCapturedAnalysis,
-    observation: culprit_core::ProviderOperationObservation,
-) -> ScanTask<'a> {
-    match captured {
-        LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::ManagedInstanceResources(captured)) => {
-            boxed_report(workspace.scan_with_captured_managed_instance_resources(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                *captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::MemoryClerks(captured)) => {
-            boxed_report(workspace.scan_with_captured_memory_clerks(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::HyperscaleLogComponents(captured)) => {
-            boxed_report(workspace.scan_with_captured_hyperscale_log_components(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PoolSettings(captured)) => {
-            boxed_report(workspace.scan_with_captured_pool_settings(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                *captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Snapshot(captured)
-            if captured.report().kind() == LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources) =>
-        {
-            boxed_report(workspace.scan_with_captured_numa_nodes(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Snapshot(captured)
-            if matches!(
-                captured.report().kind(),
-                LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Cdc)
-                    | LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ChangeFeed)
-            ) =>
-        {
-            boxed_report(workspace.scan_with_captured_change_history(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                captured,
-                observation,
-            ))
-        }
-        LocalCapturedAnalysis::Snapshot(captured)
-            if captured.report().kind()
-                == LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TempdbMetadataMemory) =>
-        {
-            boxed_report(workspace.scan_with_captured_tempdb_metadata_memory(
-                &args.connection,
-                options,
-                args.query_log.as_deref(),
-                captured,
-                observation,
-            ))
-        }
-        _ => Box::pin(std::future::ready(Err(DeliveryProblem::InvalidContract.error()))),
     }
 }

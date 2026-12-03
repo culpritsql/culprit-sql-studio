@@ -1,4 +1,4 @@
-use super::super::completed_capture::ReadControl;
+use super::super::completed_capture::{CompletedCaptureLookup, ReadControl};
 use super::*;
 use crate::analytical::test_support::LocalCaptureFixture;
 use culprit_core::{ErrorDetail, limits::OperationGuard};
@@ -16,7 +16,7 @@ async fn read(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> 
         .delivery()
         .with_completed_blocking(
             CompletedCaptureLookup {
-                connection: "local-evidence",
+                connection_id: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             budget,
@@ -98,21 +98,22 @@ async fn both_originals_share_one_row_byte_and_absolute_deadline_allowance() {
     let guard = OperationGuard::new(budget.timeout).unwrap();
     let mut read = CompletedCaptureRead::activity_lookup(
         CompletedCaptureLookup {
-            connection: "local-evidence",
+            connection_id: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
-        },
+        }
+        .into(),
         budget,
         guard.handle(),
     )
     .unwrap();
     let ReadControl::Operation { deadline: before, .. } = &read.control else { panic!() };
     let before = *before;
-    read.select_activity_reference("local-evidence", parent(&fixture)).unwrap();
+    read.select_activity_reference(parent(&fixture)).unwrap();
     let ReadControl::Operation { deadline: after, .. } = &read.control else { panic!() };
     assert_eq!(before, *after, "selecting a prerequisite never restarts the owning deadline");
     drop(guard);
     assert_eq!(
-        read.select_activity_reference("local-evidence", parent(&fixture)).unwrap_err().detail,
+        read.select_activity_reference(parent(&fixture)).unwrap_err().detail,
         Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled))
     );
 }
@@ -181,7 +182,7 @@ async fn exact_capture_binding_refuses_other_authenticated_generations_and_conne
         .delivery()
         .with_completed_blocking(
             CompletedCaptureLookup {
-                connection: "different-connection",
+                connection_id: "different-connection",
                 observation_id: &fixture.manifest.capture.observation_id,
             },
             CompletedCaptureBudget::default(),
@@ -200,4 +201,147 @@ async fn an_unsettled_followup_never_projects_a_successful_empty_closure() {
     let fixture = LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Unconfirmed).await;
     let error = read(&fixture, CompletedCaptureBudget::default()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::SourceUnconfirmed)));
+}
+
+#[tokio::test]
+async fn a_focused_read_requires_its_parents_saved_generation_before_opening_either_body() {
+    use crate::{
+        analytical::test_support::fixture_capture_route,
+        outbox::{CaptureRoute, ScopedCaptureLookup},
+    };
+    let current = fixture_capture_route("local-evidence");
+    let older = CaptureRoute { generation: "185da8315d3f53df590a4175edb59a52-0000000000000002", ..current };
+    for allowed in [true, false] {
+        let (source, rows) = blocking_evidence(BlockingCase::Matched);
+        let fixture = LocalCaptureFixture::activity_with_bound_parent(
+            source,
+            rows,
+            current,
+            if allowed { current } else { older },
+        )
+        .await;
+        let id = &fixture.manifest.capture.observation_id;
+        if !allowed {
+            for path in [
+                fixture.capture_directory.join(&fixture.manifest.files[0].file),
+                parent_directory(&fixture).join(&parent_manifest(&fixture).files[0].file),
+            ] {
+                std::fs::write(path, b"damaged body").unwrap();
+            }
+        }
+        let budget = CompletedCaptureBudget::default();
+        let operation = OperationGuard::new(budget.timeout).unwrap();
+        let result = fixture
+            .outbox
+            .as_ref()
+            .unwrap()
+            .delivery()
+            .with_completed_blocking(
+                ScopedCaptureLookup { route: current, observation_id: id },
+                budget,
+                operation.handle(),
+                (),
+                Ok,
+            )
+            .await;
+        if allowed {
+            assert_eq!(result.unwrap().original().capture(), &parent(&fixture));
+        } else {
+            assert_eq!(result.unwrap_err().detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_bound_followup_checks_the_parents_current_association_before_any_body_opens() {
+    use crate::{analytical::test_support::fixture_capture_route, outbox::ScopedCaptureLookup};
+    let route = fixture_capture_route("local-evidence");
+    let (source, rows) = blocking_evidence(BlockingCase::Matched);
+    let fixture = LocalCaptureFixture::activity_with_bound_parent(source, rows, route, route).await;
+    let original = parent(&fixture);
+    let outbox = fixture.outbox.as_ref().unwrap();
+    let budget = CompletedCaptureBudget::default();
+    let read = || async {
+        let operation = OperationGuard::new(budget.timeout).unwrap();
+        outbox
+            .delivery()
+            .with_completed_blocking(
+                ScopedCaptureLookup { route, observation_id: &fixture.manifest.capture.observation_id },
+                budget,
+                operation.handle(),
+                (),
+                Ok,
+            )
+            .await
+    };
+    assert_eq!(read().await.unwrap().original().capture(), &original);
+
+    outbox
+        .files
+        .run(|| {
+            let id = original.capture.observation_id.clone();
+            move |files| {
+                files
+                    .journal
+                    .conn
+                    .execute("UPDATE captures SET saved_id='fixture-other' WHERE observation_id=?1", [&id])
+                    .unwrap();
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    for damaged in [false, true] {
+        if damaged {
+            std::fs::write(fixture.capture_directory.join(&fixture.manifest.files[0].file), b"damaged body").unwrap();
+        }
+        outbox
+            .files
+            .run(|| {
+                let id = fixture.manifest.capture.observation_id.clone();
+                move |files| {
+                    let operation = OperationGuard::new(budget.timeout)?;
+                    let mut read = CompletedCaptureRead::activity_lookup(
+                        ScopedCaptureLookup { route, observation_id: &id }.into(),
+                        budget,
+                        operation.handle(),
+                    )?;
+                    let before = crate::outbox::artifacts::ARTIFACT_OPENS.get();
+                    let error = files.scoped_blocking(&mut read, None).unwrap_err();
+                    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+                    assert_eq!(crate::outbox::artifacts::ARTIFACT_OPENS.get(), before);
+                    Ok(())
+                }
+            })
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn focused_capture_refuses_another_saved_owners_parent_before_reading_its_bad_body() {
+    use crate::analytical::test_support::fixture_capture_route;
+    let own = fixture_capture_route("local-evidence");
+    let foreign = fixture_capture_route("other-source");
+    let (source, rows) = blocking_evidence(BlockingCase::Matched);
+    let mut fixture = LocalCaptureFixture::activity_with_bound_parent(source, rows, own, own).await;
+    let (_, result) = fixture.manifest.description.as_ref().unwrap().observation.focused_blocking_result().unwrap();
+    let reference = result.focus.parent.clone();
+    let directory = parent_directory(&fixture);
+    let name = parent_manifest(&fixture).files[0].file.clone();
+    let outbox = fixture.outbox.as_mut().unwrap();
+
+    let result = outbox.diagnostic_evidence_for_saved(&reference, own.id).await.unwrap();
+    assert!(matches!(result.1.record, TelemetryRecord::Activity(_)));
+    std::fs::write(directory.join(name), b"invalid body").unwrap();
+    let error = outbox.diagnostic_evidence_for_saved(&reference, foreign.id).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+    let before = outbox.status(8, None).await.unwrap().entries.len();
+    let error = outbox
+        .reserve_saved("other-source", &fixture.manifest.request, foreign)
+        .await
+        .err()
+        .expect("another owner cannot reserve the selected focus");
+    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)));
+    assert_eq!(outbox.status(8, None).await.unwrap().entries.len(), before);
 }

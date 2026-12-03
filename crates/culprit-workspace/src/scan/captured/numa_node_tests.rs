@@ -1,3 +1,6 @@
+fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
+    crate::LocalCaptureRoute { id, generation: culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+}
 use super::*;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
@@ -19,7 +22,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let local = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(fixture_route("local-evidence")),
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(

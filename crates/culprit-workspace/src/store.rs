@@ -908,7 +908,7 @@ mod generation_tests {
         let sql = "UPDATE orders SET status = 1";
         let approval = workspace.prepare_run_approval("orders", &[sql.into()]).unwrap().unwrap();
         let original = workspace.agent_read("orders").unwrap();
-        let original_generation = generation(&workspace, "orders");
+        let original_generation = original.local_capture_route().generation.to_owned();
         let state = state_file(&workspace);
         let backup = fs::read(&state).unwrap();
         let conn = workspace.paths.connections_file();

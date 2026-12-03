@@ -41,12 +41,19 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
+    let engine = fixture.manifest.description.as_ref().map_or(Engine::Mssql, |source| source.target.engine());
+    let input = match engine {
+        Engine::Mssql => "Server=localhost,14333;Database=fixture",
+        Engine::Postgres => "postgres://reader@localhost/fixture",
+        Engine::Mysql => "mysql://reader@localhost/fixture",
+        _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
+    };
     let workspace = Workspace::open_in(
         fixture.directory.parent().unwrap().join("workspace"),
         std::sync::Arc::new(culprit_core::builtin_roster()),
     )
     .with_provider(
-        Engine::Mssql,
+        engine,
         ProviderRegistration::new(
             Arc::new(move |_, _context| {
                 native_calls.fetch_add(1, Ordering::SeqCst);
@@ -60,15 +67,33 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
     workspace
         .add_connection(NewConnection {
             name: "local-evidence".into(),
-            input: "Server=localhost,14333;Database=fixture".into(),
-            engine: Some(Engine::Mssql),
+            input: input.into(),
+            engine: Some(engine),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
         .unwrap();
+    culprit_workspace::store::Store::new(workspace.paths())
+        .update("local-evidence", |row| row.id = "local-evidence".into())
+        .unwrap();
+    restore_fixture_generation(&workspace);
     let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
     culprit_mcp::CulpritMcp::new(Arc::new(workspace), culprit_mcp::Options::default())
         .with_local_captures(Arc::new(reader))
+}
+
+fn restore_fixture_generation(workspace: &Workspace) {
+    // The originals already carry a sealed test generation. Restore its matching saved authority
+    // while keeping the real declaration fingerprint and counter high-water mark.
+    let path = workspace.paths().connections_file().with_extension("generations.json");
+    let mut authority: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let generation = culprit_collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
+    let (nonce, counter) = generation.split_once('-').unwrap();
+    authority["rows"]["local-evidence"]["nonce"] = json!(nonce);
+    authority["rows"]["local-evidence"]["generation"] = json!(u64::from_str_radix(counter, 16).unwrap());
+    std::fs::write(path, serde_json::to_vec(&authority).unwrap()).unwrap();
+    let captured = workspace.agent_read("local-evidence").unwrap();
+    assert_eq!(captured.local_capture_route().generation, generation);
 }
 
 async fn call(server: &culprit_mcp::CulpritMcp, id: &str) -> (bool, serde_json::Value) {

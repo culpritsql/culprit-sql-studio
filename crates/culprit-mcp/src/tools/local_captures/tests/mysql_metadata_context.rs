@@ -6,13 +6,22 @@ use culprit_workspace::OutboxCaptureReader;
 async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves_candidate_only_roles() {
     for case in [MetadataLockContextCase::Mysql, MetadataLockContextCase::Mariadb, MetadataLockContextCase::Prefix] {
         let (source, rows) = metadata_lock_context_evidence(case);
-        let fixture = LocalCaptureFixture::activity(source, rows).await;
+        let mut host = Host::new();
+        let admitted = host.server.ws.agent_read("local-evidence").unwrap();
+        let saved = admitted.local_capture_route();
+        let route = culprit_collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
+        let fixture = LocalCaptureFixture::with_shutdown_on(
+            source,
+            rows,
+            culprit_core::telemetry::SourceShutdown::Quiescent,
+            route,
+        )
+        .await;
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
         )
         .unwrap();
-        let mut host = Host::new();
         host.server = host.server.clone().with_local_captures(Arc::new(reader));
         let args = json!({"connection":"local-evidence","observation_id":fixture.manifest.capture.observation_id,"analysis":"blocking"});
         let result = host.server.handle("fixture", "analyze_capture", args.as_object().unwrap().clone()).await;

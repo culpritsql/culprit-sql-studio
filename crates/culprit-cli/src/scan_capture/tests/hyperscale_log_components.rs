@@ -90,11 +90,12 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
     let pending = Arc::new(PendingScan::default());
     let workspace = workspace(&fixture, Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxLocalCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+    )
+    .unwrap();
     let selection = CapturedOriginal {
-        attach: mssql::captured_action,
         observation_id: &fixture.manifest.capture.observation_id,
         analysis: LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,

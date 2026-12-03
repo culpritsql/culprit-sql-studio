@@ -203,7 +203,7 @@ async fn expired_original_worker_queue_does_not_open_the_native_scan_factory() {
         let operation = guard.handle();
         blocking_delivery
             .with_completed_snapshot(
-                CompletedCaptureLookup { connection: "shop", observation_id: &observation },
+                CompletedCaptureLookup { connection_id: "shop", observation_id: &observation },
                 SnapshotDataset::Mssql(MssqlDataset::ProcessCpu),
                 CompletedCaptureBudget::default(),
                 operation,

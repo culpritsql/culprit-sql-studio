@@ -1,6 +1,8 @@
 use super::*;
 use culprit_core::{AuthKind, Engine, ErrorDetail};
-use culprit_workspace::{AgentAccess, LocalCaptureReader, LocalCaptureTask, NewConnection, Workspace};
+use culprit_workspace::{
+    AgentAccess, LocalCaptureReader, LocalCaptureRequest, LocalCaptureTask, NewConnection, Workspace,
+};
 use rmcp::ServerHandler;
 use std::{
     path::PathBuf,
@@ -241,3 +243,120 @@ mod session_census;
 mod managed_instance_resources;
 
 mod mysql_metadata_context;
+
+#[tokio::test]
+async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_connection() {
+    use culprit_collector::{
+        analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
+        outbox::{CaptureRoute, CompletedCaptureBudget},
+    };
+    use culprit_workspace::OutboxCaptureReader;
+    const ALIAS: &str = "local-evidence";
+
+    for condition in ["deleted", "replaced", "edited", "missing", "unbound"] {
+        let mut host = Host::new();
+        let saved = host.server.ws.agent_read(ALIAS).unwrap();
+        let route = saved.local_capture_route();
+        let fixture = LocalCaptureFixture::source_acquisition_on(
+            ALIAS,
+            SourceAcquisitionCase::Complete,
+            (condition != "unbound").then_some(CaptureRoute { id: route.id, generation: route.generation }),
+        )
+        .await;
+        drop(saved);
+        host.server = host.server.clone().with_local_captures(Arc::new(
+            OutboxCaptureReader::delivery(
+                fixture.outbox.as_ref().unwrap().delivery(),
+                CompletedCaptureBudget::default(),
+            )
+            .unwrap(),
+        ));
+        let id = &fixture.manifest.capture.observation_id;
+        let arguments = |id: &str| {
+            json!({"connection":ALIAS, "observation_id":id,"analysis":"source_overhead"}).as_object().unwrap().clone()
+        };
+        if condition != "unbound" {
+            let positive = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(id)).await;
+            assert_ne!(positive.is_error, Some(true), "{}", body(&positive));
+        }
+        let answer = match condition {
+            "deleted" => {
+                host.server.ws.remove_connection(ALIAS).unwrap().report_retirement.unwrap();
+                id.clone()
+            }
+            "replaced" => {
+                host.server
+                    .ws
+                    .replace_connection_in(NewConnection {
+                        name: ALIAS.into(),
+                        input: "mssql://reader@replacement.example.test/orders".into(),
+                        engine: Some(Engine::Mssql),
+                        auth: Some(AuthKind::None),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                id.clone()
+            }
+            "edited" => {
+                host.server.ws.set_environment(ALIAS, culprit_core::Environment::Production).unwrap();
+                id.clone()
+            }
+            "missing" => "f".repeat(32),
+            _ => id.clone(),
+        };
+        let refused = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&answer)).await;
+        // Request the same observation through an explicit Off grant under the same alias.
+        if condition == "deleted" {
+            host.server
+                .ws
+                .add_connection_in(NewConnection {
+                    name: ALIAS.into(),
+                    input: "mssql://reader@replacement.example.test/orders".into(),
+                    engine: Some(Engine::Mssql),
+                    auth: Some(AuthKind::None),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        host.server.ws.set_agent_access(ALIAS, AgentAccess::Off).unwrap();
+        let hidden = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, arguments(&answer)).await;
+        assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(hidden).unwrap(), "{condition}");
+    }
+}
+
+#[tokio::test]
+async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
+    use culprit_collector::{
+        analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase},
+        outbox::{CompletedCaptureBudget, Outbox},
+    };
+    use culprit_workspace::OutboxCaptureReader;
+    let mut host = Host::new();
+    let fixture =
+        LocalCaptureFixture::source_acquisition_on("local-evidence", SourceAcquisitionCase::Complete, None).await;
+    assert_eq!(
+        Outbox::open(&fixture.directory).err().unwrap().detail,
+        Some(ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::Locked))
+    );
+    host.server = host.server.clone().with_local_captures(Arc::new(
+        OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap(),
+    ));
+    let mut visible = Vec::new();
+    let ids = [&fixture.manifest.capture.observation_id, &"f".repeat(32)];
+    let args = |id: &str| {
+        json!({
+            "connection":"local-evidence", "observation_id":id, "analysis":"blocking",
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+    for id in ids {
+        visible.push(host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args(id)).await);
+    }
+    host.server.ws.set_agent_access("local-evidence", AgentAccess::Off).unwrap();
+    for (id, refused) in ids.into_iter().zip(visible) {
+        let hidden = host.server.handle("fixture", LOCAL_CAPTURE_TOOL, args(id)).await;
+        assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(hidden).unwrap());
+    }
+}

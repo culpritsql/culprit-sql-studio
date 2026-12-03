@@ -11,7 +11,7 @@ async fn read(connection: &str, fixture: &LocalCaptureFixture) -> Box<culprit_wo
     // This fixture deliberately binds its own journal label, independently from the current scan database.
     let result = reader
         .analyze(LocalCaptureRequest {
-            route: None,
+            route: Some(local_capture_fixture_route(connection)),
             connection,
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
