@@ -972,15 +972,16 @@ impl Connections<'_> {
         Ok(route)
     }
 
+    #[cfg(test)]
     pub(crate) fn agent_route(&self, alias: &str) -> Result<SavedRoute> {
-        let records = self.store.list()?;
-        let owner =
-            records.iter().find(|(name, _)| name == alias).and_then(|(_, stored)| unique_owner(&records, &stored.id));
-        let (_, stored) = owner.ok_or_else(|| store::connection_not_found(alias))?;
+        self.agent_route_from(alias, self.store.get(alias)?)
+    }
+
+    pub(crate) fn agent_route_from(&self, alias: &str, stored: StoredConnection) -> Result<SavedRoute> {
         Ok(SavedRoute {
             name: alias.into(),
-            revision: self.revision_for(alias, stored)?,
-            stored: stored.clone(),
+            revision: self.revision_for(alias, &stored)?,
+            stored,
             changed: store::connection_not_found,
         })
     }

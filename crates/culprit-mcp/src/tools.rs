@@ -1163,9 +1163,9 @@ impl CulpritMcp {
 
     fn start_agent_read<'a>(&'a self, name: &'a str) -> Result<AgentRead<'a>> {
         self.ws
-            .agent_read(name)
+            .agent_read_if(name, |access| self.grant_visible(name, access))
             .ok()
-            .filter(|source| self.grant_visible(name, source.access()))
+            .flatten()
             .ok_or_else(|| hidden_connection(name))
     }
 

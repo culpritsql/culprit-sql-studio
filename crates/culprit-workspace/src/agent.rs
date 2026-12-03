@@ -513,7 +513,24 @@ impl AgentRead<'_> {
 
 impl Workspace {
     pub fn agent_read(&self, alias: &str) -> Result<AgentRead<'_>> {
-        let route = self.connection_service().agent_route(alias)?;
+        self.agent_read_if(alias, |_| true)?.ok_or_else(|| crate::store::connection_not_found(alias))
+    }
+
+    /// Select a saved row only if its raw grant is allowed. A miss or a refused grant has no route revision.
+    pub fn agent_read_if(
+        &self,
+        alias: &str,
+        visible: impl FnOnce(AgentAccess) -> bool,
+    ) -> Result<Option<AgentRead<'_>>> {
+        self.store
+            .get_optional(alias)?
+            .filter(|row| visible(row.agent.unwrap_or_default()))
+            .map(|row| self.bind_agent_read(alias, row))
+            .transpose()
+    }
+
+    fn bind_agent_read(&self, alias: &str, row: crate::store::StoredConnection) -> Result<AgentRead<'_>> {
+        let route = self.connection_service().agent_route_from(alias, row)?;
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
         Ok(AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) })
     }

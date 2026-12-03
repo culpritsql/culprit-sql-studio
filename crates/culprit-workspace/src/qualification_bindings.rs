@@ -78,3 +78,33 @@ impl QualificationBindings {
 fn invalid() -> culprit_core::Error {
     culprit_core::Error::invalid(culprit_core::t!("engine.registry.invalid_qualification"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_agent_row_never_touches_qualification_revision() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        workspace
+            .add_connection(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+        workspace.set_agent_access("shop", crate::AgentAccess::Off).unwrap();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = workspace.qualification_bindings.entries.write().unwrap();
+            panic!("poison the qualification revision source");
+        }));
+        assert!(poisoned.is_err());
+        let select = |access| access != crate::AgentAccess::Off;
+        assert!(workspace.agent_read_if("shop", select).unwrap().is_none());
+        assert!(workspace.agent_read_if("missing", select).unwrap().is_none());
+        let error = workspace.agent_read_if("shop", |_| true).err().unwrap();
+        assert_eq!(error.message, invalid().message);
+    }
+}
