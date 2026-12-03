@@ -119,13 +119,20 @@ impl ObservationFiles {
         Ok(writer)
     }
     pub(crate) fn describe(&mut self, description: CollectionDescription) -> Result<()> {
-        if let Err(mismatch) = description.matches_request(&self.manifest.request) {
+        if let Err(mismatch) = self.check_description(&description) {
             return Err(Error::new(culprit_core::ErrorCode::QueryFailed, t!("collection.invalid_source"))
                 .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
                 .with_diagnostic_from(&mismatch));
         }
         self.manifest.description = Some(description);
         self.persist()
+    }
+
+    fn check_description(&self, description: &CollectionDescription) -> Result<()> {
+        description.matches_request(&self.manifest.request)?;
+        let owner = description.target.engine();
+        culprit_core::OwnerVisitor::walk(description, &mut |id| *id == owner)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target"))
     }
 
     pub(crate) fn write_stream(&mut self, index: usize, records: &[TelemetryRecord]) -> Result<()> {
@@ -301,7 +308,7 @@ impl ObservationFiles {
             self.invalidate(CollectionStop::SourceChanged, error.diagnostic());
             return Ok(());
         };
-        description.matches_request(&self.manifest.request)?;
+        self.check_description(&description)?;
         self.manifest.description = Some(description);
         self.source_rechecked = true;
         if !self
@@ -456,6 +463,39 @@ mod tests {
             },
             budget: CollectionBudget::default(),
         }
+    }
+
+    #[test]
+    fn empty_capture_headers_cannot_publish_a_foreign_dataset() {
+        use culprit_core::telemetry::*;
+
+        let (owned, rows) = culprit_evidence::analytical::test_support::runtime_distribution_evidence_cases().remove(2);
+        assert!(rows.is_empty());
+        let mut foreign = owned.clone();
+        let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
+        database.engine = culprit_core::Engine::Postgres;
+        let request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
+            budget: CollectionBudget::default(),
+        };
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("capture");
+        let capture = CaptureIdentity { observation_id: "empty-runtime-fixture".into(), revision: None };
+        let mut files = ObservationFiles::create(&directory, request, capture, None).unwrap();
+        let manifest_path = directory.join("manifest.json");
+        let original_manifest = fs::read(&manifest_path).unwrap();
+        let error = files.describe(foreign).expect_err("an empty capture still has an owner-bearing header");
+        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)));
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("capture.description.owner_matches_target"));
+        assert_eq!(fs::read(manifest_path).unwrap(), original_manifest);
+        assert!(files.manifest.description.is_none());
+
+        files.describe(owned).unwrap();
+        files.write_stream(0, &rows).unwrap();
+        files.confirm_source(SourceCompletion::Verified).unwrap();
+        assert_eq!(files.finish_diagnosed(0).unwrap().manifest.status, CollectionStatus::Complete);
     }
 
     #[test]
