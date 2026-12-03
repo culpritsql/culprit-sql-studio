@@ -1,14 +1,17 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
 mod metadata_queue;
 mod output_retention;
-use culprit_core::{BlockingReport, ResolvedEngine, Result, SourceState, format, locate_error, t, telemetry::*};
+use culprit_core::{
+    BlockingReport, EngineAccess, EngineId, ResolvedEngine, Result, Roster, SourceState, format, locate_error, t,
+    telemetry::*,
+};
 
 pub fn explain(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
 ) -> Result<BlockingReport> {
-    explain_with(source, rows, read_complete, None)
+    explain_with(source, rows, read_complete, |_| Ok(None), ActivityEvidence::blocking_observations)
 }
 
 pub fn explain_in(
@@ -17,14 +20,40 @@ pub fn explain_in(
     read_complete: bool,
     owner: ResolvedEngine,
 ) -> Result<BlockingReport> {
-    explain_with(source, rows, read_complete, Some(owner))
+    explain_with(
+        source,
+        rows,
+        read_complete,
+        |id| {
+            EngineAccess::admitted(owner).require_owner(id)?;
+            Ok(Some(owner))
+        },
+        ActivityEvidence::blocking_observations,
+    )
+}
+
+/// Resolve the source owner after the focused frame and request membership are validated.
+pub fn explain_in_roster(
+    source: &CollectionDescription,
+    rows: &[ActivityFrameRow<'_>],
+    read_complete: bool,
+    roster: &Roster,
+) -> Result<BlockingReport> {
+    explain_with(
+        source,
+        rows,
+        read_complete,
+        |id| roster.require(&id).map(Some),
+        ActivityEvidence::blocking_observations,
+    )
 }
 
 fn explain_with(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
-    owner: Option<ResolvedEngine>,
+    resolve_owner: impl FnOnce(EngineId) -> Result<Option<ResolvedEngine>>,
+    relationships_from: impl FnOnce(&[ActivityObservation]) -> Result<Vec<BlockingObservation>>,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     let (snapshot, result) = if let Some((snapshot, result)) = source.observation.focused_blocking_result()
@@ -38,8 +67,9 @@ fn explain_with(
     } else {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     };
+    let owner = resolve_owner(source.target.engine())?;
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
-    let relationships = ActivityEvidence::blocking_observations(&observations)?;
+    let relationships = relationships_from(&observations)?;
     let blocking = match owner {
         Some(owner) => culprit_core::blocking::analyze_activity_in(&frame, owner)?,
         None => culprit_core::blocking::analyze_activity(&frame)?,

@@ -239,3 +239,44 @@ fn a_reported_same_session_owner_stays_a_positive_relationship_with_an_explicit_
 }
 
 mod mysql_metadata_context;
+
+#[test]
+fn a_wrong_owner_refuses_before_relationship_projection() {
+    let (source, rows) = evidence(true);
+    let rows = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let wrong = roster.require(&Engine::Sqlite).unwrap();
+    let result = explain_with(
+        &source,
+        &rows,
+        true,
+        |id| {
+            EngineAccess::admitted(wrong).require_owner(id)?;
+            Ok(Some(wrong))
+        },
+        |_| panic!("relationship projection ran before owner admission"),
+    );
+    let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+    assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
+    assert!(explain_in(&source, &rows, true, wrong).is_err());
+}
+
+#[test]
+fn malformed_focused_membership_refuses_before_an_excluded_owner() {
+    let (source, mut rows) = evidence(true);
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let valid = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+    let excluded = explain_in_roster(&source, &valid, true, &roster).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(excluded).unwrap(),
+        serde_json::to_value(roster.require(&Engine::Postgres).unwrap_err()).unwrap()
+    );
+
+    rows[0].statement_identity = Some(NativeIdentity::new("different-statement"));
+    let malformed =
+        rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+    let saved = explain(&source, &malformed, true).unwrap_err();
+    let admitted = explain_in_roster(&source, &malformed, true, &roster).unwrap_err();
+    assert_eq!(saved.message, CollectionStop::InvalidPage.error().message);
+    assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(saved).unwrap());
+}
