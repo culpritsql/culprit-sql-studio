@@ -21,6 +21,54 @@ fn demo() -> Snapshot {
 }
 
 #[test]
+fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes() {
+    use chrono::{DateTime, Duration};
+    use reports::HISTORY_FULL_DECODES;
+
+    let dir = tempfile::tempdir().unwrap();
+    let roster = culprit_core::builtin_roster();
+    let first = DateTime::parse_from_rfc3339("2026-10-10T08:00:00Z").unwrap();
+    let mut snapshot = demo();
+    let mut index = snapshot.indexes.remove(snapshot.indexes.iter().position(|index| !index.is_primary_key).unwrap());
+    index.counters_since = None;
+    let mut previous = None;
+    let mut expected = Vec::new();
+    let mut references = Vec::new();
+    let mut added_at = String::new();
+    for offset in 0..MAX_BACKFILL + 5 {
+        let at = first + Duration::minutes(5 * offset as i64);
+        snapshot.id = at.format("%Y%m%dT%H%M%S.000Z").to_string();
+        snapshot.taken_at = at.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        if offset == MAX_BACKFILL + 1 {
+            added_at.clone_from(&snapshot.taken_at);
+            snapshot.indexes.push(index.clone());
+        }
+        let changes = diff(previous.as_ref(), &snapshot, Vec::new());
+        expected.extend(changes.iter().cloned());
+        references.extend(event_inputs(&snapshot, previous.as_ref()));
+        reports::save(dir.path(), &culprit_checks::analyze(snapshot.clone())).unwrap();
+        keep_scan(dir.path(), &snapshot, previous.as_ref(), &changes);
+        previous = Some(snapshot.clone());
+    }
+    let end = epoch(&snapshot.taken_at).unwrap();
+    let start = epoch("2026-10-10T08:00:00Z").unwrap();
+    HISTORY_FULL_DECODES.with(|count| count.set(0));
+    let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), Some(&roster));
+    assert_eq!(actual, in_range(expected, start, end));
+    assert_eq!(inputs, references);
+    let ages = date_new_indexes_traced(dir.path(), &mut snapshot, &[]);
+    assert_eq!(snapshot.indexes.last().unwrap().created_at_latest.as_deref(), Some(added_at.as_str()));
+    assert!(ages.iter().any(|baseline| baseline.scan.taken_at == added_at));
+    assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), 0);
+
+    for id in reports::report_ids(dir.path()) {
+        std::fs::remove_file(path(dir.path(), &id)).unwrap();
+    }
+    let _ = events(dir.path(), start, end);
+    assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), MAX_BACKFILL);
+}
+
+#[test]
 fn saved_events_render_for_the_reader_without_changing_their_evidence() {
     let dir = std::env::temp_dir().join(format!("culprit-history-language-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

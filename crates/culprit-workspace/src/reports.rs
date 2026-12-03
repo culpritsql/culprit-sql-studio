@@ -692,6 +692,7 @@ fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::Snapshot>
     snapshot.into_snapshot().ok_or_else(|| not_a_snapshot(path, snapshot_version_message(format)))
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct StoredHistoryScan {
     snapshot: culprit_core::Snapshot,
@@ -699,6 +700,7 @@ struct StoredHistoryScan {
     stored: Option<StoredRecordedChanges>,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct StoredRecordedChanges {
     recorded_changes: Vec<culprit_core::ChangeEvent>,
@@ -715,7 +717,11 @@ pub fn load_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
 
 pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    read_history_json(path, &bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
+    decode_snapshot_bytes(path, &bytes)
+}
+
+fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::Snapshot> {
+    read_history_json(path, bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
 }
 
 #[derive(Deserialize)]
@@ -795,18 +801,44 @@ pub(crate) fn malformed_report(path: &Path, bytes: &[u8], error: &serde_json::Er
 
 /// Historical event backfills need only the prepared snapshot and any database-dated recorded changes,
 /// skipping findings and the retained snapshot differences.
-pub(crate) fn load_snapshot_and_recorded_changes(
-    path: &Path,
-) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
+#[cfg(test)]
+fn load_snapshot_and_recorded_changes(path: &Path) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    decode_snapshot_and_recorded_changes(path, &bytes)
+}
+
+#[cfg(test)]
+fn decode_snapshot_and_recorded_changes(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(culprit_core::Snapshot, Vec<culprit_core::ChangeEvent>)> {
     read_history_json(
         path,
-        &bytes,
+        bytes,
         |scan: StoredHistoryScan| {
             (scan.snapshot, scan.stored.map(|stored| stored.recorded_changes).unwrap_or_default())
         },
         |bytes| serde_json::from_slice(bytes).map(|snapshot| (snapshot, Vec::new())),
     )
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static HISTORY_FULL_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Historical wording can use a prepared scan after its retained native receipts have been checked.
+pub(crate) fn load_timeline_scan(
+    path: &Path,
+) -> Result<(culprit_core::Snapshot, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
+    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let scan = decode_snapshot_bytes(path, &bytes)?;
+    #[cfg(test)]
+    HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
+    let mut input = decode_analysis_input(path, analysis_json(path, &bytes)?)?;
+    input.validate_retained_binding()?;
+    let recorded = input.take_recorded_changes();
+    Ok((scan, input, recorded))
 }
 
 /// Analysis reads retained input, while history's `load_snapshot` continues to read the scan's prepared picture. The

@@ -23,7 +23,7 @@ pub(super) use culprit_checks::history_diff::setting_text;
 pub use culprit_checks::history_diff::{SAME_TIME, USAGE, diff, same_database};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
-/// Reports compared on first read per call; the rest wait for the next read.
+/// Full reports read per call for backfill and native job receipt verification.
 pub(super) const MAX_BACKFILL: usize = 30;
 
 pub(super) fn is_usage_reset(e: &ChangeEvent) -> bool {
@@ -40,12 +40,37 @@ pub(super) struct EventRecord {
     pub(super) events: Vec<ChangeEvent>,
 }
 
-pub(super) fn read(dir: &Path, id: &str) -> Option<EventRecord> {
-    let mut record: EventRecord = std::fs::read(path(dir, id)).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
-    for event in &mut record.events {
+fn read_record(dir: &Path, id: &str) -> Option<EventRecord> {
+    std::fs::read(path(dir, id)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+#[cfg(test)]
+fn read(dir: &Path, id: &str) -> Option<EventRecord> {
+    let mut record = read_record(dir, id)?;
+    render_events(&mut record.events);
+    Some(record)
+}
+
+fn render_events(events: &mut [ChangeEvent]) {
+    for event in events {
         event.refresh_language();
     }
-    Some(record)
+}
+
+fn append_cached(
+    mut record: EventRecord,
+    current: Option<&Snapshot>,
+    end: f64,
+    events: &mut Vec<ChangeEvent>,
+    inputs: &mut Vec<culprit_core::ScanReference>,
+) {
+    if current.is_none_or(|scan| {
+        !record.inputs.is_empty() && record.inputs.iter().all(|reference| reference_matches(reference, scan, end))
+    }) {
+        render_events(&mut record.events);
+        events.extend(record.events);
+        inputs.extend(record.inputs);
+    }
 }
 
 fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_core::ScanReference> {
@@ -85,32 +110,41 @@ pub(super) fn events_traced(
     let ids = reports::report_ids(dir);
     let mut out = Vec::new();
     let mut inputs = Vec::new();
-    let mut backfilled = 0;
+    let mut full_reads = 0;
     let mut previous: Option<Snapshot> = None;
     for (i, id) in ids.iter().enumerate() {
         // A scan's file holds what happened since the scan before it (or, for the first, what the database dated).
         let wanted = reports::id_epoch(id).is_some_and(|t| t >= start - 1.0 && (current.is_none() || t <= end));
-        if let Some(record) = read(dir, id) {
-            if wanted
-                && current.is_none_or(|s| {
-                    !record.inputs.is_empty() && record.inputs.iter().all(|r| reference_matches(r, s, end))
-                })
-            {
-                out.extend(record.events);
-                inputs.extend(record.inputs);
-            }
+        if !wanted {
             previous = None;
             continue;
         }
-        if !wanted || backfilled >= MAX_BACKFILL {
+        let mut cached = read_record(dir, id);
+        if let Some(record) =
+            cached.take_if(|record| !record.events.iter().any(crate::analysis::requires_native_job_receipt))
+        {
+            append_cached(record, current, end, &mut out, &mut inputs);
             previous = None;
             continue;
         }
-        backfilled += 1;
-        let Ok((scan, recorded)) = reports::load_snapshot_and_recorded_changes(&dir.join(format!("{id}.json"))) else {
+        if full_reads >= MAX_BACKFILL {
+            previous = None;
+            continue;
+        }
+        full_reads += 1;
+        let Ok((scan, input, mut recorded)) = reports::load_timeline_scan(&dir.join(format!("{id}.json")))
+        else {
             previous = None;
             continue;
         };
+        if let Some(record) = cached
+            && crate::analysis::validate_recorded_changes(&input.snapshot, &record.events).is_ok()
+        {
+            append_cached(record, current, end, &mut out, &mut inputs);
+            previous = None;
+            continue;
+        }
+        render_events(&mut recorded);
         let before = previous.take().or_else(|| {
             let prior = ids.get(i.checked_sub(1)?)?;
             reports::load_snapshot(&dir.join(format!("{prior}.json"))).ok()

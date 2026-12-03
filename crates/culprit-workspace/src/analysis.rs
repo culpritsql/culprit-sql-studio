@@ -94,14 +94,15 @@ impl RetainedReplay {
     }
 }
 
+pub(crate) fn requires_native_job_receipt(change: &ChangeEvent) -> bool {
+    change.kind == culprit_core::EventKind::JobExecution || change.job_execution.is_some()
+}
+
 pub(crate) fn validate_recorded_changes(snapshot: &Snapshot, changes: &[ChangeEvent]) -> culprit_core::Result<()> {
     if OwnerVisitor::walk(changes, &mut |id| *id == snapshot.server.engine).is_err() {
         return Err(EngineRefusal::InvalidSource.into());
     }
-    let jobs: Vec<_> = changes
-        .iter()
-        .filter(|change| change.kind == culprit_core::EventKind::JobExecution || change.job_execution.is_some())
-        .collect();
+    let jobs: Vec<_> = changes.iter().filter(|change| requires_native_job_receipt(change)).collect();
     if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
         return Err(EngineRefusal::InvalidSource.into());
     }
@@ -165,6 +166,10 @@ impl From<Report> for Input {
 impl Input {
     pub(crate) fn validate_retained_binding(&self) -> culprit_core::Result<()> {
         self.retained.validate_binding(&self.snapshot)
+    }
+
+    pub(crate) fn take_recorded_changes(&mut self) -> Vec<ChangeEvent> {
+        std::mem::take(&mut self.retained.recorded_changes)
     }
 
     pub(crate) fn validate_retained_baselines(&self) -> culprit_core::Result<()> {

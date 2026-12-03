@@ -41,3 +41,67 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
         diff_in(Some(&previous), &current, vec![], access).iter().all(|event| event.kind != EventKind::JobExecution)
     );
 }
+
+#[test]
+fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
+    let (source, records) = job_execution_evidence(JobExecutionCase::TimescaleFailed);
+    let rows = records
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("native job fixture") };
+            row
+        })
+        .collect();
+    let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
+    let database = source.target.database().unwrap().clone();
+    let mut scan = demo();
+    scan.server.database.clone_from(&database.database);
+    scan.bind_identity(database);
+    scan.set_jobs_fact(Some(read));
+    scan.id = "20261115T120100.000Z".into();
+    scan.taken_at = "2026-11-15T12:01:00Z".into();
+    let job = culprit_checks::jobs::execution_events_snapshot(&scan).unwrap().remove(0);
+    let read_timeline = |dir: &Path| {
+        let end = epoch(&scan.taken_at).unwrap();
+        events(dir, end - 7200.0, end + 1.0)
+    };
+    let mut false_job = job.clone();
+    let false_receipt = false_job.job_execution.as_mut().unwrap();
+    let culprit_core::JobExecutionIdentity::TimescaleHistory { run_id, .. } = &mut false_receipt.reference.native
+    else {
+        panic!("Timescale history receipt");
+    };
+    *run_id = "93472".into();
+    false_receipt.status = culprit_core::JobExecutionStatus::Succeeded;
+    false_job.id =
+        format!("{}:{}:{}", EventKind::JobExecution.slug(), false_receipt.reference.key().unwrap(), false_job.at,);
+    assert_ne!(false_job.id, job.id, "the native jobs cannot reconcile as duplicate events");
+
+    for cached in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = culprit_checks::analyze(scan.clone());
+        report.evidence.as_mut().unwrap().recorded_changes = vec![job.clone()];
+        reports::save(dir.path(), &report).unwrap();
+        if cached {
+            keep_scan(dir.path(), &scan, None, std::slice::from_ref(&job));
+        }
+        let valid = read_timeline(dir.path());
+        assert!(valid.contains(&job), "authentic receipt with cached={cached}");
+
+        if cached {
+            keep_scan(dir.path(), &scan, None, std::slice::from_ref(&false_job));
+            let events = read_timeline(dir.path());
+            assert!(events.contains(&job));
+            assert!(!events.iter().any(|change| change.id == false_job.id));
+        }
+
+        std::fs::remove_file(path(dir.path(), &scan.id)).unwrap();
+        report.evidence.as_mut().unwrap().recorded_changes = vec![false_job.clone()];
+        reports::save(dir.path(), &report).unwrap();
+        if cached {
+            keep_scan(dir.path(), &scan, None, std::slice::from_ref(&false_job));
+        }
+        let events = read_timeline(dir.path());
+        assert!(!events.iter().any(|change| change.id == false_job.id), "substituted receipt with cached={cached}");
+    }
+}
