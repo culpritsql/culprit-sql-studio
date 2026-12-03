@@ -12,11 +12,14 @@ pub use culprit_engine_owners_derive::EngineOwners;
 
 /// Maximum object nesting, including the root. Transparent containers reuse the same depth.
 pub const MAX_OWNER_DEPTH: u16 = 128;
+pub const MAX_DISTINCT_OWNERS: usize = 128;
+pub const MAX_DEFERRED_SOURCE_CHECKS: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnerWalkError {
     Refused,
     DepthLimit,
+    ClaimLimit,
     InvalidContext,
 }
 
@@ -29,17 +32,24 @@ pub trait EngineOwners<Id> {
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult;
 }
 
-type SourceCheck<Id> = fn(&Id) -> bool;
+/// A deferred source policy's static identity and callback travel together.
+pub struct SourceCheck<Id> {
+    pub name: &'static str,
+    pub check: fn(&Id) -> bool,
+}
+
+// Copy the static address and callback so collecting claims doesn't require every Id type to be 'static.
+type DeferredCheck<Id> = (usize, fn(&Id) -> bool);
 
 enum Claim<'a, Id> {
     Owner(&'a Id),
-    SourceCheck(&'a Id, SourceCheck<Id>),
+    SourceCheck(&'a Id, DeferredCheck<Id>),
 }
 
 /// A structurally valid value's distinct owner claims in first-occurrence order.
 pub struct OwnerClaims<Id> {
     owners: Vec<Id>,
-    source_checks: Vec<(Id, SourceCheck<Id>)>,
+    source_checks: Vec<(Id, DeferredCheck<Id>)>,
 }
 
 impl<Id> OwnerClaims<Id> {
@@ -65,7 +75,7 @@ impl<Id> OwnerClaims<Id> {
         for id in &self.owners {
             require(id)?;
         }
-        if self.source_checks.iter().any(|(id, check)| !check(id)) {
+        if self.source_checks.iter().any(|(id, (_, check))| !check(id)) {
             return Err(invalid_source());
         }
         Ok(())
@@ -73,7 +83,7 @@ impl<Id> OwnerClaims<Id> {
 }
 
 pub struct OwnerVisitor<'a, Id> {
-    record: &'a mut dyn FnMut(Claim<'_, Id>),
+    record: &'a mut dyn FnMut(Claim<'_, Id>) -> OwnerWalkResult,
     remaining: u16,
     declared_source: Option<Id>,
     error: Option<OwnerWalkError>,
@@ -97,15 +107,14 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         let mut claims = OwnerClaims { owners: Vec::new(), source_checks: Vec::new() };
         let mut record = |claim: Claim<'_, Id>| match claim {
             Claim::Owner(id) => {
-                if !claims.owners.contains(id) {
-                    claims.owners.push(id.clone());
-                }
+                push_distinct(&mut claims.owners, MAX_DISTINCT_OWNERS, |seen| seen == id, || id.clone())
             }
-            Claim::SourceCheck(id, check) => {
-                if !claims.source_checks.iter().any(|(seen, prior)| seen == id && std::ptr::fn_addr_eq(*prior, check)) {
-                    claims.source_checks.push((id.clone(), check));
-                }
-            }
+            Claim::SourceCheck(id, (identity, check)) => push_distinct(
+                &mut claims.source_checks,
+                MAX_DEFERRED_SOURCE_CHECKS,
+                |(seen, (prior, _))| seen == id && *prior == identity,
+                || (id.clone(), (identity, check)),
+            ),
         };
         let mut visitor =
             OwnerVisitor { record: &mut record, remaining: MAX_OWNER_DEPTH, declared_source: None, error: None };
@@ -116,8 +125,7 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
 
     pub fn claim(&mut self, id: &Id) -> OwnerWalkResult {
         self.ensure_running()?;
-        (self.record)(Claim::Owner(id));
-        Ok(())
+        (self.record)(Claim::Owner(id)).or_else(|error| self.stop(error))
     }
 
     /// The enclosing record's declared source for structural comparisons. This carries no admission or policy.
@@ -137,11 +145,11 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
     }
 
     /// Defer a source-specific capability check until every collected owner has been admitted.
-    pub fn check_admitted_source(&mut self, check: fn(&Id) -> bool) -> OwnerWalkResult {
+    pub fn check_admitted_source(&mut self, descriptor: &'static SourceCheck<Id>) -> OwnerWalkResult {
         self.ensure_running()?;
         let Some(id) = self.declared_source.as_ref() else { return self.stop(OwnerWalkError::InvalidContext) };
-        (self.record)(Claim::SourceCheck(id, check));
-        Ok(())
+        let identity = std::ptr::from_ref(descriptor).addr();
+        (self.record)(Claim::SourceCheck(id, (identity, descriptor.check))).or_else(|error| self.stop(error))
     }
 
     pub fn in_owner(&mut self, id: Option<Id>, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult {
@@ -172,6 +180,22 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         self.error = Some(error);
         Err(error)
     }
+}
+
+fn push_distinct<T>(
+    seen: &mut Vec<T>,
+    capacity: usize,
+    matches: impl FnMut(&T) -> bool,
+    entry: impl FnOnce() -> T,
+) -> OwnerWalkResult {
+    if seen.iter().any(matches) {
+        return Ok(());
+    }
+    if seen.len() == capacity {
+        return Err(OwnerWalkError::ClaimLimit);
+    }
+    seen.push(entry());
+    Ok(())
 }
 
 macro_rules! leaves {
@@ -360,6 +384,102 @@ mod tests {
     }
 
     #[test]
+    fn limits_distinct_owners_before_any_admission() {
+        struct Owners(Vec<usize>);
+        impl EngineOwners<usize> for Owners {
+            fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, usize>) -> OwnerWalkResult {
+                for id in &self.0 {
+                    visitor.claim(id)?;
+                }
+                Ok(())
+            }
+        }
+
+        let mut value = Owners((0..MAX_DISTINCT_OWNERS).chain(0..MAX_DISTINCT_OWNERS).collect());
+        let mut seen = Vec::new();
+        assert_eq!(
+            OwnerVisitor::walk(&value, &mut |id| {
+                seen.push(*id);
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(seen, (0..MAX_DISTINCT_OWNERS).collect::<Vec<_>>());
+        value.0.push(MAX_DISTINCT_OWNERS);
+        assert_eq!(
+            OwnerVisitor::walk(&value, &mut |_| panic!("capacity failure must precede membership")),
+            Err(OwnerWalkError::ClaimLimit)
+        );
+    }
+
+    #[test]
+    fn deferred_checks_have_their_own_bound_and_keep_distinct_checks_for_one_owner() {
+        use std::cell::{Cell, RefCell};
+        thread_local! {
+            static COUNT: Cell<usize> = const { Cell::new(0) };
+            static TRACE: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+        }
+        static CHECKS: [SourceCheck<FixtureId>; MAX_DEFERRED_SOURCE_CHECKS + 1] =
+            [const { SourceCheck { name: "test check", check: count } }; MAX_DEFERRED_SOURCE_CHECKS + 1];
+        fn count(_: &FixtureId) -> bool {
+            COUNT.set(COUNT.get() + 1);
+            true
+        }
+        fn first(_: &FixtureId) -> bool {
+            TRACE.with(|trace| trace.borrow_mut().push("first"));
+            true
+        }
+        fn second(_: &FixtureId) -> bool {
+            TRACE.with(|trace| trace.borrow_mut().push("second"));
+            false
+        }
+        static FIRST: SourceCheck<FixtureId> = SourceCheck { name: "test check", check: first };
+        static SECOND: SourceCheck<FixtureId> = SourceCheck { name: "test check", check: second };
+        struct Deferred(usize);
+        impl EngineOwners<FixtureId> for Deferred {
+            fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, FixtureId>) -> OwnerWalkResult {
+                visitor.in_owner(Some(FixtureId::First), |visitor| {
+                    for check in CHECKS.iter().take(self.0) {
+                        visitor.check_admitted_source(check)?;
+                        visitor.check_admitted_source(check)?;
+                    }
+                    Ok(())
+                })
+            }
+        }
+        assert_eq!(OwnerVisitor::walk(&Deferred(MAX_DEFERRED_SOURCE_CHECKS), &mut |_| true), Ok(()));
+        assert_eq!(COUNT.get(), MAX_DEFERRED_SOURCE_CHECKS);
+        assert_eq!(
+            OwnerVisitor::walk(&Deferred(MAX_DEFERRED_SOURCE_CHECKS + 1), &mut |_| panic!("overfull")),
+            Err(OwnerWalkError::ClaimLimit)
+        );
+        assert_eq!(COUNT.get(), MAX_DEFERRED_SOURCE_CHECKS);
+
+        struct Trace;
+        impl EngineOwners<FixtureId> for Trace {
+            fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, FixtureId>) -> OwnerWalkResult {
+                visitor.in_owner(Some(FixtureId::First), |visitor| {
+                    visitor.check_admitted_source(&FIRST)?;
+                    visitor.check_admitted_source(&FIRST)?;
+                    visitor.check_admitted_source(&SECOND)?;
+                    visitor.claim(&FixtureId::Second)
+                })
+            }
+        }
+        assert_eq!(
+            OwnerVisitor::walk(&Trace, &mut |id| {
+                TRACE
+                    .with(|trace| trace.borrow_mut().push(if *id == FixtureId::First { "owner 1" } else { "owner 2" }));
+                *id != FixtureId::Second
+            }),
+            Err(OwnerWalkError::Refused)
+        );
+        assert_eq!(TRACE.take(), ["owner 1", "owner 2"]);
+        assert_eq!(OwnerVisitor::walk(&Trace, &mut |_| true), Err(OwnerWalkError::InvalidContext));
+        assert_eq!(TRACE.take(), ["first", "second"]);
+    }
+
+    #[test]
     fn caps_semantic_depth_without_charging_boxes_or_options() {
         let mut value = None;
         for _ in 0..MAX_OWNER_DEPTH {
@@ -372,7 +492,7 @@ mod tests {
 
     #[test]
     fn restores_the_record_owner_after_visiting_a_child() {
-        let mut record = |_: Claim<'_, FixtureId>| {};
+        let mut record = |_: Claim<'_, FixtureId>| Ok(());
         let mut visitor = OwnerVisitor { record: &mut record, remaining: 3, declared_source: None, error: None };
         visitor
             .in_owner(Some(FixtureId::First), |visitor| {

@@ -50,7 +50,9 @@ pub(in crate::engines) fn collect_claims(
 ) -> Result<OwnerClaims<EngineId>, ValueAdmissionError> {
     // EngineId is a closed enum, so the first-occurrence list is bounded by the number of engines.
     OwnerVisitor::collect(value).map_err(|error| match error {
-        OwnerWalkError::Refused | OwnerWalkError::InvalidContext => ValueAdmissionError::InvalidValue,
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+            ValueAdmissionError::InvalidValue
+        }
         OwnerWalkError::DepthLimit => ValueAdmissionError::DepthLimit,
     })
 }

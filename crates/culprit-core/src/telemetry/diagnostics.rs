@@ -501,7 +501,10 @@ impl DiagnosticSignal {
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
     ) -> crate::OwnerWalkResult {
         if matches!(self, Self::ClientResultOutput { .. }) {
-            visitor.check_admitted_source(Self::source_produces_client_output)?;
+            use culprit_model::engine_owners::SourceCheck;
+            static CLIENT_OUTPUT: SourceCheck<crate::EngineId> =
+                SourceCheck { name: "client result output", check: DiagnosticSignal::source_produces_client_output };
+            visitor.check_admitted_source(&CLIENT_OUTPUT)?;
         }
         Ok(())
     }
