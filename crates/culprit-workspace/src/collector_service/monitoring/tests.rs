@@ -180,8 +180,8 @@ fn setup(
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: fixture.request().budget };
     let native = native_state(fixture);
-    let runtime =
-        CollectorRuntime::empty().with_provider(Engine::Mssql, registration(fixture, native.clone(), profile_intake));
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Mssql, registration(fixture, native.clone(), profile_intake));
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.auth = AuthKind::None;
@@ -643,7 +643,8 @@ fn builtin_pg_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicU
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty().with_provider(Engine::Postgres, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Postgres, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = Engine::Postgres;
@@ -785,7 +786,8 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty().with_provider(Engine::Mssql, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Mssql, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = Engine::Mssql;
@@ -878,7 +880,8 @@ fn standard_builtin_pg_profile_selectors_enroll_activity_settings_and_text_disab
         Arc::new(|provider, request, profile| provider.telemetry()?.telemetry_source_for_profile(request, profile)),
     )
     .unwrap();
-    let runtime = CollectorRuntime::empty().with_provider(Engine::Postgres, registration);
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Postgres, registration);
     let workspace = runtime.workspace(&config.workspace);
     let mut stored = workspace.store.get("fixture").unwrap();
     stored.engine = Engine::Postgres;

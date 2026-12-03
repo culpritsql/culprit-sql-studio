@@ -4,9 +4,8 @@ use clap::Subcommand;
 use culprit_collector::service::{DeliveryJournalRole, ServiceReporter};
 use culprit_core::{Error, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::collector_service;
-use culprit_workspace::collector_service::SourceMode;
 use culprit_workspace::collector_service::config::CollectorConfig;
+use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
 use std::{
     collections::BTreeMap,
     io::Write,
@@ -38,31 +37,42 @@ pub(crate) enum ServiceCommand {
         max_work: Option<u32>,
     },
 }
-pub(crate) async fn run(command: ServiceCommand, out: &Out) -> Result<u8> {
+pub(crate) async fn run(
+    command: ServiceCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_core::Roster>,
+) -> Result<u8> {
+    let runtime = CollectorRuntime::new(roster);
     match command {
         ServiceCommand::Validate { config } => {
-            collector_service::validate(&CollectorConfig::from_file(&config)?)?;
+            runtime.validate(&CollectorConfig::from_file(&config)?)?;
             out.done(&culprit_core::t!("service.cli.valid"));
             Ok(0)
         }
         ServiceCommand::Init { config } => {
-            collector_service::initialize(&CollectorConfig::from_file(&config)?).await?;
+            runtime.initialize(&CollectorConfig::from_file(&config)?).await?;
             out.done(&culprit_core::t!("service.cli.initialized"));
             Ok(0)
         }
         ServiceCommand::Run { config, max_work, delivery_only, .. } => {
             let mode = if delivery_only { SourceMode::DeliveryOnly } else { SourceMode::Collect };
-            finish_service_run(run_service(&config, mode, max_work, out).await)
+            finish_service_run(run_service(&runtime, &config, mode, max_work, out).await)
         }
     }
 }
 
-async fn run_service(path: &Path, mode: SourceMode, max_work: Option<u32>, out: &Out) -> Result<FleetSummary> {
+async fn run_service(
+    runtime: &CollectorRuntime,
+    path: &Path,
+    mode: SourceMode,
+    max_work: Option<u32>,
+    out: &Out,
+) -> Result<FleetSummary> {
     let config = CollectorConfig::from_file(path)?;
     let cancellation = CollectionCancellation::default();
     crate::collection_shutdown::run(
         &cancellation,
-        collector_service::run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
+        runtime.run(&config, mode, &cancellation, max_work, &Reporter::new(out)),
     )
     .await
 }

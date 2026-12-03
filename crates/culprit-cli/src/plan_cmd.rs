@@ -147,7 +147,11 @@ mod tests {
         let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(json.encode_utf16().flat_map(u16::to_le_bytes)).collect();
         std::fs::write(&file, bytes).unwrap();
 
-        let result = load(&Workspace::open_in(&dir), file.to_str().unwrap()).await;
+        let result = load(
+            &Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())),
+            file.to_str().unwrap(),
+        )
+        .await;
         std::fs::remove_dir_all(&dir).unwrap();
 
         let error = result.unwrap_err();

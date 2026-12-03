@@ -12,7 +12,7 @@ fn temp_home(tag: &str) -> std::path::PathBuf {
 #[test]
 fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     let home = temp_home("secrets");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let draft: NewConnection = serde_json::from_value(serde_json::json!({
         "name": "shop", "environment": "development",
         "input": "postgres://app:embedded-password@db.example:5432/shop", "password": "s3cret"
@@ -55,7 +55,7 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
     let home = temp_home("stale-secret");
     let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         crate::ProviderRegistration::new(
             Arc::new(move |spec: &ConnectionSpec, _context| {
@@ -112,7 +112,7 @@ fn last_report_id(ws: &Workspace, name: &str) -> Option<String> {
 #[test]
 fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     let home = temp_home("retired-reports");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let add = |name: &str, host: &str| {
         ws.add_connection(NewConnection {
             name: name.into(),
@@ -244,7 +244,7 @@ async fn sessions_are_never_interrupted_on_production() {
     let home = temp_home("sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         crate::ProviderRegistration::new(
             Arc::new(
@@ -293,7 +293,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
     let home = temp_home("native-sessions");
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = calls.clone();
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Yugabyte,
         crate::ProviderRegistration::new(
             Arc::new(
@@ -338,7 +338,7 @@ async fn native_sessions_keep_complete_identity_for_progress_and_actions() {
 #[tokio::test]
 async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
     let home = temp_home("english");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let said = |result: Result<ConnectionInfo>| {
         let e = result.unwrap_err();
         (e.message, e.hint)
@@ -505,4 +505,27 @@ pub(crate) async fn observe_provider<T>(
     let owner = workspace.begin_provider_read(kind)?;
     let result = start(owner.operation()?).await;
     owner.finish_call(result).into_result()
+}
+
+#[test]
+fn roster_driver_admission_distinguishes_excluded_and_installed_driver() {
+    use crate::registry::DriverAdmissionError;
+    use culprit_core::{EngineRefusal, Roster};
+
+    let dir = tempfile::tempdir().unwrap();
+    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let workspace = Workspace::open_in(dir.path(), roster.clone());
+    assert!(Arc::ptr_eq(&roster, &workspace.shared_roster()));
+    let excluded = workspace.resolve_driver(&Engine::Postgres).err().unwrap();
+    assert!(matches!(
+        excluded,
+        DriverAdmissionError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres"
+    ));
+    #[cfg(feature = "sqlite")]
+    assert_eq!(workspace.resolve_driver(&Engine::Sqlite).unwrap().0.id(), Engine::Sqlite);
+    #[cfg(not(feature = "sqlite"))]
+    assert!(matches!(
+        workspace.resolve_driver(&Engine::Sqlite).err(),
+        Some(DriverAdmissionError::Refused(EngineRefusal::DriverNotInstalled { id: Engine::Sqlite }))
+    ));
 }

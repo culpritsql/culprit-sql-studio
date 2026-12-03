@@ -33,7 +33,13 @@ async fn holders_cannot_borrow_unrelated_parents_or_populations_before_configura
     ] {
         let mut args = analyze_args("page-task-holders", &extra);
         args.common.config = std::env::temp_dir().join("culprit-holder-config-must-not-be-opened.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
     }
 }
@@ -48,7 +54,13 @@ async fn invalid_archive_locator_or_budget_is_rejected_without_opening_a_source_
         } else {
             args.common.budget.max_queries = 0;
         }
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         let problem = if invalid_range { DeliveryProblem::InvalidContract } else { DeliveryProblem::Capacity };
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(problem)));
     }

@@ -117,7 +117,8 @@ fn static_recipe_listing_never_touches_saved_secrets_tokens_ssh_or_the_provider_
         vec![],
     )
     .unwrap();
-    let workspace = crate::Workspace::open_in(directory.path()).with_provider(Engine::Postgres, registration);
+    let workspace = crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Postgres, registration);
     workspace
         .add_connection(crate::NewConnection {
             name: "catalog".into(),
@@ -424,7 +425,7 @@ async fn redirect_targets_are_capped_and_the_database_identity_remains_unchanged
 #[test]
 fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_do_not_persist() {
     let temp = Temp::new();
-    let ws = crate::Workspace::open_in(&temp.0);
+    let ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
     let saved = ws
         .add_connection(crate::NewConnection {
             name: "cloud".into(),
@@ -447,7 +448,7 @@ fn editing_ssh_preserves_cloud_authentication_and_credentials_and_failed_edits_d
 #[tokio::test]
 async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() {
     let temp = Temp::new();
-    let mut ws = crate::Workspace::open_in(&temp.0);
+    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
     ws.ssh = manager("echo", None);
     ws.add_connection(crate::NewConnection {
         name: "draft".into(),
@@ -497,7 +498,7 @@ async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hos
     let port = std::env::var("CULPRIT_SSH_LIVE_PG_PORT").unwrap();
     let ca = std::env::var("CULPRIT_SSH_LIVE_CA").unwrap();
     let temp = Temp::new();
-    let mut ws = crate::Workspace::open_in(&temp.0);
+    let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
     ws.ssh.factory = Arc::new(move |ssh, target| {
         let mut command = crate::program::command(crate::program::Cli::Ssh)?;
         command.args(["-F", &config]);

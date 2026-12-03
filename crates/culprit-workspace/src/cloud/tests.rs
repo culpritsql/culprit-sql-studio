@@ -25,7 +25,7 @@ fn builtin_metric_registration_follows_compiled_capabilities_without_credentials
 #[tokio::test]
 async fn disabled_azure_discovery_is_explicitly_unavailable_without_builtin_authentication() {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(directory.path());
+    let workspace = crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     let error = workspace.discover_azure(&[]).await.err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
 }
@@ -33,7 +33,7 @@ async fn disabled_azure_discovery_is_explicitly_unavailable_without_builtin_auth
 #[tokio::test]
 async fn disabled_aws_discovery_is_explicitly_unavailable_without_builtin_authentication() {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = crate::Workspace::open_in(directory.path());
+    let workspace = crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     let error = workspace.discover_aws(&[], &[]).await.err().unwrap();
     assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
 }
@@ -56,7 +56,7 @@ impl DiscoveryProvider for Discovery {
 async fn injected_discovery_uses_the_existing_workspace_api_with_or_without_builtins() {
     let directory = tempfile::tempdir().unwrap();
     let requests = Arc::new(Mutex::new(vec![]));
-    let workspace = crate::Workspace::open_in(directory.path())
+    let workspace = crate::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_discovery_provider(Arc::new(Discovery { cloud: Cloud::Azure, requests: requests.clone() }))
         .with_discovery_provider(Arc::new(Discovery { cloud: Cloud::Aws, requests: requests.clone() }));
     assert_eq!(workspace.discover_azure(&[]).await.unwrap().warnings, ["owned discovery response"]);

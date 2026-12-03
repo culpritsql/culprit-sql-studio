@@ -44,7 +44,13 @@ async fn missing_invalid_or_same_blocking_range_fails_before_configuration_and_c
         }
         let mut args = analyze_args("maintenance-blocking", &options);
         args.common.config = std::env::temp_dir().join("culprit-maintenance-blocking-config-must-not-be-opened.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         if range.is_none() {
             assert_eq!(error.message, t!("evidence.cli.maintenance_blocking_required"));
         } else {
@@ -59,7 +65,13 @@ async fn a_blocking_companion_cannot_be_borrowed_by_other_analysis_modes() {
     for mode in ["queries", "blocking", "maintenance", "maintenance-progress", "page-waits", "compilation"] {
         let mut args = analyze_args(mode, &["--blocking-range", &later]);
         args.common.config = std::env::temp_dir().join("culprit-unrelated-blocking-config-must-not-be-opened.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.blocking_range_only"), "{mode}");
     }
 }
@@ -76,7 +88,13 @@ async fn maintenance_blocking_cannot_substitute_a_workload_population_activity_p
         let mut options = vec!["--blocking-range", later.as_str()];
         options.extend(extra);
         let args = analyze_args("maintenance-blocking", &options);
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
     }
 }

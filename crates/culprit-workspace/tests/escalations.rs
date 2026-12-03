@@ -96,7 +96,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     let home = temp_home("scans");
     let count = Arc::new(AtomicU32::new(2));
     let replay = count.clone();
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Mssql,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(Replay(replay.clone())) as Box<dyn Provider>)),
@@ -148,7 +148,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
 fn a_scheduled_digest_keeps_raw_escalations_without_reconstructing_native_counter_proof_from_totals() {
     let home = temp_home("digest");
     std::fs::create_dir_all(&home).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let write = |name: &str, json: Vec<u8>| {
         let path = home.join(name);
         std::fs::write(&path, json).unwrap();
@@ -188,7 +188,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     let home = temp_home("all-windows");
     let reports_dir = home.join("reports");
     std::fs::create_dir_all(&reports_dir).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let started = "2026-10-19T12:41:00Z";
 
     // Case 1: The user opened the app at 06:05 UTC (which ran a 7d scan) and then selected any timespan window
@@ -283,7 +283,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
 fn daily_ci_digest_compares_workload_windows_without_inventing_escalation_counter_continuity() {
     let home = temp_home("daily-ci");
     std::fs::create_dir_all(&home).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let started = "2026-10-19T12:41:00Z";
     let write = |name: &str, json: Vec<u8>| {
         let path = home.join(name);
@@ -366,7 +366,7 @@ fn server_scan(taken_at: &str, escalations: u32) -> Snapshot {
 fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof() {
     let home = temp_home("real-server");
     std::fs::create_dir_all(&home).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let write = |name: &str, json: Vec<u8>| {
         let path = home.join(name);
         std::fs::write(&path, json).unwrap();
@@ -398,7 +398,7 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
 fn a_weekend_digest_does_not_assign_undated_counter_totals_to_the_weekend() {
     let home = temp_home("weekend");
     std::fs::create_dir_all(&home).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let write = |name: &str, json: Vec<u8>| {
         let path = home.join(name);
         std::fs::write(&path, json).unwrap();
@@ -424,7 +424,7 @@ fn a_weekend_digest_does_not_assign_undated_counter_totals_to_the_weekend() {
 fn a_digest_since_a_report_of_a_real_server_compares_escalations_with_it() {
     let home = temp_home("real-server-report");
     std::fs::create_dir_all(&home).unwrap();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let scan = |name: &str, taken_at: &str, escalations: u32| {
         let path = home.join(name);
         std::fs::write(&path, serde_json::to_vec(&server_scan(taken_at, escalations)).unwrap()).unwrap();

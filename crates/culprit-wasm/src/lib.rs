@@ -7,12 +7,16 @@ use wasm_bindgen::prelude::*;
 /// The optional supplied engine selects the existing strict native parser; it is not source authority.
 #[wasm_bindgen(js_name = parsePlanJson)]
 pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
+    let roster = culprit_core::builtin_roster();
     let result = match decode::<Option<Engine>>(engine_json) {
         Ok(Some(engine)) => culprit_plans::parse_native_plan(input, engine),
         Ok(None) => culprit_plans::parse_plan(input),
         Err(error) => Err(error),
     };
-    encode(result)
+    encode(result.and_then(|plan| {
+        roster.require(&plan.engine)?;
+        Ok(plan)
+    }))
 }
 
 #[wasm_bindgen(js_name = diffPlansJson)]
@@ -27,6 +31,9 @@ pub fn diff_plans(
         let a: Plan = decode(a_json)?;
         let b: Plan = decode(b_json)?;
         let context: CompareContext = decode(context_json)?;
+        let roster = culprit_core::builtin_roster();
+        roster.require(&a.engine)?;
+        roster.require(&b.engine)?;
         Ok(culprit_plans::compare_plans(&a, name_a, &b, name_b, &context))
     };
     encode(compare())
@@ -71,6 +78,7 @@ pub fn export_plan(
         let plan: Plan = decode(plan_json)?;
         let format = decode(format_json)?;
         let options = decode(options_json)?;
+        culprit_core::builtin_roster().require(&plan.engine)?;
         culprit_plans::export::export_plan(&plan, title, format, &options, exported_at)
     };
     encode(export())

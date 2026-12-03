@@ -122,6 +122,7 @@ pub type ProviderFactory =
     Arc<dyn Fn(&ConnectionSpec, culprit_core::ProviderReadContext) -> Result<Box<dyn Provider>> + Send + Sync>;
 
 pub struct Workspace {
+    roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
     warehouse: warehouse_connections::WarehouseConnections,
     paths: Paths,
@@ -146,7 +147,7 @@ pub struct Workspace {
 impl Workspace {
     /// The person's workspace: `CULPRIT_HOME` or the usual config/data directories, secrets in the OS keychain (unless
     /// `CULPRIT_KEYCHAIN=off`).
-    pub fn open() -> Result<Workspace> {
+    pub fn open(roster: Arc<culprit_core::Roster>) -> Result<Workspace> {
         let paths = Paths::resolve()?;
         // Folders older versions created with the default permissions. Only Culprit's own: the reports folder, and the
         // data and config folders when they are the default `…/culprit` ones (never a CULPRIT_HOME someone pointed
@@ -157,22 +158,23 @@ impl Workspace {
                 private_fs::tighten(dir);
             }
         }
-        Ok(Workspace::with_paths(paths, secrets::default_store()))
+        Ok(Workspace::with_paths(paths, secrets::default_store(), roster))
     }
 
     /// A workspace whose connections and reports live in `dir`, without reading `CULPRIT_HOME`. Secrets stay in memory
     /// (never the OS keychain) unless `with_secrets` says otherwise.
-    pub fn open_in(dir: impl Into<std::path::PathBuf>) -> Workspace {
+    pub fn open_in(dir: impl Into<std::path::PathBuf>, roster: Arc<culprit_core::Roster>) -> Workspace {
         let dir = dir.into();
-        Workspace::with_paths(Paths { config: dir.clone(), data: dir }, Arc::new(secrets::Memory::default()))
+        Workspace::with_paths(Paths { config: dir.clone(), data: dir }, Arc::new(secrets::Memory::default()), roster)
     }
 
-    fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>) -> Workspace {
+    fn with_paths(paths: Paths, secrets: Arc<dyn SecretStore>, roster: Arc<culprit_core::Roster>) -> Workspace {
         let store = Store::new(&paths);
         let saved = saved::SavedQueries::new(&paths.config);
         #[cfg(feature = "evidence")]
-        let warehouse = warehouse_connections::WarehouseConnections::new(paths.config.clone());
+        let warehouse = warehouse_connections::WarehouseConnections::new(paths.config.clone(), roster.clone());
         Workspace {
+            roster,
             #[cfg(feature = "evidence")]
             warehouse,
             paths,
@@ -292,6 +294,25 @@ impl Workspace {
     pub fn with_database_tokens(mut self, credential: Arc<dyn culprit_auth::DatabaseTokenProvider>) -> Workspace {
         self.database_tokens = Some(credential);
         self
+    }
+
+    pub fn roster(&self) -> &culprit_core::Roster {
+        &self.roster
+    }
+
+    /// Share the same roster with another runtime composed by this host.
+    pub fn shared_roster(&self) -> Arc<culprit_core::Roster> {
+        self.roster.clone()
+    }
+
+    /// Resolve engine metadata before selecting a driver. A registration failure retains its original error.
+    pub fn resolve_driver(
+        &self,
+        id: &culprit_core::EngineId,
+    ) -> std::result::Result<(culprit_core::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError> {
+        let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
+        let registration = self.connection_service().selected_driver_registration(*id)?;
+        Ok((engine, registration))
     }
 
     /// Select a provider's native factory and static recipe catalog together. Overrides never inherit built-in declarations.

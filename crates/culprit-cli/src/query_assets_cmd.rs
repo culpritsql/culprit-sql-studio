@@ -50,14 +50,14 @@ impl QueryAssetsArgs {
         Ok(policy)
     }
 }
-pub(crate) async fn run(args: QueryAssetsArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
         return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let policy = args.policy()?;
     let config = EvidenceConfig::from_file(&args.config)?;
-    let service = EvidenceRuntime::default().evidence(&config)?;
+    let service = EvidenceRuntime::new(roster).evidence(&config)?;
     let cancellation = CollectionCancellation::default();
     let binding = crate::collection_shutdown::run(
         &cancellation,

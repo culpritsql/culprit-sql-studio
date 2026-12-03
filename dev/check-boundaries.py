@@ -1454,12 +1454,13 @@ def spec_selector_arms(syntax, selector, subject, arm_pattern, engines, label):
 def verify_matching_spec_owners(portable, native):
     for engine, owner in portable.items():
         if native[engine].partition("::")[0] != owner.partition("::")[0]:
-            raise RuntimeError(f"Engine::{engine}: Engine::spec selects {owner}, native_spec selects {native[engine]}")
+            raise RuntimeError(f"Engine::{engine}: builtin_profile selects {owner}, native_spec selects {native[engine]}")
 
 
 def verify_native_spec_selector(root, rust, native_module, portable_module, engine_path):
     native_path = native_module.path
     declarations = []
+    profile_paths = []
     desktop = root / "app/src-tauri"
     if (desktop / "Cargo.toml").is_file():
         rust.load_crate(desktop)
@@ -1468,6 +1469,9 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
     }
     for path in sorted(paths):
         body = rust.read(path).code
+        if "builtin_profile" in body:
+            syntax = mask_tokens(body, literals=True)
+            profile_paths.extend(path for _ in re.finditer(r"\bbuiltin_profile\b", syntax))
         if "native_spec" in body:
             syntax = mask_tokens(body, literals=True)
             declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
@@ -1481,27 +1485,38 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
     if not selector or len(declarations) != 1 or not declarations[0].startswith(f"{native_path.relative_to(root)}:"):
         raise RuntimeError(f"expected a single native_spec selector in Core's engines/native.rs, found {declarations}")
     engines = engine_variants(engine_path.read_text())
-    native, end = spec_selector_arms(
+    native, end_native = spec_selector_arms(
         native_module.syntax, selector, "engine",
         r"Engine\s*::\s*(\w+)\s*=>\s*&\s*super\s*::\s*(\w+)\s*::\s*(\w+)", engines, "native_spec",
     )
-    portable_selectors = []
+    roster_path = portable_module.path.with_name("roster.rs")
+    # Temporary through the raw enum transition. This recognizes the chosen selector and the single shim
+    # by Rust surface spelling; it is not a general analysis of references to the profile statics.
+    selector_heads = list(re.finditer(
+        r"\bfn\s+builtin_profile\s*\(\s*id\s*:\s*EngineId\s*\)\s*->"
+        r"\s*&\s*'static\s+Profile\s*\{", portable_module.surface,
+    ))
+    if len(selector_heads) != 1 or sorted(profile_paths) != sorted([portable_module.path] * 2 + [roster_path]):
+        raise RuntimeError("builtin_profile must have one definition, one roster call and one Engine::spec shim")
+    portable, _ = spec_selector_arms(
+        portable_module.syntax, selector_heads[0], "id",
+        r"Engine\s*::\s*(\w+)\s*=>\s*&\s*(\w+)\s*::\s*portable\s*::\s*(PROFILE)",
+        engines, "builtin_profile",
+    )
+    shims = []
     for impl in re.finditer(r"\bimpl\s+Engine\s*\{", portable_module.surface):
         close = after_balanced(portable_module.syntax, impl.end(), BRACES, "{") - 1
         body = portable_module.syntax[impl.end():close]
-        portable_selectors.extend((body, match) for match in re.finditer(
+        for shim in re.finditer(
             r"\bpub\s+fn\s+spec\s*\(\s*self\s*\)\s*->\s*&\s*'static\s+Profile\s*\{",
             module_surface(body),
-        ))
-    if len(portable_selectors) != 1:
-        raise RuntimeError("expected one Engine::spec selector in Core's engines/mod.rs")
-    body, portable_selector = portable_selectors[0]
-    portable, _ = spec_selector_arms(
-        body, portable_selector, "self",
-        r"Engine\s*::\s*(\w+)\s*=>\s*&\s*(\w+)\s*::\s*portable\s*::\s*(PROFILE)", engines, "Engine::spec",
-    )
+        ):
+            end = after_balanced(body, shim.end(), BRACES, "{") - 1
+            shims.append(body[shim.end():end])
+    if len(shims) != 1 or not re.fullmatch(r"\s*builtin_profile\s*\(\s*self\s*\)\s*", shims[0]):
+        raise RuntimeError("Engine::spec must only forward to builtin_profile(self)")
     verify_matching_spec_owners(portable, native)
-    return native_path, selector.start(), end
+    return native_path, selector.start(), end_native
 
 
 NATIVE_TRAIT = ("engines", "native", "NativeEngineSpec")

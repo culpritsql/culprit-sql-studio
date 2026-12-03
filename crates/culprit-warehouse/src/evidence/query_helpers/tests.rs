@@ -13,6 +13,7 @@ async fn service() -> (EvidenceService, ReadOnlyFixture) {
     let (source, rows) = test_support::informational_query_evidence();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let service = EvidenceService {
+        roster: Arc::new(culprit_core::builtin_roster()),
         recovery: fixture.transport(),
         contract: fixture.contract.clone(),
         reader: EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport()))),

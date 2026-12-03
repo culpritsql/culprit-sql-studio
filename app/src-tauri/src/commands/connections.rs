@@ -23,15 +23,20 @@ pub(crate) async fn connections(ws: Ws<'_>) -> Result<Vec<ConnectionInfo>> {
 }
 #[tauri::command]
 pub(crate) fn parse_connection(
+    ws: Ws<'_>,
     input: Secret,
     engine: Option<culprit_core::Engine>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
-    if ssh.unwrap_or(false) {
+    let parsed = if ssh.unwrap_or(false) {
         culprit_workspace::parse_connection_with_ssh(input.expose_secret(), engine)
     } else {
         culprit_workspace::parse_connection(input.expose_secret(), engine)
+    }?;
+    if let Some(id) = parsed.engine {
+        ws.roster().require(&id)?;
     }
+    Ok(parsed)
 }
 #[tauri::command]
 pub(crate) async fn test_connection(

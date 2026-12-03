@@ -111,6 +111,11 @@ impl CulpritMcp {
         }
     }
 
+    /// The host's admission policy, shared with the Workspace used for tool calls.
+    pub fn roster(&self) -> &culprit_core::Roster {
+        self.ws.roster()
+    }
+
     /// Install one explicitly authorized local original-capture reader. No storage is discovered or opened here.
     pub fn with_local_captures(mut self, reader: Arc<dyn LocalCaptureReader>) -> Self {
         self.local_captures = Some(reader);

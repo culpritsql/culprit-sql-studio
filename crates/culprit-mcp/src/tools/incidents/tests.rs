@@ -52,18 +52,20 @@ impl Host {
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
         let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let ws = Workspace::open_in(&directory).with_secrets(secrets.clone()).with_provider(
-            Engine::Mssql,
-            ProviderRegistration::new(
-                Arc::new(move |_, _| {
-                    called.fetch_add(1, Ordering::SeqCst);
-                    Err(Error::internal("native work forbidden"))
-                }),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        );
+        let ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_secrets(secrets.clone())
+            .with_provider(
+                Engine::Mssql,
+                ProviderRegistration::new(
+                    Arc::new(move |_, _| {
+                        called.fetch_add(1, Ordering::SeqCst);
+                        Err(Error::internal("native work forbidden"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
         assert!(ws.connections().unwrap().is_empty());
         Self {
             server: CulpritMcp::new(

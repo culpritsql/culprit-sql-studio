@@ -1726,13 +1726,16 @@ core_bridge = { package = "culprit-core", path = "../culprit-core" }
             parent = self.write(f"engines/{owner}.rs", f"pub mod portable; pub struct {name};")
             self.write(f"engines/{owner}/portable.rs", self.owner)
         self.write("engines/mod.rs", """
-            pub mod profile; pub mod products; mod native;
+            pub mod profile; pub mod products; mod native; mod roster;
             use crate::model::Engine;
             use profile::Profile;
         """ + "\n".join(owners) + """
             impl Engine {
-                pub fn spec(self) -> &'static Profile { match self {
-        """ + "\n".join(portable_arms) + "} } }")
+                pub fn spec(self) -> &'static Profile { builtin_profile(self) }
+            }
+            fn builtin_profile(id: EngineId) -> &'static Profile { match id {
+        """ + "\n".join(portable_arms) + "} }")
+        self.write("engines/roster.rs", "fn register(id: EngineId) { super::builtin_profile(id); }")
         self.write("engines/native.rs", """
             use super::Engine;
             pub trait NativeEngineSpec { fn read(&self) {} }
@@ -1764,18 +1767,23 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             mod first;
             mod second;
             mod native;
+            mod roster;
             pub use native::{NativeEngineSpec, native_spec};
             mod profile { pub struct Profile { enabled: bool } }
             use profile::Profile;
             impl Engine {
                 pub fn spec(self) -> &'static Profile {
-                    match self {
-                        Engine::First => &first::portable::PROFILE,
-                        Engine::Second => &second::portable::PROFILE,
-                    }
+                    builtin_profile(self)
+                }
+            }
+            fn builtin_profile(id: EngineId) -> &'static Profile {
+                match id {
+                    Engine::First => &first::portable::PROFILE,
+                    Engine::Second => &second::portable::PROFILE,
                 }
             }
         """)
+        self.write(self.src / "engines/roster.rs", "fn register(id: EngineId) { super::builtin_profile(id); }")
         for owner in ("First", "Second"):
             self.write(self.src / f"engines/{owner.lower()}.rs", f"""
                 use super::*;
@@ -1827,7 +1835,26 @@ class NativeSpecBoundaryTests(unittest.TestCase):
     def test_portable_selector_requires_the_owner_profile_static(self):
         BOUNDARIES.verify_native_spec_boundary(self.root)
         self.replace_in(self.portable, "&first::portable::PROFILE", "&first::First")
-        self.reject("Engine::spec must match every declared Engine exactly once with no fallback arm")
+        self.reject("builtin_profile must match every declared Engine exactly once with no fallback arm")
+
+    def test_portable_selector_rejects_missing_or_duplicate_arm(self):
+        source = self.portable.read_text()
+        for arm in ("", "Engine::First => &second::portable::PROFILE,"):
+            with self.subTest(arm=arm):
+                self.portable.write_text(source.replace("Engine::Second => &second::portable::PROFILE,", arm))
+                self.reject("builtin_profile must match every declared Engine exactly once")
+
+    def test_portable_selector_rejects_a_second_definition(self):
+        self.write(self.root / "crates/culprit-other/src/lib.rs", "fn builtin_profile(id: EngineId) {}")
+        self.reject("builtin_profile must have one definition")
+
+    def test_enum_shim_may_only_forward_its_own_id(self):
+        self.replace_in(self.portable, "builtin_profile(self)", "builtin_profile(Engine::First)")
+        self.reject(r"Engine::spec must only forward")
+
+    def test_no_additional_caller_of_builtin_profile(self):
+        self.write(self.root / "crates/culprit-other/src/lib.rs", "fn bypass(id: EngineId) { builtin_profile(id); }")
+        self.reject("builtin_profile must have one definition")
 
     def test_only_core_may_define_the_native_selector(self):
         other = self.root / "crates/culprit-other/src/lib.rs"
@@ -1838,7 +1865,7 @@ class NativeSpecBoundaryTests(unittest.TestCase):
     def test_native_selector_rejects_swapped_owners(self):
         self.replace_in(self.native, "Engine::First => &super::first::First,", "Engine::First => &super::second::Second,")
         self.replace_in(self.native, "Engine::Second => &super::second::Second,", "Engine::Second => &super::first::First,")
-        self.reject("Engine::First: Engine::spec selects first::PROFILE, native_spec selects second::Second")
+        self.reject("Engine::First: builtin_profile selects first::PROFILE, native_spec selects second::Second")
 
     def test_native_selector_rejects_second_selector_under_another_name(self):
         self.portable.write_text(self.portable.read_text() + """

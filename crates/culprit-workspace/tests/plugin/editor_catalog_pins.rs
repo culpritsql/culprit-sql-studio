@@ -36,7 +36,7 @@ impl Provider for NoEditorCatalog {
 #[tokio::test]
 async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_queries() {
     let dir = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(dir.path()).with_provider(
+    let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _| Ok(Box::new(NoEditorCatalog) as Box<dyn Provider>)),

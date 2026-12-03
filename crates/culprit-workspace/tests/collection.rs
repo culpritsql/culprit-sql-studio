@@ -614,18 +614,20 @@ impl TestDirectory {
         self.0.path().join("observation")
     }
     fn workspace(&self, state: Arc<State>) -> Workspace {
-        let ws = Workspace::open_in(self.0.path().join("workspace")).with_provider(
-            Engine::Postgres,
-            culprit_workspace::ProviderRegistration::new(
-                Arc::new(move |_, _context| {
-                    state.factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(TestProvider(state.clone())))
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        );
+        let ws =
+            Workspace::open_in(self.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+                .with_provider(
+                    Engine::Postgres,
+                    culprit_workspace::ProviderRegistration::new(
+                        Arc::new(move |_, _context| {
+                            state.factories.fetch_add(1, Ordering::SeqCst);
+                            Ok(Box::new(TestProvider(state.clone())))
+                        }),
+                        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                );
         ws.add_connection(NewConnection {
             name: "pilot".into(),
             input: "postgres://reader@fixture.invalid/sample".into(),
@@ -1002,18 +1004,20 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
     drop(workspace);
     let state = State::new(Scenario::Success);
     let provider_state = state.clone();
-    let restarted = Workspace::open_in(dir.0.path().join("workspace")).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider_state.clone())))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let restarted =
+        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Postgres,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(move |_, _context| {
+                        provider_state.factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(TestProvider(provider_state.clone())))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     let attempt = restarted
         .collect_once("pilot", request(), &dir.0.path().join("after-restart"), &CollectionCancellation::default())
         .await;
@@ -1188,18 +1192,20 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     let mut outbox = Outbox::open(&root).unwrap();
     let new_state = State::new(Scenario::Success);
     let provider_state = new_state.clone();
-    let restarted = Workspace::open_in(dir.0.path().join("workspace")).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider_state.clone())))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let restarted =
+        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Postgres,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(move |_, _context| {
+                        provider_state.factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(TestProvider(provider_state.clone())))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     let error = restarted
         .collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -2142,18 +2148,20 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 
     let fresh = State::new(Scenario::Success);
     let provider = fresh.clone();
-    let restarted = Workspace::open_in(dir.0.path().join("workspace")).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _context| {
-                provider.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider.clone())))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let restarted =
+        Workspace::open_in(dir.0.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Postgres,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(move |_, _context| {
+                        provider.factories.fetch_add(1, Ordering::SeqCst);
+                        Ok(Box::new(TestProvider(provider.clone())))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     let mut outbox = Outbox::open(&outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {

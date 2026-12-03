@@ -63,18 +63,21 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
     let calls = Arc::new(AtomicUsize::new(0));
     let called = calls.clone();
     let secrets = Arc::new(NoSourceSecrets(AtomicUsize::new(0)));
-    let workspace = Workspace::open_in(directory.join("workspace")).with_secrets(secrets.clone()).with_provider(
-        Engine::Mssql,
-        ProviderRegistration::new(
-            Arc::new(move |_, _| {
-                called.fetch_add(1, Ordering::SeqCst);
-                Err(Error::internal("no native source may run"))
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let workspace =
+        Workspace::open_in(directory.join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_secrets(secrets.clone())
+            .with_provider(
+                Engine::Mssql,
+                ProviderRegistration::new(
+                    Arc::new(move |_, _| {
+                        called.fetch_add(1, Ordering::SeqCst);
+                        Err(Error::internal("no native source may run"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     assert!(workspace.connections().unwrap().is_empty());
     let path = directory.join("evidence.json");
     let config = json!({"pipeline":"pipeline", "shard":"shard", "credentials":{

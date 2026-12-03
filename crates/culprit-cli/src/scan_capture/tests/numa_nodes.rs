@@ -27,7 +27,11 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     assert_eq!(nodes.context.as_ref().unwrap().native().unwrap().partition, source.partition);
     assert!(view.groups.is_empty());
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
-    let offline = Workspace::open_in(fixture.directory.parent().unwrap().join("offline")).with_provider(
+    let offline = Workspace::open_in(
+        fixture.directory.parent().unwrap().join("offline"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .with_provider(
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("source-free replay must not construct a provider")),

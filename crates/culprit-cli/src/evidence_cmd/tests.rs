@@ -87,13 +87,25 @@ async fn blocking_rejects_unrelated_population_and_activity_range_selectors_befo
     ] {
         let mut args = analyze_args("blocking", &options);
         args.common.config = std::env::temp_dir().join("culprit-blocking-configuration-must-not-be-read.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(error.message, culprit_core::i18n::t(key, &[]));
     }
     let mut args = analyze_args("blocking", &[]);
     args.common.range = "../capture".into();
-    let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+    let error = run(
+        EvidenceCommand::Analyze(args),
+        &Out::new(Format::Json),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 }
 
@@ -313,7 +325,13 @@ async fn invalid_recovery_limits_fail_before_the_missing_configuration_is_opened
         let mut args = recovery_read_args(&options);
         args.common.config =
             std::env::temp_dir().join(format!("culprit-invalid-recovery-budget-{}.json", std::process::id()));
-        let error = run(EvidenceCommand::Read(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Read(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_core::ErrorDetail::Delivery(culprit_core::telemetry::DeliveryProblem::Capacity))
@@ -572,14 +590,26 @@ async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_creden
     for analysis in ["compilation", "queries", "request-memory"] {
         let mut args = analyze_args(analysis, &["--cache-baseline", &baseline]);
         args.common.config = std::env::temp_dir().join("cache-baseline-config-must-not-be-opened.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.cache_baseline_only"));
     }
     let original = culprit_core::telemetry::digest(b"archive-population-capture");
     for invalid in ["../outside", "", original.as_str()] {
         let mut args = analyze_args("cache-entry-memory", &["--cache-baseline", invalid]);
         args.common.config = std::env::temp_dir().join("cache-baseline-config-must-not-be-opened.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }
@@ -599,13 +629,25 @@ async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_cred
     let parent = culprit_core::telemetry::digest(b"original-activity-capture");
     for analysis in ["queries", "maintenance", "request-memory", "page-wait-writers"] {
         let args = analyze_args(analysis, &["--activity-range", &parent]);
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.activity_page_waits_only"));
     }
     let same = culprit_core::telemetry::digest(b"archive-population-capture");
     for range in ["../range", "", same.as_str()] {
         let args = analyze_args("page-waits", &["--activity-range", range]);
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }
@@ -712,13 +754,25 @@ async fn group_selection_on_non_query_analysis_stops_before_opening_configuratio
         let mut args = analyze_args(mode, &["--workload-population", "17"]);
         args.common.config =
             std::env::temp_dir().join(format!("culprit-invalid-archive-population-{}.json", std::process::id()));
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("evidence.cli.population_queries_only"));
     }
     let mut args = analyze_args("queries", &[]);
     args.workload_population = Some(NativeIdentity::new(""));
-    let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+    let error = run(
+        EvidenceCommand::Analyze(args),
+        &Out::new(Format::Json),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.message, t!("cli.scan.workload_population_invalid"));
 }
 

@@ -492,7 +492,8 @@ const CLI_MAIN_STACK_BYTES: usize = 8 * 1024 * 1024;
 fn main() -> ExitCode {
     run_on_cli_stack(|| {
         update_cmd::remove_stale_old();
-        entrypoint(Cli::parse())
+        let roster = std::sync::Arc::new(culprit_core::builtin_roster());
+        entrypoint(Cli::parse(), roster)
     })
 }
 
@@ -508,7 +509,7 @@ fn run_on_cli_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     }
 }
 
-fn entrypoint(cli: Cli) -> ExitCode {
+fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_core::Roster>) -> ExitCode {
     let format = match (cli.json, cli.format) {
         (true, _) => Format::Json,
         (false, Some(f)) => f,
@@ -545,7 +546,7 @@ fn entrypoint(cli: Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(cli.command, &out)) {
+    match runtime.block_on(run(cli.command, &out, roster)) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             out.operation_error(&e);
@@ -554,27 +555,27 @@ fn entrypoint(cli: Cli) -> ExitCode {
     }
 }
 
-async fn run(command: Command, out: &Out) -> culprit_core::Result<u8> {
+async fn run(command: Command, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> culprit_core::Result<u8> {
     // Needs no workspace, so an update works even when the configuration can't be read.
     if let Command::Update(args) = command {
         return command_task(|| update_cmd::run(args, out)).await;
     }
     if let Command::Collect(command) = command {
-        return command_task(|| collect_cmd::run(command, out)).await;
+        return command_task(|| collect_cmd::run(command, out, roster)).await;
     }
     if let Command::Logs(args) = command {
         return command_task(|| logs_cmd::run(args, out)).await;
     }
     if let Command::Resources(args) = command {
-        return command_task(|| resources_cmd::run(args, out)).await;
+        return command_task(|| resources_cmd::run(args, out, roster)).await;
     }
     if let Command::Incident(args) = command {
-        return command_task(|| incident_cmd::run(args, out)).await;
+        return command_task(|| incident_cmd::run(args, out, roster)).await;
     }
     if let Command::Window(args) = command {
-        return command_task(|| window_cmd::run(args, out)).await;
+        return command_task(|| window_cmd::run(args, out, roster)).await;
     }
-    let mut ws = Workspace::open()?;
+    let mut ws = Workspace::open(roster)?;
     // A device-code sign-in needs a person to read the code; scripts and agents get an error with a hint instead.
     if std::io::stderr().is_terminal() && !matches!(&command, Command::Collect(_)) {
         ws = ws.with_sign_in_handler(std::sync::Arc::new(|event| match event {
@@ -694,7 +695,7 @@ mod tests {
     #[test]
     fn unrelated_commands_do_not_retain_background_collection_state_on_their_stack() {
         let out = Out::new(Format::Json);
-        let request = run(Command::Checks, &out);
+        let request = run(Command::Checks, &out, std::sync::Arc::new(culprit_core::builtin_roster()));
         let bytes = std::mem::size_of_val(&request);
         assert!(bytes <= 4096, "command entry retains {bytes} inline bytes; only the selected handler owns its state");
     }
@@ -713,14 +714,16 @@ mod tests {
                             .unwrap();
                     let out = Out::new(Format::Text);
                     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-                    let err = runtime.block_on(run(cli.command, &out)).unwrap_err();
+                    let err = runtime
+                        .block_on(run(cli.command, &out, std::sync::Arc::new(culprit_core::builtin_roster())))
+                        .unwrap_err();
                     assert!(err.message.contains("--sql"), "{err:?}");
 
                     let cli = Cli::try_parse_from(["culprit", "--format", "json", "findings", &report_str]).unwrap();
-                    assert_eq!(entrypoint(cli), ExitCode::SUCCESS);
+                    assert_eq!(entrypoint(cli, std::sync::Arc::new(culprit_core::builtin_roster())), ExitCode::SUCCESS);
 
                     let cli = Cli::try_parse_from(["culprit", "--format", "text", "dashboard", &report_str]).unwrap();
-                    assert_eq!(entrypoint(cli), ExitCode::SUCCESS);
+                    assert_eq!(entrypoint(cli, std::sync::Arc::new(culprit_core::builtin_roster())), ExitCode::SUCCESS);
                 });
             })
             .unwrap()
@@ -765,7 +768,7 @@ mod tests {
     fn saved_file_findings_apply_current_health_rules_without_rewriting_the_file() {
         let dir = std::env::temp_dir().join(format!("culprit-file-reading-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ws = Workspace::open_in(&dir);
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
         let mut report = ws.analyze_file(&fixture).unwrap();
         let signal =

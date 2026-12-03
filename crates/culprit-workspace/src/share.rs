@@ -204,7 +204,7 @@ mod context_tests {
     fn comparisons_read_prepared_statistics_without_replaying_retained_evidence() {
         let dir = std::env::temp_dir().join(format!("culprit-compare-context-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let workspace = Workspace::open_in(&dir);
+        let workspace = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
         let mut report: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         assert!(!report.snapshot.statistics.is_empty(), "the comparison must retain actual prepared statistics");

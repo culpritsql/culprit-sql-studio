@@ -140,30 +140,6 @@ fn bind_sources(
     Ok(workspace)
 }
 
-/// Validate source metadata, identity configuration, destinations and schema without acquiring tokens or
-/// contacting source databases, warehouses, recovery storage or cloud management. No local runtime state is created.
-pub fn validate(config: &CollectorConfig) -> Result<()> {
-    CollectorRuntime::default().validate(config)
-}
-
-/// Explicit namespace provisioning. Normal startup refuses a missing remote history.
-/// This does not provision warehouse tables, Event Grid, containers, identities, permissions or networks.
-pub async fn initialize(config: &CollectorConfig) -> Result<()> {
-    CollectorRuntime::default().initialize(config).await
-}
-
-/// The host must independently establish that a previous source owner is quiescent before this call.
-/// A storage epoch fences writes, never an orphan SQL request. Native debts pause collection without
-/// stopping archive recovery, analytical delivery or probes. Delivery-only mode needs no source assertion.
-pub async fn run(
-    config: &CollectorConfig,
-    mode: SourceMode,
-    cancellation: &CollectionCancellation,
-    max_work: Option<u32>,
-    reporter: &dyn ServiceReporter,
-) -> Result<FleetSummary> {
-    CollectorRuntime::default().run(config, mode, cancellation, max_work, reporter).await
-}
 async fn run_with_runtime(
     runtime: &CollectorRuntime,
     config: &CollectorConfig,

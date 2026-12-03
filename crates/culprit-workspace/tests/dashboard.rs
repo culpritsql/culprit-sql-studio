@@ -69,7 +69,7 @@ fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
     let reads = Arc::new(AtomicUsize::new(0));
     let reader = Reader { reads: reads.clone(), response };
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),

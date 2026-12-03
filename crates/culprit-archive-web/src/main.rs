@@ -62,10 +62,11 @@ async fn run() -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config)?;
-    let runtime = configure_runtime(EvidenceRuntime::default());
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let runtime = configure_runtime(EvidenceRuntime::new(roster.clone()));
     let service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;
-    let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service, options));
+    let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service, options, roster));
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
     let shutdown = CollectionCancellation::default();
 

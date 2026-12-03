@@ -3,13 +3,14 @@ use super::*;
 use culprit_collector::delivery::object_store::provider::RecoveryProvider;
 
 pub struct CollectorRuntime {
+    roster: Arc<culprit_core::Roster>,
     pub(super) recovery: recovery::RecoveryRegistry,
     pub(super) providers: Vec<(culprit_core::Engine, crate::ProviderRegistration)>,
     pub(super) credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     synthesizer: Option<Arc<dyn culprit_collector::synthesis::Synthesizer>>,
 }
-impl Default for CollectorRuntime {
-    fn default() -> Self {
+impl CollectorRuntime {
+    pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
         let providers: Vec<Arc<dyn RecoveryProvider>> = vec![
             #[cfg(feature = "recovery-azure")]
             Arc::new(culprit_blob_azure::AzureRecoveryProvider),
@@ -17,16 +18,17 @@ impl Default for CollectorRuntime {
             Arc::new(culprit_blob_s3::S3RecoveryProvider),
         ];
         Self {
+            roster,
             recovery: recovery::RecoveryRegistry::builtins(providers),
             providers: vec![],
             credentials: None,
             synthesizer: None,
         }
     }
-}
-impl CollectorRuntime {
-    pub fn empty() -> Self {
+
+    pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
+            roster,
             recovery: recovery::RecoveryRegistry::default(),
             providers: vec![],
             credentials: None,
@@ -40,9 +42,11 @@ impl CollectorRuntime {
         self
     }
     pub(super) fn workspace(&self, path: &Path) -> Workspace {
-        self.providers.iter().fold(Workspace::open_in(path), |workspace, (engine, registration)| {
-            workspace.with_provider(*engine, registration.clone())
-        })
+        self.providers
+            .iter()
+            .fold(Workspace::open_in(path, self.roster.clone()), |workspace, (engine, registration)| {
+                workspace.with_provider(*engine, registration.clone())
+            })
     }
     pub fn with_recovery_provider(mut self, provider: Arc<dyn RecoveryProvider>) -> Result<Self> {
         self.recovery.register(provider)?;
@@ -70,12 +74,16 @@ impl CollectorRuntime {
             crate::checks_synthesis::BUILTIN_RULES_VERSION,
         )?))
     }
+    /// Validate source, identity, destination and schema configuration without tokens or connections.
     pub fn validate(&self, config: &CollectorConfig) -> Result<()> {
         ConfiguredAdapters::new(config, SourceMode::Collect, self).map(|_| ())
     }
+    /// Explicit namespace provisioning. Normal startup refuses a missing remote history.
     pub async fn initialize(&self, config: &CollectorConfig) -> Result<()> {
         Adapters::open(config, true, SourceMode::Collect, self).await.map(|_| ())
     }
+    /// The host must first establish that the previous source owner is quiescent.
+    /// A storage epoch fences writes, never an orphan SQL request. Delivery-only mode needs no source assertion.
     pub async fn run(
         &self,
         config: &CollectorConfig,

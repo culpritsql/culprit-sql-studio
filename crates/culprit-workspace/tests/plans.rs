@@ -303,7 +303,7 @@ fn saved_plan<'a>(snapshot: &'a culprit_core::Snapshot, id: &str) -> &'a Plan {
 fn the_demo_scan_carries_its_plans_as_todays_parsers_read_them() {
     // The parallel sort's rows are the whole plan's (666,665), not one process's (277,777).
     let home = std::env::temp_dir().join(format!("culprit-demo-plans-{}", std::process::id()));
-    let ws = culprit_workspace::Workspace::open_in(&home);
+    let ws = culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let path = std::path::PathBuf::from(format!("{}/../../fixtures/postgres-demo.json", env!("CARGO_MANIFEST_DIR")));
     let report = ws.analyze_file(&path).expect("analyze");
     let plan = saved_plan(&report.snapshot, "9065391607317686058");

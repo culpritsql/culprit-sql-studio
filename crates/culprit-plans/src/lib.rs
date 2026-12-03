@@ -8,6 +8,7 @@ use culprit_core::{Engine, Error, Plan, PlanNode, Result, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+pub mod admission;
 #[cfg(test)]
 mod availability_tests;
 mod compare;

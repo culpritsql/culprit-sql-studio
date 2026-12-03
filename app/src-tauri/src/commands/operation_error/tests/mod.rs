@@ -39,7 +39,7 @@ fn assert_disk_excludes_detail(directory: &Path) {
 async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     let directory = std::env::temp_dir().join(format!("culprit-app-operation-error-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
-    let workspace = Workspace::open_in(&directory).with_provider(
+    let workspace = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         ProviderRegistration::new(
             Arc::new(|_, _| Err(database_failure())),

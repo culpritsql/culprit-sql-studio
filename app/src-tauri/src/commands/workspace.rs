@@ -30,7 +30,7 @@ mod workspace_write_tests {
             .open(dir.join("queries.toml.lock"))
             .unwrap();
         held.lock().unwrap();
-        let ws = Arc::new(Workspace::open_in(&dir));
+        let ws = Arc::new(Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())));
         let (started, waiting) = tokio::sync::oneshot::channel();
         let write = tokio::spawn(blocking_workspace(ws.clone(), move |ws| {
             let _ = started.send(());

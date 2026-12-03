@@ -36,7 +36,7 @@ fn prepare(dir: &Path, count: usize) -> Result<(), Box<dyn std::error::Error>> {
         collected: Some(Box::new(collected)),
         recorded_changes: Vec::new(),
     });
-    let workspace = Workspace::open_in(dir);
+    let workspace = Workspace::open_in(dir, std::sync::Arc::new(culprit_core::builtin_roster()));
     let reports_dir = workspace.paths().reports_dir("profile");
     reports::save(&reports_dir, &report)?;
     println!("{}", reports_dir.join(format!("{}.json", report.snapshot.id)).display());
@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(mode.as_str(), "load" | "snapshot" | "replay") {
         return Err("unknown profiling mode".into());
     }
-    let workspace = Workspace::open_in(dir);
+    let workspace = Workspace::open_in(dir, std::sync::Arc::new(culprit_core::builtin_roster()));
     let reports_dir = workspace.paths().reports_dir("profile");
     let summary = reports::latest_summary(&reports_dir, None).ok_or("run prepare first")?;
     let path = reports_dir.join(format!("{}.json", summary.id));

@@ -159,7 +159,7 @@ async fn forged_original_clock_or_receipt_fails_before_missing_route_or_capture_
     let root = tempfile::tempdir().unwrap();
     let (mut outbox, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path);
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
     assert_eq!(workspace.connection("missing-route").unwrap_err().code, ErrorCode::NotFound);
     for changed in ["original", "native-clock", "receipt"] {
         let mut forged = focus.clone();
@@ -202,7 +202,7 @@ async fn an_authenticated_focus_reaches_route_validation_before_admission_or_res
     let root = tempfile::tempdir().unwrap();
     let (mut outbox, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path);
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
     let error = workspace
         .collect_into_outbox("missing-route", request(focus), &mut outbox, &CollectionCancellation::default())
         .await
@@ -219,7 +219,7 @@ async fn collect_once_refuses_focused_work_without_an_immutable_parent_resolver(
     let root = tempfile::tempdir().unwrap();
     let (_, focus, native_calls) = retained_parent(&root.path().join("outbox")).await;
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path);
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
     let output = root.path().join("focused-output");
     let error = workspace
         .collect_once("missing-route", request(focus), &output, &CollectionCancellation::default())

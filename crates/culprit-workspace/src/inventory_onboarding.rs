@@ -707,7 +707,9 @@ mod tests {
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
         let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
-        crate::collector_service::validate(&cfg).unwrap();
+        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+            .validate(&cfg)
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -765,7 +767,9 @@ mod tests {
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
         let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
-        crate::collector_service::validate(&cfg).unwrap();
+        crate::collector_service::CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+            .validate(&cfg)
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -49,7 +49,7 @@ fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_e
         let directory = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let declared = recipe("external.baseline");
-        let workspace = Workspace::open_in(directory.path())
+        let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
             .with_provider(engine, registration(calls.clone(), vec![declared.clone()]).unwrap());
         saved(&workspace, engine);
         let mut listed = workspace.telemetry_recipes("metadata").unwrap();
@@ -70,7 +70,7 @@ async fn metadata_and_native_construction_select_the_same_bound_registration() {
     let directory = tempfile::tempdir().unwrap();
     let old = Arc::new(AtomicUsize::new(0));
     let current = Arc::new(AtomicUsize::new(0));
-    let workspace = Workspace::open_in(directory.path())
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(Engine::Postgres, registration(old.clone(), vec![recipe("external.old")]).unwrap())
         .with_provider(Engine::Postgres, registration(current.clone(), vec![recipe("external.current")]).unwrap());
     saved(&workspace, Engine::Postgres);
@@ -92,7 +92,7 @@ fn invalid_catalogs_and_missing_routes_fail_without_native_factory_calls() {
         assert_eq!(error.message, culprit_core::t!("engine.registry.invalid_recipes"));
     }
     let directory = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(directory.path())
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(Engine::Postgres, registration(calls.clone(), vec![]).unwrap());
     assert_eq!(workspace.telemetry_recipes("missing").unwrap_err().code, ErrorCode::NotFound);
     assert_eq!(calls.load(Ordering::SeqCst), 0);

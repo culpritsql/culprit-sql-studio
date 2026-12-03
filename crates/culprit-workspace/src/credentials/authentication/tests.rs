@@ -51,19 +51,21 @@ fn fixture(auth: AuthKind, certificate: Option<&str>) -> Fixture {
     let observed = factories.clone();
     let selected_certificate = Arc::new(Mutex::new(None));
     let captured_certificate = selected_certificate.clone();
-    let workspace = Workspace::open_in(directory.path()).with_secrets(Arc::new(UntouchedSecrets)).with_provider(
-        Engine::Postgres,
-        ProviderRegistration::new(
-            Arc::new(move |spec, _| {
-                observed.fetch_add(1, Ordering::SeqCst);
-                *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
-                Err(Error::internal("owned provider boundary"))
-            }),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            vec![],
-        )
-        .unwrap(),
-    );
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(UntouchedSecrets))
+        .with_provider(
+            Engine::Postgres,
+            ProviderRegistration::new(
+                Arc::new(move |spec, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    *captured_certificate.lock().unwrap() = spec.option("sslrootcert").map(str::to_string);
+                    Err(Error::internal("owned provider boundary"))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                vec![],
+            )
+            .unwrap(),
+        );
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),

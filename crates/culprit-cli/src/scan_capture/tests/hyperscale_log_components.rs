@@ -63,7 +63,11 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     assert_eq!(view.entries[0].current_max_log_rate_bps, "9007199254740993");
     assert_eq!(view.entries[0].last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
-    let offline = Workspace::open_in(fixture.directory.parent().unwrap().join("offline-workspace")).with_provider(
+    let offline = Workspace::open_in(
+        fixture.directory.parent().unwrap().join("offline-workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .with_provider(
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),

@@ -47,13 +47,13 @@ impl ResourcesArgs {
         Ok(request)
     }
 }
-pub(crate) async fn run(args: ResourcesArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
         return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let request = args.request()?;
-    let service = EvidenceRuntime::default().evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     let report = crate::collection_shutdown::run(
         &cancellation,

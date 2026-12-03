@@ -76,7 +76,7 @@ fn configured_read_service(
     store: Arc<dyn AnalyticalReadStore>,
 ) -> (EvidenceService, Arc<Credentials>) {
     let credentials = Arc::new(Credentials::default());
-    let runtime = EvidenceRuntime::empty()
+    let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_credentials(credentials.clone())
         .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
         .unwrap()

@@ -64,7 +64,11 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         assert_eq!(view[0]["context"]["observed_from"], source.observation.snapshot().unwrap().observed_from);
         assert_eq!(view[0]["sources"].as_array().unwrap().len(), 3);
         let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
-        let offline = Workspace::open_in(fixture.directory.parent().unwrap().join("offline")).with_provider(
+        let offline = Workspace::open_in(
+            fixture.directory.parent().unwrap().join("offline"),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .with_provider(
             Engine::Mssql,
             ProviderRegistration::new(
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),

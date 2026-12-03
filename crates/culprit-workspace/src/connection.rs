@@ -98,9 +98,16 @@ impl Connections<'_> {
     }
 
     pub(crate) fn selected_registration(&self, engine: Engine) -> Result<ProviderRegistration> {
+        self.selected_driver_registration(engine).map_err(|error| error.for_engine(engine))
+    }
+
+    pub(crate) fn selected_driver_registration(
+        &self,
+        engine: Engine,
+    ) -> std::result::Result<ProviderRegistration, registry::DriverAdmissionError> {
         match self.providers.iter().find(|(selected, _)| *selected == engine) {
             Some((_, registration)) => Ok(registration.clone()),
-            None => registry::registration(engine),
+            None => registry::driver_registration(engine),
         }
     }
 
@@ -1139,7 +1146,7 @@ mod tests {
     #[test]
     fn discovered_rds_databases_save_with_verified_tls_and_no_secret() {
         let home = std::env::temp_dir().join(format!("culprit-aws-test-{}", std::process::id()));
-        let ws = Workspace::open_in(&home);
+        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
 
         let iam = ws.add_discovered(&rds_row("shop-api", Engine::Postgres, AuthKind::AwsIam)).unwrap();
         assert_eq!((iam.auth, iam.has_secret, iam.port), (AuthKind::AwsIam, false, Some(5432)));
@@ -1275,8 +1282,9 @@ mod tests {
         )
         .unwrap();
         let secrets = Arc::new(RecordingSecrets::default());
-        let ws =
-            Workspace::open_in(dir.path()).with_secrets(secrets.clone()).with_provider(Engine::Mssql, registration);
+        let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_secrets(secrets.clone())
+            .with_provider(Engine::Mssql, registration);
         ws.add_connection(NewConnection {
             name: "eus-db".into(),
             input: "Server=tcp:rcs-eus.database.windows.net,1433;Database=rcs;User ID=reader;Password=first".into(),

@@ -22,13 +22,13 @@ pub(crate) struct IncidentArgs {
     #[arg(long, default_value_t=bounded_output::DEFAULT_JSON_BYTES, help=culprit_core::t!("evidence.cli.max_output_bytes"))]
     pub(crate) max_output_bytes: usize,
 }
-pub(crate) async fn run(args: IncidentArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Json | Format::Text) {
         return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     // Only independently named warehouse/recovery profiles are resolved. No provider/factory/source login exists.
-    let service = EvidenceRuntime::default().evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     let result = crate::collection_shutdown::run(
         &cancellation,

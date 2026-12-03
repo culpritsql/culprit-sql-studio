@@ -61,8 +61,13 @@ pub(crate) async fn query_progress(
 }
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
-pub(crate) async fn parse_plan(text: String) -> Result<Plan> {
-    culprit_workspace::run_blocking(move || culprit_plans::parse_plan(&text)).await
+pub(crate) async fn parse_plan(ws: Ws<'_>, text: String) -> Result<Plan> {
+    blocking_workspace(ws.inner().clone(), move |ws| {
+        let plan = culprit_plans::parse_plan(&text)?;
+        ws.roster().require(&plan.engine)?;
+        Ok(plan)
+    })
+    .await
 }
 /// `connection`, when the plans came from one, lets scenarios name stale statistics from its latest scan.
 #[tauri::command]
@@ -74,17 +79,26 @@ pub(crate) async fn diff_plans(
     name_b: String,
     connection: Option<String>,
 ) -> Result<PlanDiff> {
-    blocking_workspace(ws.inner().clone(), move |ws| Ok(ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref())))
-        .await
+    blocking_workspace(ws.inner().clone(), move |ws| {
+        ws.roster().require(&a.engine)?;
+        ws.roster().require(&b.engine)?;
+        Ok(ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref()))
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn export_plan(
+    ws: Ws<'_>,
     plan: Plan,
     title: String,
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    culprit_workspace::run_blocking(move || culprit_workspace::export_plan(&plan, &title, format, &options)).await
+    blocking_workspace(ws.inner().clone(), move |ws| {
+        ws.roster().require(&plan.engine)?;
+        culprit_workspace::export_plan(&plan, &title, format, &options)
+    })
+    .await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +115,8 @@ pub(crate) struct ExportDiffRequest {
 pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, connection } = request;
     blocking_workspace(ws.inner().clone(), move |ws| {
+        ws.roster().require(&a.engine)?;
+        ws.roster().require(&b.engine)?;
         let diff = ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref());
         culprit_workspace::export_diff(&a, &b, &diff, &name_a, &name_b, format, &options)
     })

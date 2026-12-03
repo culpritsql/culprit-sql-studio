@@ -106,7 +106,7 @@ fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
 fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std::path::Path) -> String) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ws = Workspace::open_in(&dir).with_provider(
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         engine,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|spec, _| provider(spec)),
@@ -261,15 +261,17 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
             panic!("a provider opened after the admitted route moved")
         });
         let ws = Arc::new(
-            Workspace::open_in(&dir).with_secrets(secrets.clone()).with_provider(
-                Engine::Postgres,
-                culprit_workspace::ProviderRegistration::new(
-                    never_open,
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            ),
+            Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()))
+                .with_secrets(secrets.clone())
+                .with_provider(
+                    Engine::Postgres,
+                    culprit_workspace::ProviderRegistration::new(
+                        never_open,
+                        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                ),
         );
         for name in ["replay-demo", "replacement"] {
             ws.add_connection(NewConnection {
@@ -299,7 +301,7 @@ struct ReassignOnGet {
 impl SecretStore for ReassignOnGet {
     fn get(&self, account: &str) -> Result<Option<Secret>> {
         assert!(!self.observed.swap(true, Ordering::SeqCst));
-        let ws = Workspace::open_in(&self.dir);
+        let ws = Workspace::open_in(&self.dir, std::sync::Arc::new(culprit_core::builtin_roster()));
         ws.rename_connection("replay-demo", "original")?;
         ws.rename_connection("replacement", "replay-demo")?;
         self.memory.get(account)

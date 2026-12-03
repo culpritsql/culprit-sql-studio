@@ -69,7 +69,8 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
     for engine in Engine::ALL {
         let home = home();
         let secrets = Arc::new(Memory::default());
-        let ws = Workspace::open_in(&home).with_secrets(secrets.clone());
+        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_secrets(secrets.clone());
         let original = ws
             .add_connection(NewConnection {
                 name: "saved".into(),
@@ -120,19 +121,21 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
 #[tokio::test]
 async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_fails() {
     let home = home();
-    let ws = Workspace::open_in(&home).with_secrets(Arc::new(Memory::default())).with_provider(
-        Engine::Mysql,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(|spec, _context| {
-                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("saved-secret"));
-                assert_eq!(spec.option("ssl-mode"), Some("DISABLED"));
-                Err(Error::new(ErrorCode::ConnectionFailed, "test connection refused"))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()))
+        .with_provider(
+            Engine::Mysql,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(|spec, _context| {
+                    assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("saved-secret"));
+                    assert_eq!(spec.option("ssl-mode"), Some("DISABLED"));
+                    Err(Error::new(ErrorCode::ConnectionFailed, "test connection refused"))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
     ws.add_connection(NewConnection {
         name: "imported".into(),
         input: "mariadb://reader@db.example/orders?sslmode=VERIFY_IDENTITY".into(),
@@ -162,19 +165,21 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
     let home = home();
     let released = Arc::new(AtomicUsize::new(0));
     let observed = released.clone();
-    let ws = Workspace::open_in(&home).with_secrets(Arc::new(Memory::default())).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |spec, _context| {
-                assert_eq!(spec.option("sslmode"), Some("disable"));
-                assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("draft-secret"));
-                Ok(Box::new(Probe { engine: Engine::Postgres, started: None, released: observed.clone() }))
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()))
+        .with_provider(
+            Engine::Postgres,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(move |spec, _context| {
+                    assert_eq!(spec.option("sslmode"), Some("disable"));
+                    assert_eq!(spec.password.as_ref().map(Secret::expose_secret), Some("draft-secret"));
+                    Ok(Box::new(Probe { engine: Engine::Postgres, started: None, released: observed.clone() }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
     let new = NewConnection {
         name: "new".into(),
         input: "postgres://reader@db.example/orders?sslmode=verify-full".into(),
@@ -208,21 +213,23 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
     let signal = started.clone();
     let drops = released.clone();
     let ws = Arc::new(
-        Workspace::open_in(&home).with_secrets(Arc::new(Memory::default())).with_provider(
-            Engine::Postgres,
-            culprit_workspace::ProviderRegistration::new(
-                Arc::new(move |_, _context| {
-                    Ok(Box::new(Probe {
-                        engine: Engine::Postgres,
-                        started: Some(signal.clone()),
-                        released: drops.clone(),
-                    }))
-                }),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        ),
+        Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_secrets(Arc::new(Memory::default()))
+            .with_provider(
+                Engine::Postgres,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(move |_, _context| {
+                        Ok(Box::new(Probe {
+                            engine: Engine::Postgres,
+                            started: Some(signal.clone()),
+                            released: drops.clone(),
+                        }))
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
     );
     ws.add_connection(NewConnection {
         name: "saved".into(),
@@ -260,7 +267,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
 #[test]
 fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     let home = home();
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     ws.add_connection(NewConnection {
         name: "cloud".into(),
         input: "mysql://reader@service.mysql.database.azure.com/orders".into(),

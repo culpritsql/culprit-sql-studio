@@ -202,7 +202,7 @@ async fn live_registered_provider_accounts_for_each_opt_in_from_collector_outcom
     let spec = connection();
     let engine = spec.engine.unwrap();
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(root.path())
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_secrets(std::sync::Arc::new(culprit_workspace::secrets::Memory::default()));
     let query = spec.options.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("&");
     workspace
@@ -228,7 +228,7 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
     drop(db);
-    let workspace = Workspace::open_in(root.path());
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     workspace
         .add_connection(NewConnection {
             name: "opt-ins".into(),
@@ -331,15 +331,17 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         _ => format!("{}://reader@fixture.invalid/sample", serde_json::to_value(engine).unwrap().as_str().unwrap()),
     };
     let root = tempfile::TempDir::with_prefix("culprit-native-pipeline-").unwrap();
-    let workspace = Workspace::open_in(root.path().join("workspace")).with_provider(
-        engine,
-        culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let workspace =
+        Workspace::open_in(root.path().join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                engine,
+                culprit_workspace::ProviderRegistration::new(
+                    Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     workspace
         .add_connection(NewConnection {
             name: "native".into(),

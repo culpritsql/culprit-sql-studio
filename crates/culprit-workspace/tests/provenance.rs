@@ -23,7 +23,7 @@ fn home(tag: &str) -> PathBuf {
 #[test]
 fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the_file() {
     let home = home("readers");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let collected = snapshot();
     let expected_tables = collected.tables.len();
     let mut report = culprit_checks::analyze(collected.clone());
@@ -62,7 +62,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
 #[test]
 fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
     let home = home("focused-readers");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let snapshot = snapshot();
     let table_count = snapshot.tables.len();
     let mut report = culprit_checks::analyze(snapshot);
@@ -92,7 +92,7 @@ fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
 #[test]
 fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
     let home = home("stable");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     let path = home.join("report.json");
     std::fs::create_dir_all(&home).unwrap();
     let mut report = culprit_checks::analyze(snapshot());
@@ -109,7 +109,7 @@ fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
 #[test]
 fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collection() {
     let home = home("legacy");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     std::fs::create_dir_all(&home).unwrap();
     let snapshot = snapshot();
     let mut report = serde_json::to_value(culprit_checks::analyze(snapshot.clone())).unwrap();
@@ -165,7 +165,7 @@ fn replica() -> Snapshot {
 #[tokio::test]
 async fn scan_keeps_provider_counters_before_history_and_does_not_invent_a_runtime_collectors_version() {
     let home = home("collection");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(ReplicaReplay) as Box<dyn Provider>)),
@@ -389,7 +389,7 @@ fn simultaneous_readings_do_not_make_a_quiet_query_look_recently_active() {
 #[test]
 fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     let home = home("digest");
-    let ws = Workspace::open_in(&home);
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
     std::fs::create_dir_all(&home).unwrap();
     let mut source = snapshot();
     source.workload.as_mut().unwrap().queries[0].text.push_str(" /* ARCHIVED_PRIVATE_SQL */");

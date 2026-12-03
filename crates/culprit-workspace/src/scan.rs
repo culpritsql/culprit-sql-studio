@@ -636,7 +636,7 @@ mod tests {
     fn public_scan_futures_leave_stack_space_for_native_decoding_and_nested_consumers() {
         const MAX_INLINE_SCAN_BYTES: usize = 4096;
         let root = tempfile::tempdir().unwrap();
-        let workspace = crate::Workspace::open_in(root.path());
+        let workspace = crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
         let options = SnapshotOptions::default();
         let scan = workspace.scan("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
         let with_log =

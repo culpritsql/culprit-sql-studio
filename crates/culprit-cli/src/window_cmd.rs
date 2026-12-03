@@ -42,7 +42,7 @@ pub(crate) struct WindowArgs {
 fn parse_cursor(value: &str) -> std::result::Result<PublishedResourceCursor, String> {
     super::resources_cmd::parse_cursor(value)
 }
-pub(crate) async fn run(args: WindowArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     if !matches!(out.format(), Format::Text | Format::Json) {
         return Err(culprit_core::Error::invalid(t!("evidence.cli.format")));
     }
@@ -64,7 +64,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out) -> Result<u8> {
         page_rows: args.page_rows,
         after: args.cursor.as_ref(),
     };
-    let service = EvidenceRuntime::default().evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     if args.detail.is_some() && !args.full_payloads {
         return Err(DeliveryProblem::InvalidContract.error());

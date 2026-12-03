@@ -82,6 +82,9 @@ pub enum Engine {
     Sqlite,
 }
 
+/// The saved and wire engine identifier. Its closed representation is retained during roster migration.
+pub type EngineId = Engine;
+
 /// A unit enum's name as it serializes (`query-store`, `engine-built`): serde's own, so a label table can't drift from it.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()

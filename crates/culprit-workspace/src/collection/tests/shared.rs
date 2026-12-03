@@ -50,7 +50,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
         profile: None,
     };
     let workspace_path = root.path().join("workspace");
-    let workspace = Workspace::open_in(&workspace_path);
+    let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_core::builtin_roster()));
     let outcome = workspace
         .collect_into_outbox_admitted(
             "missing-route",

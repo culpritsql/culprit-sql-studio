@@ -52,31 +52,53 @@ pub(crate) fn engine(spec: &ConnectionSpec) -> Result<Engine> {
 
 /// Static source declarations and native construction are selected together; no factory runs while listing.
 pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
-    match engine {
+    driver_registration(engine).map_err(|error| error.for_engine(engine))
+}
+
+#[derive(Debug)]
+pub enum DriverAdmissionError {
+    Refused(culprit_core::EngineRefusal),
+    Registration(Error),
+}
+
+impl DriverAdmissionError {
+    pub(crate) fn for_engine(self, engine: Engine) -> Error {
+        match self {
+            Self::Registration(error) => error,
+            Self::Refused(_) => Error::new(
+                culprit_core::ErrorCode::Unsupported,
+                t!("engine.registry.unsupported", engine = engine.label()),
+            ),
+        }
+    }
+}
+
+pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<ProviderRegistration, DriverAdmissionError> {
+    let registration: Option<Result<ProviderRegistration>> = match engine {
         #[cfg(feature = "mssql")]
-        Engine::Mssql => mssql_registration(),
+        Engine::Mssql => Some(mssql_registration()),
         #[cfg(feature = "postgres")]
-        Engine::Postgres => postgres_registration(),
+        Engine::Postgres => Some(postgres_registration()),
         #[cfg(feature = "yugabyte")]
-        Engine::Yugabyte => ProviderRegistration::new(
+        Engine::Yugabyte => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
                 Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new(spec)?.with_read_context(context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_yugabyte_provider::telemetry_recipes(),
-        ),
+        )),
         #[cfg(feature = "mysql")]
-        Engine::Mysql => mysql_registration(),
+        Engine::Mysql => Some(mysql_registration()),
         #[cfg(feature = "clickhouse")]
-        Engine::Clickhouse => clickhouse_registration(),
+        Engine::Clickhouse => Some(clickhouse_registration()),
         #[cfg(feature = "sqlite")]
-        Engine::Sqlite => ProviderRegistration::new(
+        Engine::Sqlite => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
                 Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new(spec)?.with_read_context(context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_sqlite_provider::telemetry_recipes(),
-        ),
+        )),
         #[cfg(not(all(
             feature = "mssql",
             feature = "postgres",
@@ -85,10 +107,11 @@ pub fn registration(engine: Engine) -> Result<ProviderRegistration> {
             feature = "sqlite",
             feature = "clickhouse"
         )))]
-        other => Err(Error::new(
-            culprit_core::ErrorCode::Unsupported,
-            t!("engine.registry.unsupported", engine = other.label()),
-        )),
+        _ => None,
+    };
+    match registration {
+        Some(registration) => registration.map_err(DriverAdmissionError::Registration),
+        None => Err(DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id: engine })),
     }
 }
 

@@ -118,7 +118,7 @@ fn unused() -> Error {
 
 fn workspace(path: &std::path::Path, state: &Arc<State>) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(path).with_provider(
+    Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         ProviderRegistration::new(
             Arc::new(move |spec: &ConnectionSpec, _context| {

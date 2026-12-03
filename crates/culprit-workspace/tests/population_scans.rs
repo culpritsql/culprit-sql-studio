@@ -189,7 +189,7 @@ fn workspace(
         analyzed: Mutex::new(vec![]),
     });
     let source = state.clone();
-    let workspace = Workspace::open_in(home.path())
+    let workspace = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(
             Engine::Mssql,
             ProviderRegistration::new(

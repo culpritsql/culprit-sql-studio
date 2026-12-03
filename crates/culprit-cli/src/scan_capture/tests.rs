@@ -129,7 +129,11 @@ fn workspace_with_incarnation(
     pending: Option<Arc<PendingScan>>,
     incarnation: Option<&'static str>,
 ) -> Workspace {
-    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace")).with_provider(
+    let workspace = Workspace::open_in(
+        fixture.directory.parent().unwrap().join("workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .with_provider(
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(move |_, _context| {
@@ -193,7 +197,11 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
         Some("9007199254740993")
     );
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
-    let no_source = Workspace::open_in(fixture.directory.parent().unwrap().join("offline-workspace")).with_provider(
+    let no_source = Workspace::open_in(
+        fixture.directory.parent().unwrap().join("offline-workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .with_provider(
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),

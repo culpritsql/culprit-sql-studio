@@ -23,7 +23,7 @@ impl Host {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
-        let workspace = Arc::new(Workspace::open_in(&directory));
+        let workspace = Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster())));
         workspace
             .add_connection(NewConnection {
                 name: "local-evidence".into(),

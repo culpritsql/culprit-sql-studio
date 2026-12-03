@@ -1380,8 +1380,9 @@ Implemented provider coverage is indexed in [Engine parity](parity.md). The unim
   doesn't keep), and follow the source rules above.
 - **A provider**: implement `culprit_core::Provider` in a crate, add it to `culprit-workspace/src/registry.rs` behind a
   cargo feature; an embedding application can also supply one at runtime with `Workspace::with_provider`.
-- **At runtime, without forking**: `Workspace::open()?.with_check(Arc::new(MyCheck))`, or a `Pipeline` with extra
-  checks, prepare steps and rules (`crates/culprit-checks/tests/plugin.rs`).
+- **At runtime, without forking**: give `Workspace::open(roster)` the host's `Arc<Roster>`, then register a check with
+  `with_check(Arc::new(MyCheck))`. A `Pipeline` can also take extra checks, prepare steps and rules
+  (`crates/culprit-checks/tests/plugin.rs`).
 
 ## Why this shape
 

@@ -101,16 +101,20 @@ struct SyncInventorySummary {
     files: Vec<PathBuf>,
 }
 
-pub(crate) async fn run(args: SyncInventoryArgs, out: &Out) -> Result<u8> {
+pub(crate) async fn run(
+    args: SyncInventoryArgs,
+    out: &Out,
+    roster: std::sync::Arc<culprit_core::Roster>,
+) -> Result<u8> {
     let discovery = match (&args.discovered_json, args.cloud) {
         (Some(path), _) => read_discovery_json(path)?,
         (None, Some(CloudArg::Azure)) => {
             if !args.regions.is_empty() {
                 return Err(Error::invalid(t!("cli.discover.region_aws")));
             }
-            Workspace::open()?.discover_azure(&args.terms).await?
+            Workspace::open(roster)?.discover_azure(&args.terms).await?
         }
-        (None, Some(CloudArg::Aws)) => Workspace::open()?.discover_aws(&args.regions, &args.terms).await?,
+        (None, Some(CloudArg::Aws)) => Workspace::open(roster)?.discover_aws(&args.regions, &args.terms).await?,
         (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
     };
 

@@ -805,7 +805,7 @@ mod tests {
     #[tokio::test]
     async fn one_preview_per_workspace_is_enforced_before_opening_another_connection() {
         let home = std::env::temp_dir().join(format!("culprit-preview-gate-{}", std::process::id()));
-        let ws = crate::Workspace::open_in(&home);
+        let ws = crate::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
         let options = culprit_core::TablePreviewOptions {
             schema: "public".into(),
             table: "orders".into(),

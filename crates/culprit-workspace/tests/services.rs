@@ -61,7 +61,8 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
     let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
     let id = Engine::Yugabyte.spec().live_session_id(&format!("{node}/{pid}"), &generation);
-    let ws = Workspace::open_in(&dir).with_secrets(Arc::new(Memory::default()));
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()));
     ws.add_connection(NewConnection {
         name: "native-session-test".into(),
         input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
@@ -185,7 +186,7 @@ fn workspace(tag: &str, types: &[&str], reject_read: bool) -> (Workspace, Parser
         period_population: Arc::new(Mutex::new(None)),
     };
     let replay = provider.clone();
-    let ws = Workspace::open_in(&dir).with_provider(
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Mssql,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(replay.clone()) as Box<dyn Provider>)),
@@ -491,7 +492,7 @@ async fn cloud_posture_success_and_failure_publish_registered_scan_outcomes() {
             vec![],
         )
         .unwrap();
-        let ws = Workspace::open_in(home.path())
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
             .with_provider(Engine::Postgres, replay)
             .with_posture_provider(Arc::new(CloudPostureStub { fail }));
         ws.add_connection(NewConnection {

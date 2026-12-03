@@ -106,7 +106,7 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::open_in(&dir).with_provider(
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Mssql,
         culprit_workspace::ProviderRegistration::new(
             factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),

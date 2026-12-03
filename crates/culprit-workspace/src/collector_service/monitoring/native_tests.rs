@@ -79,7 +79,8 @@ fn configured_workspace(
     target.connection = connection.into();
     target.admission_group = "owned-native-instance".into();
     target.schedules.clear();
-    let workspace = Workspace::open_in(&config.workspace).with_secrets(Arc::new(Memory::default()));
+    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(Arc::new(Memory::default()));
     workspace
         .add_connection(NewConnection {
             name: connection.into(),

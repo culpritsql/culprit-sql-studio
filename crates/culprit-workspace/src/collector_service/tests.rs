@@ -6,7 +6,7 @@ use culprit_core::{AuthKind, Engine, Environment};
 
 pub(super) fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
-    Workspace::open_in(&workspace)
+    Workspace::open_in(&workspace, std::sync::Arc::new(culprit_core::builtin_roster()))
         .add_connection(NewConnection {
             name: "fixture".into(),
             input: "Server=never-contact.invalid;Database=fixture;Authentication=Active Directory Default".into(),
@@ -91,8 +91,13 @@ pub(super) fn config(root: &Path) -> CollectorConfig {
 fn offline_validation_configures_all_adapters_without_tokens_connections_or_runtime_files() {
     let root = tempfile::tempdir().unwrap();
     let config = config(root.path());
-    validate(&config).unwrap();
-    let adapters = ConfiguredAdapters::new(&config, SourceMode::Collect, &CollectorRuntime::default()).unwrap();
+    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).unwrap();
+    let adapters = ConfiguredAdapters::new(
+        &config,
+        SourceMode::Collect,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap();
     let policy = adapters.destination.delivery_policy();
     assert_eq!(policy.visibility_delay_ms, 60_000);
     assert_eq!(policy.visibility_timeout_ms, Some(360_000));
@@ -100,7 +105,9 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
     assert!(!config.workspace.join("collection-admission").exists());
     let path = root.path().join("collector.json");
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    validate(&CollectorConfig::from_file(&path).unwrap()).unwrap();
+    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .validate(&CollectorConfig::from_file(&path).unwrap())
+        .unwrap();
     assert!(!config.state.exists());
 }
 
@@ -112,12 +119,12 @@ fn omitted_adx_transport_selects_queued_delivery_without_a_ready_container() {
     let config: CollectorConfig = serde_json::from_value(value.clone()).unwrap();
     let TargetConfig::Adx { delivery, .. } = &config.target else { panic!("ADX fixture") };
     assert!(matches!(delivery.transport, AdxDeliveryTransport::Queued { endpoint: None }));
-    validate(&config).unwrap();
+    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).unwrap();
     assert!(!config.state.exists());
     value["target"]["delivery"]["transport"] =
         serde_json::json!({"kind":"queued","endpoint":"http://unsafe.kusto.windows.net"});
     let invalid: CollectorConfig = serde_json::from_value(value).unwrap();
-    assert!(validate(&invalid).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&invalid).is_err());
 }
 
 struct NoObjectWork;
@@ -174,8 +181,10 @@ fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configurat
         options: serde_json::json!({"namespace":"foreign"}),
         credential: "external-profile".into(),
     };
-    assert!(validate(&config).is_err());
-    let runtime = CollectorRuntime::empty().with_recovery_provider(Arc::new(ExternalRecovery)).unwrap();
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_recovery_provider(Arc::new(ExternalRecovery))
+        .unwrap();
     runtime.validate(&config).unwrap();
     assert!(runtime.with_recovery_provider(Arc::new(ExternalRecovery)).is_err());
     assert!(!config.state.exists());
@@ -186,7 +195,7 @@ fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configurat
 fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offline() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
-    let workspace = Workspace::open_in(&config.workspace);
+    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()));
     workspace
         .add_connection(NewConnection {
             name: "rds".into(),
@@ -203,7 +212,12 @@ fn one_fleet_can_bind_azure_and_aws_sources_to_distinct_credential_profiles_offl
     config.inventory.targets.push(target);
     config.credentials.insert("aws-source".into(), CredentialProfile::Aws { profile: Some("fixture-aws".into()) });
     config.source_credentials.insert("rds".into(), "aws-source".into());
-    let configured = ConfiguredAdapters::new(&config, SourceMode::Collect, &CollectorRuntime::default()).unwrap();
+    let configured = ConfiguredAdapters::new(
+        &config,
+        SourceMode::Collect,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap();
     assert_eq!(configured.workspace.tokens_for("fixture").unwrap().auth_kind(), AuthKind::Entra);
     assert_eq!(configured.workspace.tokens_for("rds").unwrap().auth_kind(), AuthKind::AwsIam);
     assert!(!config.state.exists());
@@ -263,8 +277,12 @@ async fn collector_recovery_signs_s3_requests_with_ambient_keys_without_the_aws_
         credential: "recovery".into(),
         options: serde_json::json!({"bucket":"fixture-bucket","prefix":"test/alpha","region":"us-east-1","endpoint":endpoint}),
     };
-    let configured = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &CollectorRuntime::default())
-        .unwrap_or_else(|_| panic!("could not configure the local S3 fixture"));
+    let configured = ConfiguredAdapters::new(
+        &config,
+        SourceMode::DeliveryOnly,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap_or_else(|_| panic!("could not configure the local S3 fixture"));
 
     let listener = tokio::net::TcpListener::from_std({
         listener.set_nonblocking(true).unwrap();
@@ -310,11 +328,11 @@ fn invalid_routes_overlapping_state_and_unknown_configuration_fields_are_refused
     let mut config = config(root.path());
     let TargetConfig::Adx { query, .. } = &mut config.target else { panic!("ADX fixture") };
     query.endpoint = "https://untrusted.invalid".into();
-    assert!(validate(&config).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
     let TargetConfig::Adx { query, .. } = &mut config.target else { panic!("ADX fixture") };
     query.endpoint = "https://never-contact.westeurope.kusto.windows.net".into();
     config.state = config.workspace.join("runtime");
-    assert!(validate(&config).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
     config.state = root.path().join("runtime");
     let mut value = serde_json::to_value(&config).unwrap();
     value["target"]["kind"] = serde_json::json!("unregistered-destination");
@@ -333,12 +351,12 @@ fn missing_unattended_source_authentication_and_identical_native_and_ready_names
     let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
     let AdxDeliveryTransport::EventGrid { ready } = &mut delivery.transport else { panic!("Event Grid fixture") };
     *ready = storage.clone();
-    assert!(validate(&config).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
     let TargetConfig::Adx { delivery, .. } = &mut config.target else { panic!("ADX fixture") };
     let AdxDeliveryTransport::EventGrid { ready } = &mut delivery.transport else { panic!("Event Grid fixture") };
     ready.container = "ready".into();
     config.inventory.targets[0].connection = "not-saved".into();
-    assert!(validate(&config).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
     assert!(!config.state.exists());
 }
 
@@ -347,10 +365,22 @@ fn delivery_only_configuration_needs_no_saved_source_or_native_admission_journal
     let root = tempfile::tempdir().unwrap();
     let config = config(root.path());
     std::fs::remove_dir_all(&config.workspace).unwrap();
-    ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &CollectorRuntime::default()).unwrap();
+    ConfiguredAdapters::new(
+        &config,
+        SourceMode::DeliveryOnly,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap();
     assert!(!config.workspace.exists());
     assert!(!config.state.exists());
-    assert!(ConfiguredAdapters::new(&config, SourceMode::Collect, &CollectorRuntime::default()).is_err());
+    assert!(
+        ConfiguredAdapters::new(
+            &config,
+            SourceMode::Collect,
+            &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -359,7 +389,7 @@ fn an_unexportable_source_budget_is_rejected_before_any_source_work_or_runtime_s
     let mut config = config(root.path());
     config.inventory.targets[0].schedules[0].budget.page_rows = 10_000;
     config.inventory.targets[0].schedules[0].budget.max_pages = 100;
-    assert!(validate(&config).is_err());
+    assert!(CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err());
     assert!(!config.state.exists());
     assert!(!config.workspace.join("collection-admission").exists());
 }
@@ -369,11 +399,30 @@ fn role_profiles_are_independent_and_delivery_only_does_not_resolve_source_crede
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.source_credentials.insert("fixture".into(), "not-configured-source".into());
-    assert!(ConfiguredAdapters::new(&config, SourceMode::Collect, &CollectorRuntime::default()).is_err());
-    ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &CollectorRuntime::default()).unwrap();
+    assert!(
+        ConfiguredAdapters::new(
+            &config,
+            SourceMode::Collect,
+            &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        )
+        .is_err()
+    );
+    ConfiguredAdapters::new(
+        &config,
+        SourceMode::DeliveryOnly,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap();
     let TargetConfig::Adx { credential, .. } = &mut config.target else { panic!("ADX fixture") };
     *credential = "not-configured-analytics".into();
-    assert!(ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &CollectorRuntime::default()).is_err());
+    assert!(
+        ConfiguredAdapters::new(
+            &config,
+            SourceMode::DeliveryOnly,
+            &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        )
+        .is_err()
+    );
 }
 #[cfg(feature = "store-clickhouse")]
 #[test]
@@ -395,16 +444,26 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
         credential: "warehouse".into(),
         write: Default::default(),
     };
-    let configured = ConfiguredAdapters::new(&config, SourceMode::Collect, &CollectorRuntime::default()).unwrap();
+    let configured = ConfiguredAdapters::new(
+        &config,
+        SourceMode::Collect,
+        &CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())),
+    )
+    .unwrap();
     assert!(configured.contract.destination().starts_with("clickhouse:"));
     assert_ne!(configured.contract.schema_digest(), culprit_store_adx::catalog::SchemaCatalog::new().unwrap().digest());
     assert!(!config.state.exists());
     let path = root.path().join("collector.json");
     std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-    validate(&CollectorConfig::from_file(&path).unwrap()).unwrap();
+    CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster()))
+        .validate(&CollectorConfig::from_file(&path).unwrap())
+        .unwrap();
     let TargetConfig::ClickHouse { credential, .. } = &mut config.target else { panic!("ClickHouse fixture") };
     *credential = "analytics".into();
-    assert!(validate(&config).is_err(), "a token profile cannot silently become a password profile");
+    assert!(
+        CollectorRuntime::new(std::sync::Arc::new(culprit_core::builtin_roster())).validate(&config).is_err(),
+        "a token profile cannot silently become a password profile"
+    );
 }
 
 mod profile_resolution;

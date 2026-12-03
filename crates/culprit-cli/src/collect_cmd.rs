@@ -95,11 +95,11 @@ pub(crate) struct ResourcesArgs {
 }
 
 impl ResourcesArgs {
-    async fn run(self, out: &Out) -> Result<u8> {
+    async fn run(self, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
         let request =
             culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind.into(), budget: self.budget.budget() };
         request.budget.validate()?;
-        let workspace = self.identity.configure(Workspace::open()?)?;
+        let workspace = self.identity.configure(Workspace::open(roster)?)?;
         let resources = workspace.discover_resources(&self.connection, &request).await?;
         out.value(
             &serde_json::to_value(resources)
@@ -266,42 +266,48 @@ impl OnceArgs {
 mod collections;
 use collections::SnapshotNames;
 
-pub(crate) fn run(command: CollectCommand, out: &Out) -> crate::CommandTask<'_> {
+pub(crate) fn run(
+    command: CollectCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_core::Roster>,
+) -> crate::CommandTask<'_> {
     match command {
-        CollectCommand::Qualification(command) => crate::command_task(|| qualification::run(command, out)),
-        CollectCommand::Evidence(command) => crate::command_task(|| crate::evidence_cmd::run(command, out)),
+        CollectCommand::Qualification(command) => crate::command_task(|| qualification::run(command, out, roster)),
+        CollectCommand::Evidence(command) => crate::command_task(|| crate::evidence_cmd::run(command, out, roster)),
         CollectCommand::Collections { connection } => crate::command_task(|| async move {
-            let recipes = Workspace::open()?.telemetry_recipes(&connection)?;
+            let recipes = Workspace::open(roster)?.telemetry_recipes(&connection)?;
             out.value(&serde_json::json!(collections::names(&recipes)?));
             Ok(0)
         }),
-        CollectCommand::Resources(args) => crate::command_task(|| args.run(out)),
+        CollectCommand::Resources(args) => crate::command_task(|| args.run(out, roster)),
         CollectCommand::Schema(args) => crate::command_task(|| async { schema(args, out) }),
-        CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out)),
-        CollectCommand::Service(command) => crate::command_task(|| crate::service_cmd::run(command, out)),
+        CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out, roster)),
+        CollectCommand::Service(command) => crate::command_task(|| crate::service_cmd::run(command, out, roster)),
         CollectCommand::Outbox(command) => crate::command_task(|| crate::outbox_cmd::run(command, out)),
-        CollectCommand::Once(args) => crate::command_task(|| once(args, out)),
+        CollectCommand::Once(args) => crate::command_task(|| once(args, out, roster)),
         CollectCommand::Activity(args) => crate::command_task(|| async move {
-            let ws = args.identity.configure(Workspace::open()?)?;
+            let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::activity_cmd::run(&ws, args, out).await
         }),
         CollectCommand::Fleet(args) => crate::command_task(|| async move {
-            let ws = args.identity.configure(Workspace::open()?)?;
+            let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::fleet_cmd::run(&ws, args, out).await
         }),
         CollectCommand::Admission(command) => {
-            crate::command_task(|| async move { crate::admission_cmd::run(&Workspace::open()?, command, out).await })
+            crate::command_task(
+                || async move { crate::admission_cmd::run(&Workspace::open(roster)?, command, out).await },
+            )
         }
         CollectCommand::Notify(command) => {
             crate::command_task(|| async move { crate::notify_cmd::run(command, out).await })
         }
         CollectCommand::SyncInventory(args) => {
-            crate::command_task(|| async move { crate::sync_inventory_cmd::run(*args, out).await })
+            crate::command_task(|| async move { crate::sync_inventory_cmd::run(*args, out, roster).await })
         }
     }
 }
-async fn once(args: OnceArgs, out: &Out) -> Result<u8> {
-    let ws = args.identity.configure(Workspace::open()?)?;
+async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
+    let ws = args.identity.configure(Workspace::open(roster)?)?;
     let request = args.request(&ws.telemetry_recipes(&args.connection)?)?;
     let cancellation = CollectionCancellation::default();
     let directory = args

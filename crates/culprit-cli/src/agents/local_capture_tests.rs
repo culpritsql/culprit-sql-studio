@@ -41,7 +41,11 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
-    let workspace = Workspace::open_in(fixture.directory.parent().unwrap().join("workspace")).with_provider(
+    let workspace = Workspace::open_in(
+        fixture.directory.parent().unwrap().join("workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .with_provider(
         Engine::Mssql,
         ProviderRegistration::new(
             Arc::new(move |_, _context| {

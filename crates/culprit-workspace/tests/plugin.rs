@@ -41,7 +41,8 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
         vec![declaration.clone()],
     )
     .unwrap();
-    let workspace = Workspace::open_in(root.path()).with_provider(Engine::Postgres, registration);
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Postgres, registration);
     workspace
         .add_connection(NewConnection {
             name: "external".into(),
@@ -57,7 +58,7 @@ fn a_runtime_provider_lists_its_own_recipes_without_a_compiled_provider_or_facto
 #[tokio::test]
 async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or_measurements() {
     let home = temp_home("native-cache");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Yugabyte,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| {
@@ -111,7 +112,7 @@ async fn retained_native_plans_open_offline_without_borrowing_current_catalog_or
 #[tokio::test]
 async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_supplement_fails() {
     let root = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(root.path()).with_provider(
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _| Ok(Box::new(Replay) as Box<dyn Provider>)),
@@ -328,7 +329,7 @@ impl Provider for NativeText {
 #[tokio::test]
 async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
     let home = temp_home("native-text");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(NativeText) as Box<dyn Provider>)),
@@ -471,7 +472,8 @@ async fn scan_shared_resource_replay(engine: Engine, evidence: SharedResourceEvi
         vec![],
     )
     .unwrap();
-    let workspace = Workspace::open_in(root.path()).with_provider(engine, registration);
+    let workspace = Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(engine, registration);
     workspace
         .add_connection(NewConnection {
             name: "shop".into(),
@@ -535,7 +537,8 @@ async fn a_plugged_in_provider_can_answer_shared_resources_with_captured_memory_
 #[test]
 fn plugged_in_checks_reach_listing_and_offline_analysis() {
     let home = temp_home("checks");
-    let ws = Workspace::open_in(&home).with_check(Arc::new(Marker));
+    let ws =
+        Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_check(Arc::new(Marker));
     assert!(ws.checks().iter().any(|c| c.id == "acme.marker"));
     let report = ws.analyze_file(&fixture()).expect("analyze");
     assert!(report.findings.iter().any(|f| f.id == "acme.marker:demo"));
@@ -545,7 +548,7 @@ fn plugged_in_checks_reach_listing_and_offline_analysis() {
 #[tokio::test]
 async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it() {
     let home = temp_home("test-connection");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
@@ -585,7 +588,7 @@ async fn testing_an_unsaved_connection_uses_its_provider_without_persisting_it()
 #[tokio::test]
 async fn a_plugged_in_provider_serves_a_full_scan() {
     let home = temp_home("provider");
-    let ws = Workspace::open_in(&home)
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(
             Engine::Postgres,
             culprit_workspace::ProviderRegistration::new(
@@ -631,7 +634,7 @@ async fn a_plugged_in_provider_serves_a_full_scan() {
 #[tokio::test]
 async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
     let home = temp_home("plan");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
@@ -670,7 +673,7 @@ async fn a_plan_opened_from_a_report_reads_with_the_reports_catalog() {
 #[tokio::test]
 async fn advice_and_fetched_plans_follow_the_selected_report_not_the_latest_pointer() {
     let home = temp_home("selected-report");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
@@ -726,7 +729,7 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         "An external provider must opt into short-budget previews, never fall back to long-running execution"
     );
     let home = temp_home("run");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Replay) as Box<dyn Provider>)),
@@ -788,7 +791,7 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
 #[tokio::test]
 async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl() {
     let home = temp_home("verify-index");
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|_, _context| Ok(Box::new(Explains) as Box<dyn Provider>)),
@@ -888,7 +891,7 @@ async fn recorded_request(query_log: bool) {
     let home = temp_home(if query_log { "recorded-log-request" } else { "recorded-native-request" });
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = requests.clone();
-    let ws = Workspace::open_in(&home).with_provider(
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _| {
@@ -990,7 +993,7 @@ impl Provider for DbPostureReplay {
 #[tokio::test]
 async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scans_on_cloud_error() {
     let home = temp_home("posture-provider");
-    let ws = Workspace::open_in(&home)
+    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(
             Engine::Postgres,
             culprit_workspace::ProviderRegistration::new(
@@ -1023,7 +1026,7 @@ async fn plugged_in_posture_provider_merges_with_db_posture_and_never_fails_scan
     assert!(report.findings.iter().any(|f| f.check == "unencrypted-connections"));
     assert!(report.findings.iter().any(|f| f.check == "backup-retention-short"));
 
-    let failing_ws = Workspace::open_in(home.join("failing"))
+    let failing_ws = Workspace::open_in(home.join("failing"), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_provider(
             Engine::Postgres,
             culprit_workspace::ProviderRegistration::new(

@@ -41,21 +41,23 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
         let tokens = Arc::new(Tokens { kind, requests: Mutex::new(vec![]) });
         let captured = Arc::new(Mutex::new(None));
         let observed = captured.clone();
-        let workspace = Workspace::open_in(directory.path()).with_database_tokens(tokens.clone()).with_provider(
-            Engine::Postgres,
-            crate::ProviderRegistration::new(
-                Arc::new(move |spec, _context| {
-                    *observed.lock().unwrap() = Some((
-                        spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
-                        spec.user.clone(),
-                    ));
-                    Err(Error::internal("owned provider boundary"))
-                }),
-                crate::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        );
+        let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_database_tokens(tokens.clone())
+            .with_provider(
+                Engine::Postgres,
+                crate::ProviderRegistration::new(
+                    Arc::new(move |spec, _context| {
+                        *observed.lock().unwrap() = Some((
+                            spec.token.as_ref().is_some_and(|value| value.expose_secret() == "owned-token-canary"),
+                            spec.user.clone(),
+                        ));
+                        Err(Error::internal("owned provider boundary"))
+                    }),
+                    crate::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
         workspace
             .add_connection(NewConnection {
                 name: "fixture".into(),
@@ -89,7 +91,8 @@ async fn workspace_uses_the_same_credential_interface_for_entra_and_iam_without_
 async fn an_injected_provider_for_another_authentication_mode_is_rejected_before_acquisition() {
     let directory = tempfile::tempdir().unwrap();
     let tokens = Arc::new(Tokens { kind: AuthKind::AwsIam, requests: Mutex::new(vec![]) });
-    let workspace = Workspace::open_in(directory.path()).with_database_tokens(tokens.clone());
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_database_tokens(tokens.clone());
     workspace
         .add_connection(NewConnection {
             name: "fixture".into(),
@@ -140,7 +143,7 @@ impl culprit_auth::DatabaseAuthentication for AuthenticationLifecycle {
 async fn authentication_plugins_own_credential_acquisition_and_the_entire_interactive_lifecycle() {
     let directory = tempfile::tempdir().unwrap();
     let authentication = Arc::new(AuthenticationLifecycle::default());
-    let workspace = Workspace::open_in(directory.path())
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
         .with_authentication_provider(authentication.clone())
         .with_sign_in_handler(Arc::new(|_| {}))
         .with_provider(

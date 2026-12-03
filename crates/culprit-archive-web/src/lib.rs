@@ -64,6 +64,7 @@ pub struct HttpResponse {
 }
 
 pub struct ArchiveWebApp {
+    roster: Arc<culprit_core::Roster>,
     connection: WarehouseConnectionInfo,
     incidents: Arc<dyn WarehouseIncidentReader>,
     fleet: Arc<dyn WarehouseFleetReader>,
@@ -78,8 +79,10 @@ impl ArchiveWebApp {
         incidents: Arc<dyn WarehouseIncidentReader>,
         fleet: Arc<dyn WarehouseFleetReader>,
         options: ArchiveWebOptions,
+        roster: Arc<culprit_core::Roster>,
     ) -> Self {
         Self {
+            roster,
             connection,
             incidents,
             fleet,
@@ -341,8 +344,13 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
+                        let roster = self.roster.clone();
                         let res = run_blocking(move || {
-                            culprit_core::i18n::scope(&lang, || culprit_plans::parse_plan(&req.text))
+                            culprit_core::i18n::scope(&lang, || {
+                                let plan = culprit_plans::parse_plan(&req.text)?;
+                                roster.require(&plan.engine)?;
+                                Ok(plan)
+                            })
                         })
                         .await;
                         respond_result(res)
@@ -355,16 +363,19 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
+                        let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<PlanDiff> {
-                            Ok(culprit_core::i18n::scope(&lang, || {
-                                culprit_plans::compare_plans(
+                            culprit_core::i18n::scope(&lang, || {
+                                roster.require(&req.a.engine)?;
+                                roster.require(&req.b.engine)?;
+                                Ok(culprit_plans::compare_plans(
                                     &req.a,
                                     &req.name_a,
                                     &req.b,
                                     &req.name_b,
                                     &Default::default(),
-                                )
-                            }))
+                                ))
+                            })
                         })
                         .await;
                         respond_result(res)
@@ -377,8 +388,10 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
+                        let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
+                                roster.require(&req.plan.engine)?;
                                 export_plan(&req.plan, &req.title, req.format, &req.options, &exported_at())
                             })
                         })
@@ -393,8 +406,11 @@ impl ArchiveWebApp {
                 match parsed {
                     Ok(req) => {
                         let lang = lang.to_string();
+                        let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
+                                roster.require(&req.a.engine)?;
+                                roster.require(&req.b.engine)?;
                                 let diff = culprit_plans::compare_plans(
                                     &req.a,
                                     &req.name_a,
@@ -731,7 +747,7 @@ mod tests {
     fn test_app(options: ArchiveWebOptions) -> ArchiveWebApp {
         options.validate().unwrap();
         let reader = Arc::new(StubReader);
-        ArchiveWebApp::new(test_connection(), reader.clone(), reader, options)
+        ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, Arc::new(culprit_core::builtin_roster()))
     }
 
     #[test]

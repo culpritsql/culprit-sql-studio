@@ -344,8 +344,8 @@ impl Analysis {
 }
 
 impl CommonArgs {
-    fn service(&self) -> Result<EvidenceService> {
-        EvidenceRuntime::default().evidence(&EvidenceConfig::from_file(&self.config)?)
+    fn service(&self, roster: std::sync::Arc<culprit_core::Roster>) -> Result<EvidenceService> {
+        EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&self.config)?)
     }
 
     fn validate(&self, output: Format) -> Result<EvidenceReadBudget> {
@@ -368,14 +368,18 @@ impl CommonArgs {
     }
 }
 
-pub(crate) async fn run(command: EvidenceCommand, out: &Out) -> Result<u8> {
+pub(crate) async fn run(
+    command: EvidenceCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_core::Roster>,
+) -> Result<u8> {
     let selection::EvidenceSelection { common, plan } = selection::EvidenceSelection::from_command(command)?;
     let analysis = plan.analysis;
     if analysis == Some(Analysis::SourceOverhead) {
-        return source_overhead(&common, out).await;
+        return source_overhead(&common, out, roster).await;
     }
     let request = common.request(plan.families.clone(), out.format())?;
-    let service = common.service()?;
+    let service = common.service(roster)?;
     let cancellation = CollectionCancellation::default();
     let reading = read_captures(&service, &request, &plan.companions, &cancellation);
     let captures = crate::collection_shutdown::run(&cancellation, reading).await?;
@@ -625,9 +629,9 @@ pub(crate) async fn run(command: EvidenceCommand, out: &Out) -> Result<u8> {
     Ok(if complete { 0 } else { 2 })
 }
 
-async fn source_overhead(common: &CommonArgs, out: &Out) -> Result<u8> {
+async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     let budget = common.validate(out.format())?;
-    let service = common.service()?;
+    let service = common.service(roster)?;
     let cancellation = CollectionCancellation::default();
     let reading = async {
         let mut session = service.session(budget, &cancellation)?;

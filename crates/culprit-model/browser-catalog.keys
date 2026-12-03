@@ -550,6 +550,7 @@ engine.changes.not_a_timestamp
 engine.changes.not_a_timestamp_hint
 engine.changes.population_invalid
 engine.changes.recent_empty
+engine.connection.unknown_engine
 engine.deadlocks.none_found
 engine.deadlocks.none_found_hint
 engine.deadlocks.too_large

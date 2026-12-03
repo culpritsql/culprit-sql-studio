@@ -553,7 +553,7 @@ mod tests {
     fn workspace(tag: &str) -> (Workspace, PathBuf) {
         let dir = std::env::temp_dir().join(format!("culprit-agent-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let ws = Workspace::open_in(&dir);
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
         ws.add_connection(NewConnection {
             name: "pg-demo".into(),
             input: "postgres://app@localhost:55432/shop".into(),

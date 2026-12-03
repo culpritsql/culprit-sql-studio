@@ -42,7 +42,11 @@ pub(crate) struct RevokeArgs {
     outbox: PathBuf,
 }
 
-pub(crate) async fn run(command: QualificationCommand, out: &Out) -> Result<u8> {
+pub(crate) async fn run(
+    command: QualificationCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_core::Roster>,
+) -> Result<u8> {
     match command {
         QualificationCommand::Run(args) => {
             let request = CollectionRequest {
@@ -51,7 +55,7 @@ pub(crate) async fn run(command: QualificationCommand, out: &Out) -> Result<u8> 
                 budget: args.budget.budget(),
             };
             request.validate()?;
-            let workspace = args.identity.configure(Workspace::open()?)?;
+            let workspace = args.identity.configure(Workspace::open(roster)?)?;
             let mut outbox = if args.outbox.exists() {
                 Outbox::open(&args.outbox)?
             } else {
@@ -68,7 +72,7 @@ pub(crate) async fn run(command: QualificationCommand, out: &Out) -> Result<u8> 
         }
         QualificationCommand::Inspect(args) => {
             let outbox = Outbox::open(&args.outbox)?;
-            let workspace = Workspace::open()?;
+            let workspace = Workspace::open(roster)?;
             let cancellation = CollectionCancellation::default();
             let delivery = outbox.delivery();
             let status = crate::collection_shutdown::run(
@@ -81,7 +85,7 @@ pub(crate) async fn run(command: QualificationCommand, out: &Out) -> Result<u8> 
         }
         QualificationCommand::Revoke(args) => {
             let outbox = Outbox::open(&args.outbox)?;
-            let workspace = Workspace::open()?;
+            let workspace = Workspace::open(roster)?;
             workspace.revoke_recipe_qualification(&args.connection, &args.recipe, &outbox.delivery()).await?;
             let cancellation = CollectionCancellation::default();
             value(

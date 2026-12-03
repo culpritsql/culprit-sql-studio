@@ -68,7 +68,13 @@ pub use engines::{
     CleanupEvidence, DatabaseProduct, PlanningStep, ProductFacts, Profile, ReadUnit, SettingChange, SqlSyntax,
     WriteLog, WriteRows, ysql_session_target,
 };
+pub use engines::{
+    EngineRefusal, PlanPolicy, ResolveResult, ResolvedConnection, ResolvedEngine, ResolvedServer, Roster,
+    RosterBuildError, builtin_roster,
+};
 pub use engines::{NativeEngineSpec, native_spec};
+#[cfg(feature = "telemetry")]
+pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};
 pub use finding::*;
 pub use io_accounting::{FileIoContext, IoAccounting};

@@ -304,7 +304,7 @@ fn load_or_empty_snapshot(
 
 pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result<u8> {
     let config = EvidenceConfig::from_file(&args.warehouse_evidence)?;
-    let service = EvidenceRuntime::default().evidence(&config)?;
+    let service = EvidenceRuntime::new(ws.shared_roster()).evidence(&config)?;
     let now = chrono::Utc::now();
     let window = PublishedResourceWindow {
         from: (now - chrono::Duration::minutes(i64::from(args.window))).to_rfc3339(),
@@ -413,7 +413,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-triage-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let ws = Workspace::open_in(&dir);
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
         let report = ws.analyze_file(&fixture).unwrap();
         let table = &report.snapshot.tables[0].name;
         let window =

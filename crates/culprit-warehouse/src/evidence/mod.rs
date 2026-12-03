@@ -49,30 +49,38 @@ impl EvidenceRequest {
 }
 
 pub struct EvidenceService {
+    roster: Arc<culprit_core::Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
     contract: Contract,
     reader: EvidenceReader,
 }
 /// Source-free warehouse/recovery composition. It has no source inventory, Outbox, scheduler or write owner.
 pub struct EvidenceRuntime {
+    roster: Arc<culprit_core::Roster>,
     recovery: recovery::RecoveryRegistry,
     evidence_stores: stores::StoreRegistry,
     credentials: Option<Arc<dyn culprit_auth::CredentialResolver>>,
     aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>>,
 }
-impl Default for EvidenceRuntime {
-    fn default() -> Self {
+impl EvidenceRuntime {
+    pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
+            roster,
             recovery: recovery::RecoveryRegistry::builtins(),
             evidence_stores: stores::StoreRegistry::builtins(),
             credentials: None,
             aws_runner: None,
         }
     }
-}
-impl EvidenceRuntime {
-    pub fn empty() -> Self {
-        Self { recovery: Default::default(), evidence_stores: Default::default(), credentials: None, aws_runner: None }
+
+    pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
+        Self {
+            roster,
+            recovery: Default::default(),
+            evidence_stores: Default::default(),
+            credentials: None,
+            aws_runner: None,
+        }
     }
     pub fn with_credentials(mut self, credentials: Arc<dyn culprit_auth::CredentialResolver>) -> Self {
         self.credentials = Some(credentials);
@@ -115,10 +123,14 @@ impl EvidenceRuntime {
             store.catalog().digest().into(),
         )?;
         let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(recovery.clone())));
-        Ok(EvidenceService { recovery, contract, reader })
+        Ok(EvidenceService { roster: self.roster.clone(), recovery, contract, reader })
     }
 }
 impl EvidenceService {
+    pub fn roster(&self) -> &culprit_core::Roster {
+        &self.roster
+    }
+
     pub fn contract(&self) -> &Contract {
         &self.contract
     }

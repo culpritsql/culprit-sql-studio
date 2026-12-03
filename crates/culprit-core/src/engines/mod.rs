@@ -1,7 +1,7 @@
 //! Everything Culprit knows about each engine, one file per engine: its name, what it can answer, how it spells the SQL
 //! Culprit suggests ([`Dialect`]), and how it says what every check needs to say about it (applying a setting,
 //! refreshing statistics, what its statement statistics don't record). Checks ask the engine's [`Profile`] instead of
-//! matching the engine. A new engine adds a file here and an arm in each of [`Engine::spec`] and [`native_spec`].
+//! matching the engine. A new engine adds a file here and an entry in the built-in profile table and an arm in [`native_spec`].
 //! Advice a single check gives for one engine (how to fix a spill on PostgreSQL) stays with that check.
 //!
 //! Its words are messages in the language catalogs (`core.engines.*`): what Rust asks for is said in the current
@@ -13,6 +13,7 @@ mod clickhouse;
 mod existing_index;
 #[cfg(feature = "telemetry")]
 pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
+mod inputs;
 mod legacy_facts;
 mod live_values;
 mod mssql;
@@ -25,6 +26,7 @@ mod postgres;
 mod presentation;
 mod products;
 pub(crate) mod profile;
+mod roster;
 mod sqlite;
 mod statement_metrics;
 #[cfg(all(test, feature = "telemetry"))]
@@ -33,6 +35,9 @@ mod timescale;
 mod yugabyte;
 
 pub use crate::dialect::grammar::SqlSyntax;
+pub use inputs::{PlanPolicy, PlanView, ResolvedConnection, ResolvedServer};
+#[cfg(feature = "telemetry")]
+pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use live_values::{SessionIdFormat, WaitSampling};
 pub use mssql::QueryStoreReadMode;
 #[cfg(feature = "telemetry")]
@@ -62,6 +67,7 @@ pub use profile::WaitPolicyPeriod;
 #[cfg(feature = "telemetry")]
 pub(crate) use profile::wait_per_unit;
 pub use profile::{PlanCostInput, Profile, ServerPolicyInput};
+pub use roster::{EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, builtin_roster};
 pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
@@ -78,7 +84,7 @@ use crate::i18n::{self, Arg};
 use crate::key;
 #[cfg(feature = "telemetry")]
 use crate::model::ServerInfo;
-use crate::model::{Ability, Engine, EngineAbilities, SessionAction, wire_name};
+use crate::model::{Ability, Engine, EngineAbilities, EngineId, SessionAction, wire_name};
 use crate::t;
 
 /// Read-only catalog SQL in the engine's dialect. Column rows are schema, table, table kind, column and native type.
@@ -160,14 +166,7 @@ impl Engine {
 
     /// Everything Culprit knows about this engine.
     pub fn spec(self) -> &'static Profile {
-        match self {
-            Engine::Mssql => &mssql::portable::PROFILE,
-            Engine::Postgres => &postgres::portable::PROFILE,
-            Engine::Yugabyte => &yugabyte::portable::PROFILE,
-            Engine::Mysql => &mysql::portable::PROFILE,
-            Engine::Sqlite => &sqlite::portable::PROFILE,
-            Engine::Clickhouse => &clickhouse::portable::PROFILE,
-        }
+        builtin_profile(self)
     }
 
     pub fn label(self) -> &'static str {
@@ -285,6 +284,17 @@ impl Engine {
             primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
             distributed_query_workers: spec.distributed_query_workers(),
         }
+    }
+}
+
+fn builtin_profile(id: EngineId) -> &'static Profile {
+    match id {
+        Engine::Mssql => &mssql::portable::PROFILE,
+        Engine::Postgres => &postgres::portable::PROFILE,
+        Engine::Yugabyte => &yugabyte::portable::PROFILE,
+        Engine::Mysql => &mysql::portable::PROFILE,
+        Engine::Sqlite => &sqlite::portable::PROFILE,
+        Engine::Clickhouse => &clickhouse::portable::PROFILE,
     }
 }
 

@@ -33,7 +33,8 @@ fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegis
     )
 }
 fn workspace(root: &Path, fixture: &QualificationFixture, verifier: bool) -> Workspace {
-    Workspace::open_in(root).with_provider(Engine::Mssql, registration(fixture, verifier))
+    Workspace::open_in(root, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(Engine::Mssql, registration(fixture, verifier))
 }
 fn saved(workspace: &Workspace, name: &str) {
     workspace

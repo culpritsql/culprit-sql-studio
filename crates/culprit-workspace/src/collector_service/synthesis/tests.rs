@@ -68,7 +68,7 @@ async fn cancelled_reads_finish_retiring_before_the_analysis_lifetime_returns() 
 async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials_and_retains_its_policy() {
     let directory = tempfile::tempdir().unwrap();
     let workspace_path = directory.path().join("no-workspace-files");
-    let runtime = CollectorRuntime::empty();
+    let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_core::builtin_roster()));
     let workspace = runtime.workspace(&workspace_path);
     let automatic = configured(&runtime, &workspace).unwrap();
     let path = directory.path().join("outbox");

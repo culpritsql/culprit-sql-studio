@@ -259,13 +259,14 @@ async fn gated_read(
     let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
     let (s, args) = if tool == "query" {
-        let workspace = Workspace::open_in(&f.dir).with_check(gate.clone());
+        let workspace =
+            Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_check(gate.clone());
         (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
     } else {
         (server(&f, options), json!({"connection":CONNECTION}))
     };
     setup(&f.ws);
-    let writer = Workspace::open_in(&f.dir);
+    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_core::builtin_roster()));
     let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
         Ok(()) => {
             edit(&writer);

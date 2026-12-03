@@ -209,7 +209,7 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     use culprit_core::{AuthKind, Environment};
     let fixture = Fixture::new();
     let mut config = super::super::tests::config(fixture.dir.path());
-    let workspace = Workspace::open_in(&config.workspace);
+    let workspace = Workspace::open_in(&config.workspace, std::sync::Arc::new(culprit_core::builtin_roster()));
     workspace
         .add_connection(NewConnection {
             name: "postgres".into(),

@@ -29,10 +29,10 @@ pub(crate) struct WarehouseConnections {
     handles: Arc<Mutex<BTreeMap<String, Arc<EvidenceService>>>>,
 }
 impl WarehouseConnections {
-    pub fn new(config: PathBuf) -> Self {
+    pub fn new(config: PathBuf, roster: Arc<Roster>) -> Self {
         Self {
             storage: storage::Storage::new(config),
-            runtime: Arc::new(EvidenceRuntime::default()),
+            runtime: Arc::new(EvidenceRuntime::new(roster)),
             handles: Default::default(),
         }
     }

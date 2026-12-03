@@ -82,7 +82,7 @@ fn sdk_json_and_human_exports_preserve_the_native_same_input_comparison_without_
         parse_plan(&b.raw.as_ref().unwrap().replacen("RetrievedFromCache=\"false\"", "RetrievedFromCache=\"true\"", 1))
             .unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(directory.path());
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     for b in [b, cached_scan] {
         let original_b = b.raw.clone();
         let comparison = workspace.diff_plans(&a, "Reused", &b, "Scan", None);
@@ -114,7 +114,7 @@ fn sdk_equal_compiled_inputs_preserve_only_measured_work_and_qualified_guidance_
     assert_eq!(equal.facts().parameter_context.as_ref().unwrap().parameters[0].integer_values_equal, Some(true));
     let original = equal.raw.clone();
     let directory = tempfile::tempdir().unwrap();
-    let workspace = Workspace::open_in(directory.path());
+    let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
     let comparison = workspace.diff_plans(&equal, "Lookup", &scan, "Scan", None);
     assert!(observed(&comparison));
     let scenario = comparison

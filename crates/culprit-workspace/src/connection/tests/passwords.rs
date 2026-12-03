@@ -40,7 +40,11 @@ fn connection(name: &str, with_password: bool) -> NewConnection {
 fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secret() {
     let home = tempfile::tempdir().unwrap();
     let keychain = Arc::new(Refusing::default());
-    let ws = Workspace::with_paths(Paths { config: home.path().into(), data: home.path().into() }, keychain.clone());
+    let ws = Workspace::with_paths(
+        Paths { config: home.path().into(), data: home.path().into() },
+        keychain.clone(),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
     let reports = ws.paths.reports_dir(&old_id);
@@ -76,7 +80,11 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
 fn replacement_warns_about_the_previous_accounts_password() {
     let home = tempfile::tempdir().unwrap();
     let keychain = Arc::new(Refusing::default());
-    let ws = Workspace::with_paths(Paths { config: home.path().into(), data: home.path().into() }, keychain.clone());
+    let ws = Workspace::with_paths(
+        Paths { config: home.path().into(), data: home.path().into() },
+        keychain.clone(),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
 
@@ -94,8 +102,11 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
     for replacing in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let keychain = Arc::new(Refusing::default());
-        let ws =
-            Workspace::with_paths(Paths { config: home.path().into(), data: home.path().into() }, keychain.clone());
+        let ws = Workspace::with_paths(
+            Paths { config: home.path().into(), data: home.path().into() },
+            keychain.clone(),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        );
         ws.add_connection(NewConnection {
             name: "shop".into(),
             input: "mssql://reader:example-password@db.invalid/shop".into(),
@@ -123,7 +134,11 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
 fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     let home = tempfile::tempdir().unwrap();
     let keychain = Arc::new(Refusing::default());
-    let ws = Workspace::with_paths(Paths { config: home.path().into(), data: home.path().into() }, keychain.clone());
+    let ws = Workspace::with_paths(
+        Paths { config: home.path().into(), data: home.path().into() },
+        keychain.clone(),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    );
     ws.add_connection(connection("shop", true)).unwrap();
     let id = ws.connection_id("shop").unwrap();
     let reports = ws.paths.reports_dir(&id);

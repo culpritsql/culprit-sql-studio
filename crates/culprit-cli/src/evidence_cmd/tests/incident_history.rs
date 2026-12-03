@@ -14,6 +14,12 @@ fn incident_history_is_an_actual_closed_archive_analysis_over_only_operational_r
 async fn current_population_or_source_companions_cannot_be_attached_to_incident_history() {
     let mut args = analyze_args("incident-history", &["--workload-population", "17"]);
     args.common.config = std::env::temp_dir().join("history-credentials-must-not-be-opened.json");
-    let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+    let error = run(
+        EvidenceCommand::Analyze(args),
+        &Out::new(Format::Json),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.message, t!("evidence.cli.population_queries_only"));
 }

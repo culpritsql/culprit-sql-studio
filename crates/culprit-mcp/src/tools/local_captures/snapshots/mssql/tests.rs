@@ -160,7 +160,10 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
     let directory =
         TestDirectory(std::env::temp_dir().join(format!("culprit-mcp-checkdb-{}-{nonce}", std::process::id())));
     std::fs::create_dir(&directory.0).unwrap();
-    let workspace = culprit_workspace::Workspace::open_in(directory.0.join("workspace"));
+    let workspace = culprit_workspace::Workspace::open_in(
+        directory.0.join("workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    );
     let path = directory.0.join("snapshot.json");
     for (native, expected) in [
         (Some("2019-12-28T23:10:00.003"), Some("2019-12-28T23:10:00.003".to_owned())),

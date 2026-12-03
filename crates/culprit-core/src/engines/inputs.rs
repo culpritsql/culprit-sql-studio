@@ -1,0 +1,242 @@
+//! Borrow a saved value with its admitted policy. The saved value retains its wire representation.
+use super::{ProductDescriptor, ReadUnit, ServerPolicyInput, profile::PlanProfile};
+use crate::{
+    ConnectionSpec, EngineId, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
+    dialect::{Dialect, GrammarProfile},
+    engines::PlanCostInput,
+    t,
+};
+#[cfg(feature = "telemetry")]
+use crate::{Report, Snapshot};
+
+#[derive(Clone, Copy)]
+pub struct ResolvedServer<'a> {
+    wire: &'a ServerInfo,
+    engine: ResolvedEngine,
+}
+
+impl<'a> ResolvedServer<'a> {
+    pub fn open(wire: &'a ServerInfo, engine: ResolvedEngine) -> Result<Self> {
+        require_owner(wire.engine, engine)?;
+        Ok(Self { wire, engine })
+    }
+
+    pub fn wire(&self) -> &'a ServerInfo {
+        self.wire
+    }
+
+    pub fn engine(&self) -> ResolvedEngine {
+        self.engine
+    }
+
+    pub fn product_descriptor(&self) -> Option<&'static ProductDescriptor> {
+        self.engine.spec().product(&self.wire.product)
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
+    }
+
+    pub fn server_policy(&self) -> ServerPolicyInput<'a> {
+        self.engine.spec().server_policy(self.wire)
+    }
+}
+
+pub struct ResolvedConnection<'a> {
+    wire: &'a ConnectionSpec,
+    engine: ResolvedEngine,
+}
+
+impl<'a> ResolvedConnection<'a> {
+    pub fn open(wire: &'a ConnectionSpec, engine: ResolvedEngine) -> Result<Self> {
+        if wire.engine != Some(engine.id()) {
+            return Err(invalid_source());
+        }
+        Ok(Self { wire, engine })
+    }
+
+    pub fn wire(&self) -> &'a ConnectionSpec {
+        self.wire
+    }
+
+    pub fn engine(&self) -> ResolvedEngine {
+        self.engine
+    }
+}
+
+#[cfg(feature = "telemetry")]
+pub struct ResolvedSnapshot<'a> {
+    wire: &'a Snapshot,
+    engine: ResolvedEngine,
+    roster: &'a Roster,
+}
+
+#[cfg(feature = "telemetry")]
+impl<'a> ResolvedSnapshot<'a> {
+    pub fn resolve(wire: &'a Snapshot, roster: &'a Roster) -> ResolveResult<Self> {
+        Ok(Self { wire, engine: roster.resolve(&wire.server.engine)?, roster })
+    }
+
+    pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
+        require_owner(wire.server.engine, engine)?;
+        Self::resolve(wire, roster).map_err(|_| invalid_source())
+    }
+
+    pub fn wire(&self) -> &'a Snapshot {
+        self.wire
+    }
+
+    pub fn roster(&self) -> &'a Roster {
+        self.roster
+    }
+
+    pub fn engine(&self) -> ResolvedEngine {
+        self.engine
+    }
+
+    pub fn server(&self) -> ResolvedServer<'a> {
+        ResolvedServer { wire: &self.wire.server, engine: self.engine }
+    }
+}
+
+#[cfg(feature = "telemetry")]
+pub struct ResolvedReport<'a> {
+    wire: &'a Report,
+    snapshot: ResolvedSnapshot<'a>,
+}
+
+#[cfg(feature = "telemetry")]
+impl<'a> ResolvedReport<'a> {
+    pub fn resolve(wire: &'a Report, roster: &'a Roster) -> ResolveResult<Self> {
+        Ok(Self { wire, snapshot: ResolvedSnapshot::resolve(&wire.snapshot, roster)? })
+    }
+
+    pub fn wire(&self) -> &'a Report {
+        self.wire
+    }
+
+    pub fn snapshot(&self) -> &ResolvedSnapshot<'a> {
+        &self.snapshot
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PlanPolicy {
+    id: EngineId,
+    plan: &'static PlanProfile,
+    grammar: &'static GrammarProfile,
+    system_databases: &'static [&'static str],
+    products: &'static [ProductDescriptor],
+    read_unit: ReadUnit,
+}
+
+impl ResolvedEngine {
+    pub fn plan_policy(self) -> PlanPolicy {
+        let profile = self.spec();
+        PlanPolicy {
+            id: self.id(),
+            plan: profile.plan,
+            grammar: profile.grammar,
+            system_databases: profile.system_databases(),
+            products: profile.products(),
+            read_unit: profile.reporting.statement_metrics.reads,
+        }
+    }
+}
+
+impl PlanPolicy {
+    pub fn id(self) -> EngineId {
+        self.id
+    }
+
+    pub fn dialect(self) -> &'static dyn Dialect {
+        self.plan.dialect
+    }
+
+    pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {
+        self.plan.plan_work_threshold(input)
+    }
+
+    pub fn grammar(self) -> &'static GrammarProfile {
+        self.grammar
+    }
+
+    pub fn system_databases(self) -> &'static [&'static str] {
+        self.system_databases
+    }
+
+    pub fn products(self) -> &'static [ProductDescriptor] {
+        self.products
+    }
+
+    pub fn read_unit(self) -> ReadUnit {
+        self.read_unit
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PlanView<'a> {
+    wire: &'a Plan,
+    policy: PlanPolicy,
+}
+
+impl<'a> PlanView<'a> {
+    pub fn resolve(wire: &'a Plan, roster: &Roster) -> ResolveResult<Self> {
+        Ok(Self { wire, policy: roster.resolve(&wire.engine)?.plan_policy() })
+    }
+
+    pub fn open(wire: &'a Plan, policy: PlanPolicy) -> Result<Self> {
+        if wire.engine != policy.id() {
+            return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
+        }
+        Ok(Self { wire, policy })
+    }
+
+    pub fn wire(&self) -> &'a Plan {
+        self.wire
+    }
+
+    pub fn id(&self) -> EngineId {
+        self.policy.id()
+    }
+
+    pub fn policy(&self) -> PlanPolicy {
+        self.policy
+    }
+}
+
+fn require_owner(id: EngineId, engine: ResolvedEngine) -> Result<()> {
+    if id != engine.id() {
+        return Err(invalid_source());
+    }
+    Ok(())
+}
+
+fn invalid_source() -> Error {
+    Error::invalid(t!("collection.invalid_source"))
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod tests {
+    use super::*;
+    use crate::{Engine, EngineRefusal};
+
+    #[test]
+    fn report_pair_checks_the_wire_identity_and_uses_its_roster() {
+        let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let pg = Roster::new([Engine::Postgres]).unwrap();
+        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let view = ResolvedReport::resolve(&report, &pg).unwrap();
+        assert_eq!(view.snapshot().server().engine().id(), report.snapshot.server.engine);
+        assert!(std::ptr::eq(view.wire(), &report));
+        assert!(std::ptr::eq(view.snapshot().roster(), &pg));
+        assert_eq!(view.snapshot().server().name(), report.snapshot.server.name());
+        assert_eq!(
+            ResolvedReport::resolve(&report, &sqlite).err(),
+            Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
+        );
+        let other = sqlite.resolve(&Engine::Sqlite).unwrap();
+        assert!(ResolvedSnapshot::open(&report.snapshot, &pg, other).is_err());
+        assert!(ResolvedServer::open(&report.snapshot.server, other).is_err());
+    }
+}

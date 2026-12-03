@@ -196,15 +196,16 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     // Deliberately stale input: all endpoints must replace it with their own context.
     case.plan.view.as_mut().unwrap().cost_note = Some("obsolete".into());
     reader.plan = case.plan.clone();
-    let ws = culprit_workspace::Workspace::open_in(&home).with_provider(
-        Engine::Mssql,
-        culprit_workspace::ProviderRegistration::new(
-            std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let ws = culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_provider(
+            Engine::Mssql,
+            culprit_workspace::ProviderRegistration::new(
+                std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
     ws.add_connection(culprit_workspace::NewConnection {
         name: "replayed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
@@ -263,18 +264,20 @@ fn retained_workspace(
     reader: Option<PlanReader>,
 ) -> (tempfile::TempDir, culprit_workspace::Workspace, culprit_core::Report) {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = culprit_workspace::Workspace::open_in(directory.path()).with_provider(
-        Engine::Mssql,
-        culprit_workspace::ProviderRegistration::new(
-            std::sync::Arc::new(move |_, _context| match &reader {
-                Some(reader) => Ok(Box::new(reader.clone())),
-                None => panic!("unverified retained-plan identity must fail before provider creation"),
-            }),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let workspace =
+        culprit_workspace::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Mssql,
+                culprit_workspace::ProviderRegistration::new(
+                    std::sync::Arc::new(move |_, _context| match &reader {
+                        Some(reader) => Ok(Box::new(reader.clone())),
+                        None => panic!("unverified retained-plan identity must fail before provider creation"),
+                    }),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
@@ -393,15 +396,17 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
 #[tokio::test]
 async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_requiring_native_lookup_proof() {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = culprit_workspace::Workspace::open_in(directory.path()).with_provider(
-        Engine::Postgres,
-        culprit_workspace::ProviderRegistration::new(
-            std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
-            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let workspace =
+        culprit_workspace::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Postgres,
+                culprit_workspace::ProviderRegistration::new(
+                    std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
+                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),

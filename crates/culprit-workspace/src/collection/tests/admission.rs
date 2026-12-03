@@ -171,8 +171,9 @@ fn unused() -> Error {
 }
 fn configured(path: &Path, state: &Arc<Boundaries>) -> Workspace {
     let factories = state.clone();
-    let workspace =
-        Workspace::open_in(path).with_authentication_provider(Arc::new(Credentials(state.clone()))).with_provider(
+    let workspace = Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_authentication_provider(Arc::new(Credentials(state.clone())))
+        .with_provider(
             Engine::Postgres,
             ProviderRegistration::new(
                 Arc::new(move |spec, _context| {

@@ -27,7 +27,13 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
     ] {
         let mut args = analyze_args("source-overhead", &options);
         args.common.config = std::env::temp_dir().join("culprit-overhead-config-must-not-be-read.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
     }
     for invalid_range in [true, false] {
@@ -38,7 +44,13 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
         } else {
             args.common.budget.max_queries = 0;
         }
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_core::ErrorDetail::Delivery(if invalid_range {

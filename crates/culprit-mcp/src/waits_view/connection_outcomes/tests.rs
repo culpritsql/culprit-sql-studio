@@ -155,7 +155,10 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     assert!(shared.source_problem(&[culprit_core::source_id::SESSIONS]).is_some());
     let path = directory.0.join("shared-snapshot.json");
     std::fs::write(&path, serde_json::to_vec(&shared).unwrap()).unwrap();
-    let workspace = culprit_workspace::Workspace::open_in(directory.0.join("workspace"));
+    let workspace = culprit_workspace::Workspace::open_in(
+        directory.0.join("workspace"),
+        std::sync::Arc::new(culprit_core::builtin_roster()),
+    );
     let mut reanalyzed = workspace.analyze_file(&path).unwrap();
     assert!(reanalyzed.connection_outcomes.is_none());
     assert_eq!(

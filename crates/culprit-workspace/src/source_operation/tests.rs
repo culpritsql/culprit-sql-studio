@@ -108,7 +108,7 @@ fn unused() -> Error {
 }
 fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(home).with_provider(
+    Workspace::open_in(home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         crate::ProviderRegistration::new(
             Arc::new(move |_, _context| {

@@ -61,7 +61,13 @@ async fn malformed_or_reused_companion_ranges_fail_before_configuration_and_cred
         let mut args =
             analyze_args("compilation", &["--compilation-baseline", &baseline, "--definitions-range", definitions]);
         args.common.config = std::env::temp_dir().join("culprit-compilation-definitions-config-must-not-open.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }

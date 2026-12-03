@@ -408,7 +408,12 @@ mod tests {
         )
         .await;
         let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
-        let service = EvidenceService { recovery: fixture.transport(), contract: fixture.contract.clone(), reader };
+        let service = EvidenceService {
+            roster: Arc::new(culprit_core::builtin_roster()),
+            recovery: fixture.transport(),
+            contract: fixture.contract.clone(),
+            reader,
+        };
         let request = EvidenceRequest {
             range_id: fixture.manifest.range_id.clone(),
             families: families.to_vec(),

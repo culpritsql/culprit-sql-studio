@@ -35,7 +35,13 @@ async fn page_server_reads_refuses_unrelated_companions_before_configuration_or_
     ] {
         let mut args = analyze_args("page-server-reads", &[flag, &range]);
         args.common.config = std::env::temp_dir().join("culprit-page-server-configuration-must-not-open.json");
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput, "{flag}");
         assert_eq!(error.message, culprit_core::i18n::t(key, &[]), "{flag}");
     }

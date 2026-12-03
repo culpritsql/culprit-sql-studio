@@ -27,14 +27,27 @@ async fn invalid_same_or_unrelated_definition_ranges_fail_before_config_or_crede
         let mut args = analyze_args("completed-spills", &["--definitions-range", range]);
         args.common.config = std::env::temp_dir().join("culprit-spill-config-must-not-open.json");
         assert_eq!(
-            run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err().detail,
+            run(
+                EvidenceCommand::Analyze(args),
+                &Out::new(Format::Json),
+                std::sync::Arc::new(culprit_core::builtin_roster())
+            )
+            .await
+            .unwrap_err()
+            .detail,
             Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
         );
     }
     let definition = culprit_core::telemetry::digest(b"definition");
     for mode in ["queries", "cached-plans", "statement-work", "source-overhead", "maintenance-progress"] {
         let args = analyze_args(mode, &["--definitions-range", &definition]);
-        let error = run(EvidenceCommand::Analyze(args), &Out::new(Format::Json)).await.unwrap_err();
+        let error = run(
+            EvidenceCommand::Analyze(args),
+            &Out::new(Format::Json),
+            std::sync::Arc::new(culprit_core::builtin_roster()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.message, t!("evidence.cli.definitions_only"));
     }
 }

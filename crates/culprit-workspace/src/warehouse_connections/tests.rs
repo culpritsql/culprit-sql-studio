@@ -72,7 +72,8 @@ impl SecretStore for Secrets {
 fn archive_metadata_has_no_secret_and_never_enters_native_connection_inventory() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
     assert!(ws.connections().unwrap().is_empty());
     assert_eq!(ws.warehouse_connections().unwrap().len(), 1);
@@ -98,7 +99,8 @@ fn archive_metadata_has_no_secret_and_never_enters_native_connection_inventory()
 fn a_refused_keychain_delete_retains_metadata_and_duplicate_names_cannot_replace_secret_ownership() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
     assert!(ws.add_warehouse_connection(input("warehouse")).is_err());
     assert_eq!(secrets.accounts.lock().unwrap().len(), 1);
@@ -114,7 +116,8 @@ fn a_refused_keychain_delete_retains_metadata_and_duplicate_names_cannot_replace
 fn invalid_routes_crossed_profiles_and_embedded_credentials_refuse_before_keychain_writes() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     for endpoint in [
         "https://user:private@warehouse.example",
         "https://warehouse.example?password=private",
@@ -138,7 +141,8 @@ fn invalid_routes_crossed_profiles_and_embedded_credentials_refuse_before_keycha
 async fn cancelled_or_stale_saved_archive_opens_no_native_source_or_warehouse_credential() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("warehouse")).unwrap();
     let cancelled = CollectionCancellation::default();
     cancelled.cancel();
@@ -186,7 +190,8 @@ fn metadata_commit_failure_removes_only_the_new_archive_password_without_publish
     let secrets = Arc::new(Secrets::default());
     secrets.memory.set("native-connection", &"native-secret".into()).unwrap();
     *secrets.break_metadata_on_set.lock().unwrap() = Some(dir.path().join("warehouse-connections.toml"));
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let error = ws.add_warehouse_connection(input("warehouse")).unwrap_err();
     assert!(!format!("{error:?}").contains("private-warehouse-password"));
     let account = secrets.accounts.lock().unwrap()[0].clone();
@@ -198,7 +203,8 @@ fn metadata_commit_failure_removes_only_the_new_archive_password_without_publish
 fn azure_roles_retain_distinct_tenants_and_cannot_persist_a_password_or_collapse_named_profiles() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let mut settings = settings();
     settings.warehouse = WarehouseEndpoint::Adx {
         endpoint: "https://owned.westeurope.kusto.windows.net".into(),
@@ -242,7 +248,8 @@ fn failed_removal_metadata_commit_restores_only_the_same_archive_password_and_or
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
     secrets.memory.set("native-connection", &"native-secret".into()).unwrap();
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();
     let account = secrets.accounts.lock().unwrap()[0].clone();
     let metadata = dir.path().join("warehouse-connections.toml");
@@ -263,7 +270,8 @@ fn failed_removal_metadata_commit_restores_only_the_same_archive_password_and_or
 fn refused_removal_password_restoration_preserves_the_commit_error_and_explicit_recovery_gap() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(Secrets::default());
-    let ws = Workspace::open_in(dir.path()).with_secrets(secrets.clone());
+    let ws = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        .with_secrets(secrets.clone());
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();
     let account = secrets.accounts.lock().unwrap()[0].clone();
     let metadata = dir.path().join("warehouse-connections.toml");
