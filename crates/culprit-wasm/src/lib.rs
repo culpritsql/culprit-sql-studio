@@ -41,7 +41,7 @@ pub fn diff_plans(
         let context: CompareContext = decode(context_json)?;
         let view_a = plans.open(&a)?;
         let view_b = plans.open(&b)?;
-        Ok(culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, &context))
+        culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, &context, &roster)
     };
     encode(compare())
 }

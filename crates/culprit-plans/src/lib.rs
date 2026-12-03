@@ -55,15 +55,17 @@ pub fn compare_plans(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &C
     compare::compare(a, name_a, b, name_b, context)
 }
 
-/// Compare two plans with their independently admitted policies.
+/// Compare two complete plans admitted by the same roster.
 pub fn compare_plans_in(
     a: PlanView<'_>,
     name_a: &str,
     b: PlanView<'_>,
     name_b: &str,
     context: &CompareContext,
-) -> PlanDiff {
-    compare::compare_in(a, name_a, b, name_b, context)
+    roster: &culprit_core::Roster,
+) -> Result<PlanDiff> {
+    let [a, b] = PlanRoster::new(roster, &[]).open_pair(a.wire(), b.wire())?;
+    Ok(compare::compare_in(a, name_a, b, name_b, context))
 }
 
 /// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any

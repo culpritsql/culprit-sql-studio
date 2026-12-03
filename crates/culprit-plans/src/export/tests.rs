@@ -53,9 +53,16 @@ fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
         }
         for format in [ExportFormat::Markdown, ExportFormat::Html] {
             let raw = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
-            let scoped =
-                export_diff_in((before_view, "Before"), (after_view, "After"), &diff, format, &options, EXPORTED_AT)
-                    .unwrap();
+            let scoped = export_diff_in(
+                (before_view, "Before"),
+                (after_view, "After"),
+                &diff,
+                format,
+                &options,
+                EXPORTED_AT,
+                &roster,
+            )
+            .unwrap();
             assert_eq!((scoped.name, scoped.contents, scoped.format), (raw.name, raw.contents, raw.format));
         }
     }

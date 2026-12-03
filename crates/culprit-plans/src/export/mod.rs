@@ -354,7 +354,9 @@ pub fn export_diff_in(
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
+    roster: &culprit_core::Roster,
 ) -> Result<ExportFile> {
+    let [before, after] = crate::admission::PlanRoster::new(roster, &[]).open_pair(before.wire(), after.wire())?;
     let comparison = DiffExport { before: before.wire(), after: after.wire(), difference, before_name, after_name };
     export_diff_for(&comparison, format, options, exported_at, Some([before.policy(), after.policy()]))
 }

@@ -117,6 +117,10 @@ impl<'a> PlanRoster<'a> {
         self.roster.resolve_tag(tag).map(ResolvedEngine::plan_policy)
     }
 
+    pub(crate) fn open_pair<'p>(&self, a: &'p Plan, b: &'p Plan) -> ResolveResult<[PlanView<'p>; 2]> {
+        Ok([self.open(a)?, self.open(b)?])
+    }
+
     pub fn open<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
         let view = PlanView::resolve(wire, self.roster)?;
         crate::view::require_showplan_fact_owner(view.id(), wire.facts().current_type_schema.is_some())?;

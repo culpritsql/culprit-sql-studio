@@ -40,19 +40,21 @@ pub fn options(request: &ChangeRequest) -> CompareOptions {
 }
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
-fn what_differs(a: PlanView<'_>, b: PlanView<'_>) -> Option<String> {
+fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_core::Result<Option<String>> {
     let diff = culprit_plans::plan_diff_for_views(
         a,
         &t!("core.plan_diff.name.plan_a"),
         b,
         &t!("core.plan_diff.name.plan_b"),
         &Default::default(),
-    );
-    diff.changes
+        roster,
+    )?;
+    Ok(diff
+        .changes
         .iter()
         .find(|c| c.kind == ChangeKind::Access)
         .or_else(|| diff.changes.iter().find(|c| c.kind == ChangeKind::Operator))
-        .map(|c| readable_names(&c.title))
+        .map(|c| readable_names(&c.title)))
 }
 
 /// SQL Server names unnamed primary keys `PK__events__3213E83FAE835E88`; say "primary key" instead.
@@ -292,7 +294,7 @@ pub(crate) async fn describe_switches(
     provider: &dyn culprit_core::Provider,
     limit: usize,
     engine: ResolvedEngine,
-    roster: &Roster,
+    roster: &std::sync::Arc<Roster>,
 ) -> culprit_core::Result<()> {
     if changes.source != TimelineSource::QueryStore {
         return Ok(());
@@ -315,10 +317,12 @@ pub(crate) async fn describe_switches(
         };
         let before = PlanView::resolve(&a, roster)?.policy();
         let after = PlanView::resolve(&b, roster)?.policy();
+        let roster = roster.clone();
         let (from_label, to_label, what) = crate::run_blocking(move || {
             let a = PlanView::open(&a, before)?;
             let b = PlanView::open(&b, after)?;
-            Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what_differs(a, b)))
+            let what = what_differs(a, b, &roster)?;
+            Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what))
         })
         .await?;
         switch.from_label = from_label;

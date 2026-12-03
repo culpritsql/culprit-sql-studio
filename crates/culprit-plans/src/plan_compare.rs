@@ -64,7 +64,7 @@ pub(crate) fn compare_native_pair_for(
                 crate::redact_plan_in(PlanView::open(pair.a, policy_a).expect("comparison preserves plan identity"));
             let b =
                 crate::redact_plan_in(PlanView::open(pair.b, policy_b).expect("comparison preserves plan identity"));
-            crate::plan_diff::plan_diff_for_views(
+            crate::plan_diff::diff_for_admitted_pair(
                 PlanView::open(&a, policy_a).expect("redaction preserves plan identity"),
                 name_a,
                 PlanView::open(&b, policy_b).expect("redaction preserves plan identity"),

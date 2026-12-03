@@ -828,7 +828,7 @@ async fn verify_index_compares_baseline_and_hypothetical_plans_and_validates_ddl
     assert!(verified.uses_virtual_index);
     assert_eq!(verified.virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
     assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_hypothetical_ix"]);
-    assert!(verified.diff.cost_ratio.is_some_and(|r| r < 1.0));
+    assert!(verified.diff().cost_ratio.is_some_and(|r| r < 1.0));
     let _ = std::fs::remove_dir_all(home);
 }
 

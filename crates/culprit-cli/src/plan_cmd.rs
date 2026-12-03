@@ -63,7 +63,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
             let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
             let a_view = ws.plan_view(&plan_a)?;
             let b_view = ws.plan_view(&plan_b)?;
-            let diff = ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)));
+            let diff = ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)))?;
             out.plan_diff(&diff, &name_a, &name_b);
         }
         PlanCommand::Export { a, b, html, native, no_redact, out: path } => {
@@ -86,7 +86,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
                     let a_view = ws.plan_view(&plan_a)?;
                     let b_view = ws.plan_view(&plan_b)?;
                     let diff =
-                        ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)));
+                        ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)))?;
                     ws.export_diff_in((a_view, &name_a), (b_view, &name_b), &diff, format, &options)?
                 }
                 None => ws.export_plan_in(ws.plan_view(&plan_a)?, &name_a, format, &options)?,

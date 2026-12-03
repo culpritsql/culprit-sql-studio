@@ -85,7 +85,6 @@ pub struct PlanRegion {
 /// `regions` groups identical parts, and `scenarios` explains conditions that may account for structural differences.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
-#[derive(culprit_core::EngineOwners)]
 pub struct PlanDiff {
     // One to three plain-language sentences, most important first.
     pub headlines: Vec<String>,
@@ -118,13 +117,14 @@ pub struct PlanDiff {
 
 /// Result of comparing a statement's current estimated plan against a hypothetical plan with one or more virtual
 /// indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[derive(Serialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(culprit_core::EngineOwners)]
 pub struct HypotheticalIndexVerification {
-    pub baseline: Plan,
-    pub hypothetical: Plan,
-    pub diff: PlanDiff,
+    baseline: Plan,
+    hypothetical: Plan,
+    #[engine_owners(ignore = "comparison projects the two plans already visited above")]
+    diff: PlanDiff,
     /// Virtual index names created for the hypothetical plan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -135,6 +135,20 @@ pub struct HypotheticalIndexVerification {
     pub used_virtual_indexes: Vec<String>,
     /// True when the planner chose at least one of the virtual indexes in the hypothetical plan.
     pub uses_virtual_index: bool,
+}
+
+impl HypotheticalIndexVerification {
+    pub fn baseline(&self) -> &Plan {
+        &self.baseline
+    }
+
+    pub fn hypothetical(&self) -> &Plan {
+        &self.hypothetical
+    }
+
+    pub fn diff(&self) -> &PlanDiff {
+        &self.diff
+    }
 }
 
 /// Compare a baseline estimated plan against a hypothetical estimated plan with virtual indexes, identifying which
@@ -212,7 +226,20 @@ pub fn plan_diff_in(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &Co
     compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), context, None)
 }
 
+/// Compare operator trees after admitting both complete plans against one roster.
 pub fn plan_diff_for_views(
+    a: PlanView<'_>,
+    name_a: &str,
+    b: PlanView<'_>,
+    name_b: &str,
+    context: &CompareContext,
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<PlanDiff> {
+    let [a, b] = crate::admission::PlanRoster::new(roster, &[]).open_pair(a.wire(), b.wire())?;
+    Ok(diff_for_admitted_pair(a, name_a, b, name_b, context))
+}
+
+pub(crate) fn diff_for_admitted_pair(
     a: PlanView<'_>,
     name_a: &str,
     b: PlanView<'_>,
@@ -1585,23 +1612,78 @@ uses Bitmap Heap Scan on orders"#
 #[cfg(test)]
 mod reply_admission_tests {
     use super::*;
-    use culprit_core::engines::builtin_roster;
+    use culprit_core::{Engine, engines::builtin_roster};
 
     #[test]
-    fn comparison_reply_from_fixture_plans_can_be_walked() {
+    fn hypothetical_verification_is_an_output_projection_bound_to_its_originals() {
+        // A forged wire reply must never become an engine-admissible Rust value.
+        trait AmbiguousIfDeserializable<Choice> {
+            fn check() {}
+        }
+        impl<T: ?Sized> AmbiguousIfDeserializable<()> for T {}
+        impl<T: serde::de::DeserializeOwned> AmbiguousIfDeserializable<u8> for T {}
+        let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
+
+        let plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let reply = verify_hypothetical_index(plan.clone(), plan);
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());
+        assert_eq!(wire["hypothetical"], serde_json::to_value(reply.hypothetical()).unwrap());
+        let actual = crate::plan_diff_named(
+            reply.baseline(),
+            &t!("core.plan_diff.name.current"),
+            reply.hypothetical(),
+            &t!("core.plan_diff.name.virtual_index"),
+        );
+        assert_eq!(wire["diff"], serde_json::to_value(actual).unwrap());
+        assert_eq!(wire["diff"], serde_json::to_value(reply.diff()).unwrap());
+        let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+        assert_eq!(roster.admit_value(&reply), Ok(()));
+    }
+
+    #[test]
+    fn comparison_needs_both_owners_before_projecting_the_diff() {
+        use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+        use culprit_core::{EngineRefusal, Roster};
+
         let fixtures: serde_json::Value =
             serde_json::from_str(include_str!("../../../fixtures/plan-view.sample.json")).unwrap();
-        let first: Plan = serde_json::from_value(fixtures[0]["plan"].clone()).unwrap();
-        let second: Plan = serde_json::from_value(fixtures[1]["plan"].clone()).unwrap();
         let roster = builtin_roster();
-        let diff = crate::compare_plans_in(
-            PlanView::resolve(&first, &roster).unwrap(),
-            "before",
-            PlanView::resolve(&second, &roster).unwrap(),
-            "after",
-            &CompareContext::default(),
-        );
-
-        assert_eq!(roster.admit_value(&diff), Ok(()));
+        let plan = |id: &str| {
+            let item = fixtures.as_array().unwrap().iter().find(|item| item["plan"]["engine"] == id).unwrap();
+            serde_json::from_value::<Plan>(item["plan"].clone()).unwrap()
+        };
+        let mut postgres = plan("postgres");
+        let mssql = plan("mssql");
+        let context = CompareContext::default();
+        let compare = |a: &Plan, roster_for_comparison: &Roster| {
+            crate::compare_plans_in(
+                PlanView::resolve(a, &roster).unwrap(),
+                "before",
+                PlanView::resolve(&mssql, &roster).unwrap(),
+                "after",
+                &context,
+                roster_for_comparison,
+            )
+        };
+        let raw = crate::compare_plans(&postgres, "before", &mssql, "after", &context);
+        let admitted = compare(&postgres, &roster).unwrap();
+        assert_eq!(serde_json::to_vec(&raw).unwrap(), serde_json::to_vec(&admitted).unwrap());
+        for (subset, missing) in [
+            (Roster::new([Engine::Postgres]).unwrap(), "mssql"),
+            (Roster::new([Engine::Mssql]).unwrap(), "postgres"),
+            (Roster::new([]).unwrap(), "postgres"),
+        ] {
+            let error = compare(&postgres, &subset).unwrap_err();
+            let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: missing.into() }.into();
+            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+        }
+        postgres.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+            "2026-11-19T12:00:00Z".into(),
+            MssqlCurrentTypeSchemaStatus::Restricted,
+        )));
+        let refusal: culprit_core::Error = EngineRefusal::InvalidSource.into();
+        let error = compare(&postgres, &roster).unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
     }
 }

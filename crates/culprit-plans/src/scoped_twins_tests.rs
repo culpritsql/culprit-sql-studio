@@ -146,7 +146,7 @@ fn admitted_comparisons_preserve_saved_words_for_same_and_mixed_owners() {
             let a = PlanView::resolve(&plan, &roster).unwrap();
             let b = PlanView::resolve(counterpart, &roster).unwrap();
             same_bytes(
-                crate::compare_plans_in(a, "A", b, "B", &context),
+                crate::compare_plans_in(a, "A", b, "B", &context, &roster).unwrap(),
                 crate::compare_plans(&plan, "A", counterpart, "B", &context),
                 "comparison",
                 plan.engine,

@@ -96,7 +96,7 @@ pub(crate) async fn diff_plans(
     blocking_workspace(ws.inner().clone(), move |ws| {
         let a = ws.plan_view(&a)?;
         let b = ws.plan_view(&b)?;
-        Ok(ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref()))
+        ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref())
     })
     .await
 }
@@ -132,7 +132,7 @@ pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Resul
     blocking_workspace(ws.inner().clone(), move |ws| {
         let a = ws.plan_view(&a)?;
         let b = ws.plan_view(&b)?;
-        let diff = ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref());
+        let diff = ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref())?;
         ws.export_diff_in((a, &name_a), (b, &name_b), &diff, format, &options)
     })
     .await

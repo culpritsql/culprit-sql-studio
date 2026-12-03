@@ -30,7 +30,7 @@ impl Workspace {
         PlanView::resolve(plan, self.roster()).map_err(|error| PlanReadError::from(error).into_error())
     }
 
-    /// Compare plans that have each been bound to their own engine.
+    /// Compare plans admitted by this workspace's roster.
     pub fn diff_plans_in(
         &self,
         a: PlanView<'_>,
@@ -38,9 +38,9 @@ impl Workspace {
         b: PlanView<'_>,
         name_b: &str,
         connection: Option<&str>,
-    ) -> PlanDiff {
+    ) -> Result<PlanDiff> {
         let context = connection.map(|c| self.compare_context(c)).unwrap_or_default();
-        culprit_plans::compare_plans_in(a, name_a, b, name_b, &context)
+        culprit_plans::compare_plans_in(a, name_a, b, name_b, &context, self.roster())
     }
 
     /// Export a bound plan using the workspace's share timestamp.
@@ -63,7 +63,15 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        culprit_plans::export::export_diff_in(before, after, diff, format, options, &export::exported_at())
+        culprit_plans::export::export_diff_in(
+            before,
+            after,
+            diff,
+            format,
+            options,
+            &export::exported_at(),
+            self.roster(),
+        )
     }
 
     /// A finding from the latest scan as Markdown (for a PR) or a self-contained HTML page.
@@ -300,7 +308,7 @@ mod context_tests {
         let after_view = workspace.plan_view(&after).unwrap();
         assert_eq!((before_view.id(), after_view.id()), (before.engine, after.engine));
         let raw = workspace.diff_plans(&before, "Before", &after, "After", None);
-        let scoped = workspace.diff_plans_in(before_view, "Before", after_view, "After", None);
+        let scoped = workspace.diff_plans_in(before_view, "Before", after_view, "After", None).unwrap();
         assert_eq!(serde_json::to_vec(&raw).unwrap(), serde_json::to_vec(&scoped).unwrap());
     }
 

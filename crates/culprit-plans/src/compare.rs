@@ -19,7 +19,7 @@ pub(super) fn compare_in(
     if let Some(pair) = native_inputs(a.wire(), b.wire(), [a.id(), b.id()]) {
         return plan_compare::compare_native_pair_for(pair, name_a, name_b, context, Some([a.policy(), b.policy()]));
     }
-    crate::plan_diff::plan_diff_for_views(a, name_a, b, name_b, context)
+    crate::plan_diff::diff_for_admitted_pair(a, name_a, b, name_b, context)
 }
 
 pub(crate) fn compare_redacted(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> PlanDiff {
@@ -38,7 +38,7 @@ pub(crate) fn compare_redacted_in(a: PlanView<'_>, name_a: &str, b: PlanView<'_>
     let (safe_a, safe_b) = (crate::redact_plan_in(a), crate::redact_plan_in(b));
     let safe_a = PlanView::open(&safe_a, a.policy()).expect("redaction preserves plan identity");
     let safe_b = PlanView::open(&safe_b, b.policy()).expect("redaction preserves plan identity");
-    crate::plan_diff::plan_diff_for_views(safe_a, name_a, safe_b, name_b, &context)
+    crate::plan_diff::diff_for_admitted_pair(safe_a, name_a, safe_b, name_b, &context)
 }
 
 fn native_inputs<'a>(
