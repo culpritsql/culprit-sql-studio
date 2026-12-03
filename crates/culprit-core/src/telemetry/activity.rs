@@ -431,6 +431,7 @@ pub enum ActivityProgress {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BlockingObservation {
     pub waiter: ActivityKey,
     pub owner: ActivityWaitOwner,

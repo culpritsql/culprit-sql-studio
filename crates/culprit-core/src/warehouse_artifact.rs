@@ -13,6 +13,7 @@ pub const MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS: u32 = 2048;
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseArtifactQuery {
     pub resource: PublishedResourceSelector,
     /// Copied from the selected query/finding/incident. These are locators until original proof succeeds.
@@ -51,6 +52,7 @@ impl WarehouseArtifactQuery {
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseArtifactTextRead {
     Complete,
     /// Enumerate typed SQL/plan content metadata and return source-generated text continuations.
@@ -75,6 +77,7 @@ impl WarehouseArtifactTextRead {
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseArtifactTextCursor {
     pub binding: String,
     pub reference_key: String,
@@ -111,6 +114,7 @@ impl WarehouseArtifactTextCursor {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseArtifactText {
     /// The complete validated payload, preserving source restriction/encryption/unavailable state.
     Complete { payload: DefinitionPayload },
@@ -128,6 +132,7 @@ pub enum WarehouseArtifactText {
         from_character: u32,
         until_character: u32,
         total_characters: u32,
+        #[engine_owners(ignore = "a slice of artifact text has no typed owner or interpretation authority")]
         text: String,
         next: Option<WarehouseArtifactTextCursor>,
     },
@@ -135,6 +140,7 @@ pub enum WarehouseArtifactText {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseArtifactScope {
     Database {
         database: IncidentDatabaseSelector,
@@ -148,6 +154,7 @@ pub enum WarehouseArtifactScope {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseDefinitionArtifact {
     /// Existing inventory location within this original row. Never an OS path, URL or user-supplied lookup.
     pub location: String,
@@ -160,6 +167,7 @@ pub struct WarehouseDefinitionArtifact {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseArtifactRecord {
     pub reference: DiagnosticEvidenceRef,
     pub engine: Engine,
@@ -176,6 +184,7 @@ pub struct WarehouseArtifactRecord {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseArtifactGap {
     OriginalNotCommitted { capture: DiagnosticCaptureRef },
     OriginalUnavailable { reference: Box<DiagnosticEvidenceRef>, gaps: Vec<EvidenceGap> },
@@ -184,6 +193,7 @@ pub enum WarehouseArtifactGap {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseArtifactReport {
     pub query: WarehouseArtifactQuery,
     pub records: Vec<WarehouseArtifactRecord>,

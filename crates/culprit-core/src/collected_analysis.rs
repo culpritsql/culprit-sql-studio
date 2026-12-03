@@ -9,6 +9,7 @@ use ts_rs::TS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum EvidenceGapReason {
     /// A validated current recovery root cannot establish this exact range as committed. No native absence follows.
     OriginalNotCommitted,
@@ -22,6 +23,7 @@ pub enum EvidenceGapReason {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct EvidenceGap {
     pub stream: Option<TelemetryStream>,
     pub batch_id: Option<String>,
@@ -41,6 +43,7 @@ pub struct CollectedAnalysisRecord {
 /// Work performed by this archive read, independently of native source coverage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedEvidenceMetrics {
     pub selected_rows: u32,
     pub queries: u32,
@@ -71,6 +74,7 @@ pub struct CollectedEvidenceContext {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedQueryInput {
     pub query_id: String,
     pub references: StatementReferences,
@@ -109,6 +113,7 @@ pub enum CollectedAnalysisLimit {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedAnalysisLimitation {
     pub record_id: Option<String>,
     pub reason: CollectedAnalysisLimit,
@@ -137,6 +142,7 @@ pub struct CollectedQueryAnalysis {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedQueryAnalysisResult {
     /// Exact counts survive an unavailable time denominator. Totals are confined to this original population.
     pub runtime_totals: Option<CollectedQueryRuntimeTotals>,
@@ -153,6 +159,7 @@ pub struct CollectedQueryAnalysisResult {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectedRuntimeTimeTotal {
     Complete {
         total_ms: f64,
@@ -162,6 +169,7 @@ pub enum CollectedRuntimeTimeTotal {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedQueryRuntimeTotals {
     pub executions: String,
     pub query_identities: String,

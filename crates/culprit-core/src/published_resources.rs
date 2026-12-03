@@ -12,6 +12,7 @@ pub const MAX_PUBLISHED_RESOURCE_PAGE_ROWS: u32 = 32;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedResourceWindow {
     pub from: String,
     pub until: String,
@@ -28,6 +29,7 @@ impl PublishedResourceWindow {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedResourcePosition {
     pub resource_id: String,
     pub source_id: String,
@@ -42,6 +44,7 @@ impl PublishedResourcePosition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedResourceCursor {
     /// Consistency binding to this contract, authenticated recovery namespace and fixed selection. Not authority.
     pub selection_key: String,
@@ -98,6 +101,7 @@ impl PublishedResourceRequest {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PublishedResourceTime {
     Utc {
         from: String,
@@ -110,6 +114,7 @@ pub enum PublishedResourceTime {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PublishedResourceCoverage {
     /// Each original source keeps its own partial/denied/unavailable status; no health is derived here.
     Snapshot {
@@ -125,6 +130,7 @@ pub enum PublishedResourceCoverage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedResourceSelector {
     pub namespace_id: String,
     pub database: IncidentDatabaseSelector,
@@ -140,6 +146,7 @@ impl PublishedResourceSelector {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedDatabaseResource {
     /// Existing opaque keys preserve distinct incarnations/member scopes without disclosing their native proofs.
     pub position: PublishedResourcePosition,
@@ -161,6 +168,7 @@ pub struct PublishedDatabaseResource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PublishedResourceGap {
     /// A candidate could not be reopened as a committed original. No name or source identity is exposed for it.
     OriginalUnavailable,
@@ -171,6 +179,7 @@ pub enum PublishedResourceGap {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PublishedResources {
     pub as_of: String,
     pub window: Option<PublishedResourceWindow>,

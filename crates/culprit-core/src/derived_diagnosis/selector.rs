@@ -9,6 +9,7 @@ use ts_rs::TS;
 #[derive(Serialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(transparent)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentDatabaseSelector(String);
 impl IncidentDatabaseSelector {
     pub fn from_route(database: &DatabaseIdentity) -> Result<Self> {

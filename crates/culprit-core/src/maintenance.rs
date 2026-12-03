@@ -39,6 +39,7 @@ pub enum MaintenanceClassification {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MaintenanceReference {
     pub activity: ActivityKey,
     pub statement: Option<NativeIdentity>,
@@ -51,6 +52,7 @@ pub struct MaintenanceReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MaintenanceDirection {
     BlockingSession,
     Waiting,
@@ -61,6 +63,7 @@ pub enum MaintenanceDirection {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MaintenanceRelationIssue {
     NativeScopeUnqualified,
     SessionOwnershipOnly,
@@ -71,6 +74,7 @@ pub enum MaintenanceRelationIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MaintenanceParticipation {
     pub reference: MaintenanceReference,
     pub kind: MaintenanceKind,
@@ -91,6 +95,7 @@ pub struct MaintenanceParticipation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MaintenanceReport {
     pub source: String,
     pub context: NativeReadContext,

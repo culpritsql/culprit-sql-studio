@@ -5,6 +5,7 @@ use crate::{Result, telemetry::*};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum OutputBlockingIssue {
     UnqualifiedOriginal,
     IncompleteRead,
@@ -20,6 +21,7 @@ pub enum OutputBlockingIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum OutputBlockingDependency {
     /// Native blocker/session edge only. Exact held lock, mode and acquiring statement remain unknown.
     NativeSession,
@@ -32,6 +34,7 @@ pub enum OutputBlockingDependency {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OutputBlockingCase {
     pub key: String,
     pub observed_at: String,
@@ -43,6 +46,7 @@ pub struct OutputBlockingCase {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum OutputBlockingStatus {
     Observed,
     NotEstablished,
@@ -51,6 +55,7 @@ pub enum OutputBlockingStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OutputBlockingEvidence {
     pub status: OutputBlockingStatus,
     pub cases: Vec<OutputBlockingCase>,

@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BlockingReport {
     pub source: String,
     pub context: NativeReadContext,
@@ -37,6 +38,7 @@ pub struct BlockingReport {
 /// The native proof and its wording remain separate from the general blocking graph and from current action authority.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueReport {
     pub evidence: crate::blocking::MetadataQueueEvidence,
     pub summary: String,
@@ -45,6 +47,7 @@ pub struct MetadataQueueReport {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueExplanation {
     pub key: String,
     pub victim_summary: String,
@@ -56,6 +59,7 @@ pub struct MetadataQueueExplanation {
 /// Same-point native blocking/output explanation, separate from resource modes, acquiring SQL and current actions.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OutputBlockingReport {
     pub evidence: crate::blocking::OutputBlockingEvidence,
     pub summary: String,
@@ -64,6 +68,7 @@ pub struct OutputBlockingReport {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OutputBlockingExplanation {
     pub key: String,
     pub victim_summary: String,

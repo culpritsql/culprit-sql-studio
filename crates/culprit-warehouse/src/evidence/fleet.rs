@@ -542,6 +542,22 @@ mod tests {
         assert!(row.active_incidents > 0 || row.actionable_findings > 0 || row.recent_changes > 0);
         assert!(fresh.summary.evaluated_resources == 1);
 
+        let mut reply = fresh;
+        let owner = reply.rows[0].engine;
+        let excluded = if owner == culprit_core::Engine::Sqlite {
+            culprit_core::Engine::Postgres
+        } else {
+            culprit_core::Engine::Sqlite
+        };
+        let roster = culprit_core::Roster::new([owner]).unwrap();
+        reply.request.filter.engine = Some(excluded);
+        assert_eq!(roster.admit_value(&reply), Ok(()));
+        reply.rows[0].engine = excluded;
+        assert_eq!(
+            roster.admit_value(&reply),
+            Err(culprit_core::engines::ValueAdmissionError::Refused(roster.resolve(&excluded).unwrap_err()))
+        );
+
         let stale = service
             .fleet(
                 &WarehouseFleetRequest {

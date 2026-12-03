@@ -14,8 +14,10 @@ pub const MAX_WAREHOUSE_FLEET_AGE_SECONDS: u32 = 7 * 86_400;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetFilter {
     pub environment: Option<String>,
+    #[engine_owners(ignore = "a fleet request filter selects rows and does not own evidence")]
     pub engine: Option<Engine>,
     pub attention_only: bool,
     pub shared_group: Option<String>,
@@ -31,6 +33,7 @@ impl WarehouseFleetFilter {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseFleetSort {
     #[default]
     Attention,
@@ -40,6 +43,7 @@ pub enum WarehouseFleetSort {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetCursor {
     /// Consistency binding to the exact contract, recovery namespace and fleet request parameters.
     pub selection_key: String,
@@ -55,6 +59,7 @@ impl WarehouseFleetCursor {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetRequest {
     pub as_of: String,
     pub window: Option<PublishedResourceWindow>,
@@ -108,6 +113,7 @@ impl WarehouseFleetRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseFleetFreshness {
     Observed,
     Stale,
@@ -120,6 +126,7 @@ pub enum WarehouseFleetFreshness {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetSharedGroup {
     pub member_id: String,
     pub member_kind: SharedResourceKind,
@@ -128,6 +135,7 @@ pub struct WarehouseFleetSharedGroup {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetRowTelemetry {
     pub cpu_pct: Option<f64>,
     pub memory_pct: Option<f64>,
@@ -143,6 +151,7 @@ pub struct WarehouseFleetRowTelemetry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseCollectorTarget {
     pub connection_id: String,
     pub connection_name: String,
@@ -158,6 +167,7 @@ pub struct WarehouseCollectorTarget {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetRow {
     pub resource_id: String,
     pub selector: PublishedResourceSelector,
@@ -196,6 +206,7 @@ impl WarehouseFleetRow {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetSummary {
     pub evaluated_resources: u32,
     pub attention_resources: u32,
@@ -208,6 +219,7 @@ pub struct WarehouseFleetSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseFleetGap {
     OriginalUnavailable,
     NotPublished,
@@ -218,6 +230,7 @@ pub enum WarehouseFleetGap {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseFleetReport {
     pub request: WarehouseFleetRequest,
     pub summary: WarehouseFleetSummary,

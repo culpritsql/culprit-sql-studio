@@ -9,6 +9,7 @@ pub const MAX_DIAGNOSTIC_ANCESTRY_LINKS: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticAncestryRole {
     Input,
     SignalEvidence,

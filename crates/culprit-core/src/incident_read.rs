@@ -10,6 +10,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum IncidentEvidenceAvailability {
     Authenticated,
     /// No row is invented from a public key or a neighboring capture. These are archive read gaps only.
@@ -20,6 +21,7 @@ pub enum IncidentEvidenceAvailability {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentEvidenceRelationship {
     pub revision: DiagnosticEvidenceRef,
     pub role: crate::DiagnosticAncestryRole,
@@ -32,6 +34,7 @@ pub struct IncidentEvidenceRelationship {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum IncidentReadGap {
     CandidateLimit,
     CandidateClockBoundary { range_id: String, batch_id: String, row_ordinal: u32 },
@@ -44,6 +47,7 @@ pub enum IncidentReadGap {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentAnalysisContext {
     pub capture: DiagnosticCaptureRef,
     pub description: crate::DerivedDiagnosisDescription,
@@ -51,6 +55,7 @@ pub struct IncidentAnalysisContext {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentReadReport {
     /// Route-only candidate selector. It is not a historical database incarnation/member identity.
     pub database: IncidentDatabaseSelector,

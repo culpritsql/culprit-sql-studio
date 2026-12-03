@@ -12,6 +12,7 @@ pub const MAX_INCIDENT_HISTORY_REVISIONS: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum IncidentHistoryProvenance {
     /// The original capture reader authenticated the selected revision bodies, not every referenced payload.
     AuthenticatedCapture,
@@ -21,6 +22,7 @@ pub enum IncidentHistoryProvenance {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentHistoryEvidence {
     pub label: String,
     pub capture: DiagnosticCaptureRef,
@@ -31,6 +33,7 @@ pub struct IncidentHistoryEvidence {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentHistoryEntry {
     pub controller_version: u32,
     pub revision_id: String,
@@ -68,6 +71,7 @@ pub struct IncidentHistoryEntry {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IncidentHistoryReport {
     pub provenance: IncidentHistoryProvenance,
     /// Complete reading of the selected input says nothing about unselected revisions/controller state.

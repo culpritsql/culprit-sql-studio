@@ -19,6 +19,7 @@ impl DerivedDisplayContext {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedIncident {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -39,6 +40,7 @@ pub struct DerivedIncident {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedFinding {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -54,12 +56,14 @@ pub struct DerivedFinding {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedGuidance {
     HistoricalRequiresFreshVerification,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedQuery {
     pub identity: NativeQueryIdentity,
     pub reference: DiagnosticEvidenceRef,
@@ -68,6 +72,7 @@ pub struct DerivedQuery {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedCause {
     pub summary: String,
     pub evidence: Vec<DiagnosticEvidenceRef>,
@@ -75,6 +80,7 @@ pub struct DerivedCause {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedChange {
     pub analysis_id: String,
     pub database: Option<IncidentDatabaseSelector>,
@@ -105,6 +111,7 @@ impl DerivedDiagnosis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedAttributionStatus {
     /// No culprit is established. This is unknown, not proof that no cause exists.
     Unestablished,
@@ -116,6 +123,7 @@ pub enum DerivedAttributionStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedQueryIdentity {
     Activity {
         actor: ActivityKey,
@@ -153,6 +161,7 @@ impl DerivedQueryIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedCaller {
     pub client: Option<ActivityClient>,
     pub session_context: Option<Box<ActivitySessionContext>>,
@@ -161,6 +170,7 @@ pub struct DerivedCaller {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedIncidentQuery {
     #[serde(deserialize_with = "required_causal_role")]
     pub causal_role: Option<DerivedCausalRole>,
@@ -199,6 +209,7 @@ impl DerivedCaller {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedCausalRoleKind {
     NativeBlockingOwner,
     NativePendingRelationLockGatekeeper,
@@ -210,6 +221,7 @@ pub enum DerivedCausalRoleKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedCausalRole {
     pub kind: DerivedCausalRoleKind,
     pub explanation: crate::LocalizedText,

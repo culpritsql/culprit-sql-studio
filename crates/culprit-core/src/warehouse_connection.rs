@@ -5,6 +5,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseAzureProfile {
     pub name: String,
     /// Explicit CLI tenant selection, or the CLI's selected tenant when absent. No device-code fallback.
@@ -13,6 +14,7 @@ pub struct WarehouseAzureProfile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseAwsProfile {
     pub name: String,
     pub profile: Option<String>,
@@ -20,6 +22,7 @@ pub struct WarehouseAwsProfile {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseEndpoint {
     Adx { endpoint: String, database: String, authentication: WarehouseAzureProfile },
     Clickhouse { endpoint: String, database: String, username: String, credential_name: String },
@@ -27,6 +30,7 @@ pub enum WarehouseEndpoint {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseRecovery {
     AzureBlob { account: String, container: String, prefix: String, authentication: WarehouseAzureProfile },
     S3 { bucket: String, region: String, prefix: String, expected_owner: String, authentication: WarehouseAwsProfile },
@@ -34,6 +38,7 @@ pub enum WarehouseRecovery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseConnectionSettings {
     pub pipeline: String,
     pub shard: String,
@@ -43,6 +48,7 @@ pub struct WarehouseConnectionSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseConnectionRef {
     pub name: String,
     /// A consistency binding to one saved archive revision, never native identity or authorization by itself.
@@ -50,6 +56,7 @@ pub struct WarehouseConnectionRef {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseConnectionInfo {
     pub reference: WarehouseConnectionRef,
     pub settings: WarehouseConnectionSettings,
@@ -69,6 +76,7 @@ pub struct SaveWarehouseConnection {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseAnalysisLimitations {
     pub observed_from: String,
     pub observed_until: String,
@@ -77,6 +85,7 @@ pub struct WarehouseAnalysisLimitations {
 /// The canonical incident result plus existing source-owned explanation text for a desktop reader.
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseIncidentView {
     pub report: crate::IncidentReadReport,
     pub analysis_limitations: Vec<WarehouseAnalysisLimitations>,

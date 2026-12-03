@@ -14,6 +14,7 @@ pub const MAX_WAREHOUSE_WINDOW_PAGE_ROWS: u32 = 8;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseWindowView {
     /// Already-published answers with exact authenticated lineage; raw workload is not implicitly reconstructed.
     PublishedAnswers,
@@ -24,6 +25,7 @@ pub enum WarehouseWindowView {
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseWindowQuery {
     pub resource: PublishedResourceSelector,
     pub window: PublishedResourceWindow,
@@ -55,6 +57,7 @@ impl WarehouseWindowQuery {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowOriginal {
     pub original: DiagnosticCaptureRef,
     pub collection: TelemetryCollection,
@@ -64,6 +67,7 @@ pub struct WindowOriginal {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WindowNativeClock {
     Interval { from: String, until: String },
     Observation { from: String, until: String },
@@ -71,6 +75,7 @@ pub enum WindowNativeClock {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowPublishedAnalysis {
     pub context: IncidentAnalysisContext,
     pub limitations: Vec<String>,
@@ -88,6 +93,7 @@ pub struct WindowPublishedAnalysis {
 /// One already-authenticated Observation header, retaining its independent native clock.
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowOriginalTime {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -95,6 +101,7 @@ pub struct WindowOriginalTime {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WindowRowTime {
     /// Only the row's exact Observation inputs; catalog/as-of parents are not execution clocks.
     Originals {
@@ -111,6 +118,7 @@ pub enum WindowRowTime {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowRowPlacement {
     pub time: WindowRowTime,
     /// None means an original clock is unknown. False is a qualified clock outside this window.
@@ -122,12 +130,14 @@ pub struct WindowRowPlacement {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowPublishedFinding {
     pub finding: DerivedFinding,
     pub placement: WindowRowPlacement,
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowPublishedChange {
     pub change: DerivedChange,
     pub placement: WindowRowPlacement,
@@ -135,6 +145,7 @@ pub struct WindowPublishedChange {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WindowPublishedRules {
     MatchesCurrentBuiltin,
     /// A custom/newer/older policy is distinct. Its lexical version is not a freshness order.
@@ -146,6 +157,7 @@ pub enum WindowPublishedRules {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WarehouseWindowGap {
     NoPublishedOriginals,
     NoPublishedAnalyses,
@@ -161,6 +173,7 @@ pub enum WarehouseWindowGap {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowResourceCapture {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -170,6 +183,7 @@ pub struct WindowResourceCapture {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowWaitDelta {
     pub category: String,
     pub wait_type: Option<String>,
@@ -181,6 +195,7 @@ pub struct WindowWaitDelta {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowWaitInterval {
     pub baseline: DiagnosticCaptureRef,
     pub current: DiagnosticCaptureRef,
@@ -193,6 +208,7 @@ pub struct WindowWaitInterval {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowActivityPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -211,6 +227,7 @@ pub struct WindowActivityPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowReplicationPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -220,6 +237,7 @@ pub struct WindowReplicationPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowStoragePoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -229,6 +247,7 @@ pub struct WindowStoragePoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowMemoryClerkPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -239,6 +258,7 @@ pub struct WindowMemoryClerkPoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WindowMemoryGrantKind {
     RequestGrants,
     SessionMemory,
@@ -246,6 +266,7 @@ pub enum WindowMemoryGrantKind {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowMemoryGrantPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -256,6 +277,7 @@ pub struct WindowMemoryGrantPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowSpillPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -265,6 +287,7 @@ pub struct WindowSpillPoint {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowJobsPoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -274,6 +297,7 @@ pub struct WindowJobsPoint {
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowSchemaCatalog {
     pub observed_at: Option<String>,
     pub tables: Vec<crate::TableStat>,
@@ -299,6 +323,7 @@ impl WindowSchemaCatalog {
 /// Each selected original stands on its own acquisition clock. Its family totals can overlap another original.
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowClickHouseCapture {
     pub original: DiagnosticCaptureRef,
     pub observed_from: String,
@@ -310,6 +335,7 @@ pub struct WindowClickHouseCapture {
 
 #[derive(Clone, Debug, Default, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WindowTelemetry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clickhouse: Vec<WindowClickHouseCapture>,
@@ -355,6 +381,7 @@ impl WindowTelemetry {
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WarehouseWindowReport {
     pub request: WarehouseWindowQuery,
     /// Candidate traversal only. True does not establish configured fleet, full native population or health.
@@ -419,6 +446,7 @@ impl WindowNativeClock {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WindowWorkload {
     NotRequested,
     Evaluated { analysis: Box<CollectedQueryWindowAnalysis> },

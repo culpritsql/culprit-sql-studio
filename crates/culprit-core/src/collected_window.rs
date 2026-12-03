@@ -14,6 +14,7 @@ pub const MAX_COLLECTED_WINDOW_INPUT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedWindowInput {
     pub original: DiagnosticCaptureRef,
     pub interval: TelemetryInterval,
@@ -25,6 +26,7 @@ pub struct CollectedWindowInput {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedWindowSection {
     pub analysis_id: String,
     pub scope_id: String,
@@ -43,6 +45,7 @@ pub struct CollectedWindowSection {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectedWindowGap {
     NoNativeIntervals,
     UnqualifiedScope {
@@ -75,12 +78,14 @@ pub enum CollectedWindowGap {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedWindowSupersession {
     pub previous: DiagnosticCaptureRef,
     pub selected: DiagnosticCaptureRef,
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedQueryWindowAnalysis {
     pub rules_version: String,
     pub requested: PublishedResourceWindow,
@@ -93,6 +98,7 @@ pub struct CollectedQueryWindowAnalysis {
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectedComparisonGap {
     TooFewIntervals,
     UnqualifiedScope,
@@ -106,6 +112,7 @@ pub enum CollectedComparisonGap {
 }
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectedWindowComparison {
     pub rules_version: String,
     pub baseline_inputs: Vec<DiagnosticCaptureRef>,
