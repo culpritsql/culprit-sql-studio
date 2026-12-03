@@ -428,10 +428,13 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
 
     let mut foreign = selective_scan.clone();
     foreign.engine = Engine::Postgres;
-    for roster in [culprit_core::Roster::new([Engine::Postgres]).unwrap(), culprit_core::builtin_roster()] {
-        let view = culprit_core::engines::PlanView::resolve(&foreign, &roster).unwrap();
-        assert_eq!(crate::insights::retained_parameter_mechanism_in(view), None);
-    }
+    let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    assert_eq!(
+        culprit_core::engines::PlanView::resolve(&foreign, &postgres).err(),
+        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
+    );
+    let view = culprit_core::engines::PlanView::resolve(&foreign, &full).unwrap();
+    assert_eq!(crate::insights::retained_parameter_mechanism_in(view), None);
     assert!(
         matches!(retained_parameter_mechanism(&foreign), Some(RetainedParameterMechanism::CachedSelectiveScan { .. })),
         "the saved helper retains its historical behavior"

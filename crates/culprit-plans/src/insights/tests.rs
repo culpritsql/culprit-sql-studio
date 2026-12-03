@@ -191,15 +191,16 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     assert!(scoped.fix_sql.as_deref().is_some_and(|sql| sql.contains("sys.databases")));
 
     let foreign = plan(Engine::Postgres, seek.clone());
-    for roster in [culprit_core::Roster::new([Engine::Postgres]).unwrap(), full] {
-        let view = PlanView::resolve(&foreign, &roster).unwrap();
-        assert!(stale_index_statistics_in(view).is_none());
-        let item = statistics_note(insights_in(PlanInput::Resolved(view)));
-        assert_eq!(item.title, "The captured plan reported no usable statistics on some columns");
-        assert!(item.detail.is_empty() && item.fix_sql.is_none());
-        assert!(!serde_json::to_string(&item).unwrap().contains("tenant_id"));
-        assert!(!serde_json::to_string(&item).unwrap().contains("ix_orders_tenant"));
-    }
+    let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let missing = culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() };
+    assert_eq!(PlanView::resolve(&foreign, &postgres).err(), Some(missing.clone()));
+    let view = PlanView::resolve(&foreign, &full).unwrap();
+    assert!(stale_index_statistics_in(view).is_none());
+    let item = statistics_note(insights_in(PlanInput::Resolved(view)));
+    assert_eq!(item.title, "The captured plan reported no usable statistics on some columns");
+    assert!(item.detail.is_empty() && item.fix_sql.is_none());
+    assert!(!serde_json::to_string(&item).unwrap().contains("tenant_id"));
+    assert!(!serde_json::to_string(&item).unwrap().contains("ix_orders_tenant"));
     assert_eq!(stale_index_statistics(&foreign), Some(context));
 
     seek.facts_mut().columns_without_statistics.clear();
@@ -209,13 +210,14 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     assert!(stale_index_statistics(&without_evidence).is_none());
     let mut vacant = without_evidence;
     vacant.engine = Engine::Postgres;
-    let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    assert!(postgres.admit_value(&vacant).is_ok(), "an empty column list supplies no native claim");
-    let view = PlanView::resolve(&vacant, &postgres).unwrap();
+    assert_eq!(PlanView::resolve(&vacant, &postgres).err(), Some(missing));
+    let view = PlanView::resolve(&vacant, &full).unwrap();
     assert_eq!(
         statistics_note(insights_in(PlanInput::Resolved(view))).title,
         "The captured plan reported no usable statistics on some columns"
     );
+    vacant.root.warnings.clear();
+    assert!(postgres.admit_value(&vacant).is_ok(), "empty columns supply no claim without the warning tag");
 }
 
 #[test]

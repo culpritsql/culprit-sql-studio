@@ -324,11 +324,37 @@ fn plan_policy_f64_join_buffer() {
 
 #[test]
 fn plan_policy_f64_heap_fetches() {
+    use crate::admission::{PlanReadError, PlanRoster};
+    use culprit_core::EngineRefusal;
+
     let mut scan = node(0, "Index Only Scan", NodeKind::Seek);
     scan.object = Some("app.orders".into());
     scan.act_rows = Some(10_000.0);
     scan.facts_mut().heap_fetches = Some(5_000.0);
-    let plan = plan(Engine::Sqlite, scan);
-    let items = parse_without_fixed_owner(&plan, Engine::Postgres);
-    assert_eq!(fixed_owner_sql(&items, "heap-fetches"), "VACUUM (ANALYZE) app.orders;");
+    let mut plan = plan(Engine::Sqlite, scan);
+    let forged = serde_json::to_string(&plan).unwrap();
+    let restricted = Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_core::builtin_roster();
+    let formats = [crate::PlanFormat::Culprit];
+    // The raw counter requires its producer before numeric normalization.
+    for roster in [&restricted, &full] {
+        let reader = PlanRoster::new(roster, &formats);
+        let error = reader.parse(&forged, None, |step, _| panic!("refused plan reached {step:?}")).unwrap_err();
+        assert!(matches!(&error, PlanReadError::Refused(EngineRefusal::InvalidSource)));
+        let error = error.into_error();
+        assert!(error.diagnostic().and_then(|diagnostic| diagnostic.locator()).is_none());
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::json!({
+                "code": "invalid_input",
+                "message": "The telemetry source returned missing, invalid or unsupported fields.",
+                "hint": null
+            }),
+        );
+    }
+
+    plan.engine = Engine::Postgres;
+    let reader = PlanRoster::new(&full, &formats);
+    let admitted = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
+    assert_eq!(fixed_owner_sql(&admitted.insights.unwrap().items, "heap-fetches"), "VACUUM (ANALYZE) app.orders;");
 }

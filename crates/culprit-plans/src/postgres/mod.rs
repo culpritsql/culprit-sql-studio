@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 mod parameters;
 pub use parameters::{guessed_selectivity, parameter_guess};
 pub mod deadlocks;
+pub(crate) mod portable_facts;
 pub(crate) mod text;
 
 /// Fields mapped onto `PlanNode` directly, or too bulky to keep as properties.

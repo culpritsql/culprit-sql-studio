@@ -128,3 +128,97 @@ pub(crate) enum FactScope {
     Operator,
     Runtime,
 }
+
+#[cfg(test)]
+pub(crate) mod raw_claim_tests {
+    use super::*;
+    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+    use culprit_core::{Engine, EngineRefusal, Roster};
+
+    pub(crate) struct NormalizationCase {
+        scope: FactScope,
+        field: &'static str,
+        valid: Value,
+        discarded: Value,
+    }
+
+    impl NormalizationCase {
+        pub(crate) fn new(scope: FactScope, field: &'static str, valid: Value, discarded: Value) -> Self {
+            Self { scope, field, valid, discarded }
+        }
+
+        pub(crate) fn number(scope: FactScope, field: &'static str) -> Self {
+            Self::new(scope, field, 0.into(), (-1).into())
+        }
+    }
+
+    pub(crate) fn assert_normalization_claims(
+        declarations: &[RawFact],
+        cases: Vec<NormalizationCase>,
+        owners: &[Engine],
+    ) {
+        assert_eq!(declarations.len(), cases.len());
+        let base = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let base = serde_json::to_value(base).unwrap();
+        let foreign = Roster::new([Engine::Sqlite]).unwrap();
+        let full = culprit_core::builtin_roster();
+        let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
+        let ordinary = base.to_string();
+        let ordinary = PortablePlan::from_wire(&ordinary).unwrap();
+        assert!(declarations.iter().all(|claim| !ordinary.carries(*claim)));
+        for (index, case) in cases.into_iter().enumerate() {
+            let NormalizationCase { scope, field, valid, discarded } = case;
+            let at = match scope {
+                FactScope::Plan => "/facts",
+                FactScope::Operator => "/root/facts",
+                FactScope::Runtime => "/root/runtime",
+            };
+            let expected = base.pointer(at).and_then(|fields| fields.get(field));
+            let put = |value| {
+                let mut wire = base.clone();
+                wire.pointer_mut(at).unwrap()[field] = value;
+                wire
+            };
+            let normalized = |wire: &Value| serde_json::from_value::<Plan>(wire.clone()).unwrap();
+
+            let valid = put(valid);
+            let typed = normalized(&valid);
+            let typed_wire = serde_json::to_value(&typed).unwrap();
+            assert_ne!(typed_wire.pointer(at).and_then(|fields| fields.get(field)), expected, "{field}");
+            let discarded = put(discarded);
+            let typed = normalized(&discarded);
+            let typed_wire = serde_json::to_value(&typed).unwrap();
+            assert_eq!(typed_wire.pointer(at).and_then(|fields| fields.get(field)), expected, "{field}");
+            assert!(foreign.admit_value(&typed).is_ok(), "{field} must have disappeared during typed normalization");
+
+            for mut wire in [valid, discarded] {
+                let source = wire.to_string();
+                let envelope = PortablePlan::from_wire(&source).unwrap();
+                let matched: Vec<_> = declarations
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, claim)| envelope.carries(**claim))
+                    .map(|(i, _)| i)
+                    .collect();
+                assert_eq!(matched, [index], "{field}");
+                for error in [
+                    reader.parse(&source, None, |step, _| panic!("{field} entered {step:?}")),
+                    reader.decode_portable(&source, |step, _| panic!("{field} entered {step:?}")),
+                ] {
+                    assert!(matches!(error, Err(PlanReadError::Refused(EngineRefusal::InvalidSource))), "{field}");
+                }
+
+                for &owner in owners {
+                    let roster = Roster::new([owner]).unwrap();
+                    let reader = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                    wire["engine"] = serde_json::to_value(owner).unwrap();
+                    let mut decodes = 0;
+                    reader
+                        .decode_portable(&wire.to_string(), |_, _| decodes += 1)
+                        .unwrap_or_else(|error| panic!("{owner:?} {field}: {error:?}"));
+                    assert_eq!(decodes, 1, "{owner:?} {field}");
+                }
+            }
+        }
+    }
+}
