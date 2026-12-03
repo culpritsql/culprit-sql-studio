@@ -15,6 +15,7 @@ use culprit_core::{
     telemetry::digest,
 };
 use culprit_plans::PlanDiff;
+use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
 use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
@@ -387,7 +388,6 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || {
                             culprit_core::i18n::scope(&lang, || {
-                                use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
                                 let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
                                 plans.parse(&req.text, None, |_, _| {}).map_err(PlanReadError::into_error)
                             })
@@ -406,8 +406,7 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<PlanDiff> {
                             culprit_core::i18n::scope(&lang, || {
-                                let a = plan_view(&roster, &req.a)?;
-                                let b = plan_view(&roster, &req.b)?;
+                                let [a, b] = PlanRoster::new(&roster, &[]).open_pair(&req.a, &req.b)?;
                                 culprit_plans::compare_plans_in(
                                     a,
                                     &req.name_a,
@@ -450,8 +449,7 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                let a = plan_view(&roster, &req.a)?;
-                                let b = plan_view(&roster, &req.b)?;
+                                let [a, b] = PlanRoster::new(&roster, &[]).open_pair(&req.a, &req.b)?;
                                 export_diff_in(
                                     (a, &req.name_a),
                                     (b, &req.name_b),
@@ -636,7 +634,7 @@ fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
 static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn plan_view<'a>(roster: &culprit_core::Roster, plan: &'a culprit_core::Plan) -> Result<PlanView<'a>> {
-    PlanView::open(plan, roster.require(&plan.engine)?.plan_policy())
+    Ok(PlanRoster::new(roster, &[]).open(plan)?)
 }
 
 fn exported_at() -> String {
@@ -1258,6 +1256,49 @@ mod tests {
             } else {
                 assert_eq!(body["hint"], "postgres");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_plan_rendering_admits_nested_owners_from_the_receiving_roster() {
+        use culprit_core::{Engine, EngineRefusal, Roster, signals::DocdbMetrics};
+        use serde_json::json;
+
+        let full = test_app(test_options());
+        let reader = Arc::new(StubReader::default());
+        let root_only = ArchiveWebApp::new(
+            test_connection(),
+            reader.clone(),
+            reader,
+            test_options(),
+            Arc::new(Roster::new([Engine::Postgres]).unwrap()),
+        );
+        let before =
+            culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let mut mixed = before.clone();
+        mixed.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
+        let refusal: Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let peer = LOOPBACK.parse().unwrap();
+        let cancellation = CollectionCancellation::default();
+        for (route, request) in [
+            ("/api/plans/export-plan", json!({"plan":mixed,"title":"Orders","format":"markdown","options":{}})),
+            ("/api/plans/diff", json!({"a":mixed,"b":before,"nameA":"Before","nameB":"After"})),
+            (
+                "/api/plans/export-diff",
+                json!({"a":mixed,"b":before,"nameA":"Before","nameB":"After","format":"markdown","options":{}}),
+            ),
+        ] {
+            let body = serde_json::to_vec(&request).unwrap();
+            let admitted = full.dispatch(peer, "POST", route, &headers, &body, &cancellation).await;
+            assert_eq!(admitted.status, 200, "{route}: {}", String::from_utf8_lossy(&admitted.body));
+            let excluded = root_only.dispatch(peer, "POST", route, &headers, &body, &cancellation).await;
+            assert_eq!(excluded.status, 400, "{route}");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&excluded.body).unwrap(),
+                serde_json::to_value(&refusal).unwrap()
+            );
         }
     }
 

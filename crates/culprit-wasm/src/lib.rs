@@ -52,8 +52,7 @@ fn diff_with_roster(
     let _: CompareContext = decode(context_json)?;
     let a = decode_browser_plan(a, &plans)?;
     let b = decode_browser_plan(b, &plans)?;
-    let view_a = plans.open(&a)?;
-    let view_b = plans.open(&b)?;
+    let [view_a, view_b] = plans.open_pair(&a, &b)?;
     culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, culprit_plans::CompareCatalogs::default(), roster)
 }
 

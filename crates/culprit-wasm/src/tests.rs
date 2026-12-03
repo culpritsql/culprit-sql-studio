@@ -374,12 +374,11 @@ fn browser_import_keeps_the_56_operator_limit() {
         let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
         for hint in ["null", r#""postgres""#] {
             for text in [&native, &saved] {
+                let expected = culprit_plans::parse_plan(text).unwrap_err();
                 let error = parse_with_roster(text, hint, &plans, |step, _| panic!("entered {step:?}"))
                     .unwrap_err()
                     .into_error();
-                assert!(error.message.contains(&culprit_core::plan::too_deep().message));
-                assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
-                assert!(error.hint.is_none());
+                assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
             }
         }
     }
@@ -420,6 +419,27 @@ fn browser_compare_and_export_accept_live_plan_depth() {
             }
         }
     }
+}
+
+#[test]
+fn browser_rendering_admits_the_nested_owner_from_its_roster() {
+    let full = culprit_core::builtin_roster();
+    let root_only = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let mut mixed = plan();
+    mixed.facts_mut().docdb =
+        Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
+    let with_claim = serde_json::to_string(&mixed).unwrap();
+    let ordinary = serde_json::to_string(&plan()).unwrap();
+    let export = |wire, roster| export_with_roster(wire, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", roster);
+    let compare = |wire, roster| diff_with_roster(wire, "Before", &ordinary, "After", "{}", roster);
+    assert!(export(&with_claim, &full).is_ok());
+    assert!(compare(&with_claim, &full).is_ok());
+    let expected: Error = culprit_core::EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
+    for error in [export(&with_claim, &root_only).unwrap_err(), compare(&with_claim, &root_only).unwrap_err()] {
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+    }
+    assert!(export(&ordinary, &root_only).is_ok());
+    assert!(compare(&ordinary, &root_only).is_ok());
 }
 
 #[test]
