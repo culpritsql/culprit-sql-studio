@@ -61,6 +61,60 @@ fn region() -> Vec<String> {
 }
 
 #[tokio::test]
+async fn inventory_marks_excluded_rds_matches_and_unknown_databases_but_skips_known_nonmatches() {
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    for (database, incomplete) in [(Some("orders"), true), (None, true), (Some("other"), false)] {
+        let fake = Fake::default();
+        let mut reader = json!({
+            "DBClusterIdentifier": "cluster", "Engine": "aurora-mysql",
+            "ReaderEndpoint": "cluster-reader.rds.amazonaws.com", "Port": 3306,
+        });
+        if let Some(database) = database {
+            reader["DatabaseName"] = json!(database);
+        }
+        let admitted = json!({
+            "DBInstanceIdentifier": "server", "Engine": "postgres", "DBName": "orders",
+            "Endpoint": {"Address": "server.rds.amazonaws.com", "Port": 5432},
+        });
+        fake.aws.lock().unwrap().extend([
+            identity(),
+            Ok(json!({"DBInstances":[admitted]})),
+            Ok(json!({"DBClusters":[reader]})),
+        ]);
+        let result = aws_with(&fake, &region(), &["orders".into()], deadline(), DiscoveryScope::Inventory(&roster))
+            .await
+            .unwrap();
+        assert_eq!(result.has_more, incomplete, "database={database:?}");
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].engine, Engine::Postgres);
+        assert!(result.warnings.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn inventory_treats_the_children_of_an_excluded_azure_flexible_server_as_unknown() {
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let sql = json!({"server": "sql-other", "database": "other", "location":"west","resourceGroup":"rg","subscriptionId":"s"});
+    let server = json!({
+        "id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforMySQL/flexibleServers/mysql-other",
+        "name": "mysql-other", "type":"microsoft.dbformysql/flexibleservers", "location":"west",
+        "resourceGroup":"rg","subscriptionId":"s","state":"Ready",
+    });
+    for include_flexible in [false, true] {
+        let fake = Fake::default();
+        let servers = if include_flexible { vec![server.clone()] } else { vec![] };
+        fake.graph.lock().unwrap().extend([Ok(json!({"data":[sql]})), Ok(json!({"data":servers}))]);
+        let result =
+            azure_with(&fake, &["orders".into()], deadline(), DiscoveryScope::Inventory(&roster)).await.unwrap();
+        assert!(result.items.is_empty());
+        assert_eq!(result.has_more, include_flexible);
+        assert!(result.warnings.is_empty());
+        assert_eq!(fake.graph_calls.lock().unwrap().len(), 2);
+        assert!(fake.arm_calls.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn aws_stops_after_one_bounded_page_when_twenty_matches_are_available() {
     let fake = Fake::default();
     fake.aws.lock().unwrap().extend([

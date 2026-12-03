@@ -829,6 +829,8 @@ mod tests {
     struct DiscoveryTransport {
         calls: std::sync::atomic::AtomicUsize,
         fail: bool,
+        foreign_aws_instance: bool,
+        foreign_aws_reader: bool,
     }
 
     impl DiscoveryTransport {
@@ -896,16 +898,24 @@ mod tests {
             self.record()?;
             let reply = match &args[..2] {
                 ["sts", "get-caller-identity"] => json!({"Account": "123456789012"}),
-                ["rds", "describe-db-instances"] => json!({"DBInstances": [
-                    {"DBInstanceIdentifier": "orders-pg", "Engine": "postgres", "DBName": "shop",
-                     "Endpoint": {"Address": "orders-pg.rds.amazonaws.com", "Port": 5432}},
-                    {"DBInstanceIdentifier": "orders-mysql", "Engine": "mysql", "DBName": "shop",
-                     "Endpoint": {"Address": "orders-mysql.rds.amazonaws.com", "Port": 3306}},
-                ]}),
-                ["rds", "describe-db-clusters"] => json!({"DBClusters": [
+                ["rds", "describe-db-instances"] => {
+                    let mut instances = vec![json!({
+                        "DBInstanceIdentifier": "orders-pg", "Engine": "postgres", "DBName": "shop",
+                        "Endpoint": {"Address": "orders-pg.rds.amazonaws.com", "Port": 5432}
+                    })];
+                    if self.foreign_aws_instance {
+                        instances.push(json!({
+                            "DBInstanceIdentifier": "orders-mysql", "Engine": "mysql", "DBName": "shop",
+                            "Endpoint": {"Address": "orders-mysql.rds.amazonaws.com", "Port": 3306}
+                        }));
+                    }
+                    json!({"DBInstances": instances})
+                }
+                ["rds", "describe-db-clusters"] if self.foreign_aws_reader => json!({"DBClusters": [
                     {"DBClusterIdentifier": "orders-cluster", "Engine": "aurora-mysql", "DatabaseName": "shop",
                      "ReaderEndpoint": "orders-cluster.rds.amazonaws.com", "Port": 3306}
                 ]}),
+                ["rds", "describe-db-clusters"] => json!({"DBClusters": []}),
                 _ => panic!("unexpected discovery command"),
             };
             Ok(serde_json::to_vec(&reply).unwrap())
@@ -928,17 +938,39 @@ mod tests {
     #[tokio::test]
     async fn built_in_cloud_inventory_refuses_incomplete_roster_coverage() {
         let home = tempfile::tempdir().unwrap();
-        let ws = inventory_workspace(home.path(), std::sync::Arc::new(DiscoveryTransport::default()));
         let regions = vec!["us-east-1".into()];
-        assert_eq!(ws.discover_azure_in(&[]).await.unwrap().items.len(), 1);
-        assert_eq!(ws.discover_aws_in(&regions, &[]).await.unwrap().items.len(), 1);
-
-        for (cloud, regions) in [(Cloud::Azure, &[][..]), (Cloud::Aws, regions.as_slice())] {
-            let Err(error) = ws.plan_cloud_inventory_in(cloud, regions, &[], &OnboardingOptions::default()).await
-            else {
+        let options = OnboardingOptions::default();
+        for (cloud, foreign_aws_instance, foreign_aws_reader) in
+            [(Cloud::Azure, false, false), (Cloud::Aws, true, false), (Cloud::Aws, false, true)]
+        {
+            let transport = std::sync::Arc::new(DiscoveryTransport {
+                foreign_aws_instance,
+                foreign_aws_reader,
+                ..Default::default()
+            });
+            let mut ws = inventory_workspace(home.path(), transport);
+            let preview = match cloud {
+                Cloud::Azure => ws.discover_azure_in(&[]).await.unwrap(),
+                Cloud::Aws => ws.discover_aws_in(&regions, &[]).await.unwrap(),
+            };
+            assert_eq!(preview.items.len(), 1);
+            let Err(error) = ws.plan_cloud_inventory_in(cloud, &regions, &[], &options).await else {
                 panic!("{cloud:?} planned an inventory with omitted eligible targets");
             };
             assert_eq!(error.message, t!("onboarding.discovery_incomplete"));
+
+            ws.roster = std::sync::Arc::new(culprit_core::builtin_roster());
+            let complete = ws.plan_cloud_inventory_in(cloud, &regions, &[], &options).await.unwrap();
+            assert_eq!(complete.plan.total_targets, 2);
+            let connections: Vec<_> =
+                complete.plan.shards.iter().flat_map(|shard| shard.connections.values()).collect();
+            assert!(connections.iter().any(|row| row.engine == Engine::Postgres));
+            let (engine, host) = match cloud {
+                Cloud::Azure => (Engine::Mssql, "orders-sql.database.windows.net"),
+                Cloud::Aws if foreign_aws_reader => (Engine::Mysql, "orders-cluster.rds.amazonaws.com"),
+                Cloud::Aws => (Engine::Mysql, "orders-mysql.rds.amazonaws.com"),
+            };
+            assert!(connections.iter().any(|row| row.engine == engine && row.host == host));
         }
     }
 
