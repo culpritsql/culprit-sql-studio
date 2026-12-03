@@ -132,6 +132,18 @@ pub use types::{
 pub type ProviderFactory =
     Arc<dyn Fn(&ConnectionSpec, culprit_core::ProviderReadContext) -> Result<Box<dyn Provider>> + Send + Sync>;
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_LINT_SELECTION: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    static AFTER_LINT_LOAD: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+struct LintSnapshot {
+    generation: String,
+    report_id: String,
+    snapshot: Arc<culprit_core::Snapshot>,
+}
+
 pub struct Workspace {
     roster: Arc<culprit_core::Roster>,
     #[cfg(feature = "evidence")]
@@ -149,7 +161,7 @@ pub struct Workspace {
     extra_checks: Vec<Arc<dyn Check>>,
     providers: Vec<(Engine, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
-    lint_cache: std::sync::Mutex<Option<(std::path::PathBuf, String, Arc<culprit_core::Snapshot>)>>,
+    lint_cache: std::sync::Mutex<Option<LintSnapshot>>,
     ssh: ssh::Manager,
     previews: tokio::sync::Semaphore,
     run_approvals: execution::approval::Approvals,
@@ -389,30 +401,68 @@ impl Workspace {
 
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
     pub fn lint_sql_for_connection(&self, name: &str, sql: &str) -> Result<Vec<culprit_core::Finding>> {
-        let reports = self.report_service();
-        let directory = reports.try_reports_dir(name)?;
+        let connections = self.connection_service();
+        let Some(route) = connections.optional_saved_route(name)? else {
+            let reports = self.report_service();
+            let directory = reports.standalone_reports_dir(name)?;
+            let Some(summary) = self::reports::latest_summary(&directory, None) else {
+                return Ok(Vec::new());
+            };
+            let mut snapshot = self::reports::decode_snapshot(&directory.join(format!("{}.json", summary.id)))?;
+            reporting::resolve_snapshot(&snapshot, self.roster())?;
+            snapshot.render_recorded_messages();
+            let findings = lint_sql_in(&reporting::resolve_snapshot(&snapshot, self.roster())?, sql)?;
+            reports.standalone_reports_dir(name)?;
+            return Ok(findings);
+        };
+        let directory = self.paths.reports_dir(&route.stored.id);
+        connections.require_current_route(&route)?;
         let Some(summary) = self::reports::latest_summary(&directory, None) else {
+            connections.require_current_route(&route)?;
             return Ok(Vec::new());
         };
+        #[cfg(test)]
+        if let Some(after_selection) = AFTER_LINT_SELECTION.take() {
+            after_selection();
+        }
+        connections.require_current_route(&route)?;
         let cached = self.lint_cache.lock().ok().and_then(|guard| {
             guard
                 .as_ref()
-                .filter(|(cached_dir, cached_id, _)| cached_dir == &directory && cached_id == &summary.id)
-                .map(|(_, _, snapshot)| Arc::clone(snapshot))
+                .filter(|entry| entry.generation == route.stored.generation && entry.report_id == summary.id)
+                .map(|entry| Arc::clone(&entry.snapshot))
         });
         let snapshot = match cached {
             Some(snapshot) => snapshot,
             None => {
-                let snapshot = self::reports::load_snapshot(&directory.join(format!("{}.json", summary.id)))?;
-                reporting::resolve_snapshot(&snapshot, self.roster())?;
+                let mut snapshot = self::reports::decode_snapshot(&directory.join(format!("{}.json", summary.id)))?;
+                #[cfg(test)]
+                if let Some(after_load) = AFTER_LINT_LOAD.take() {
+                    after_load();
+                }
+                connections.require_current_route(&route)?;
+                let engine = self.roster.require(&route.stored.engine)?;
+                culprit_core::ResolvedSnapshot::open(&snapshot, self.roster(), engine)?;
+                snapshot.render_recorded_messages();
                 let snapshot = Arc::new(snapshot);
+                let routes = connections.durable_routes();
+                let _route = routes.lock_current(&route)?;
                 if let Ok(mut guard) = self.lint_cache.lock() {
-                    *guard = Some((directory, summary.id, Arc::clone(&snapshot)));
+                    *guard = Some(LintSnapshot {
+                        generation: route.stored.generation.clone(),
+                        report_id: summary.id,
+                        snapshot: Arc::clone(&snapshot),
+                    });
                 }
                 snapshot
             }
         };
-        Ok(lint_sql(&snapshot, sql))
+        connections.require_current_route(&route)?;
+        let engine = self.roster.require(&route.stored.engine)?;
+        let admitted = culprit_core::ResolvedSnapshot::open(&snapshot, self.roster(), engine)?;
+        let findings = lint_sql_in(&admitted, sql)?;
+        connections.require_current_route(&route)?;
+        Ok(findings)
     }
 
     /// Immutable internal identifier for a saved connection.

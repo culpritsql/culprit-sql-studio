@@ -36,15 +36,31 @@ pub(crate) struct Reports<'a> {
 impl Reports<'_> {
     /// Legacy timeline resolver. Named report readers use `try_reports_dir`.
     pub(crate) fn reports_dir(&self, name: &str) -> std::path::PathBuf {
-        match self.store.get_optional(name) {
-            Ok(Some(stored)) => self.paths.reports_dir(&stored.id),
-            _ => self.paths.reports_dir(name),
-        }
+        self.try_reports_dir(name).unwrap_or_else(|_| self.paths.removed_reports_dir().join(".unresolved"))
     }
 
     pub(crate) fn try_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
-        let stored = self.store.get_optional(name)?;
-        Ok(self.paths.reports_dir(stored.as_ref().map_or(name, |row| row.id.as_str())))
+        let saved = self.store.list()?;
+        if let Some((_, row)) = saved.iter().find(|(alias, _)| alias == name) {
+            return Ok(self.paths.reports_dir(&row.id));
+        }
+        self.unclaimed_reports_dir(name, &saved)
+    }
+
+    pub(crate) fn standalone_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
+        self.unclaimed_reports_dir(name, &self.store.list()?)
+    }
+
+    fn unclaimed_reports_dir(
+        &self,
+        name: &str,
+        saved: &[(String, crate::store::StoredConnection)],
+    ) -> Result<std::path::PathBuf> {
+        let key = crate::store::report_key(name);
+        if saved.iter().any(|(alias, row)| alias == name || crate::store::report_key(&row.id) == key) {
+            return Err(crate::store::connection_not_found(name));
+        }
+        Ok(self.paths.reports_dir(name))
     }
 
     pub(crate) async fn background<T: Send + 'static>(

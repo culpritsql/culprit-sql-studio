@@ -961,6 +961,36 @@ fn lint_cache_does_not_hide_disputed_report_ownership() {
     assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
 }
 
+#[test]
+fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let report = culprit_checks::analyze(snapshot);
+    let directory = ws.connection_reports_dir("pilot");
+    crate::reports::save(&directory, &report).unwrap();
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    let bytes = std::fs::read(&path).unwrap();
+    let mut foreign: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    foreign["snapshot"]["server"]["engine"] = serde_json::json!("mysql");
+    std::fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
+
+    let lint = || ws.lint_sql_for_connection("pilot", "ALTER TABLE orders DROP COLUMN status");
+    assert!(lint().is_err());
+    assert!(ws.lint_cache.lock().unwrap().is_none());
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(lint().is_ok());
+    assert!(ws.lint_cache.lock().unwrap().take().is_some());
+
+    let store = crate::store::Store::new(ws.paths());
+    crate::AFTER_LINT_LOAD.set(Some(Box::new(move || {
+        store.update("pilot", |row| row.id = "replacement".into()).unwrap();
+    })));
+    assert!(lint().is_err());
+    assert!(ws.lint_cache.lock().unwrap().is_none());
+}
+
 #[tokio::test]
 async fn stale_plan_grant_does_not_open_the_replacement_provider() {
     let home = tempfile::tempdir().unwrap();
@@ -1204,5 +1234,108 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
             &hidden,
             "replacement",
         );
+    }
+}
+
+#[test]
+fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let full = workspace(home.path(), &state);
+    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let sql = "DROP TABLE public.orders";
+    assert!(full.lint_sql_for_connection("offline", sql).unwrap().is_empty());
+    assert!(narrow.lint_sql_for_connection("offline", sql).unwrap().is_empty());
+    add_pilot(&full);
+    assert!(narrow.lint_sql_for_connection("pilot", sql).unwrap().is_empty());
+
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = "SELECT * FROM public.orders".into();
+    query.last_seen = None;
+    query.executions = query.executions.max(2.0);
+    let report = culprit_checks::analyze(snapshot);
+    let directory = full.paths().reports_dir("offline");
+    crate::reports::save(&directory, &report).unwrap();
+    let saved = crate::reports::load_snapshot(&directory.join(format!("{}.json", report.snapshot.id))).unwrap();
+    let expected = crate::lint_sql(&saved, sql);
+    assert!(!expected.is_empty());
+    let actual = full.lint_sql_for_connection("offline", sql).unwrap();
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+    assert_eq!(narrow.lint_sql_for_connection("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
+    assert!(full.lint_cache.lock().unwrap().is_none());
+}
+
+#[test]
+fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    add_pilot(&ws);
+    let id = ws.connection_id("pilot").unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    crate::reports::save(&ws.paths().reports_dir(&id), &culprit_checks::analyze(snapshot)).unwrap();
+
+    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    ws.store.update("pilot", |row| row.engine = Engine::Mysql).unwrap();
+    for ws in [ws, workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap())] {
+        assert_eq!(ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
+        assert_eq!(state.factories.load(Ordering::Acquire), 0);
+    }
+}
+
+#[test]
+fn lint_refuses_a_replacement_after_selecting_the_summary() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    crate::reports::save(&ws.connection_reports_dir("pilot"), &culprit_checks::analyze(snapshot)).unwrap();
+    let store = crate::store::Store::new(ws.paths());
+    let mut replacement = store.get("pilot").unwrap();
+    replacement.id = crate::store::new_connection_id();
+    crate::AFTER_LINT_SELECTION.set(Some(Box::new(move || {
+        store.insert_or_replace("pilot", replacement, true).unwrap();
+    })));
+    assert_same_refusal(
+        ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap_err(),
+        &culprit_core::SessionActionTarget::changed(),
+        "lint",
+    );
+}
+
+#[test]
+fn a_missing_alias_cannot_select_another_rows_report_key() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.store.update("pilot", |row| row.id = "orders".into()).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    crate::reports::save(&ws.connection_reports_dir("pilot"), &culprit_checks::analyze(snapshot)).unwrap();
+
+    assert!(ws.latest_report("pilot", None).unwrap().is_some());
+    assert_same_refusal(
+        ws.latest_report("orders", None).err().unwrap(),
+        &crate::store::connection_not_found("orders"),
+        "report",
+    );
+}
+
+#[test]
+fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let report = culprit_checks::analyze(snapshot);
+    let directory = ws.connection_reports_dir("pilot");
+    crate::reports::save(&directory, &report).unwrap();
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    std::fs::write(&path, b"{").unwrap();
+    let expected = crate::reports::decode_snapshot(&path).err().unwrap();
+    let excluding = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    for workspace in [ws, excluding] {
+        assert_same_refusal(workspace.lint_sql_for_connection("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
+        assert!(workspace.lint_cache.lock().unwrap().is_none());
     }
 }
