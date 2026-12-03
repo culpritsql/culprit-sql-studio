@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use culprit_core::{
-    AnalysisOrigin, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion, Report, Snapshot,
+    AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
+    EngineRefusal, OwnerVisitor, Report, Snapshot,
 };
 
 pub(crate) struct Input {
@@ -23,11 +24,44 @@ pub(crate) struct RetainedReplay {
 }
 
 impl RetainedReplay {
+    fn validate_binding(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
+        if self.collected.as_ref().is_some_and(|collected| !same_acquisition(collected, snapshot))
+            || self.collection.as_ref().is_some_and(|collection| collection.started_at != snapshot.taken_at)
+            || OwnerVisitor::walk(&self.recorded_changes, &mut |id| *id == snapshot.server.engine).is_err()
+        {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        self.validate_baselines(snapshot)
+    }
+
+    fn validate_baselines(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
+        let database = snapshot.database_identity();
+        let taken_at = crate::trends::epoch(&snapshot.taken_at);
+        for reference in self.index_age_baselines() {
+            let databases = reference.scan.database.iter().chain(reference.measurement.iter().map(|m| &m.database));
+            let historical = crate::trends::epoch(&reference.scan.taken_at)
+                .zip(taken_at)
+                .is_some_and(|(before, after)| before <= after)
+                && reference.scan.id.as_deref() != Some(snapshot.id.as_str());
+            if !historical || databases.into_iter().any(|basis| !basis.comparison(&database).allows_comparison()) {
+                return Err(EngineRefusal::InvalidSource.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn index_age_baselines(&self) -> impl Iterator<Item = &BaselineReference> {
+        self.baselines.iter().filter(|reference| reference.purpose == BaselinePurpose::IndexAge)
+    }
+
     fn admit(&self, roster: &culprit_core::Roster, engine: culprit_core::ResolvedEngine) -> culprit_core::Result<()> {
         if let Some(collected) = &self.collected {
             culprit_core::ResolvedSnapshot::open(collected, roster, engine)?;
         }
-        roster.admit_value(&(&self.collection, &self.baselines, &self.recorded_changes))?;
+        roster.admit_value(&(&self.collection, &self.recorded_changes))?;
+        for reference in self.index_age_baselines() {
+            roster.admit_value(reference)?;
+        }
         Ok(())
     }
 
@@ -35,8 +69,7 @@ impl RetainedReplay {
         if let Some(provenance) = &mut report.provenance {
             provenance.collection = self.collection;
             // Index-age evidence comes from historical events. The pipeline rebuilds other baselines from the input.
-            for reference in self.baselines.into_iter().filter(|r| r.purpose == culprit_core::BaselinePurpose::IndexAge)
-            {
+            for reference in self.baselines.into_iter().filter(|r| r.purpose == BaselinePurpose::IndexAge) {
                 if !provenance.baselines.contains(&reference) {
                     provenance.baselines.push(reference);
                 }
@@ -47,6 +80,17 @@ impl RetainedReplay {
             evidence.recorded_changes = self.recorded_changes;
         }
     }
+}
+
+fn same_acquisition(collected: &Snapshot, replay: &Snapshot) -> bool {
+    let collected_population = collected.options.as_ref().and_then(|o| o.workload_population.as_ref());
+    let replay_population = replay.options.as_ref().and_then(|o| o.workload_population.as_ref());
+    collected.id == replay.id
+        && collected.taken_at == replay.taken_at
+        && collected.identity_names_this_database()
+        && replay.identity_names_this_database()
+        && collected.database_identity() == replay.database_identity()
+        && collected_population == replay_population
 }
 
 impl From<Box<Snapshot>> for Input {
@@ -79,6 +123,14 @@ impl From<Report> for Input {
 }
 
 impl Input {
+    pub(crate) fn validate_retained_binding(&self) -> culprit_core::Result<()> {
+        self.retained.validate_binding(&self.snapshot)
+    }
+
+    pub(crate) fn validate_retained_baselines(&self) -> culprit_core::Result<()> {
+        self.retained.validate_baselines(&self.snapshot)
+    }
+
     pub(crate) fn retained(evidence: culprit_core::ReportEvidence) -> Self {
         let mut input = Self::from(evidence.input);
         input.retained.collected = evidence.collected;
@@ -114,6 +166,7 @@ pub(crate) fn admitted(
     roster: &culprit_core::Roster,
     engine: culprit_core::ResolvedEngine,
 ) -> culprit_core::Result<Report> {
+    input.validate_retained_binding()?;
     input.retained.admit(roster, engine)?;
     run_with(input, |snapshot| culprit_checks::analyze_admitted(snapshot, extra, roster, engine), |_, _| Ok(()))
         .map(|(report, ())| report)
@@ -149,6 +202,7 @@ pub(crate) fn shared_in(
     roster: &culprit_core::Roster,
     engine: culprit_core::ResolvedEngine,
 ) -> culprit_core::Result<Report> {
+    input.validate_retained_baselines()?;
     crate::reporting::require_plan_owners(&input.snapshot, roster)?;
     let snapshot = culprit_core::ResolvedSnapshot::open(&input.snapshot, roster, engine)?;
     let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
@@ -216,31 +270,34 @@ mod tests {
     use culprit_core::{BaselinePurpose, Engine, Roster, ScanReference};
 
     #[test]
-    fn admitted_replay_refuses_an_excluded_baseline_outside_both_snapshots() {
+    fn admitted_replay_refuses_a_foreign_baseline_outside_both_snapshots() {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
         let roster = Roster::new([Engine::Sqlite]).unwrap();
         let engine = roster.require(&Engine::Sqlite).unwrap();
-        let baseline = BaselineReference {
-            purpose: BaselinePurpose::IndexAge,
-            scan: ScanReference::of(&snapshot),
-            measurement: None,
-        };
+        let mut scan = ScanReference::of(&snapshot);
+        scan.id = Some("previous".into());
+        scan.taken_at = "2026-10-14T21:01:15Z".into();
+        let baseline = BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None };
         let mut input = Input::from(snapshot.clone());
         input.retained.collected = Some(Box::new(snapshot.clone()));
         input.retained.baselines.push(baseline.clone());
         let report = admitted(input, &[], &roster, engine).unwrap();
         assert!(report.provenance.unwrap().baselines.contains(&baseline));
 
-        let mut input = Input::from(snapshot.clone());
-        input.retained.collected = Some(Box::new(snapshot));
-        let mut excluded = baseline;
-        excluded.scan.database =
-            Some(culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.test", 3306, None));
-        input.retained.baselines.push(excluded);
-        let Err(error) = admitted(input, &[], &roster, engine) else {
-            panic!("excluded replay baseline must refuse");
-        };
-        assert_eq!(error.hint.as_deref(), Some("mysql"));
+        let other_database = culprit_core::DatabaseIdentity::file(Engine::Sqlite, "other.db", "/data/other.db".into());
+        let foreign_owner = culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.test", 3306, None);
+        let full = culprit_core::builtin_roster();
+        for (database, roster) in [(other_database, &full), (foreign_owner, &roster)] {
+            let mut input = Input::from(snapshot.clone());
+            input.retained.collected = Some(Box::new(snapshot.clone()));
+            let mut foreign = baseline.clone();
+            foreign.scan.database = Some(database);
+            input.retained.baselines.push(foreign);
+            let engine = roster.require(&Engine::Sqlite).unwrap();
+            let error = admitted(input, &[], roster, engine).unwrap_err();
+            assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+            assert!(error.hint.is_none());
+        }
     }
 
     #[test]
@@ -297,6 +354,7 @@ mod tests {
         let Err(error) = admitted(input, &[], &roster, engine) else {
             panic!("excluded native job history must refuse");
         };
-        assert_eq!(error.hint.as_deref(), Some("mssql"));
+        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        assert!(error.hint.is_none());
     }
 }

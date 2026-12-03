@@ -121,8 +121,14 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let (input, engine) = load_rebased_input(path, self.roster)?;
-        let (report, selected) = analysis::admitted_selection(input, self.checks, self.roster, engine, select)?;
+        let input = reports::load_analysis_input(path)?;
+        let retained_binding = input.validate_retained_binding();
+        let (input, engine) = rebase_input(path, input, self.roster)?;
+        let (report, selected) = analysis::admitted_selection(input, self.checks, self.roster, engine, |view| {
+            let selected = select(view)?;
+            retained_binding?;
+            Ok(selected)
+        })?;
         resolve_report(&report, self.roster)?;
         Ok((report, selected))
     }
@@ -199,6 +205,10 @@ impl Reports<'_> {
         };
         let previous_input = previous_file.as_deref().map(reports::load_analysis_input).transpose()?;
 
+        current.validate_retained_baselines()?;
+        if let Some(previous) = &previous_input {
+            previous.validate_retained_baselines()?;
+        }
         let (mut current, current_engine) = rebase_input(&current_path, current, self.roster)?;
         let (engine, plans) = scope(current_engine, self.roster);
         let unbased = current.snapshot.escalations_before.is_none();
@@ -327,7 +337,9 @@ impl Reports<'_> {
 }
 
 pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
-    let (input, engine) = load_rebased_input(path, roster)?;
+    let input = reports::load_analysis_input(path)?;
+    input.validate_retained_binding()?;
+    let (input, engine) = rebase_input(path, input, roster)?;
     analysis::admitted(input, checks, roster, engine)
 }
 
@@ -336,13 +348,6 @@ fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> R
         return Err(Error::not_found(t!("engine.reporting.no_report_id", id = report_id, name = name)));
     }
     Ok(directory.join(format!("{report_id}.json")))
-}
-
-fn load_rebased_input(
-    path: &std::path::Path,
-    roster: &Roster,
-) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
-    rebase_input(path, reports::load_analysis_input(path)?, roster)
 }
 
 fn rebase_input(

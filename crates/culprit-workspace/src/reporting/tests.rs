@@ -247,7 +247,7 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
         purpose: culprit_core::BaselinePurpose::IndexAge,
         scan: culprit_core::ScanReference {
             id: Some("previous".into()),
-            taken_at: "2026-11-01T10:00:00Z".into(),
+            taken_at: "2026-10-14T21:01:15Z".into(),
             database: Some(culprit_core::DatabaseIdentity::server(
                 culprit_core::Engine::Mysql,
                 "shop",
@@ -270,7 +270,8 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
         })
         .unwrap_err();
     assert!(selected.get());
-    assert_eq!(error.hint.as_deref(), Some("mysql"));
+    assert_eq!(error.message, t!("collection.invalid_source"));
+    assert!(error.hint.is_none());
 }
 
 #[test]
@@ -304,6 +305,103 @@ fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
     };
     assert_eq!(actual.message, t!("collection.invalid_source"));
     assert!(actual.hint.is_none());
+}
+
+#[test]
+fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_the_engine() {
+    use culprit_core::{DatabaseIdentity, Engine};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let excluded = Roster::new([Engine::Mysql]).unwrap();
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let query = collected.queries()[0].id.clone();
+    let mut report = culprit_checks::analyze(collected.clone());
+    let mut other_database = collected.clone();
+    other_database.identity =
+        Some(DatabaseIdentity::file(Engine::Sqlite, &collected.server.database, "/data/other.db".into()));
+    let mut other_scan = collected.clone();
+    other_scan.id = "different-scan".into();
+    let mut other_clock = collected.clone();
+    other_clock.taken_at = "2026-10-14T21:01:15Z".into();
+    let mut other_population = collected.clone();
+    other_population.options.get_or_insert_with(Default::default).workload_population =
+        Some(NativeIdentity::new("other-population"));
+    let foreign: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+    let directory = paths.reports_dir("shop");
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    for copy in [other_database, other_scan, other_clock, other_population, foreign] {
+        report.evidence.as_mut().unwrap().collected = Some(Box::new(copy));
+        reports::save(&directory, &report).unwrap();
+        for roster in [roster.as_ref(), &excluded] {
+            let error = crate::reading::open_in(&path, roster).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        }
+        let missing = Error::not_found("Missing fixture query");
+        let error = service.select_from_file(&path, |_| Err::<(), _>(missing.clone())).unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(missing).unwrap());
+        let error = service
+            .select_from_file(&path, |selection| {
+                assert_eq!(selection.contains_query(&query), Some(true));
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), expected);
+    }
+
+    report.evidence.as_mut().unwrap().collected = Some(Box::new(collected));
+    reports::save(&directory, &report).unwrap();
+    let excluded_owner = excluded.require(&Engine::Sqlite).err().unwrap();
+    let error = crate::reading::open_in(&path, &excluded).unwrap_err();
+    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded_owner).unwrap());
+}
+
+#[test]
+fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
+    use culprit_core::{BaselinePurpose, BaselineReference, ChangeEvent, EventKind, EventSource, ScanReference};
+
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path();
+    let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mut report = culprit_checks::analyze(collected.clone());
+    let provenance = report.provenance.as_mut().unwrap();
+    provenance.collection = Some(culprit_core::CollectionProvenance {
+        collector: culprit_core::ComponentVersion::package("fixture-collector", "1", None),
+        started_at: collected.taken_at.clone(),
+        completed_at: None,
+    });
+    let at = "2026-10-14T21:01:15Z";
+    let baseline = BaselineReference {
+        purpose: BaselinePurpose::IndexAge,
+        scan: ScanReference { id: Some("previous".into()), taken_at: at.into(), database: collected.identity.clone() },
+        measurement: None,
+    };
+    let mut superseded = baseline.clone();
+    superseded.purpose = BaselinePurpose::WorkloadTrend;
+    superseded.scan.database =
+        Some(culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mysql, "shop", "fixture.test", 3306, None));
+    provenance.baselines.extend([baseline.clone(), superseded.clone()]);
+    let change = ChangeEvent::new(EventKind::Table, EventSource::Database, "orders", at, "Fixture table changed");
+    let evidence = report.evidence.as_mut().unwrap();
+    evidence.recorded_changes.push(change.clone());
+    evidence.collected = Some(Box::new(collected));
+    reports::save(directory, &report).unwrap();
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    let narrow = Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+    let expected = serde_json::to_vec(&crate::reading::open(&path).unwrap()).unwrap();
+    let replayed = crate::reading::open_in(&path, &narrow).unwrap();
+    assert_eq!(serde_json::to_vec(&replayed).unwrap(), expected);
+    let evidence = replayed.evidence.unwrap();
+    assert!(evidence.collected.is_some());
+    assert_eq!(evidence.recorded_changes, [change]);
+    let provenance = replayed.provenance.unwrap();
+    assert!(provenance.collection.is_some());
+    assert!(provenance.baselines.contains(&baseline));
+    assert!(!provenance.baselines.contains(&superseded));
 }
 
 #[test]
