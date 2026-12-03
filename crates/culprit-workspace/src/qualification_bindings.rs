@@ -117,4 +117,36 @@ mod tests {
         let error = workspace.agent_read_if("shop", |_| true).err().unwrap();
         assert_eq!(error.message, invalid().message);
     }
+
+    #[test]
+    fn list_publication_separates_revision_failure_from_a_disputed_store_and_skips_revoked_rows() {
+        use crate::agent::AgentRouteReadError;
+        use std::sync::Arc;
+
+        let home = tempfile::tempdir().unwrap();
+        let workspace = Arc::new(crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())));
+        workspace
+            .add_connection(crate::NewConnection {
+                name: "shop".into(),
+                input: "postgres://reader@fixture.invalid/shop".into(),
+                auth: Some(culprit_core::AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+        let initial = workspace.agent_connection_snapshot().unwrap();
+        let source = initial.read_if("shop", |_| true).unwrap().unwrap();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = workspace.qualification_bindings.entries.write().unwrap();
+            panic!("test revision source failure");
+        }));
+        assert!(poisoned.is_err());
+        let visible = |_: &str, grant| grant != crate::AgentAccess::Off;
+        let final_snapshot = workspace.agent_connection_snapshot().unwrap();
+        assert!(matches!(final_snapshot.visible_grant(&source, visible), Err(AgentRouteReadError::Revision(_))));
+        workspace.set_agent_access("shop", crate::AgentAccess::Off).unwrap();
+        let final_snapshot = workspace.agent_connection_snapshot().unwrap();
+        assert!(final_snapshot.visible_grant(&source, visible).unwrap().is_none());
+        std::fs::write(workspace.paths().connections_file(), b"[invalid").unwrap();
+        assert!(matches!(source.checked_current_grant(), Err(AgentRouteReadError::Store(_))));
+    }
 }

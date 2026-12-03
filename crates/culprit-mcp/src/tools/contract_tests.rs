@@ -1368,6 +1368,84 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
 }
 
 #[tokio::test]
+async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
+    use culprit_core::{AuthKind, Engine, Report, Roster};
+    use culprit_workspace::{Workspace, reports};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    for change in ["off", "rename", "replace", "excluded"] {
+        let host = Host::new();
+        let original = host.standard_server_with_warehouse();
+        let roster = if change == "excluded" {
+            Roster::new([Engine::Postgres]).unwrap()
+        } else {
+            culprit_core::builtin_roster()
+        };
+        let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
+        let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
+        add_shop(&server);
+        ws.add_connection(NewConnection {
+            name: "spare".into(),
+            input: "postgres://reader@fixture.invalid/orders".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        for (alias, fixture, title) in [
+            ("shop", include_str!("../../../../fixtures/mssql-demo.report.json"), "First summary canary"),
+            ("spare", include_str!("../../../../fixtures/pg-demo.report.json"), "Second summary canary"),
+        ] {
+            let mut report: Report = serde_json::from_str(fixture).unwrap();
+            report.summary.headline = title.into();
+            report.summary.headline_message = None;
+            reports::save(&ws.connection_reports_dir(alias), &report).unwrap();
+        }
+        ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+        let hidden = server.handle("contract", "list_connections", Default::default()).await;
+        assert_eq!(body(&hidden)["connections"][0]["latest_scan"]["headline"], "Second summary canary");
+        assert_eq!(body(&hidden)["connections"].as_array().unwrap().len(), 1);
+        ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+        if change != "excluded" {
+            let visible = server.handle("contract", "list_connections", Default::default()).await;
+            assert_eq!(body(&visible)["connections"][0]["latest_scan"]["headline"], "First summary canary");
+        }
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = reads.clone();
+        server.saved_report_probe = Some(Arc::new(move || {
+            if counted.fetch_add(1, Ordering::SeqCst) != 1 {
+                return;
+            }
+            match change {
+                "off" | "excluded" => {
+                    ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+                }
+                "rename" => {
+                    ws.rename_connection("shop", "renamed").unwrap();
+                }
+                "replace" => {
+                    ws.replace_connection(NewConnection {
+                        name: "shop".into(),
+                        input: "Server=replacement.invalid;Database=shop".into(),
+                        engine: Some(Engine::Mssql),
+                        auth: Some(AuthKind::None),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                }
+                _ => unreachable!(),
+            }
+        }));
+        let published = server.handle("contract", "list_connections", Default::default()).await;
+        assert_eq!(reads.load(Ordering::SeqCst), 2, "{change}");
+        assert_eq!(published.is_error, hidden.is_error, "{change}");
+        assert_eq!(body(&published), body(&hidden), "{change}");
+    }
+}
+
+#[tokio::test]
 async fn list_connections_stops_publishing_a_row_revoked_after_summary_lookup() {
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();

@@ -364,6 +364,18 @@ impl AgentConnections {
             .map(|(name, row)| self.workspace.bind_agent_read(name, row.clone()))
             .collect()
     }
+
+    /// Decide whether a previously captured row may be published from this validated snapshot.
+    pub fn visible_grant(
+        &self,
+        source: &AgentRead<'_>,
+        visible: impl FnOnce(&str, AgentAccess) -> bool,
+    ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
+        if !std::ptr::eq(self.workspace.as_ref(), source.workspace) {
+            return Ok(None);
+        }
+        source.grant_on_rows(&self.rows, visible)
+    }
 }
 
 /// A store read failure is independent of route qualification and of the requested operation.

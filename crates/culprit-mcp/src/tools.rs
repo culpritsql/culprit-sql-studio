@@ -1175,20 +1175,31 @@ impl CulpritMcp {
     }
 
     fn list_connections(&self, connections: &AgentConnections) -> Result<Value> {
-        let visible = connections
+        let sources = connections
             .visible_reads(|name, access| self.grant_visible(name, access))
-            .map_err(|_| self.store_unavailable())?;
+            .map_err(|_| crate::store_unavailable_error())?;
+        let captured = sources
+            .into_iter()
+            .map(|source| {
+                let latest = source.metadata().latest_scan(&self.ws);
+                #[cfg(test)]
+                if let Some(probe) = &self.saved_report_probe {
+                    probe();
+                }
+                (source, latest)
+            })
+            .collect::<Vec<_>>();
+
+        let publication = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         let mut connections = Vec::new();
-        for source in visible {
-            let captured = source.metadata();
-            self.roster().require(&captured.engine)?;
-            let latest = captured.latest_scan(&self.ws);
-            #[cfg(test)]
-            if let Some(probe) = &self.saved_report_probe {
-                probe();
-            }
-            let current = source.current_grant().map_err(|_| self.store_unavailable())?;
-            let Some(c) = current.filter(|row| self.grant_visible(&row.name, row.agent_access)) else { continue };
+        for (source, latest) in captured {
+            let Some(c) = publication
+                .visible_grant(&source, |name, access| self.grant_visible(name, access))
+                .map_err(|_| crate::store_unavailable_error())?
+            else {
+                continue;
+            };
+            self.roster().require(&c.engine)?;
             connections.push(json!({
                 "name": c.name,
                 "engine": c.engine,
