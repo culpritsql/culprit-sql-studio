@@ -16,7 +16,7 @@ pub fn replica_lag_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     ReplicaLagCheck: replica_lag_info, select = roster,
-    decide = lagging,
+    decide = lagging, policy = admitted,
     render = replica_lag_finding,
     case<'s> = Lagging<'s>,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
@@ -78,7 +78,7 @@ fn lag_words(lag: Lag) -> String {
 
 /// Native replication states and slot retention points; inactivity alone does not establish abandonment.
 pub enum Lagging<'s> {
-    Replica { replica: &'s Replica, status: ReplicaStatus },
+    Replica { replica: &'s Replica, status: ReplicaStatus, kind: culprit_core::engines::ReplicaLagKind },
     Slot(InactiveSlot<'s>),
     LostSlot(&'s Replica),
 }
@@ -98,14 +98,18 @@ pub struct InactiveSlot<'s> {
     actionability: culprit_core::Actionability,
 }
 
-fn lagging(snapshot: &Snapshot) -> Vec<Lagging<'_>> {
+fn lagging(snapshot: &Snapshot, access: EngineAccess) -> Vec<Lagging<'_>> {
     let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
     p.replicas
         .iter()
         .filter_map(|r| match r.role {
             ReplicaRole::Slot if r.wal_status.as_deref() == Some("lost") => Some(Lagging::LostSlot(r)),
             ReplicaRole::Slot => inactive_slot(snapshot, r).map(Lagging::Slot),
-            _ => stopped_or_behind(snapshot, r).map(|status| Lagging::Replica { replica: r, status }),
+            _ => stopped_or_behind(snapshot, r).map(|status| Lagging::Replica {
+                replica: r,
+                status,
+                kind: access.profile().replica_lag_kind(),
+            }),
         })
         .collect()
 }
@@ -149,15 +153,19 @@ fn inactive_slot<'s>(snapshot: &Snapshot, r: &'s Replica) -> Option<InactiveSlot
 
 fn replica_lag_finding(snapshot: &Snapshot, lagging: Lagging<'_>) -> Finding {
     match lagging {
-        Lagging::Replica { replica, status } => replica_finding(snapshot, replica, status),
+        Lagging::Replica { replica, status, kind } => replica_finding(snapshot, replica, status, kind),
         Lagging::Slot(slot) => slot_finding(slot),
         Lagging::LostSlot(slot) => lost_slot_finding(slot),
     }
 }
 
 /// A replica, a logical consumer or this server, stopped or behind.
-fn replica_finding(snapshot: &Snapshot, r: &Replica, status: ReplicaStatus) -> Finding {
-    let lag_kind = snapshot.server.engine.spec().replica_lag_kind();
+fn replica_finding(
+    _snapshot: &Snapshot,
+    r: &Replica,
+    status: ReplicaStatus,
+    lag_kind: culprit_core::engines::ReplicaLagKind,
+) -> Finding {
     let pg = lag_kind == culprit_core::engines::ReplicaLagKind::WalSlots;
     let mysql = lag_kind == culprit_core::engines::ReplicaLagKind::BinlogRelay;
     let consumer = r.is_logical();

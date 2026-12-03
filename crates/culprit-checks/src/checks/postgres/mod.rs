@@ -12,8 +12,11 @@ pub(crate) mod stale_stats;
 pub(crate) mod table_bloat;
 pub(crate) mod xid_age;
 
-pub(crate) fn config_cases(s: &culprit_core::Snapshot) -> Vec<crate::checks::config::ConfigCase<'_>> {
-    if s.server.engine == culprit_core::Engine::Postgres {
+pub(crate) fn config_cases(
+    s: &culprit_core::Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Vec<crate::checks::config::ConfigCase<'_>> {
+    if access.id() == culprit_core::Engine::Postgres {
         config::decide(s).into_iter().map(crate::checks::config::ConfigCase::Postgres).collect()
     } else {
         Vec::new()

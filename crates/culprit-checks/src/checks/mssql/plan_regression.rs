@@ -17,7 +17,7 @@ pub fn plan_regression_info() -> CheckInfo {
 
 check!(
     PlanRegressionCheck: plan_regression_info,
-    decide = plan_regressions,
+    decide = plan_regressions_in, policy = admitted,
     render = plan_regression_finding,
     case<'s> = PlanRegression<'s>,
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
@@ -104,9 +104,16 @@ pub struct PlanRegression<'s> {
 }
 
 /// The statements whose plan was replaced by a much slower one that is a real part of the workload.
-fn plan_regressions(snapshot: &Snapshot) -> Vec<PlanRegression<'_>> {
+fn plan_regressions_in(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<PlanRegression<'_>> {
+    plan_regressions(snapshot, app_queries_in(snapshot, access))
+}
+
+fn plan_regressions<'s>(
+    snapshot: &'s Snapshot,
+    queries: impl Iterator<Item = &'s QueryStat>,
+) -> Vec<PlanRegression<'s>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
-    app_queries(snapshot)
+    queries
         .filter_map(|q| {
             let (best, latest) = replaced_plan(q)?;
             let impact = query_impact(snapshot, &[q])?;
@@ -295,7 +302,7 @@ fn plan_change_sentence(regression: &PlanRegression<'_>, told_elsewhere: Option<
 /// The plan change of `query` as a finding that takes it in says it, naming the statement where that finding is about
 /// several (`named`), where this scan shows one.
 pub(crate) fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
-    let regression = plan_regressions(snapshot).into_iter().find(|r| r.query.id == query)?;
+    let regression = plan_regressions(snapshot, app_queries(snapshot)).into_iter().find(|r| r.query.id == query)?;
     Some(plan_change_sentence(&regression, Some(named)))
 }
 

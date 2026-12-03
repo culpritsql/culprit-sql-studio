@@ -5,7 +5,7 @@ use crate::evidence::Requirement as Evidence;
 #[cfg(test)]
 pub(crate) use culprit_core::index_filter::same_literal;
 pub(crate) use culprit_core::index_filter::{compared_to, filter_equalities, is_literal};
-use culprit_core::t;
+use culprit_core::{EngineAccess, t};
 
 mod candidates;
 mod parameterized;
@@ -38,7 +38,7 @@ pub fn missing_index_info() -> CheckInfo {
 
 check!(
     MissingIndexCheck: missing_index_info,
-    decide = missing_indexes,
+    decide = missing_indexes, policy = admitted,
     render = missing_index_finding,
     case<'s> = IndexRequest<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Source(culprit_core::source_id::MISSING_INDEXES)],
@@ -53,6 +53,7 @@ pub enum IndexRequest<'s> {
 
 /// An optimizer request, and what its finding concludes.
 pub struct Request<'s> {
+    access: EngineAccess,
     c: Candidate,
     /// The window's queries that asked for it.
     linked: Vec<&'s QueryStat>,
@@ -89,16 +90,21 @@ enum Shape<'s> {
     Advice { large: Option<LargeIncludes>, wide: Option<usize>, remedy: Remedy<'s> },
 }
 
-fn missing_indexes(snapshot: &Snapshot) -> Vec<IndexRequest<'_>> {
+fn missing_indexes(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexRequest<'_>> {
     let queries = snapshot.queries();
-    merge_candidates(snapshot).into_iter().map(|c| decide(snapshot, queries, c)).collect()
+    merge_candidates(snapshot).into_iter().map(|c| decide(snapshot, access, queries, c)).collect()
 }
 
-fn decide<'s>(snapshot: &'s Snapshot, queries: &'s [QueryStat], mut c: Candidate) -> IndexRequest<'s> {
+fn decide<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    queries: &'s [QueryStat],
+    mut c: Candidate,
+) -> IndexRequest<'s> {
     let keys = c.keys();
     let linked = asking_queries(queries, &c);
     if let Some(miss) = parameterized_filter(snapshot, &c, &linked) {
-        return IndexRequest::Literal(literal_filter(snapshot, c, linked, miss));
+        return IndexRequest::Literal(literal_filter(snapshot, access, c, linked, miss));
     }
     let rows = snapshot.table(&c.schema, &c.table).and_then(|t| t.rows);
     let lookups = c.seeks + c.scans;
@@ -174,6 +180,7 @@ fn decide<'s>(snapshot: &'s Snapshot, queries: &'s [QueryStat], mut c: Candidate
         Shape::Advice { large, wide, remedy }
     };
     IndexRequest::Request(Request {
+        access,
         c,
         linked,
         rows,
@@ -241,7 +248,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
             table = &table_name,
             keys = &key_text,
             lookups = format::count(lookups),
-            since = since_phrase(snapshot)
+            since = since_phrase_in(snapshot, r.access)
         ),
         t!(
             "check.missing_index.summary.reads_more",
@@ -322,7 +329,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
                 when = crate::queries::when_phrase(&a.last),
                 window = a.window(snapshot),
                 lookups = format::count(lookups),
-                since = since_phrase(snapshot)
+                since = since_phrase_in(snapshot, r.access)
             );
             f.impact.db_time_share = None;
             f.impact.time_ms_per_day = None;

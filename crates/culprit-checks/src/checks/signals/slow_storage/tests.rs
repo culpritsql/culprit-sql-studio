@@ -1,4 +1,8 @@
 use super::*;
+
+fn slow_files(snapshot: &Snapshot) -> Vec<SlowFiles> {
+    super::slow_files(snapshot, crate::signals::test_access(snapshot))
+}
 use culprit_core::{CheckEvidence, FileIoContext, FileWriteOperation, IoAccounting, SourceOutcome, SourceState};
 
 fn file(name: &str) -> FileIo {

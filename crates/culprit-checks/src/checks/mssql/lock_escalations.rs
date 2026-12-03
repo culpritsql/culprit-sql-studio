@@ -26,7 +26,7 @@ pub fn lock_escalations_info() -> CheckInfo {
 
 check!(
     LockEscalationsCheck: lock_escalations_info,
-    decide = escalated_tables,
+    decide = escalated_tables, policy = admitted,
     render = lock_escalations_finding,
     case<'s> = EscalatedTable<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::INDEX_CONTENTION)],
@@ -128,6 +128,7 @@ pub enum CountedFor {
 
 /// A table whose row or page locks SQL Server escalated to a lock on the whole table, and what the counters establish.
 pub struct EscalatedTable<'s> {
+    access: EngineAccess,
     schema: String,
     table: String,
     counts: TableEscalations,
@@ -171,7 +172,7 @@ fn rows_per_run(q: &QueryStat) -> Option<f64> {
     q.rows.map(|r| per_run(r, q.executions))
 }
 
-fn escalated_tables(snapshot: &Snapshot) -> Vec<EscalatedTable<'_>> {
+fn escalated_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<EscalatedTable<'_>> {
     let mut by_table: BTreeMap<(String, String), TableEscalations> = BTreeMap::new();
     for i in &snapshot.indexes {
         let Some(c) = i.contention.as_ref() else { continue };
@@ -235,7 +236,7 @@ fn escalated_tables(snapshot: &Snapshot) -> Vec<EscalatedTable<'_>> {
             // per run are the likely ones. Writes to it, not statements that only read it (an INSERT elsewhere that
             // checks it in an EXISTS takes no locks on it to escalate).
             let mut writes: Vec<&QueryStat> =
-                app_queries(snapshot).filter(|q| writes_table(q, Engine::Mssql, &schema, &table)).collect();
+                app_queries_in(snapshot, access).filter(|q| writes_table(q, Engine::Mssql, &schema, &table)).collect();
             writes.sort_by(|a, b| {
                 rows_per_run(b)
                     .unwrap_or(0.0)
@@ -246,7 +247,7 @@ fn escalated_tables(snapshot: &Snapshot) -> Vec<EscalatedTable<'_>> {
             // With no write to it in the query history, a read can be the one: its reads that return the most rows a
             // run, those known to keep their row locks first.
             let mut reads: Vec<(&QueryStat, Option<KeepsLocks>)> = if writes.is_empty() && !historical {
-                queries_touching(snapshot, &schema, &table)
+                queries_touching_in(snapshot, &schema, &table, access.grammar())
                     .into_iter()
                     .filter(|q| !is_monitoring_query(q) && is_read(q))
                     .map(|q| (q, keeps_row_locks(q, &schema, &table, rcsi)))
@@ -269,7 +270,7 @@ fn escalated_tables(snapshot: &Snapshot) -> Vec<EscalatedTable<'_>> {
                             && !crate::indexes::fk_is_indexed(snapshot, fk)
                     })
                     .map(|fk| {
-                        let mut parent_writes: Vec<&QueryStat> = app_queries(snapshot)
+                        let mut parent_writes: Vec<&QueryStat> = app_queries_in(snapshot, access)
                             .filter(|q| writes_table(q, Engine::Mssql, &fk.ref_schema, &fk.ref_table))
                             .collect();
                         parent_writes.sort_by(|a, b| {
@@ -323,6 +324,7 @@ fn escalated_tables(snapshot: &Snapshot) -> Vec<EscalatedTable<'_>> {
                     }
                 });
             EscalatedTable {
+                access,
                 schema,
                 table,
                 counts,
@@ -573,7 +575,7 @@ fn lock_escalations_finding(snapshot: &Snapshot, e: EscalatedTable<'_>) -> Findi
         ));
         f.metrics.push(Metric::said(key!("check.lock_escalations.metric.time_waiting"), t.lock_wait_ms, Unit::Ms));
     }
-    let target = qualified(Engine::Mssql, &schema, &table);
+    let target = e.access.profile().dialect().qualified(&[&schema, &table]);
     let session = escalation_session_sql(&snapshot.server.database, azure);
     // The loop in the likeliest statement's own verb: a delete or an update; anything else is the reader's to batch.
     let lp = match e.bulk {

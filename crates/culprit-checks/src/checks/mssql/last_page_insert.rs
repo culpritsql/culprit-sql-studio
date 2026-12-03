@@ -20,13 +20,14 @@ pub fn last_page_insert_info() -> CheckInfo {
 
 check!(
     LastPageInsertCheck: last_page_insert_info,
-    decide = index_latch_waits,
+    decide = index_latch_waits, policy = admitted,
     render = index_latch_finding,
     case<'s> = IndexLatchWaits<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Source(culprit_core::source_id::INDEX_CONTENTION)],
 );
 
 pub struct IndexLatchWaits<'s> {
+    access: EngineAccess,
     index: &'s IndexStat,
     contention: &'s IndexContention,
     explanation: LatchExplanation<'s>,
@@ -46,7 +47,7 @@ pub enum CounterAge {
     Unknown,
 }
 
-fn index_latch_waits(snapshot: &Snapshot) -> Vec<IndexLatchWaits<'_>> {
+fn index_latch_waits(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexLatchWaits<'_>> {
     snapshot
         .indexes
         .iter()
@@ -71,6 +72,7 @@ fn index_latch_waits(snapshot: &Snapshot) -> Vec<IndexLatchWaits<'_>> {
                 None => CounterAge::Unknown,
             });
             Some(IndexLatchWaits {
+                access,
                 index,
                 contention,
                 explanation,
@@ -114,12 +116,12 @@ fn index_latch_finding(snapshot: &Snapshot, latch: IndexLatchWaits<'_>) -> Findi
     match latch.history {
         Some(CounterAge::Short) => finding.caveats.push(t!(
             "check.last_page_insert.caveat.short",
-            engine = engine_name(snapshot),
+            engine = engine_name(snapshot, latch.access),
             since = culprit_core::span_words(counter_days_since(snapshot, &contention.reset).unwrap_or(0.0) * 24.0)
         )),
-        Some(CounterAge::Unknown) => {
-            finding.caveats.push(t!("check.last_page_insert.caveat.unknown", engine = engine_name(snapshot)))
-        }
+        Some(CounterAge::Unknown) => finding
+            .caveats
+            .push(t!("check.last_page_insert.caveat.unknown", engine = engine_name(snapshot, latch.access))),
         None => {}
     }
     severity_score(&mut finding);

@@ -17,7 +17,7 @@ pub fn internal_retries_info() -> CheckInfo {
         description: t!("check.internal_retries.info.description"),
     }
 }
-check!(InternalRetriesCheck: internal_retries_info, decide = frequent_retries, render = render, case<'s> = RetriedStatement<'s>, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
+check!(InternalRetriesCheck: internal_retries_info, decide = frequent_retries, policy = admitted, render = render, case<'s> = RetriedStatement<'s>, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
 pub struct RetriedStatement<'a> {
     query: &'a QueryStat,
@@ -27,9 +27,9 @@ pub struct RetriedStatement<'a> {
     node: String,
 }
 
-fn frequent_retries(snapshot: &Snapshot) -> Vec<RetriedStatement<'_>> {
-    let native = culprit_core::native_spec(snapshot.server.engine);
-    app_queries(snapshot)
+fn frequent_retries(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<RetriedStatement<'_>> {
+    let native = culprit_core::native_spec(access.id());
+    app_queries_in(snapshot, access)
         .filter_map(|query| {
             let (member, reasons) = native.query_retries(query)?;
             let retries: u64 = reasons.total.as_deref()?.parse().ok()?;
@@ -113,12 +113,16 @@ mod tests {
             });
             let mut snapshot = crate::waits::snapshot_with(Engine::Yugabyte);
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
-            assert_eq!(!frequent_retries(&snapshot).is_empty(), expected, "{calls} / {total:?}");
+            assert_eq!(
+                !frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty(),
+                expected,
+                "{calls} / {total:?}"
+            );
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;
-            assert!(frequent_retries(&snapshot).is_empty());
+            assert!(frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty());
             snapshot.workload.as_mut().unwrap().queries = vec![query.clone()];
             snapshot.server.engine = Engine::Postgres;
-            assert!(frequent_retries(&snapshot).is_empty());
+            assert!(frequent_retries(&snapshot, crate::signals::test_access(&snapshot)).is_empty());
         }
     }
 }

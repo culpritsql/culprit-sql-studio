@@ -6,20 +6,20 @@ use culprit_core::FileScope;
 use culprit_core::signals::FileReference;
 use std::collections::BTreeSet;
 
-pub fn slow_storage_info() -> CheckInfo {
+pub fn slow_storage_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "slow-storage".into(),
         title: t!("check.slow_storage.info.title"),
         category: Category::Configuration,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.slow_storage.info.description"),
     }
 }
 
 check!(
-    SlowStorageCheck: slow_storage_info,
-    decide = slow_files,
+    SlowStorageCheck: slow_storage_info, select = roster,
+    decide = slow_files, policy = admitted,
     render = slow_storage_finding,
     case<'s> = SlowFiles,
     evidence = &[Evidence::Pressure { signal: None, timed_files: true, complete: true }],
@@ -142,10 +142,10 @@ pub enum FileLabel {
     Files(FileKind),
 }
 
-pub(super) fn file_label(snapshot: &Snapshot, g: &FileGroup) -> FileLabel {
+pub(super) fn file_label(access: EngineAccess, g: &FileGroup) -> FileLabel {
     use culprit_core::engines::StorageFileGrouping;
     let one = (g.files.len() == 1).then(|| g.files[0].name.clone());
-    match (snapshot.server.engine.spec().storage_file_grouping(), g.kind, g.database.as_deref()) {
+    match (access.profile().storage_file_grouping(), g.kind, g.database.as_deref()) {
         (StorageFileGrouping::MssqlDatabaseFiles, _, Some("tempdb")) => FileLabel::Tempdb,
         (StorageFileGrouping::MssqlDatabaseFiles, FileKind::Log, Some(db)) => FileLabel::Log(db.into()),
         (StorageFileGrouping::MssqlDatabaseFiles, _, Some(db)) => match one {
@@ -244,7 +244,7 @@ pub struct SlowFiles {
     host: StorageHost,
 }
 
-fn slow_files(snapshot: &Snapshot) -> Vec<SlowFiles> {
+fn slow_files(snapshot: &Snapshot, access: EngineAccess) -> Vec<SlowFiles> {
     let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
     let host = match snapshot.server.platform() {
         Some(culprit_core::Platform::AzureSqlDatabase) => StorageHost::AzureSqlDatabase,
@@ -284,7 +284,7 @@ fn slow_files(snapshot: &Snapshot) -> Vec<SlowFiles> {
                 Severity::Medium
             };
             Some(SlowFiles {
-                label: file_label(snapshot, &g),
+                label: file_label(access, &g),
                 files: g.files.iter().map(|f| (*f).clone()).collect(),
                 references,
                 key,

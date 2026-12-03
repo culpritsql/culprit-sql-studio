@@ -7,9 +7,9 @@ pub(crate) use std::collections::BTreeMap;
 
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, Engine, FileIo, FileKind, Finding, Fix,
-    IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot, SubjectKind,
-    TableStat, Unit, format, key, signals::plan_row_bytes, t,
+    Category, Check, CheckInfo, Confidence, ConstraintIssue, ConstraintKind, Engine, EngineAccess, FileIo, FileKind,
+    Finding, Fix, IndexStat, Metric, QueryRef, QueryStat, Replica, ReplicaCondition, ReplicaRole, Severity, Snapshot,
+    SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
 };
 
 mod big_result;
@@ -106,8 +106,14 @@ pub(crate) fn event_session_drop(name: &str, azure_sql_database: bool) -> String
     format!("-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION {name} ON {scope};")
 }
 
-pub(crate) fn engine_name(snapshot: &Snapshot) -> &'static str {
-    snapshot.server.name()
+pub(crate) fn engine_name(snapshot: &Snapshot, access: EngineAccess) -> &'static str {
+    let profile = access.profile();
+    profile.product(&snapshot.server.product).map_or_else(|| profile.label(), |product| product.label)
+}
+
+#[cfg(test)]
+pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
+    EngineAccess::admitted(culprit_core::builtin_roster().require(&snapshot.server.engine).unwrap())
 }
 
 /// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words
@@ -275,23 +281,34 @@ pub(crate) fn per_run(total: f64, runs: f64) -> f64 {
 
 /// Whether the workload window's start is only a lower bound: pg_stat_statements before PostgreSQL 14 keeps no reset
 /// time, so the window is dated from the server's start, but the counts survive a clean restart and may be far older.
-pub(crate) fn window_start_unknown(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine.spec().workload_window_start_is_exact_reset()
+pub(crate) fn window_start_unknown(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
+    profile.workload_window_start_is_exact_reset()
         && !culprit_core::version_at_least(&snapshot.server.version, [14, 0, 0])
         && snapshot.workload.as_ref().is_some_and(|w| !w.is_windowed())
 }
 
 /// [`at_least_per_day_of`] for statement `q`'s `total` (at the rate it ran while it ran: a burst on its own total),
 /// false where the window's start is unknown (see [`window_start_unknown`]).
-pub(crate) fn window_at_least(snapshot: &Snapshot, q: &QueryStat, total: f64, per_day: f64) -> bool {
-    !window_start_unknown(snapshot) && at_least_per_day_of(snapshot, q, total, per_day)
+pub(crate) fn window_at_least(
+    snapshot: &Snapshot,
+    profile: &culprit_core::Profile,
+    q: &QueryStat,
+    total: f64,
+    per_day: f64,
+) -> bool {
+    !window_start_unknown(snapshot, profile) && at_least_per_day_of(snapshot, q, total, per_day)
 }
 
 /// [`window_at_least`] for the runs of several statements together, each at the pace it ran
 /// ([`culprit_core::Workload::rate_per_day_of`]): a burst on its own total.
-pub(crate) fn runs_at_least(snapshot: &Snapshot, queries: &[&QueryStat], per_day: f64) -> bool {
+pub(crate) fn runs_at_least(
+    snapshot: &Snapshot,
+    profile: &culprit_core::Profile,
+    queries: &[&QueryStat],
+    per_day: f64,
+) -> bool {
     let Some(w) = snapshot.workload.as_ref() else { return false };
-    if window_start_unknown(snapshot) || w.window_unknown() {
+    if window_start_unknown(snapshot, profile) || w.window_unknown() {
         return false;
     }
     let runs: f64 = queries.iter().map(|q| q.executions).sum();
@@ -303,8 +320,13 @@ pub(crate) fn runs_at_least(snapshot: &Snapshot, queries: &[&QueryStat], per_day
 /// [`rate_per_day_of`] statement `q`'s `value` for a threshold (a burst's own total, never extrapolated to a day),
 /// `None` where the window's start is unknown (see [`window_start_unknown`]): a window that may be days too short
 /// would make the rate days too high.
-pub(crate) fn window_rate_per_day(snapshot: &Snapshot, q: &QueryStat, value: f64) -> Option<f64> {
-    if window_start_unknown(snapshot) {
+pub(crate) fn window_rate_per_day(
+    snapshot: &Snapshot,
+    profile: &culprit_core::Profile,
+    q: &QueryStat,
+    value: f64,
+) -> Option<f64> {
+    if window_start_unknown(snapshot, profile) {
         return None;
     }
     rate_per_day_of(snapshot, &[q], value)

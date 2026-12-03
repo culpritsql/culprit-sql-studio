@@ -16,7 +16,7 @@ pub fn big_result_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     BigResultCheck: big_result_info, select = roster,
-    decide = big_results,
+    decide = big_results, policy = admitted,
     render = big_result_finding,
     case<'s> = BigResult<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Rows)],
@@ -49,8 +49,8 @@ pub struct BigResult<'s> {
     severity: Severity,
 }
 
-fn big_results(snapshot: &Snapshot) -> Vec<BigResult<'_>> {
-    let mut cases: Vec<(BigResult<'_>, f64)> = app_queries(snapshot)
+fn big_results(snapshot: &Snapshot, access: EngineAccess) -> Vec<BigResult<'_>> {
+    let mut cases: Vec<(BigResult<'_>, f64)> = app_queries_in(snapshot, access)
         .filter(|q| returns_rows(q) && q.executions >= 20.0)
         .filter_map(|q| {
             let rows = per_run(q.rows?, q.executions);
@@ -60,7 +60,9 @@ fn big_results(snapshot: &Snapshot) -> Vec<BigResult<'_>> {
             let export = looks_like_export(snapshot, q);
             let severity = if export {
                 Severity::Low
-            } else if rows >= 100_000.0 || window_at_least(snapshot, q, q.rows.unwrap_or(0.0), 100_000_000.0) {
+            } else if rows >= 100_000.0
+                || window_at_least(snapshot, access.profile(), q, q.rows.unwrap_or(0.0), 100_000_000.0)
+            {
                 Severity::Medium
             } else {
                 Severity::Low

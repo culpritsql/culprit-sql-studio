@@ -16,7 +16,7 @@ pub fn table_bloat_info() -> CheckInfo {
 
 check!(
     TableBloatCheck: table_bloat_info,
-    decide = table_bloat,
+    decide = table_bloat, policy = admitted,
     render = table_bloat_finding,
     case<'s> = TableBloat<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Bloat)],
@@ -94,7 +94,7 @@ pub struct BrinCandidate<'s> {
     severity: Severity,
 }
 
-fn table_bloat(snapshot: &Snapshot) -> Vec<TableBloat<'_>> {
+fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>> {
     let mut bloated: Vec<Bloated<'_>> = snapshot
         .tables
         .iter()
@@ -116,8 +116,8 @@ fn table_bloat(snapshot: &Snapshot) -> Vec<TableBloat<'_>> {
     bloated.truncate(5);
     let mut cases: Vec<TableBloat<'_>> = bloated.into_iter().map(TableBloat::Bloated).collect();
     cases.extend(default_partitions(snapshot).into_iter().map(TableBloat::DefaultPartition));
-    cases.extend(expiring_partitions(snapshot).into_iter().map(TableBloat::Expiring));
-    cases.extend(brin_opportunities(snapshot).into_iter().map(TableBloat::Brin));
+    cases.extend(expiring_partitions(snapshot, access).into_iter().map(TableBloat::Expiring));
+    cases.extend(brin_opportunities(snapshot, access).into_iter().map(TableBloat::Brin));
     cases.sort_by(|a, b| base_score(b.severity()).total_cmp(&base_score(a.severity())));
     cases
 }
@@ -180,8 +180,8 @@ fn bloated_finding(b: Bloated<'_>) -> Finding {
 
 /// The range-partitioned tables whose last partition ends, or ended, within a week. sequence-capacity reports them on
 /// engines table-bloat doesn't run on.
-pub(crate) fn expiring_partitions(snapshot: &Snapshot) -> Vec<ExpiringPartition> {
-    if snapshot.server.engine.spec().partition_tail() != culprit_core::engines::PartitionTail::FromCatalog {
+pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> Vec<ExpiringPartition> {
+    if access.profile().partition_tail() != culprit_core::engines::PartitionTail::FromCatalog {
         return Vec::new();
     }
     let Some(now_epoch) = parse_epoch_seconds(&snapshot.taken_at) else {
@@ -400,8 +400,8 @@ fn default_partition_finding(d: DefaultPartition<'_>) -> Finding {
     f
 }
 
-fn brin_opportunities(snapshot: &Snapshot) -> Vec<BrinCandidate<'_>> {
-    if snapshot.server.engine != Engine::Postgres {
+fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCandidate<'_>> {
+    if access.id() != Engine::Postgres {
         return Vec::new();
     }
     let mut out = Vec::new();

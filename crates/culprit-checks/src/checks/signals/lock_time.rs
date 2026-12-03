@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::telemetry::WaitClass;
 
-pub fn lock_time_info() -> CheckInfo {
+pub fn lock_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "lock-time".into(),
         title: t!("check.lock_time.info.title"),
         category: Category::Queries,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.lock_time.info.description"),
     }
 }
 
 check!(
-    LockTimeCheck: lock_time_info,
+    LockTimeCheck: lock_time_info, select = roster,
     decide = lock_waits_in, policy = admitted,
     render = lock_time_finding,
     case<'s> = LockWait<'s>,
@@ -40,10 +40,6 @@ pub(super) fn times_out_on_locks(q: &QueryStat) -> bool {
 /// demo's GROUP BY over a million rows a run showed 49,963.3 ms of lock in 49,963.9 ms, and 9.6 ms in a scan with the
 /// slow log off. Where long_query_time was lower for part of the window, the same shows as a statement that examines
 /// thousands of rows a run in almost no time besides its lock wait. Its lock time says nothing then.
-pub(crate) fn lock_time_counts_the_run(snapshot: &Snapshot, q: &QueryStat) -> bool {
-    lock_time_counts_the_run_for(snapshot, q, snapshot.server.product_descriptor())
-}
-
 pub(crate) fn lock_time_counts_the_run_in(
     snapshot: &Snapshot,
     q: &QueryStat,
@@ -123,7 +119,7 @@ fn lock_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec
                 ranking_score: score_for_share(comparison).max(base_score(severity)),
                 no_rate: daily_ms.is_none(),
                 complete: query.measured_wait_ms(WaitClass::Lock).is_some(),
-                versioning_candidate: crate::config::read_committed_snapshot_off(snapshot)
+                versioning_candidate: crate::config::read_committed_snapshot_off(snapshot, engine.id())
                     && crate::config::row_versioning_candidate(query),
             })
         })

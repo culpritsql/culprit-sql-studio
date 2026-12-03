@@ -120,10 +120,10 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
-    let name = snapshot.server.name();
+pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
+    let name = crate::signals::engine_name(snapshot, access);
     match case {
-        Case::BufferPool { pool, data, hit, reads } => buffer_pool_finding(snapshot, pool, data, hit, reads),
+        Case::BufferPool { pool, data, hit, reads } => buffer_pool_finding(snapshot, access, pool, data, hit, reads),
         Case::SlowQueryLog { lower_already, output } => {
             let mut changes = vec![("slow_query_log", "ON")];
             if !lower_already {
@@ -294,7 +294,11 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
                 "innodb_buffer_pool_wait_free",
                 severity,
                 t!("check.config.buffer_pool_wait_free.title", n = waits, count = &count),
-                t!("check.config.buffer_pool_wait_free.summary", count = &count, since = since_phrase(snapshot)),
+                t!(
+                    "check.config.buffer_pool_wait_free.summary",
+                    count = &count,
+                    since = since_phrase_in(snapshot, access)
+                ),
                 Fix { summary: t!("check.config.buffer_pool_wait_free.fix"), sql: None, cost: None },
             );
             f.confidence = Confidence::Medium;
@@ -309,10 +313,17 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
     }
 }
 
-fn buffer_pool_finding(snapshot: &Snapshot, pool: f64, data: f64, hit: f64, reads: Option<f64>) -> Finding {
+fn buffer_pool_finding(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+    pool: f64,
+    data: f64,
+    hit: f64,
+    reads: Option<f64>,
+) -> Finding {
     // Both counters cover all databases; neither measures this database's delays.
     let severity = Severity::Low;
-    let name = snapshot.server.name();
+    let name = crate::signals::engine_name(snapshot, access);
     let mut f = setting_finding(
         "innodb_buffer_pool_size",
         severity,
@@ -332,7 +343,7 @@ fn buffer_pool_finding(snapshot: &Snapshot, pool: f64, data: f64, hit: f64, read
                     "check.config.buffer_pool.fix_managed",
                     controlled = if platform.settings_control().is_some() { "yes" } else { "no" },
                     control = platform.settings_control().unwrap_or_default(),
-                    platform = platform.label(snapshot.server.engine)
+                    platform = platform.label(access.id())
                 ),
                 None => t!("check.config.buffer_pool.fix"),
             },
@@ -397,13 +408,13 @@ fn restart_change(snapshot: &Snapshot, changes: &[(&str, &str)]) -> crate::suppo
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    decide(snapshot).into_iter().map(|case| render(snapshot, case)).collect()
+    decide(snapshot).into_iter().map(|case| render(snapshot, case, crate::signals::test_access(snapshot))).collect()
 }
 
 /// The buffer-pool finding, where the snapshot establishes one.
 #[cfg(test)]
 pub(crate) fn buffer_pool_check(snapshot: &Snapshot) -> Option<Finding> {
-    buffer_pool(snapshot).map(|case| render(snapshot, case))
+    buffer_pool(snapshot).map(|case| render(snapshot, case, crate::signals::test_access(snapshot)))
 }
 
 /// Bytes of this database's InnoDB tables: those with a clustered primary key (InnoDB's), and those without a primary

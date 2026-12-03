@@ -3,7 +3,7 @@
 use crate::checks::tuning::scope::{PlanCommand, plan_command};
 use crate::checks::tuning::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{AutomaticTuningOption, QueryHint, t};
+use culprit_core::{AutomaticTuningOption, EngineAccess, QueryHint, t};
 
 mod forced_plans;
 mod index_advice;
@@ -28,7 +28,7 @@ pub fn tuning_advice_info() -> CheckInfo {
 
 check!(
     TuningAdviceCheck: tuning_advice_info,
-    decide = tuning_cases,
+    decide = tuning_cases, policy = admitted,
     render = tuning_finding,
     case<'s> = TuningCase<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::TUNING)],
@@ -112,7 +112,7 @@ pub(super) fn waiting_plan_fix(r: &TuningRecommendation) -> bool {
     waiting(r) && r.query_id.is_some() && r.recommended_plan_id.is_some()
 }
 
-fn tuning_cases(snapshot: &Snapshot) -> Vec<TuningCase<'_>> {
+fn tuning_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<TuningCase<'_>> {
     let Some(tuning) = &snapshot.tuning else { return Vec::new() };
     let mut out = Vec::new();
     let workload = plan_workload(snapshot);
@@ -122,7 +122,7 @@ fn tuning_cases(snapshot: &Snapshot) -> Vec<TuningCase<'_>> {
         if r.kind.eq_ignore_ascii_case("CreateIndex") {
             out.extend(create_index_advice(snapshot, r, index).map(TuningFinding::CreateIndex));
         } else if r.kind.eq_ignore_ascii_case("DropIndex") {
-            out.extend(drop_index_advice(snapshot, r, index).map(TuningFinding::DropIndex));
+            out.extend(drop_index_advice(snapshot, access, r, index).map(TuningFinding::DropIndex));
         }
     }
 

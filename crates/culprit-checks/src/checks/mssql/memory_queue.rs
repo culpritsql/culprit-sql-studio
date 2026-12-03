@@ -17,7 +17,7 @@ pub fn memory_queue_info() -> CheckInfo {
 
 check!(
     MemoryQueueCheck: memory_queue_info,
-    decide = memory_queues,
+    decide = memory_queues, policy = admitted,
     render = memory_queue_finding,
     case<'s> = MemoryQueue<'s>,
     evidence = &[Evidence::Pressure {
@@ -36,6 +36,7 @@ pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
 /// Queries waiting for memory: on record over a measured period, from grant waits since the start, or queueing when
 /// the scan ran.
 pub struct MemoryQueue<'s> {
+    access: EngineAccess,
     basis: QueueBasis<'s>,
 }
 enum QueueBasis<'s> {
@@ -68,20 +69,22 @@ struct AggregateQueue {
     confidence: Confidence,
 }
 
-fn memory_queues(snapshot: &Snapshot) -> Vec<MemoryQueue<'_>> {
-    let mut cases: Vec<_> =
-        aggregate_queues(snapshot).into_iter().map(|case| MemoryQueue { basis: QueueBasis::Aggregate(case) }).collect();
+fn memory_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<MemoryQueue<'_>> {
+    let mut cases: Vec<_> = aggregate_queues(snapshot, access)
+        .into_iter()
+        .map(|case| MemoryQueue { access, basis: QueueBasis::Aggregate(case) })
+        .collect();
     if let Some(case) = recorded::decide(snapshot) {
-        cases.push(MemoryQueue { basis: QueueBasis::Recorded(case) });
+        cases.push(MemoryQueue { access, basis: QueueBasis::Recorded(case) });
     }
     cases
 }
-fn aggregate_queues(snapshot: &Snapshot) -> Vec<AggregateQueue> {
+fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQueue> {
     let total: f64 = snapshot.waits.iter().map(|w| w.wait_ms).sum();
     let memory: f64 = snapshot.waits.iter().filter(|w| category_key(&w.category) == "memory").map(|w| w.wait_ms).sum();
     let share = if total > 0.0 { memory / total } else { 0.0 };
     // A share needs an amount behind it: 6% of a few seconds of waiting over hours is nobody queueing.
-    let (window, windowed) = waits_window(snapshot);
+    let (window, windowed) = waits_window(snapshot, access);
     let memory_per_hour = window.map(|h| memory / h);
     let history = share >= 0.05 && memory_per_hour.is_some_and(|m| m >= MINUTE_MS);
     // Memory grants alone (RESOURCE_SEMAPHORE), from the wait totals since the server started. The Memory category
@@ -134,12 +137,13 @@ fn aggregate_queues(snapshot: &Snapshot) -> Vec<AggregateQueue> {
 }
 
 fn memory_queue_finding(snapshot: &Snapshot, case: MemoryQueue<'_>) -> Finding {
+    let case_access = case.access;
     match case.basis {
-        QueueBasis::Aggregate(case) => aggregate_finding(snapshot, case),
+        QueueBasis::Aggregate(case) => aggregate_finding(snapshot, case, case_access),
         QueueBasis::Recorded(case) => recorded::render(case),
     }
 }
-fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue) -> Finding {
+fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAccess) -> Finding {
     let mut f = finding(
         "memory-queue",
         &server_key(snapshot),
@@ -154,14 +158,18 @@ fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue) -> Finding {
     } else if m.history {
         t!("check.memory_queue.title.history", share = &share, per_hour = &per_hour)
     } else {
-        t!("check.memory_queue.title.grants", time = format::duration(m.grant_ms), since = uptime_phrase(snapshot))
+        t!(
+            "check.memory_queue.title.grants",
+            time = format::duration(m.grant_ms),
+            since = uptime_phrase(snapshot, access)
+        )
     };
     let mut parts = Vec::new();
     if m.history {
         let window = if m.windowed {
             snapshot.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_default()
         } else {
-            t!("check.memory_queue.window.since_started", since = uptime_phrase(snapshot))
+            t!("check.memory_queue.window.since_started", since = uptime_phrase(snapshot, access))
         };
         parts.push(if m.shared {
             t!("check.memory_queue.summary.history_instance", share = &share, window = window, per_hour = &per_hour)
@@ -173,7 +181,7 @@ fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue) -> Finding {
     if m.grants {
         parts.push(t!(
             "check.memory_queue.summary.grants",
-            since = uptime_opening(snapshot),
+            since = uptime_opening(snapshot, access),
             time = format::duration(m.grant_ms),
             per_hour = format::duration(m.grants_per_hour)
         ));

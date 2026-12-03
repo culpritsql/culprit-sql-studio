@@ -467,7 +467,7 @@ fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
         wait_ms: 0.0,
         tasks: None,
     }];
-    assert_eq!(waits_window(&s), (Some(100.0), false));
+    assert_eq!(waits_window(&s, crate::signals::test_access(&s)), (Some(100.0), false));
 }
 
 #[test]

@@ -16,9 +16,9 @@ pub fn worker_pressure_info(engines: culprit_core::CheckEngines<'_>) -> CheckInf
 
 check!(
     WorkerPressureCheck: worker_pressure_info, select = roster,
-    decide = worker_limits,
+    decide = worker_limits, policy = admitted,
     render = worker_pressure_finding,
-    case<'s> = WorkerPressure,
+    case<'s> = (EngineAccess, WorkerPressure),
     evidence = &[Evidence::Pressure {
         signal: Some(culprit_core::signal_id::CONNECTIONS),
         timed_files: false,
@@ -64,28 +64,31 @@ pub enum Peak {
     AtLimit,
 }
 
-fn worker_limits(snapshot: &Snapshot) -> Vec<WorkerPressure> {
-    let threadpool = crate::checks::mssql::worker_pressure::threadpool_pressure(snapshot);
+fn worker_limits(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, WorkerPressure)> {
+    let threadpool = crate::checks::mssql::worker_pressure::threadpool_pressure(snapshot, access);
     if !threadpool.is_empty() {
-        return threadpool;
+        return threadpool.into_iter().map(|case| (access, case)).collect();
     }
-    if snapshot.server.engine.spec().connection_slot_uses_processes().is_some() {
+    if access.profile().connection_slot_uses_processes().is_some() {
         let Some(used) = signal(snapshot, culprit_core::signal_id::CONNECTIONS) else { return Vec::new() };
         let peak = signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS);
         let hit_limit = peak.is_some_and(|v| v >= 100.0);
         if used < 85.0 && !hit_limit {
             return Vec::new();
         }
-        return vec![WorkerPressure::Connections {
-            used,
-            peak: peak.filter(|_| used < 85.0).map(|p| if p > 100.0 { Peak::AboveLimit(p) } else { Peak::AtLimit }),
-            peak_ago: signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS_AGO),
-        }];
+        return vec![(
+            access,
+            WorkerPressure::Connections {
+                used,
+                peak: peak.filter(|_| used < 85.0).map(|p| if p > 100.0 { Peak::AboveLimit(p) } else { Peak::AtLimit }),
+                peak_ago: signal(snapshot, culprit_core::signal_id::MAX_USED_CONNECTIONS_AGO),
+            },
+        )];
     }
     Vec::new()
 }
 
-fn worker_pressure_finding(snapshot: &Snapshot, case: WorkerPressure) -> Finding {
+fn worker_pressure_finding(snapshot: &Snapshot, (access, case): (EngineAccess, WorkerPressure)) -> Finding {
     let key = server_key(snapshot);
     match case {
         WorkerPressure::Threadpool { waiting, total, per_hour, history, severity, confidence } => {
@@ -97,14 +100,14 @@ fn worker_pressure_finding(snapshot: &Snapshot, case: WorkerPressure) -> Finding
                 t!(
                     "check.worker_pressure.title.waited",
                     time = format::duration(total.unwrap_or(0.0)),
-                    since = uptime_phrase(snapshot)
+                    since = uptime_phrase(snapshot, access)
                 )
             };
             let mut parts = Vec::new();
             if history {
                 parts.push(t!(
                     "check.worker_pressure.summary.history",
-                    since = uptime_opening(snapshot),
+                    since = uptime_opening(snapshot, access),
                     time = format::duration(total.unwrap_or(0.0)),
                     per_hour = format::duration(per_hour.unwrap_or(0.0))
                 ));
@@ -142,16 +145,20 @@ fn worker_pressure_finding(snapshot: &Snapshot, case: WorkerPressure) -> Finding
                 Category::Configuration,
                 subject(SubjectKind::Setting, "max_connections"),
             );
-            let engine = snapshot.server.name();
+            let engine = crate::signals::engine_name(snapshot, access);
             let percent = format!("{used:.0}");
             f.title = match peak_ago {
                 _ if used >= 85.0 => t!("check.worker_pressure.title.connections", percent = &percent),
                 Some(s) => {
                     t!("check.worker_pressure.title.limit_ago", engine = engine, ago = format::duration(s * 1000.0))
                 }
-                None => t!("check.worker_pressure.title.limit_since", engine = engine, since = uptime_phrase(snapshot)),
+                None => t!(
+                    "check.worker_pressure.title.limit_since",
+                    engine = engine,
+                    since = uptime_phrase(snapshot, access)
+                ),
             };
-            let postgres = snapshot.server.engine.spec().connection_slot_uses_processes() == Some(true);
+            let postgres = access.profile().connection_slot_uses_processes() == Some(true);
             let mut summary = vec![t!("check.worker_pressure.summary.connections")];
             match peak {
                 Some(Peak::AboveLimit(p)) => {

@@ -20,7 +20,7 @@ pub fn backup_retention_short_info(engines: culprit_core::CheckEngines<'_>) -> C
 
 check!(
     BackupRetentionShortCheck: backup_retention_short_info, select = roster,
-    decide = decide_backup_retention,
+    decide = decide_backup_retention, policy = admitted,
     render = render_backup_retention,
     case<'s> = BackupRetentionCase,
     evidence = &[Evidence::Posture(PostureMeasure::BackupRetention)],
@@ -32,8 +32,8 @@ pub struct BackupRetentionCase {
     last_full_days: Option<f64>,
 }
 
-fn decide_backup_retention(snapshot: &Snapshot) -> Vec<BackupRetentionCase> {
-    if !snapshot.server.engine.has_server() {
+fn decide_backup_retention(snapshot: &Snapshot, access: EngineAccess) -> Vec<BackupRetentionCase> {
+    if !access.profile().abilities().sessions {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

@@ -15,7 +15,7 @@ pub fn sequence_capacity_info(engines: culprit_core::CheckEngines<'_>) -> CheckI
 
 check!(
     SequenceCapacityCheck: sequence_capacity_info, select = roster,
-    decide = near_limits,
+    decide = near_limits, policy = admitted,
     render = sequence_capacity_finding,
     case<'s> = NearLimit<'s>,
     evidence = &[Evidence::Observed(Observation::Sequences, &[culprit_core::source_id::SEQUENCE_CAPACITY])],
@@ -30,7 +30,7 @@ pub enum NearLimit<'s> {
     Int32Key { table: &'s TableStat, column: &'s culprit_core::ColumnInfo, rows: f64, severity: Severity },
 }
 
-fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
+fn near_limits(s: &Snapshot, access: EngineAccess) -> Vec<NearLimit<'_>> {
     let mut out: Vec<NearLimit<'_>> = s
         .sequences()
         .filter_map(|seq| {
@@ -41,18 +41,18 @@ fn near_limits(s: &Snapshot) -> Vec<NearLimit<'_>> {
             Some(NearLimit::Sequence { sequence: seq, remaining, severity })
         })
         .collect();
-    if !s.server.engine.spec().supports_vacuum_and_not_valid_constraints() {
-        out.extend(super::expiring_partitions(s).into_iter().map(NearLimit::Partition));
+    if !access.profile().supports_vacuum_and_not_valid_constraints() {
+        out.extend(super::expiring_partitions(s, access).into_iter().map(NearLimit::Partition));
     }
-    out.extend(int32_primary_keys_near_limit(s));
+    out.extend(int32_primary_keys_near_limit(s, access));
     out
 }
 
 /// Large tables (`>= 100M` rows) whose single-column primary key is a 32-bit signed integer (`int`, `integer`, `int4`,
 /// `serial`), when not already covered by an explicit `operations.sequences` entry.
-fn int32_primary_keys_near_limit(s: &Snapshot) -> Vec<NearLimit<'_>> {
-    if !s.server.engine.spec().enforces_integer_column_bounds()
-        || crate::evidence::index_catalog(s).is_some()
+fn int32_primary_keys_near_limit(s: &Snapshot, access: EngineAccess) -> Vec<NearLimit<'_>> {
+    if !access.profile().enforces_integer_column_bounds()
+        || crate::evidence::index_catalog_in(s, access).is_some()
         || s.columns.is_empty()
     {
         return Vec::new();

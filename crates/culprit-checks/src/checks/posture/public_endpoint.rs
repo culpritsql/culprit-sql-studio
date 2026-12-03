@@ -17,18 +17,19 @@ pub fn public_endpoint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInf
 
 check!(
     PublicEndpointCheck: public_endpoint_info, select = roster,
-    decide = decide_public_endpoint,
+    decide = decide_public_endpoint, policy = admitted,
     render = render_public_endpoint,
     case<'s> = PublicEndpointCase,
     evidence = &[Evidence::Posture(PostureMeasure::PublicEndpoint)],
 );
 
 pub struct PublicEndpointCase {
+    product: &'static str,
     severity: Severity,
 }
 
-fn decide_public_endpoint(snapshot: &Snapshot) -> Vec<PublicEndpointCase> {
-    if !snapshot.server.engine.has_server() {
+fn decide_public_endpoint(snapshot: &Snapshot, access: EngineAccess) -> Vec<PublicEndpointCase> {
+    if !access.profile().abilities().sessions {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {
@@ -38,7 +39,7 @@ fn decide_public_endpoint(snapshot: &Snapshot) -> Vec<PublicEndpointCase> {
         return Vec::new();
     }
     let severity = if snapshot.environment.is_production() { Severity::High } else { Severity::Medium };
-    vec![PublicEndpointCase { severity }]
+    vec![PublicEndpointCase { severity, product: crate::signals::engine_name(snapshot, access) }]
 }
 
 fn render_public_endpoint(snapshot: &Snapshot, case: PublicEndpointCase) -> Finding {
@@ -52,7 +53,7 @@ fn render_public_endpoint(snapshot: &Snapshot, case: PublicEndpointCase) -> Find
     };
     f.confidence = Confidence::High;
     f.title = t!("check.public_endpoint.title", database = db);
-    f.summary = t!("check.public_endpoint.summary", database = db, product = snapshot.server.name());
+    f.summary = t!("check.public_endpoint.summary", database = db, product = case.product);
     f.impact.score = base_score(f.severity);
     f.impact.db_time_share = None;
     f.impact.time_ms_per_day = None;

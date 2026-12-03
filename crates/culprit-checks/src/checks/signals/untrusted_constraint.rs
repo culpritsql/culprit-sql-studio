@@ -17,7 +17,7 @@ pub fn untrusted_constraint_info(engines: culprit_core::CheckEngines<'_>) -> Che
 
 check!(
     UntrustedConstraintCheck: untrusted_constraint_info, select = roster,
-    decide = untrusted_tables,
+    decide = untrusted_tables, policy = admitted,
     render = untrusted_constraint_finding,
     case<'s> = UntrustedTable<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::CONSTRAINTS)],
@@ -32,6 +32,7 @@ pub(super) fn planner_reads_checks(snapshot: &Snapshot, list: &[&ConstraintIssue
 
 /// A table's constraints the engine doesn't vouch for the existing rows of.
 pub struct UntrustedTable<'s> {
+    access: EngineAccess,
     schema: String,
     table: String,
     list: Vec<&'s ConstraintIssue>,
@@ -54,7 +55,7 @@ pub enum Unvalidated {
     DataOnly,
 }
 
-fn untrusted_tables(snapshot: &Snapshot) -> Vec<UntrustedTable<'_>> {
+fn untrusted_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<UntrustedTable<'_>> {
     let mut by_table: BTreeMap<(String, String), Vec<&ConstraintIssue>> = BTreeMap::new();
     for c in &snapshot.constraints {
         by_table.entry((c.schema.clone(), c.table.clone())).or_default().push(c);
@@ -62,7 +63,7 @@ fn untrusted_tables(snapshot: &Snapshot) -> Vec<UntrustedTable<'_>> {
     by_table
         .into_iter()
         .map(|((schema, table), list)| {
-            let engine = match snapshot.server.engine.spec().constraint_validation() {
+            let engine = match access.profile().constraint_validation() {
                 culprit_core::engines::ConstraintValidation::OptimizerTrust => Unvalidated::Untrusted,
                 culprit_core::engines::ConstraintValidation::Deferred => Unvalidated::Deferred,
                 culprit_core::engines::ConstraintValidation::CheckExclusion
@@ -73,13 +74,13 @@ fn untrusted_tables(snapshot: &Snapshot) -> Vec<UntrustedTable<'_>> {
                 _ => Unvalidated::DataOnly,
             };
             let disabled = list.iter().filter(|c| c.disabled).count();
-            UntrustedTable { schema, table, list, disabled, engine }
+            UntrustedTable { access, schema, table, list, disabled, engine }
         })
         .collect()
 }
 
-fn untrusted_constraint_finding(snapshot: &Snapshot, u: UntrustedTable<'_>) -> Finding {
-    let UntrustedTable { schema, table, list, disabled, engine } = u;
+fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> Finding {
+    let UntrustedTable { access, schema, table, list, disabled, engine } = u;
     let name = format!("{schema}.{table}");
     let mut f = finding("untrusted-constraint", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
     f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Table { schema: schema.clone(), table: table.clone() });
@@ -143,16 +144,14 @@ fn untrusted_constraint_finding(snapshot: &Snapshot, u: UntrustedTable<'_>) -> F
     f.confidence = Confidence::High;
     f.metrics =
         vec![Metric::said(culprit_core::key!("check.untrusted_constraint.metric.constraints"), n as f64, Unit::Count)];
-    let sql_engine = snapshot.server.engine;
-    let target = qualified(sql_engine, &schema, &table);
+    let dialect = access.profile().dialect();
+    let target = dialect.qualified(&[&schema, &table]);
     f.fix = Some(if mssql {
         Fix {
             summary: t!("check.untrusted_constraint.fix.check", n = n),
             sql: Some(
                 list.iter()
-                    .map(|c| {
-                        format!("ALTER TABLE {target} WITH CHECK CHECK CONSTRAINT {};", quote(sql_engine, &c.name))
-                    })
+                    .map(|c| format!("ALTER TABLE {target} WITH CHECK CHECK CONSTRAINT {};", dialect.quote(&c.name)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
@@ -167,7 +166,7 @@ fn untrusted_constraint_finding(snapshot: &Snapshot, u: UntrustedTable<'_>) -> F
             },
             sql: Some(
                 list.iter()
-                    .map(|c| format!("ALTER TABLE {target} VALIDATE CONSTRAINT {};", quote(sql_engine, &c.name)))
+                    .map(|c| format!("ALTER TABLE {target} VALIDATE CONSTRAINT {};", dialect.quote(&c.name)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),

@@ -1,8 +1,8 @@
 use crate::checks::pressure::*;
 use culprit_core::{Confidence, Engine, Severity, Snapshot};
 
-pub(crate) fn threadpool_pressure(snapshot: &Snapshot) -> Vec<WorkerPressure> {
-    if snapshot.server.engine != Engine::Mssql {
+pub(crate) fn threadpool_pressure(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerPressure> {
+    if access.id() != Engine::Mssql {
         return Vec::new();
     }
     let waiting = pressure(snapshot)
@@ -13,7 +13,7 @@ pub(crate) fn threadpool_pressure(snapshot: &Snapshot) -> Vec<WorkerPressure> {
     let total = signal(snapshot, culprit_core::signal_id::THREADPOOL_WAIT_MS);
     let per_hour = total.zip(hours).map(|(t, h)| t / h);
     let database_history = snapshot.server.on(culprit_core::Platform::AzureSqlDatabase)
-        || app_queries(snapshot).any(|q| {
+        || app_queries_in(snapshot, access).any(|q| {
             q.observed_wait_ms(culprit_core::telemetry::WaitClass::Workers).is_some_and(|wait_ms| wait_ms >= MINUTE_MS)
         });
     let history = database_history && per_hour.is_some_and(|p| p >= 10_000.0);

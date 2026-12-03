@@ -16,7 +16,7 @@ pub fn jit_overhead_info() -> CheckInfo {
 
 check!(
     JitOverheadCheck: jit_overhead_info,
-    decide = jit_overheads,
+    decide = jit_overheads, policy = admitted,
     render = jit_overhead_finding,
     case<'s> = JitOverhead<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Jit)],
@@ -46,9 +46,9 @@ pub enum JitFix {
 /// The default jit_above_cost, and the threshold the fix raises it to from there: ten times as high.
 pub(super) const JIT_ABOVE_COST_DEFAULT: f64 = 100_000.0;
 
-fn jit_overheads(snapshot: &Snapshot) -> Vec<JitOverhead<'_>> {
+fn jit_overheads(snapshot: &Snapshot, access: EngineAccess) -> Vec<JitOverhead<'_>> {
     let threshold = snapshot.setting("jit_above_cost").map(|s| s.value.as_str());
-    let mut cases: Vec<(JitOverhead<'_>, f64)> = app_queries(snapshot)
+    let mut cases: Vec<(JitOverhead<'_>, f64)> = app_queries_in(snapshot, access)
         .filter_map(|q| {
             let jit = q.costs.as_ref()?.jit_ms.filter(|ms| *ms >= 1_000.0)?;
             let share = per_run(jit, q.total_time_ms);
@@ -56,7 +56,7 @@ fn jit_overheads(snapshot: &Snapshot) -> Vec<JitOverhead<'_>> {
         })
         .map(|(q, jit, share)| {
             // Medium needs both, as planning time does: most of the statement's time, and a minute a day of it.
-            let severity = if share >= 0.5 && window_at_least(snapshot, q, jit, 60_000.0) {
+            let severity = if share >= 0.5 && window_at_least(snapshot, access.profile(), q, jit, 60_000.0) {
                 Severity::Medium
             } else {
                 Severity::Low

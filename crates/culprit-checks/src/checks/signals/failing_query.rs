@@ -17,7 +17,7 @@ pub fn failing_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo 
 
 check!(
     FailingQueryCheck: failing_query_info, select = roster,
-    decide = failing_runs,
+    decide = failing_runs, policy = admitted,
     render = failing_query_finding,
     case<'s> = FailingRuns<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Failures)],
@@ -36,6 +36,7 @@ pub(super) fn deliberate_error(costs: &QueryCosts) -> bool {
 
 /// A statement five or more of whose runs, and 1% or more, failed or were cancelled.
 pub struct FailingRuns<'s> {
+    access: EngineAccess,
     q: &'s QueryStat,
     costs: &'s QueryCosts,
     unfinished: f64,
@@ -77,9 +78,9 @@ pub enum ErrorCode {
     Other,
 }
 
-fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
-    let mssql = snapshot.server.engine.spec().failing_query_windowed_aborts_without_codes();
-    let mut cases: Vec<(FailingRuns<'_>, f64)> = app_queries(snapshot)
+fn failing_runs(snapshot: &Snapshot, access: EngineAccess) -> Vec<FailingRuns<'_>> {
+    let mssql = access.profile().failing_query_windowed_aborts_without_codes();
+    let mut cases: Vec<(FailingRuns<'_>, f64)> = app_queries_in(snapshot, access)
         .filter_map(|q| {
             let costs = q.costs.as_ref()?;
             if deliberate_error(costs) {
@@ -99,7 +100,7 @@ fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
             let recent = mssql || costs.top_error.is_some();
             // High needs it to keep happening, not one incident: ten unfinished runs a day (one blocking episode that
             // timed out five runs of a week's forty is a tenth of them, and Medium).
-            let often = window_at_least(snapshot, q, unfinished, 10.0);
+            let often = window_at_least(snapshot, access.profile(), q, unfinished, 10.0);
             let severity = if !recent {
                 Severity::Low
             } else if rate >= 0.10 && often {
@@ -121,7 +122,8 @@ fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
                     _ => ErrorCode::Other,
                 })
             };
-            let case = FailingRuns { q, costs, unfinished, rate, aborted, failed, timeout, recent, severity, fix };
+            let case =
+                FailingRuns { access, q, costs, unfinished, rate, aborted, failed, timeout, recent, severity, fix };
             (case, query_score(snapshot, q, severity))
         })
         .collect();
@@ -131,8 +133,8 @@ fn failing_runs(snapshot: &Snapshot) -> Vec<FailingRuns<'_>> {
 }
 
 fn failing_query_finding(snapshot: &Snapshot, runs: FailingRuns<'_>) -> Finding {
-    let FailingRuns { q, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
-    let mssql = snapshot.server.engine.spec().failing_query_windowed_aborts_without_codes();
+    let FailingRuns { access, q, costs, unfinished, rate, aborted, failed, timeout, .. } = runs;
+    let mssql = access.profile().failing_query_windowed_aborts_without_codes();
     let mut f = finding("failing-query", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
     let handle = capitalize(&query_handle(q));
     // How often, as the title's select reads it: on every run, or a share of the time.
@@ -250,9 +252,9 @@ fn failing_query_finding(snapshot: &Snapshot, runs: FailingRuns<'_>) -> Finding 
         None => t!("check.failing_query.verify.rescan"),
     }];
     if !runs.recent {
-        f.caveats.push(t!("check.failing_query.caveat.maybe_old", engine = engine_name(snapshot)));
+        f.caveats.push(t!("check.failing_query.caveat.maybe_old", engine = engine_name(snapshot, access)));
     } else if !mssql {
-        f.caveats.push(t!("check.failing_query.caveat.since_entry", engine = engine_name(snapshot)));
+        f.caveats.push(t!("check.failing_query.caveat.since_entry", engine = engine_name(snapshot, access)));
     }
     f
 }

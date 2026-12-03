@@ -1,4 +1,8 @@
 use super::*;
+
+fn planning_times(snapshot: &Snapshot) -> Vec<PlanningTime<'_>> {
+    super::planning_times(snapshot, crate::signals::test_access(snapshot))
+}
 use crate::waits::snapshot_with;
 use culprit_core::{
     QueryCosts, QueryVariantFamily,

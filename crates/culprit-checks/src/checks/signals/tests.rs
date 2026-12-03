@@ -4,6 +4,20 @@ use culprit_core::{
     ColumnHistogram, IndexContention, Pressure, QueryCosts, Signal, SignalScope, SignalUnit, TableStorage, WaitStat,
 };
 
+#[test]
+fn builtin_check_catalog_keeps_the_full_roster_applicability() {
+    let roster = culprit_core::builtin_roster();
+    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let catalog =
+        culprit_core::i18n::scope("en", || crate::all().iter().map(|check| check.info_in(engines)).collect::<Vec<_>>());
+    let catalog = serde_json::to_string(&catalog).unwrap();
+    println!("CHECK_CATALOG {catalog}");
+    assert_eq!(
+        culprit_core::telemetry::digest(catalog.as_bytes()),
+        "2e48167cad2b1caa0909d0f0dce3e0c841676b79c82d0fc347a67c8f176fede3"
+    );
+}
+
 fn first_query(s: &mut Snapshot) -> &mut QueryStat {
     let w = s.workload.as_mut().unwrap();
     w.queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));

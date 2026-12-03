@@ -17,7 +17,7 @@ pub fn unencrypted_connections_info(engines: culprit_core::CheckEngines<'_>) -> 
 
 check!(
     UnencryptedConnectionsCheck: unencrypted_connections_info, select = roster,
-    decide = decide_unencrypted,
+    decide = decide_unencrypted, policy = admitted,
     render = render_unencrypted,
     case<'s> = UnencryptedCase,
     evidence = &[Evidence::Posture(PostureMeasure::TransportEncryption)],
@@ -29,8 +29,8 @@ pub struct UnencryptedCase {
     min_tls_version: Option<String>,
 }
 
-fn decide_unencrypted(snapshot: &Snapshot) -> Vec<UnencryptedCase> {
-    if !snapshot.server.engine.has_server() {
+fn decide_unencrypted(snapshot: &Snapshot, access: EngineAccess) -> Vec<UnencryptedCase> {
+    if !access.profile().abilities().sessions {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

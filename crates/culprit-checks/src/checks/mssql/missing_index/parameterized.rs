@@ -132,6 +132,7 @@ pub(crate) fn compares_to_parameter(text: &str, table: &str, column: &str) -> bo
 /// parameter, and what its finding concludes: the fix is the literal, and only what the index can't do after it (a
 /// range, included columns) is left.
 pub struct LiteralFilter<'s> {
+    access: EngineAccess,
     c: Candidate,
     linked: Vec<&'s QueryStat>,
     miss: ParameterizedFilter<'s>,
@@ -145,6 +146,7 @@ pub struct LiteralFilter<'s> {
 
 pub(super) fn literal_filter<'s>(
     snapshot: &Snapshot,
+    access: EngineAccess,
     c: Candidate,
     linked: Vec<&'s QueryStat>,
     miss: ParameterizedFilter<'s>,
@@ -156,6 +158,7 @@ pub(super) fn literal_filter<'s>(
     }
     let remainder = miss.remainder(&include);
     LiteralFilter {
+        access,
         // Whether the rest is worth an index of its own is only known once the queries use the one there is.
         confidence: if matches!(remainder, Remainder::Index { .. }) { Confidence::Low } else { Confidence::Medium },
         score: (4.0 * (c.weight + 1.0).log10()).clamp(2.0, 20.0),
@@ -192,7 +195,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = since_phrase(snapshot),
+            since = since_phrase_in(snapshot, l.access),
             index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals
@@ -203,7 +206,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = since_phrase(snapshot),
+            since = since_phrase_in(snapshot, l.access),
             index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals,

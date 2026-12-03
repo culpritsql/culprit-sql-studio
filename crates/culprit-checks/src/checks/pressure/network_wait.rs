@@ -5,19 +5,19 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::t;
 use culprit_core::telemetry::WaitClass;
 
-pub fn network_wait_info() -> CheckInfo {
+pub fn network_wait_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "network-wait".into(),
         title: t!("check.network_wait.info.title"),
         category: Category::Queries,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.network_wait.info.description"),
     }
 }
 
 check!(
-    NetworkWaitCheck: network_wait_info,
+    NetworkWaitCheck: network_wait_info, select = roster,
     decide = network_waits_in, policy = admitted,
     render = network_wait_finding,
     case<'s> = NetworkWait<'s>,

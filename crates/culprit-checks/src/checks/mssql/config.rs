@@ -58,13 +58,13 @@ pub enum ReadOnlyFix {
     Wait,
 }
 
-pub(super) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
-    let mut out = settings(snapshot);
+pub(super) fn decide(snapshot: &Snapshot, access: EngineAccess) -> Vec<Case<'_>> {
+    let mut out = settings(snapshot, access);
     out.extend(health(snapshot));
     out
 }
 
-fn settings(snapshot: &Snapshot) -> Vec<Case<'_>> {
+fn settings(snapshot: &Snapshot, access: EngineAccess) -> Vec<Case<'_>> {
     let mut out = Vec::new();
     let qs_actual = value(snapshot, &["query_store_options.actual_state_desc"]);
     let qs_reason =
@@ -77,8 +77,8 @@ fn settings(snapshot: &Snapshot) -> Vec<Case<'_>> {
         _ => {}
     }
 
-    if read_committed_snapshot_off(snapshot) {
-        out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(snapshot)));
+    if read_committed_snapshot_off(snapshot, access.id()) {
+        out.push(Case::ReadCommittedSnapshot(read_committed_snapshot(snapshot, access)));
     }
 
     for (name, create) in [("is_auto_create_stats_on", true), ("is_auto_update_stats_on", false)] {
@@ -176,8 +176,8 @@ fn health(snapshot: &Snapshot) -> Vec<Case<'_>> {
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
-    let db = quote(Engine::Mssql, &snapshot.server.database);
+pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
+    let db = access.profile().dialect().quote(&snapshot.server.database);
     let primary_configuration =
         matches!(&case, Case::QueryStoreSize { .. } | Case::QueryStoreCapture { .. } | Case::QueryStoreWaits)
             && value(snapshot, &["query_store_options.actual_state_desc"])
@@ -477,9 +477,8 @@ fn query_store_read_only_finding(db: &str, reason: u64, fix: ReadOnlyFix, max: O
 
 /// Whether READ_COMMITTED_SNAPSHOT is known to be off for this database (SQL Server): reads under read committed then
 /// wait for the locks writes hold on their rows.
-pub(crate) fn read_committed_snapshot_off(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine == Engine::Mssql
-        && value(snapshot, &["is_read_committed_snapshot_on"]).is_some_and(|v| !is_on(v))
+pub(crate) fn read_committed_snapshot_off(snapshot: &Snapshot, engine: Engine) -> bool {
+    engine == Engine::Mssql && value(snapshot, &["is_read_committed_snapshot_on"]).is_some_and(|v| !is_on(v))
 }
 
 /// SQL shape identifies a candidate only. Aggregate lock waits establish neither the lock resource/mode nor the
@@ -490,8 +489,8 @@ pub(crate) fn row_versioning_candidate(q: &culprit_core::QueryStat) -> bool {
 }
 
 /// Observed lock waiting on candidate read statements; its cause and the effect of changing isolation remain unknown.
-fn observed_read_locks(snapshot: &Snapshot) -> (f64, Option<(&culprit_core::QueryStat, f64)>) {
-    let waited: Vec<(&culprit_core::QueryStat, f64)> = app_queries(snapshot)
+fn observed_read_locks(snapshot: &Snapshot, access: EngineAccess) -> (f64, Option<(&culprit_core::QueryStat, f64)>) {
+    let waited: Vec<(&culprit_core::QueryStat, f64)> = app_queries_in(snapshot, access)
         .filter(|q| row_versioning_candidate(q))
         .filter_map(|q| {
             let ms = q.observed_wait_ms(culprit_core::telemetry::WaitClass::Lock).filter(|ms| *ms > 0.0)?;
@@ -513,8 +512,8 @@ struct WaitingReads<'a> {
     stopped: bool,
 }
 
-fn waiting_reads(snapshot: &Snapshot) -> WaitingReads<'_> {
-    let reads: Vec<&culprit_core::QueryStat> = app_queries(snapshot)
+fn waiting_reads(snapshot: &Snapshot, access: EngineAccess) -> WaitingReads<'_> {
+    let reads: Vec<&culprit_core::QueryStat> = app_queries_in(snapshot, access)
         .filter(|q| row_versioning_candidate(q))
         .filter(|q| q.observed_wait_ms(culprit_core::telemetry::WaitClass::Lock).is_some_and(|ms| ms > 0.0))
         .collect();
@@ -578,10 +577,10 @@ pub struct Rcsi<'s> {
     snapshot_isolation: bool,
 }
 
-fn read_committed_snapshot(snapshot: &Snapshot) -> Rcsi<'_> {
-    let (lock_ms, longest) = observed_read_locks(snapshot);
+fn read_committed_snapshot(snapshot: &Snapshot, access: EngineAccess) -> Rcsi<'_> {
+    let (lock_ms, longest) = observed_read_locks(snapshot, access);
     let share = snapshot.workload.as_ref().map(|w| w.share(lock_ms)).unwrap_or(0.0);
-    let waiting = waiting_reads(snapshot);
+    let waiting = waiting_reads(snapshot, access);
     let real_amount = severity_for_time_of(snapshot, &waiting.reads, lock_ms, share) >= Severity::Medium;
     // Severity describes the observed symptom; it never establishes the blocking resource or a setting's cure.
     let material =
@@ -599,7 +598,7 @@ fn read_committed_snapshot(snapshot: &Snapshot) -> Rcsi<'_> {
         _ => ReadLockConcentration::Distributed,
     };
     let per_day = snapshot.workload.as_ref().filter(|_| waiting.steady).and_then(|w| w.per_day_measured(lock_ms));
-    let mut reads = app_queries(snapshot).filter(|q| row_versioning_candidate(q));
+    let mut reads = app_queries_in(snapshot, access).filter(|q| row_versioning_candidate(q));
     let lock_measured =
         |q: &culprit_core::QueryStat| q.measured_wait_ms(culprit_core::telemetry::WaitClass::Lock).is_some();
     let read_waits_qualified = reads.next().is_some_and(|first| lock_measured(first) && reads.all(lock_measured));
@@ -710,5 +709,8 @@ fn latest_compat(server: &ServerInfo) -> u32 {
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    decide(snapshot).into_iter().map(|case| render(snapshot, case)).collect()
+    decide(snapshot, crate::signals::test_access(snapshot))
+        .into_iter()
+        .map(|case| render(snapshot, case, crate::signals::test_access(snapshot)))
+        .collect()
 }

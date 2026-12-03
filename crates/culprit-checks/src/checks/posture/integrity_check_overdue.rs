@@ -19,7 +19,7 @@ pub fn integrity_check_overdue_info(engines: culprit_core::CheckEngines<'_>) -> 
 
 check!(
     IntegrityCheckOverdueCheck: integrity_check_overdue_info, select = roster,
-    decide = decide_integrity_overdue,
+    decide = decide_integrity_overdue, policy = admitted,
     render = render_integrity_overdue,
     case<'s> = IntegrityOverdueCase,
     evidence = &[Evidence::Posture(PostureMeasure::IntegrityCheck)],
@@ -30,8 +30,8 @@ pub struct IntegrityOverdueCase {
     days_since_check: f64,
 }
 
-fn decide_integrity_overdue(snapshot: &Snapshot) -> Vec<IntegrityOverdueCase> {
-    if !snapshot.server.engine.spec().check_support().server_posture {
+fn decide_integrity_overdue(snapshot: &Snapshot, access: EngineAccess) -> Vec<IntegrityOverdueCase> {
+    if !access.profile().check_support().server_posture {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {

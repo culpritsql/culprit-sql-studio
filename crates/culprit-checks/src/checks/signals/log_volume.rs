@@ -16,7 +16,7 @@ pub fn log_volume_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     LogVolumeCheck: log_volume_info, select = roster,
-    decide = log_writes,
+    decide = log_writes, policy = admitted,
     render = log_volume_finding,
     case<'s> = LogWrites<'s>,
     evidence = &[Evidence::Query(QueryMeasure::LogBytes)],
@@ -24,6 +24,7 @@ check!(
 
 /// A write that makes a large share of the log, or many kilobytes of it per row, with a volume a day behind it.
 pub struct LogWrites<'s> {
+    access: EngineAccess,
     q: &'s QueryStat,
     bytes: f64,
     share: f64,
@@ -75,10 +76,9 @@ pub enum ImagesFix {
     Unknown,
 }
 
-fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
-    let engine = snapshot.server.engine;
-    let pg = engine.spec().statement_metrics().log == culprit_core::WriteLog::Wal;
-    let mut cases: Vec<(LogWrites<'_>, f64)> = app_queries(snapshot)
+fn log_writes(snapshot: &Snapshot, access: EngineAccess) -> Vec<LogWrites<'_>> {
+    let pg = access.profile().statement_metrics().log == culprit_core::WriteLog::Wal;
+    let mut cases: Vec<(LogWrites<'_>, f64)> = app_queries_in(snapshot, access)
         .filter(|q| is_write(q))
         .filter_map(|q| {
             let costs = q.costs.as_ref()?;
@@ -89,8 +89,9 @@ fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
             let per_row = (rows > 0.0).then(|| bytes / rows);
             // A share of the log, or many kilobytes a row, is a threshold only with a volume a day behind it: 30% of a
             // quiet hour is nothing, and neither is 3 GB over three years.
-            let heavy_share = share >= 0.3 && window_at_least(snapshot, q, bytes, GB);
-            let heavy_rows = per_row.is_some_and(|b| b >= 4_096.0) && window_at_least(snapshot, q, bytes, 100.0 * MB);
+            let heavy_share = share >= 0.3 && window_at_least(snapshot, access.profile(), q, bytes, GB);
+            let heavy_rows = per_row.is_some_and(|b| b >= 4_096.0)
+                && window_at_least(snapshot, access.profile(), q, bytes, 100.0 * MB);
             (heavy_share || heavy_rows).then_some((q, costs, bytes, share, per_row))
         })
         .map(|(q, costs, bytes, share, per_row)| {
@@ -112,17 +113,18 @@ fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
                 }
                 _ => Images::None,
             };
-            let busy = share >= 0.5 && window_at_least(snapshot, q, bytes, GB);
+            let busy = share >= 0.5 && window_at_least(snapshot, access.profile(), q, bytes, GB);
             // Wide rows of log are Medium with a volume behind them: 100 MB a day, not 100 MB over a month.
-            let wide = per_row.is_some_and(|b| b >= 8_192.0) && window_at_least(snapshot, q, bytes, 100.0 * MB);
+            let wide = per_row.is_some_and(|b| b >= 8_192.0)
+                && window_at_least(snapshot, access.profile(), q, bytes, 100.0 * MB);
             let severity = if busy || wide { Severity::Medium } else { Severity::Low };
             // Ranked by the log it writes a day, not by the statement's share of database time: a quarter of a quiet
             // database's time spent writing a few megabytes of log a day is no log problem.
-            let a_day = window_rate_per_day(snapshot, q, bytes).unwrap_or(0.0);
+            let a_day = window_rate_per_day(snapshot, access.profile(), q, bytes).unwrap_or(0.0);
             let score = base_score(severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
             // The table it changes: whether its rows are mostly large values (then the log is the data itself) and
             // whether it keeps an index nobody reads (then dropping it is advice, not a guess).
-            let target = write_targets(q, engine)
+            let target = crate::support::write_targets_with(q, || access.grammar())
                 .into_iter()
                 .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
             let unread = target.is_some_and(|t| {
@@ -145,8 +147,17 @@ fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
             } else {
                 LogFix::Rewrite
             };
-            let case =
-                LogWrites { q, bytes, share, per_row, images, unread_on: target.filter(|_| unread), fix, severity };
+            let case = LogWrites {
+                access,
+                q,
+                bytes,
+                share,
+                per_row,
+                images,
+                unread_on: target.filter(|_| unread),
+                fix,
+                severity,
+            };
             (case, score)
         })
         .collect();
@@ -156,8 +167,8 @@ fn log_writes(snapshot: &Snapshot) -> Vec<LogWrites<'_>> {
 }
 
 fn log_volume_finding(snapshot: &Snapshot, w: LogWrites<'_>) -> Finding {
-    let LogWrites { q, bytes, share, per_row, .. } = w;
-    let pg = snapshot.server.engine.spec().statement_metrics().log == culprit_core::WriteLog::Wal;
+    let LogWrites { access, q, bytes, share, per_row, .. } = w;
+    let pg = access.profile().statement_metrics().log == culprit_core::WriteLog::Wal;
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
     let log = if pg { "wal" } else { "transaction_log" };
     let mut f = finding("log-volume", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
@@ -202,7 +213,7 @@ fn log_volume_finding(snapshot: &Snapshot, w: LogWrites<'_>) -> Finding {
     f.summary = summary.join(" ");
     f.severity = w.severity;
     with_query(snapshot, &mut f, q);
-    let a_day = window_rate_per_day(snapshot, q, bytes).unwrap_or(0.0);
+    let a_day = window_rate_per_day(snapshot, access.profile(), q, bytes).unwrap_or(0.0);
     f.impact.score = base_score(f.severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
     f.impact.set_label(t!("check.log_volume.impact", bytes = format::bytes(bytes), log = log));
     f.confidence = Confidence::High;

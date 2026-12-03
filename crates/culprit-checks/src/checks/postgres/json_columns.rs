@@ -4,8 +4,8 @@ use culprit_core::{
 };
 
 /// Large PostgreSQL tables (`>= 100k` rows) that use the legacy text-backed `json` type instead of binary `jsonb`.
-pub(crate) fn json_columns(snapshot: &Snapshot) -> Vec<JsonColumns<'_>> {
-    if snapshot.server.engine != Engine::Postgres || snapshot.columns.is_empty() {
+pub(crate) fn json_columns(snapshot: &Snapshot, access: EngineAccess) -> Vec<JsonColumns<'_>> {
+    if access.id() != Engine::Postgres || snapshot.columns.is_empty() {
         return Vec::new();
     }
     snapshot

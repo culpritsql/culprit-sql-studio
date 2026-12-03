@@ -5,8 +5,8 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
-    Category, Check, CheckInfo, CleanupHolder, Confidence, Engine, Finding, Fix, Metric, Pressure, QueryStat, Severity,
-    SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
+    Category, Check, CheckInfo, CleanupHolder, Confidence, Engine, EngineAccess, Finding, Fix, Metric, Pressure,
+    QueryStat, Severity, SignalStatus, SignalUnit, Snapshot, SubjectKind, TransactionActivity, Unit, format, key, t,
 };
 
 pub(crate) mod health;
@@ -71,9 +71,9 @@ pub(crate) use health::{grade_findings, grade_on_evidence};
 
 /// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.
-pub(crate) fn waits_window(snapshot: &Snapshot) -> (Option<f64>, bool) {
-    let windowed = snapshot.server.engine.spec().rounds_windowed_workload_to_intervals()
-        && app_queries(snapshot).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
+pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option<f64>, bool) {
+    let windowed = access.profile().rounds_windowed_workload_to_intervals()
+        && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
     let hours = if windowed {
         snapshot.workload.as_ref().map(|w| w.measurement_hours())
     } else {
@@ -93,17 +93,17 @@ pub(crate) fn seen_once() -> String {
 
 /// How long the counters kept since the server started have counted, as a sentence says it mid-way: "since SQL Server
 /// started 3 days ago".
-pub(crate) fn uptime_phrase(snapshot: &Snapshot) -> String {
-    uptime(snapshot, false)
+pub(crate) fn uptime_phrase(snapshot: &Snapshot, access: EngineAccess) -> String {
+    uptime(snapshot, access, false)
 }
 
 /// [`uptime_phrase`] opening a sentence: "Since SQL Server started 3 days ago".
-pub(crate) fn uptime_opening(snapshot: &Snapshot) -> String {
-    uptime(snapshot, true)
+pub(crate) fn uptime_opening(snapshot: &Snapshot, access: EngineAccess) -> String {
+    uptime(snapshot, access, true)
 }
 
-fn uptime(snapshot: &Snapshot, opening: bool) -> String {
-    let engine = snapshot.server.name();
+fn uptime(snapshot: &Snapshot, access: EngineAccess, opening: bool) -> String {
+    let engine = crate::signals::engine_name(snapshot, access);
     match (pressure(snapshot).and_then(|p| p.uptime_hours), opening) {
         (Some(h), opening) if h >= 47.0 => {
             let n = (h / 24.0).round();

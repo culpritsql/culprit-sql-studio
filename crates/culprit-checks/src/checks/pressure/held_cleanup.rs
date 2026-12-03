@@ -18,7 +18,7 @@ pub fn held_cleanup_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     HeldCleanupCheck: held_cleanup_info, select = roster,
-    decide = held_cleanups,
+    decide = held_cleanups, policy = admitted,
     render = held_cleanup_finding,
     case<'s> = HeldCleanup<'s>,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
@@ -35,6 +35,7 @@ const SLOT_FAR_BEHIND: f64 = 100_000_000.0;
 
 /// What holds this database's cleanup back, long enough (or, on SQL Server, holding enough) to matter.
 pub struct HeldCleanup<'s> {
+    access: EngineAccess,
     held: OpenTransaction,
     holding: Holding<'s>,
     /// Transactions started since its snapshot (PostgreSQL), or how far behind a slot holds the horizon.
@@ -75,9 +76,9 @@ enum Holding<'s> {
     FileLock,
 }
 
-fn held_cleanups(snapshot: &Snapshot) -> Vec<HeldCleanup<'_>> {
+fn held_cleanups(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeldCleanup<'_>> {
     let Some(pressure) = pressure(snapshot) else { return Vec::new() };
-    if snapshot.server.engine.spec().cleanup_evidence() == CleanupEvidence::TransactionHorizons {
+    if access.profile().cleanup_evidence() == CleanupEvidence::TransactionHorizons {
         let Some(retention) = pressure.retention.as_ref().filter(|retention| retention.is_valid()) else {
             return Vec::new();
         };
@@ -103,7 +104,8 @@ fn held_cleanups(snapshot: &Snapshot) -> Vec<HeldCleanup<'_>> {
                     .and_then(|client| client.application.as_deref().or(client.user.as_deref()));
                 let Ok(key) = observation.key() else { continue };
                 let native = NativeRetention { key, horizon, complete, tied };
-                if let Some(case) = decide_holder(snapshot, observation.display(horizon), program, Some(native)) {
+                if let Some(case) = decide_holder(snapshot, access, observation.display(horizon), program, Some(native))
+                {
                     cases.push(case);
                 }
             }
@@ -113,18 +115,21 @@ fn held_cleanups(snapshot: &Snapshot) -> Vec<HeldCleanup<'_>> {
     pressure
         .oldest_transaction
         .as_ref()
-        .and_then(|transaction| decide_holder(snapshot, transaction.clone(), transaction.program.as_deref(), None))
+        .and_then(|transaction| {
+            decide_holder(snapshot, access, transaction.clone(), transaction.program.as_deref(), None)
+        })
         .into_iter()
         .collect()
 }
 
 fn decide_holder<'s>(
     snapshot: &'s Snapshot,
+    access: EngineAccess,
     t: OpenTransaction,
     program: Option<&'s str>,
     retention: Option<NativeRetention>,
 ) -> Option<HeldCleanup<'s>> {
-    let semantics = snapshot.server.engine.spec().cleanup_evidence();
+    let semantics = access.profile().cleanup_evidence();
     // Collectors report only what holds this database's cleanup, and say what it is.
     let slot = t.holder == CleanupHolder::ReplicationSlot;
     let held_gb = t.held_bytes.unwrap_or(0.0) / 1024.0 / 1024.0 / 1024.0;
@@ -166,6 +171,7 @@ fn decide_holder<'s>(
         Severity::Medium
     };
     Some(HeldCleanup {
+        access,
         held: t,
         holding,
         behind,
@@ -323,7 +329,7 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
             sql: h
                 .retention
                 .is_none()
-                .then(|| snapshot.server.engine.dialect().end_session(&t.session))
+                .then(|| h.access.profile().dialect().end_session(&t.session))
                 .flatten()
                 .map(|end| format!("-- Ends the session and rolls back its open transaction\n{end}")),
             cost: Some(t!("check.held_cleanup.fix_cost.session")),

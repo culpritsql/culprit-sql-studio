@@ -16,7 +16,7 @@ pub fn compile_pressure_info() -> CheckInfo {
 
 check!(
     CompilePressureCheck: compile_pressure_info,
-    decide = compile_context,
+    decide = compile_context, policy = admitted,
     render = compile_pressure_finding,
     case<'s> = CompileContext,
     evidence = &[Evidence::Pressure {
@@ -35,6 +35,7 @@ pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
 /// The instance's compile ratio since it started, as context for this database's literal query families: it doesn't
 /// attribute the server's cost to this database.
 pub struct CompileContext {
+    access: EngineAccess,
     /// Compiles per 100 batches.
     ratio: f64,
     /// Batches a second, averaged since the start.
@@ -45,7 +46,7 @@ pub struct CompileContext {
     recompiles: Option<f64>,
 }
 
-fn compile_context(snapshot: &Snapshot) -> Vec<CompileContext> {
+fn compile_context(snapshot: &Snapshot, access: EngineAccess) -> Vec<CompileContext> {
     let Some(compiles) = pressure(snapshot).and_then(|p| p.signal(culprit_core::signal_id::COMPILES_PER_BATCH)) else {
         return Vec::new();
     };
@@ -63,6 +64,7 @@ fn compile_context(snapshot: &Snapshot) -> Vec<CompileContext> {
         return Vec::new();
     }
     vec![CompileContext {
+        access,
         ratio,
         batches,
         per_min: batches * ratio / 100.0 * 60.0,
@@ -81,7 +83,7 @@ fn compile_pressure_finding(snapshot: &Snapshot, c: CompileContext) -> Finding {
     f.title = t!("check.compile_pressure.title", percent = &percent, per_minute = format::count(c.per_min));
     f.summary = t!(
         "check.compile_pressure.summary",
-        since = uptime_opening(snapshot),
+        since = uptime_opening(snapshot, c.access),
         batches = format::count(c.batches),
         percent = &percent
     );

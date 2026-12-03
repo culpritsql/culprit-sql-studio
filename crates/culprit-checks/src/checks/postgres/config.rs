@@ -136,7 +136,7 @@ fn health<'s>(
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
+pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     match case {
         Case::TrackIoTiming => {
             let change = setting_change(&snapshot.server, "track_io_timing", "on");
@@ -256,7 +256,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
             let change = setting_change(&snapshot.server, "wal_buffers", "64MB");
-            let (count, since) = (format::count(full), since_phrase(snapshot));
+            let (count, since) = (format::count(full), since_phrase_in(snapshot, access));
             let mut f = setting_finding(
                 "wal_buffers",
                 Severity::Low,
@@ -594,5 +594,5 @@ fn statements_evicted(
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    decide(snapshot).into_iter().map(|case| render(snapshot, case)).collect()
+    decide(snapshot).into_iter().map(|case| render(snapshot, case, crate::signals::test_access(snapshot))).collect()
 }

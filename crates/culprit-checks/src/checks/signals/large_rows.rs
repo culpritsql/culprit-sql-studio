@@ -16,7 +16,7 @@ pub fn large_rows_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     LargeRowsCheck: large_rows_info, select = roster,
-    decide = large_rows,
+    decide = large_rows, policy = admitted,
     render = large_rows_finding,
     case<'s> = LargeRows<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::RowSize)],
@@ -54,8 +54,8 @@ pub(super) fn split_bytes(t: &TableStat) -> Option<(f64, f64)> {
 }
 
 /// A column type whose values the engine keeps apart from the row once they're large.
-pub(super) fn large_value_type(engine: Engine, data_type: &str) -> bool {
-    engine.spec().is_large_value_column_type(data_type)
+pub(super) fn large_value_type(profile: &culprit_core::Profile, data_type: &str) -> bool {
+    profile.is_large_value_column_type(data_type)
 }
 
 /// Statements that read or rewrite whole rows of `t`: many pages a run, and many for each row they return or change.
@@ -65,13 +65,14 @@ pub(super) fn large_value_type(engine: Engine, data_type: &str) -> bool {
 /// (a few rows by key) or more (the large values too) isn't.
 pub(super) fn whole_row_statements<'a>(
     snapshot: &'a Snapshot,
+    grammar: &culprit_core::dialect::GrammarProfile,
     t: &TableStat,
     size: f64,
     large: f64,
 ) -> Vec<&'a QueryStat> {
     let in_row_pages = t.in_row_bytes.unwrap_or(size - large).max(0.0) / PAGE_BYTES;
     let scans_in_row = |pages: f64| pages >= in_row_pages * 0.5 && pages <= in_row_pages * 1.2;
-    let mut found: Vec<&QueryStat> = queries_touching(snapshot, &t.schema, &t.name)
+    let mut found: Vec<&QueryStat> = queries_touching_in(snapshot, &t.schema, &t.name, grammar)
         .into_iter()
         .filter(|q| {
             if is_monitoring_query(q) || q.executions < 2.0 {
@@ -156,6 +157,7 @@ pub enum LargeRows<'s> {
 
 /// A table whose rows average many kilobytes, most of it in large values.
 pub struct LargeTable<'s> {
+    profile: &'static culprit_core::Profile,
     table: &'s TableStat,
     rows: f64,
     size: f64,
@@ -186,7 +188,7 @@ pub struct JsonColumns<'s> {
     pub(crate) columns: Vec<&'s str>,
 }
 
-fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
+fn large_rows(snapshot: &Snapshot, access: EngineAccess) -> Vec<LargeRows<'_>> {
     let mut cases: Vec<(LargeRows<'_>, Severity)> = snapshot
         .tables
         .iter()
@@ -197,7 +199,7 @@ fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
             // wait for VACUUM isn't a table of large rows. Per version, they must still be large.
             let versions = rows + t.dead_rows.unwrap_or(0.0).max(0.0);
             (size >= LARGE_ROWS_TABLE_BYTES && size / versions >= LARGE_ROW_BYTES && large / size >= LARGE_VALUE_SHARE)
-                .then(|| large_table(snapshot, t, rows, size, large, None))
+                .then(|| large_table(snapshot, access.profile(), t, rows, size, large, None))
         })
         .map(|table| {
             let severity = table.severity;
@@ -205,7 +207,7 @@ fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
         })
         .collect();
     cases.extend(
-        crate::checks::postgres::json_columns::json_columns(snapshot)
+        crate::checks::postgres::json_columns::json_columns(snapshot, access)
             .into_iter()
             .map(|json| (LargeRows::Json(json), Severity::Low)),
     );
@@ -218,13 +220,13 @@ fn large_rows(snapshot: &Snapshot) -> Vec<LargeRows<'_>> {
 /// What a table of large rows establishes, with the statements refine listed (`listed`) or those that read whole rows.
 fn large_table<'s>(
     snapshot: &'s Snapshot,
+    profile: &'static culprit_core::Profile,
     t: &'s TableStat,
     rows: f64,
     size: f64,
     large: f64,
     listed: Option<&[&'s QueryStat]>,
 ) -> LargeTable<'s> {
-    let engine = snapshot.server.engine;
     // The columns that can hold them, from the catalog: nothing is sampled. Which of them hold the bytes isn't known
     // without reading the data: these are the columns that can.
     let mut columns: Vec<_> = snapshot
@@ -233,15 +235,16 @@ fn large_table<'s>(
         .filter(|c| {
             c.schema.eq_ignore_ascii_case(&t.schema)
                 && c.table.eq_ignore_ascii_case(&t.name)
-                && large_value_type(engine, &c.data_type)
+                && large_value_type(profile, &c.data_type)
         })
         .collect();
     columns.sort_by_key(|c| c.ordinal);
     // Statements reading whole rows: what makes the size cost on every run, not just on disk.
-    let statements =
-        listed.map(|queries| queries.to_vec()).unwrap_or_else(|| whole_row_statements(snapshot, t, size, large));
+    let statements = listed
+        .map(|queries| queries.to_vec())
+        .unwrap_or_else(|| whole_row_statements(snapshot, profile.grammar(), t, size, large));
     let runs: f64 = statements.iter().map(|q| q.executions).sum();
-    let hot = runs_at_least(snapshot, &statements, WHOLE_ROW_RUNS_PER_DAY);
+    let hot = runs_at_least(snapshot, profile, &statements, WHOLE_ROW_RUNS_PER_DAY);
     // A day's worth only where every statement's runs came that way.
     let runs_a_day = snapshot
         .workload
@@ -263,6 +266,7 @@ fn large_table<'s>(
     });
     let weight = usize::from(hot) + usize::from(fast) + usize::from(size >= BIG_TABLE_BYTES);
     LargeTable {
+        profile,
         table: t,
         rows,
         size,
@@ -286,7 +290,8 @@ fn large_table<'s>(
 pub(crate) fn restate_large_rows(snapshot: &Snapshot, f: &Finding, listed: &[&QueryStat]) -> Option<String> {
     let facts = f.facts.large_rows.as_ref()?;
     let table = snapshot.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(&f.subject.name))?;
-    let case = large_table(snapshot, table, facts.rows, facts.size, facts.large, Some(listed));
+    let case =
+        large_table(snapshot, snapshot.server.engine.spec(), table, facts.rows, facts.size, facts.large, Some(listed));
     Some(large_table_finding(snapshot, case).summary)
 }
 
@@ -348,7 +353,7 @@ fn large_table_finding(snapshot: &Snapshot, large: LargeTable<'_>) -> Finding {
             columns = format::list(names)
         ),
     }];
-    if engine.spec().compresses_large_values_out_of_line() {
+    if large.profile.compresses_large_values_out_of_line() {
         summary.push(t!("check.large_rows.summary.compressed"));
     }
     if let Some(dead) = large.dead {

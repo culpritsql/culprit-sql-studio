@@ -2,7 +2,7 @@
 
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{OpenTransaction, TableStat, t};
+use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn xid_age_info() -> CheckInfo {
     CheckInfo {
@@ -17,7 +17,7 @@ pub fn xid_age_info() -> CheckInfo {
 
 check!(
     XidAgeCheck: xid_age_info,
-    decide = xid_ages,
+    decide = xid_ages, policy = admitted,
     render = xid_age_finding,
     case<'s> = XidAge<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Xid)],
@@ -39,8 +39,8 @@ pub struct XidAge<'s> {
     score: f64,
 }
 
-fn xid_ages(snapshot: &Snapshot) -> Vec<XidAge<'_>> {
-    if snapshot.server.engine != Engine::Postgres {
+fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
+    if access.id() != Engine::Postgres {
         return Vec::new();
     }
     let db_age = snapshot.setting("datfrozenxid_age").and_then(|s| s.value.parse::<f64>().ok());

@@ -16,7 +16,7 @@ pub fn planning_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo 
 
 check!(
     PlanningTimeCheck: planning_time_info, select = roster,
-    decide = planning_times,
+    decide = planning_times, policy = admitted,
     render = planning_time_finding,
     case<'s> = PlanningTime<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Planning)],
@@ -43,15 +43,15 @@ enum PlanningInvestigation {
     CompilationCauseUnknown,
 }
 
-fn planning_times(snapshot: &Snapshot) -> Vec<PlanningTime<'_>> {
-    let step = snapshot.server.engine.spec().statement_metrics().planning;
-    let mut cases: Vec<(PlanningTime<'_>, f64)> = app_queries(snapshot)
+fn planning_times(snapshot: &Snapshot, access: EngineAccess) -> Vec<PlanningTime<'_>> {
+    let step = access.profile().statement_metrics().planning;
+    let mut cases: Vec<(PlanningTime<'_>, f64)> = app_queries_in(snapshot, access)
         .filter_map(|q| {
             let measured = comparable_planning_time(q)?;
             Some((q, measured.plan_ms, measured.events, measured.share))
         })
         .map(|(q, plan_ms, events, share)| {
-            let severity = if share >= 0.5 && window_at_least(snapshot, q, plan_ms, 60_000.0) {
+            let severity = if share >= 0.5 && window_at_least(snapshot, access.profile(), q, plan_ms, 60_000.0) {
                 Severity::Medium
             } else {
                 Severity::Low
@@ -68,12 +68,8 @@ fn planning_times(snapshot: &Snapshot) -> Vec<PlanningTime<'_>> {
                 step,
                 investigation: if step == culprit_core::PlanningStep::Planning {
                     PlanningInvestigation::PreparationAndPlanChoice
-                } else if let Some(directive) = snapshot.server.engine.compilation_recheck_directive()
-                    && culprit_core::sql::has_compilation_directive(
-                        &q.text,
-                        snapshot.server.engine.grammar(),
-                        directive,
-                    )
+                } else if let Some(directive) = access.profile().compilation_recheck_directive()
+                    && culprit_core::sql::has_compilation_directive(&q.text, access.grammar(), directive)
                 {
                     PlanningInvestigation::StatementRecompileDirective
                 } else {

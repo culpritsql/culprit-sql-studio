@@ -18,7 +18,7 @@ pub fn hot_rows_info() -> CheckInfo {
 
 check!(
     HotRowsCheck: hot_rows_info,
-    decide = contended_tables,
+    decide = contended_tables, policy = admitted,
     render = hot_rows_finding,
     case<'s> = ContendedTable<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::INDEX_CONTENTION)],
@@ -55,7 +55,7 @@ pub struct ContendedTable<'s> {
     rcsi_off: bool,
 }
 
-fn contended_tables(snapshot: &Snapshot) -> Vec<ContendedTable<'_>> {
+fn contended_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<ContendedTable<'_>> {
     let rcsi = snapshot.setting("is_read_committed_snapshot_on").map(|s| crate::config::is_on(&s.value));
     let mut by_table: BTreeMap<(String, String), Vec<(&IndexStat, &culprit_core::IndexContention)>> = BTreeMap::new();
     for i in &snapshot.indexes {
@@ -118,8 +118,10 @@ fn contended_tables(snapshot: &Snapshot) -> Vec<ContendedTable<'_>> {
             } else {
                 Actionability::default()
             };
-            let mut locked: Vec<&QueryStat> =
-                queries_touching(snapshot, &schema, &table).into_iter().filter(|q| lock_ms(q) > 0.0).collect();
+            let mut locked: Vec<&QueryStat> = queries_touching_in(snapshot, &schema, &table, access.grammar())
+                .into_iter()
+                .filter(|q| lock_ms(q) > 0.0)
+                .collect();
             locked.sort_by(|a, b| lock_ms(b).total_cmp(&lock_ms(a)));
             locked.truncate(3);
             ContendedTable {

@@ -29,7 +29,7 @@ pub fn deadlocks_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     DeadlocksCheck: deadlocks_info, select = roster,
-    decide = deadlock_cases,
+    decide = deadlock_cases, policy = admitted,
     render = deadlock_finding,
     case<'s> = DeadlockCase<'s>,
     evidence = &[Evidence::Deadlocks],
@@ -94,7 +94,7 @@ pub(crate) fn deadlock_severity(n: usize, hours: f64) -> Severity {
     }
 }
 
-fn deadlock_cases(snapshot: &Snapshot) -> Vec<DeadlockCase<'_>> {
+fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<DeadlockCase<'_>> {
     let Some(report) = snapshot.deadlocks.as_ref().filter(|report| report.has_database_scope()) else {
         return Vec::new();
     };
@@ -130,7 +130,7 @@ fn deadlock_cases(snapshot: &Snapshot) -> Vec<DeadlockCase<'_>> {
             who,
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
             // and when it last did, never how many times.
-            latest_only: snapshot.server.engine.spec().deadlocks_keep_latest_only(),
+            latest_only: access.profile().deadlocks_keep_latest_only(),
             only_latest_kept,
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),
@@ -322,7 +322,7 @@ fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
 /// The findings the check makes of `snapshot`.
 #[cfg(test)]
 fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
-    deadlock_cases(snapshot).into_iter().map(|case| deadlock_finding(snapshot, case)).collect()
+    <dyn culprit_core::Check>::run(&DeadlocksCheck, snapshot)
 }
 
 /// The tables a deadlock finding is about, read back from the id the check gives it (`deadlocks:<pattern>:<table>+

@@ -23,7 +23,7 @@ pub fn sync_stats_refresh_info() -> CheckInfo {
 
 check!(
     SyncStatsRefreshCheck: sync_stats_refresh_info,
-    decide = sync_stats_cases,
+    decide = sync_stats_cases, policy = admitted,
     render = sync_stats_finding,
     case<'s> = SyncStatsCase<'s>,
     evidence = &[Evidence::Observed(
@@ -40,8 +40,8 @@ pub struct SyncStatsCase<'s> {
     queries: Vec<(&'s QueryStat, f64)>,
 }
 
-fn sync_stats_cases(snapshot: &Snapshot) -> Vec<SyncStatsCase<'_>> {
-    if snapshot.server.engine != Engine::Mssql {
+fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsCase<'_>> {
+    if access.id() != Engine::Mssql {
         return Vec::new();
     }
     let db_wait: (f64, Option<f64>) = snapshot
@@ -58,7 +58,7 @@ fn sync_stats_cases(snapshot: &Snapshot) -> Vec<SyncStatsCase<'_>> {
             (ms + w.wait_ms, next_tasks)
         });
 
-    let mut queries: Vec<(&QueryStat, f64)> = app_queries(snapshot)
+    let mut queries: Vec<(&QueryStat, f64)> = app_queries_in(snapshot, access)
         .filter_map(|q| {
             let ms: f64 = q
                 .waits
@@ -77,7 +77,7 @@ fn sync_stats_cases(snapshot: &Snapshot) -> Vec<SyncStatsCase<'_>> {
     if wait_ms < MIN_TOTAL_WAIT_MS {
         return Vec::new();
     }
-    let (hours, _) = waits_window(snapshot);
+    let (hours, _) = waits_window(snapshot, access);
     if let Some(hours) = hours
         && wait_ms / hours < MIN_HOURLY_WAIT_MS
     {
@@ -190,6 +190,6 @@ mod tests {
     #[test]
     fn minor_historical_blips_over_long_uptime_do_not_false_flag() {
         let snap = mssql_snapshot(10_000.0, Some("0"), Some(720.0));
-        assert!(sync_stats_cases(&snap).is_empty());
+        assert!(sync_stats_cases(&snap, crate::signals::test_access(&snap)).is_empty());
     }
 }

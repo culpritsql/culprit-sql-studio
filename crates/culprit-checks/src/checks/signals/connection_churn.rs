@@ -16,7 +16,7 @@ pub fn connection_churn_info(engines: culprit_core::CheckEngines<'_>) -> CheckIn
 
 check!(
     ConnectionChurnCheck: connection_churn_info, select = roster,
-    decide = new_connections,
+    decide = new_connections, policy = admitted,
     render = connection_churn_finding,
     case<'s> = ConnectionChurn,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
@@ -27,6 +27,7 @@ const THREAD_CACHE: f64 = 64.0;
 
 /// New connections a second since the server started, above the engine's bar, and what the engine says about them.
 pub struct ConnectionChurn {
+    access: EngineAccess,
     rate: f64,
     uptime_hours: f64,
     native_period: Option<culprit_core::ConnectionOutcomeRate>,
@@ -44,7 +45,7 @@ pub struct ConnectionChurn {
     severity: Severity,
 }
 
-fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
+fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionChurn> {
     let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
     let (rate, uptime_hours, native_period) = if let Some(read) = &p.connection_outcomes {
         if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
@@ -59,7 +60,7 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
         let Some(hours) = p.uptime_hours.filter(|hours| *hours >= 1.0) else { return Vec::new() };
         (rate, hours, None)
     };
-    let profile = snapshot.server.engine.spec();
+    let profile = access.profile();
     let server = profile.server_policy(&snapshot.server);
     let Some(spec) = profile.connection_churn_spec(server) else {
         return Vec::new();
@@ -90,6 +91,7 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
     // A larger thread cache, where the server is configured, and never smaller than it is.
     let thread_cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
     vec![ConnectionChurn {
+        access,
         rate,
         uptime_hours,
         native_period,
@@ -105,8 +107,8 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
 
 fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Finding {
     use culprit_core::engines::{ConnectionChurnDetail, ConnectionChurnFix};
-    let engine = snapshot.server.engine;
-    let profile = engine.spec();
+    let engine = churn.access.id();
+    let profile = churn.access.profile();
     let spec = profile.connection_churn_spec(profile.server_policy(&snapshot.server));
     // Keyed on `server`, never the connection's name: finding ids travel into exports and agent briefs.
     let mut f = finding(
@@ -128,7 +130,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     } else {
         t!(
             "check.connection_churn.summary.accepted",
-            engine = engine_name(snapshot),
+            engine = engine_name(snapshot, churn.access),
             ago = format::duration(churn.uptime_hours * 3_600_000.0),
             rate = &rate,
             scope = culprit_core::wire_name(&engine)
@@ -156,7 +158,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     f.summary = summary.join(" ");
     f.severity = churn.severity;
     if churn.shared {
-        f.caveats.push(t!("check.connection_churn.caveat.shared", engine = snapshot.server.name()));
+        f.caveats.push(t!("check.connection_churn.caveat.shared", engine = engine_name(snapshot, churn.access)));
     }
     severity_score(&mut f);
     f.impact.set_label(t!("check.connection_churn.impact", rate = &rate));
@@ -224,13 +226,13 @@ mod native_period_tests {
             SignalUnit::Seconds,
             SignalScope::SinceStartup,
         ));
-        let cases = new_connections(&snapshot);
+        let cases = new_connections(&snapshot, test_access(&snapshot));
         let [case] = cases.as_slice() else { panic!("one own-period session-rate observation") };
         assert_eq!(case.rate, 9007199254740993u64 as f64 / 86400.0);
         assert_eq!(case.uptime_hours, 24.0);
         assert!(case.session_length.is_none(), "recorded state time is not completed-session latency");
         assert_eq!(case.severity, Severity::Low);
-        let finding = connection_churn_finding(&snapshot, new_connections(&snapshot).remove(0));
+        let finding = connection_churn_finding(&snapshot, new_connections(&snapshot, test_access(&snapshot)).remove(0));
         assert!(finding.summary.contains("2020-01-01T00:00:00Z"));
         assert!(!finding.caveats.contains(&t!("check.connection_churn.caveat.since_startup")));
     }
@@ -262,7 +264,7 @@ mod native_period_tests {
                 }
                 _ => unreachable!(),
             }
-            assert!(new_connections(&snapshot).is_empty(), "{change}");
+            assert!(new_connections(&snapshot, test_access(&snapshot)).is_empty(), "{change}");
         }
     }
 }

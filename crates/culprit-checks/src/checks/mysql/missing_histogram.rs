@@ -17,7 +17,7 @@ pub fn missing_histogram_info() -> CheckInfo {
 
 check!(
     MissingHistogramCheck: missing_histogram_info,
-    decide = guessed_filters,
+    decide = guessed_filters, policy = admitted,
     render = missing_histogram_finding,
     case<'s> = GuessedFilter<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Histograms)],
@@ -25,6 +25,7 @@ check!(
 
 /// A table whose heavy statements filter on columns the optimizer has only its fixed guess for.
 pub struct GuessedFilter<'s> {
+    access: EngineAccess,
     schema: String,
     table: String,
     /// The columns no index leads with and no histogram describes.
@@ -68,11 +69,11 @@ fn no_choice(snapshot: &Snapshot, q: &QueryStat, plan: &culprit_core::Plan, node
     tables.len() == 1 && node.kind == culprit_core::NodeKind::Scan && !possible_keys && !ordered
 }
 
-fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
+fn guessed_filters(snapshot: &Snapshot, access: EngineAccess) -> Vec<GuessedFilter<'_>> {
     let Some(histograms) = snapshot.histograms.as_ref() else { return Vec::new() };
-    let histogram_strategy = snapshot
-        .server
-        .product_descriptor()
+    let histogram_strategy = access
+        .profile()
+        .product(&snapshot.server.product)
         .and_then(|product| product.histogram)
         .unwrap_or(HistogramStrategy::AnalyzeUpdateHistogram);
     let has_histogram = |table: &str, column: &str| {
@@ -84,7 +85,7 @@ fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
         })
     };
     let mut by_table: BTreeMap<(String, String), Guessed> = BTreeMap::new();
-    let mut heavy: Vec<&QueryStat> = app_queries(snapshot).filter(|q| q.plan.is_some()).collect();
+    let mut heavy: Vec<&QueryStat> = app_queries_in(snapshot, access).filter(|q| q.plan.is_some()).collect();
     heavy.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     for q in heavy.into_iter().take(20) {
         let Some(plan) = q.plan.as_ref() else { continue };
@@ -151,14 +152,14 @@ fn guessed_filters(snapshot: &Snapshot) -> Vec<GuessedFilter<'_>> {
                 } else {
                     Severity::Low
                 };
-            GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, severity }
+            GuessedFilter { access, schema, table, columns, guess, queries, histogram_strategy, severity }
         })
         .collect()
 }
 
 fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) -> Finding {
-    let GuessedFilter { schema, table, columns, guess, queries, histogram_strategy, .. } = guessed;
-    let engine = engine_name(snapshot);
+    let GuessedFilter { access, schema, table, columns, guess, queries, histogram_strategy, .. } = guessed;
+    let engine = engine_name(snapshot, access);
     let name = format!("{schema}.{table}");
     let mut f = finding("missing-histogram", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
     f.facts.focuses_plan_view = true;
@@ -217,9 +218,10 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
         Metric::said_text(culprit_core::key!("check.missing_histogram.metric.columns"), columns.join(", ")),
         Metric::said(culprit_core::key!("check.missing_histogram.metric.filtered"), guess / 100.0, Unit::Ratio),
     ];
-    let target = qualified(Engine::Mysql, &schema, &table);
+    let dialect = access.profile().dialect();
+    let target = dialect.qualified(&[&schema, &table]);
     f.facts.histogram_columns = columns.clone();
-    let quoted = columns.iter().map(|c| quote(Engine::Mysql, c)).collect::<Vec<_>>().join(", ");
+    let quoted = columns.iter().map(|c| dialect.quote(c)).collect::<Vec<_>>().join(", ");
     f.fix = Some(match histogram_strategy {
         HistogramStrategy::AnalyzePersistent => Fix {
             summary: t!("check.missing_histogram.fix.mariadb"),

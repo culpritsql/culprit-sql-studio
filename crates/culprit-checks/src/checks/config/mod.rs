@@ -5,8 +5,8 @@ use crate::evidence::Requirement as Evidence;
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::waits::category_key;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, ServerInfo, Severity, Snapshot,
-    SubjectKind, Unit, format, t,
+    Capability, Category, Check, CheckInfo, Confidence, Engine, EngineAccess, Finding, Fix, Metric, ServerInfo,
+    Severity, Snapshot, SubjectKind, Unit, format, t,
 };
 
 #[cfg(test)]
@@ -35,9 +35,9 @@ pub fn config_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     ConfigCheck: config_info, select = roster,
-    decide = config_cases,
+    decide = config_cases, policy = admitted,
     render = config_finding,
-    case<'s> = ConfigCase<'s>,
+    case<'s> = (EngineAccess, ConfigCase<'s>),
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
 );
 
@@ -49,16 +49,20 @@ pub enum ConfigCase<'s> {
     Sqlite(sqlite::Case<'s>),
 }
 
-fn config_cases(snapshot: &Snapshot) -> Vec<ConfigCase<'_>> {
-    let mut out = Vec::new();
-    out.extend(crate::checks::mssql::config_cases(snapshot));
-    out.extend(crate::checks::postgres::config_cases(snapshot));
-    out.extend(crate::checks::mysql::config_cases(snapshot));
-    out.extend(crate::checks::sqlite::config_cases(snapshot));
-    out
+fn config_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, ConfigCase<'_>)> {
+    [
+        crate::checks::mssql::config_cases(snapshot, access),
+        crate::checks::postgres::config_cases(snapshot, access),
+        crate::checks::mysql::config_cases(snapshot, access),
+        crate::checks::sqlite::config_cases(snapshot, access),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|case| (access, case))
+    .collect()
 }
 
-fn config_finding(snapshot: &Snapshot, case: ConfigCase<'_>) -> Finding {
+fn config_finding(snapshot: &Snapshot, (access, case): (EngineAccess, ConfigCase<'_>)) -> Finding {
     let statistics_capture = matches!(
         &case,
         ConfigCase::Mssql(
@@ -76,10 +80,10 @@ fn config_finding(snapshot: &Snapshot, case: ConfigCase<'_>) -> Finding {
             )
     );
     let mut finding = match case {
-        ConfigCase::Mssql(case) => mssql::render(snapshot, case),
-        ConfigCase::Postgres(case) => postgres::render(snapshot, case),
-        ConfigCase::Mysql(case) => mysql::render(snapshot, case),
-        ConfigCase::Sqlite(case) => sqlite::render(snapshot, case),
+        ConfigCase::Mssql(case) => mssql::render(snapshot, case, access),
+        ConfigCase::Postgres(case) => postgres::render(snapshot, case, access),
+        ConfigCase::Mysql(case) => mysql::render(snapshot, case, access),
+        ConfigCase::Sqlite(case) => sqlite::render(snapshot, case, access),
     };
     if statistics_capture {
         finding.facts.cause = Some(culprit_core::FindingCause::StatisticsCapture);

@@ -16,7 +16,7 @@ pub fn row_lock_waits_info() -> CheckInfo {
 
 check!(
     RowLockWaitsCheck: row_lock_waits_info,
-    decide = row_lock_time,
+    decide = row_lock_time, policy = admitted,
     render = row_lock_waits_finding,
     case<'s> = RowLockWaits<'s>,
     evidence = &[Evidence::Pressure {
@@ -34,6 +34,7 @@ pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// The server's row-lock waits since it started, a minute an hour or more, and what of them this database shows.
 pub struct RowLockWaits<'s> {
+    access: EngineAccess,
     /// Waits since the start.
     count: f64,
     /// Their time since the start, and on average.
@@ -49,7 +50,7 @@ pub struct RowLockWaits<'s> {
     severity: Severity,
 }
 
-fn row_lock_time(snapshot: &Snapshot) -> Vec<RowLockWaits<'_>> {
+fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<'_>> {
     let Some(avg_ms) = signal(snapshot, culprit_core::signal_id::ROW_LOCK_AVG) else { return Vec::new() };
     // A rate needs at least an hour of counters.
     let Some(hours) = counter_hours(snapshot) else { return Vec::new() };
@@ -74,11 +75,11 @@ fn row_lock_time(snapshot: &Snapshot) -> Vec<RowLockWaits<'_>> {
     let serializable = ["transaction_isolation", "tx_isolation"]
         .iter()
         .any(|n| snapshot.setting(n).is_some_and(|s| s.value.to_ascii_uppercase().contains("SERIALIZABLE")));
-    let takes_row_locks = |q: &QueryStat| serializable || !culprit_core::sql::reads_only(&q.text, Engine::Mysql);
+    let takes_row_locks = |q: &QueryStat| serializable || !culprit_core::sql::reads_only(&q.text, access.id());
     // A statement whose own time is mostly lock waits is where they show; one with a little lock time isn't named
     // as their cause, nor one whose lock time MariaDB made of its whole run.
-    let top = app_queries(snapshot)
-        .filter(|q| takes_row_locks(q) && !crate::signals::lock_time_counts_the_run(snapshot, q))
+    let top = app_queries_in(snapshot, access)
+        .filter(|q| takes_row_locks(q) && !crate::signals::lock_time_counts_the_run_in(snapshot, q, access))
         .filter_map(|q| {
             let lock: f64 = q.waits.iter().filter(|w| category_key(&w.category) == "lock").map(|w| w.wait_ms).sum();
             (lock > 0.0).then_some((q, lock))
@@ -93,7 +94,7 @@ fn row_lock_time(snapshot: &Snapshot) -> Vec<RowLockWaits<'_>> {
     } else {
         Severity::Low
     };
-    vec![RowLockWaits { count, total_ms, avg_ms, per_hour_ms, share, top, named, severity }]
+    vec![RowLockWaits { access, count, total_ms, avg_ms, per_hour_ms, share, top, named, severity }]
 }
 
 fn row_lock_waits_finding(snapshot: &Snapshot, r: RowLockWaits<'_>) -> Finding {
@@ -105,8 +106,9 @@ fn row_lock_waits_finding(snapshot: &Snapshot, r: RowLockWaits<'_>) -> Finding {
     );
     let total = crate::signals::total_wait(r.total_ms);
     let average = format::duration(r.avg_ms);
-    f.title = t!("check.row_lock_waits.title", total = &total, since = uptime_phrase(snapshot), average = &average);
-    let since = uptime_opening(snapshot);
+    f.title =
+        t!("check.row_lock_waits.title", total = &total, since = uptime_phrase(snapshot, r.access), average = &average);
+    let since = uptime_opening(snapshot, r.access);
     let (count, per_hour) = (format::count(r.count), format::duration(r.per_hour_ms));
     let mut summary = vec![match r.share {
         Some(s) => t!(
@@ -144,7 +146,8 @@ fn row_lock_waits_finding(snapshot: &Snapshot, r: RowLockWaits<'_>) -> Finding {
         Metric::said(key!("check.row_lock_waits.metric.time"), r.total_ms, Unit::Ms),
         Metric::said(culprit_core::key!("check.row_lock_waits.metric.average"), r.avg_ms, Unit::Ms),
     ];
-    f.caveats.push(t!("check.row_lock_waits.caveat.server_wide", engine = snapshot.server.name()));
+    f.caveats
+        .push(t!("check.row_lock_waits.caveat.server_wide", engine = crate::signals::engine_name(snapshot, r.access)));
     f.fix = Some(Fix { summary: t!("check.row_lock_waits.fix"), sql: None, cost: None });
     f.verify = vec![t!(
         "check.row_lock_waits.verify",

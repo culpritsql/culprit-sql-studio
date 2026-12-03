@@ -2,7 +2,7 @@
 
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::t;
+use culprit_core::{EngineAccess, t};
 
 pub fn heap_table_info() -> CheckInfo {
     CheckInfo {
@@ -17,7 +17,7 @@ pub fn heap_table_info() -> CheckInfo {
 
 check!(
     HeapTableCheck: heap_table_info,
-    decide = heap_tables,
+    decide = heap_tables, policy = admitted,
     render = heap_table_finding,
     case<'s> = HeapTable<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Heap)],
@@ -25,6 +25,7 @@ check!(
 
 /// A large SQL Server table stored as a heap, and what its forwarded reads establish.
 pub struct HeapTable<'s> {
+    access: EngineAccess,
     table: &'s culprit_core::TableStat,
     rows: f64,
     /// Reads that followed a forwarding pointer to another page, since the counters started.
@@ -37,8 +38,8 @@ pub struct HeapTable<'s> {
 }
 
 /// The heaps worth a finding: 100K rows or more.
-fn heap_tables(snapshot: &Snapshot) -> Vec<HeapTable<'_>> {
-    if snapshot.server.engine != Engine::Mssql {
+fn heap_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeapTable<'_>> {
+    if access.id() != Engine::Mssql {
         return Vec::new();
     }
     snapshot
@@ -54,6 +55,7 @@ fn heap_tables(snapshot: &Snapshot) -> Vec<HeapTable<'_>> {
                 _ => None,
             };
             HeapTable {
+                access,
                 table,
                 rows: table.rows.unwrap_or(0.0),
                 forwarded,
@@ -91,10 +93,12 @@ fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
             Some(per_day) => t!(
                 "check.heap_table.summary.forwarded_per_day",
                 count = count,
-                since = since_phrase(snapshot),
+                since = since_phrase_in(snapshot, heap.access),
                 per_day = format::count(per_day)
             ),
-            None => t!("check.heap_table.summary.forwarded", count = count, since = since_phrase(snapshot)),
+            None => {
+                t!("check.heap_table.summary.forwarded", count = count, since = since_phrase_in(snapshot, heap.access))
+            }
         });
     }
     summary.push(if t.has_primary_key {

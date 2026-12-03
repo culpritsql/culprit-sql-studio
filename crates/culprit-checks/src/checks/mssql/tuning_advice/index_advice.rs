@@ -617,6 +617,7 @@ fn leading_with_some<'a>(snapshot: &'a Snapshot, ix: &RecommendedIndex) -> Optio
 
 /// Azure SQL's recommendation to drop an index nothing else flags.
 pub struct DropIndex<'s> {
+    access: EngineAccess,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     existing: &'s IndexStat,
@@ -625,6 +626,7 @@ pub struct DropIndex<'s> {
 
 pub(super) fn drop_index_advice<'s>(
     snapshot: &'s Snapshot,
+    access: EngineAccess,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
 ) -> Option<DropIndex<'s>> {
@@ -638,11 +640,17 @@ pub(super) fn drop_index_advice<'s>(
     if is_unused(snapshot, existing) || redundant_indexes(snapshot).iter().any(|(a, _)| std::ptr::eq(*a, existing)) {
         return None;
     }
-    Some(DropIndex { r, ix, existing, all_read_members: crate::indexes::index_usage_covers_all_read_members(snapshot) })
+    Some(DropIndex {
+        access,
+        r,
+        ix,
+        existing,
+        all_read_members: crate::indexes::index_usage_covers_all_read_members(snapshot),
+    })
 }
 
 pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Finding {
-    let DropIndex { r, ix, existing, all_read_members } = d;
+    let DropIndex { access, r, ix, existing, all_read_members } = d;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let mut f = finding(
         "tuning-advice",
@@ -661,7 +669,7 @@ pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Findi
         since = r.valid_since.as_deref().map(|s| format::friendly_date(s, &snapshot.taken_at)).unwrap_or_default(),
         counted = if existing.reads.is_some() { "yes" } else { "no" },
         reads = existing.reads.map(format::count).unwrap_or_default(),
-        counted_since = existing.reads.map(|_| since_phrase(snapshot)).unwrap_or_default()
+        counted_since = existing.reads.map(|_| since_phrase_in(snapshot, access)).unwrap_or_default()
     );
     f.severity = Severity::Low;
     f.impact.score = base_score(f.severity) + r.score.unwrap_or(0.0) / 20.0;

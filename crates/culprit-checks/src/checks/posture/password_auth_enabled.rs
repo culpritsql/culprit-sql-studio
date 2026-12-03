@@ -17,18 +17,19 @@ pub fn password_auth_enabled_info(engines: culprit_core::CheckEngines<'_>) -> Ch
 
 check!(
     PasswordAuthEnabledCheck: password_auth_enabled_info, select = roster,
-    decide = decide_password_auth,
+    decide = decide_password_auth, policy = admitted,
     render = render_password_auth,
     case<'s> = PasswordAuthCase,
     evidence = &[Evidence::Posture(PostureMeasure::PasswordAuth)],
 );
 
 pub struct PasswordAuthCase {
+    product: &'static str,
     severity: Severity,
 }
 
-fn decide_password_auth(snapshot: &Snapshot) -> Vec<PasswordAuthCase> {
-    if !snapshot.server.engine.spec().check_support().server_posture {
+fn decide_password_auth(snapshot: &Snapshot, access: EngineAccess) -> Vec<PasswordAuthCase> {
+    if !access.profile().check_support().server_posture {
         return Vec::new();
     }
     let Some(posture) = snapshot.posture() else {
@@ -38,7 +39,7 @@ fn decide_password_auth(snapshot: &Snapshot) -> Vec<PasswordAuthCase> {
         return Vec::new();
     }
     let severity = if snapshot.environment.is_production() { Severity::Medium } else { Severity::Low };
-    vec![PasswordAuthCase { severity }]
+    vec![PasswordAuthCase { severity, product: crate::signals::engine_name(snapshot, access) }]
 }
 
 fn render_password_auth(snapshot: &Snapshot, case: PasswordAuthCase) -> Finding {
@@ -48,7 +49,7 @@ fn render_password_auth(snapshot: &Snapshot, case: PasswordAuthCase) -> Finding 
     f.actionability = Actionability::OptionalImprovement;
     f.confidence = Confidence::High;
     f.title = t!("check.password_auth_enabled.title", database = db);
-    f.summary = t!("check.password_auth_enabled.summary", database = db, product = snapshot.server.name());
+    f.summary = t!("check.password_auth_enabled.summary", database = db, product = case.product);
     f.impact.score = base_score(f.severity);
     f.impact.db_time_share = None;
     f.impact.time_ms_per_day = None;

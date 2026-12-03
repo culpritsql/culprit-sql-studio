@@ -2,7 +2,7 @@
 
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{OpenTransaction, TableStat, t};
+use culprit_core::{EngineAccess, OpenTransaction, TableStat, t};
 
 pub fn dead_rows_info() -> CheckInfo {
     CheckInfo {
@@ -17,7 +17,7 @@ pub fn dead_rows_info() -> CheckInfo {
 
 check!(
     DeadRowsCheck: dead_rows_info,
-    decide = dead_rows_cases,
+    decide = dead_rows_cases, policy = admitted,
     render = dead_rows_finding,
     case<'s> = DeadRows<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::DeadRows), Evidence::Settings],
@@ -103,8 +103,8 @@ pub struct Disabled<'s> {
     severity: Severity,
 }
 
-fn dead_rows_cases(snapshot: &Snapshot) -> Vec<DeadRows<'_>> {
-    if snapshot.server.engine != Engine::Postgres {
+fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<DeadRows<'_>> {
+    if access.id() != Engine::Postgres {
         return Vec::new();
     }
     let backlogs: Vec<Backlog<'_>> = snapshot.tables.iter().filter_map(|t| backlog(snapshot, t)).collect();

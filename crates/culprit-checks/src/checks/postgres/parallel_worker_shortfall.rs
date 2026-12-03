@@ -1,5 +1,6 @@
 use crate::checks::queries::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
+use culprit_core::EngineAccess;
 
 pub fn parallel_worker_shortfall_info() -> CheckInfo {
     CheckInfo {
@@ -11,7 +12,7 @@ pub fn parallel_worker_shortfall_info() -> CheckInfo {
         description: t!("check.worker_shortfall.info.description"),
     }
 }
-check!(ParallelWorkerShortfallCheck: parallel_worker_shortfall_info, decide = shortfalls, render = render, case<'s> = Shortfall<'s>, evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)]);
+check!(ParallelWorkerShortfallCheck: parallel_worker_shortfall_info, decide = shortfalls, policy = admitted, render = render, case<'s> = Shortfall<'s>, evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)]);
 
 pub struct Shortfall<'a> {
     comparison: Option<crate::checks::queries::work_comparison::WorkComparison<'a>>,
@@ -21,8 +22,8 @@ pub struct Shortfall<'a> {
     stopped: bool,
 }
 
-fn shortfalls(snapshot: &Snapshot) -> Vec<Shortfall<'_>> {
-    app_queries(snapshot)
+fn shortfalls(snapshot: &Snapshot, access: EngineAccess) -> Vec<Shortfall<'_>> {
+    app_queries_in(snapshot, access)
         .filter_map(|query| {
             let (requested, launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
             (requested > launched && query.executions > 0.).then(|| Shortfall {

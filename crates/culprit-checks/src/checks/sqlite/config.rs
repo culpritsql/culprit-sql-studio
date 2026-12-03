@@ -41,7 +41,7 @@ pub(super) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
     out
 }
 
-pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
+pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     match case {
         Case::NoStatistics { secondary, rows_known } => statistics_finding(snapshot, secondary, rows_known),
         Case::FreePages { free_bytes, share, incremental } => {
@@ -69,10 +69,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
             ));
             f.fix = Some(Fix {
                 summary: t!("check.config.sqlite_index_statistics.fix"),
-                sql: Some(format!(
-                    "ANALYZE {};",
-                    snapshot.server.engine.spec().dialect().qualified(&[&t.schema, &t.name])
-                )),
+                sql: Some(format!("ANALYZE {};", access.profile().dialect().qualified(&[&t.schema, &t.name]))),
                 cost: Some(t!("check.config.sqlite_index_statistics.fix_cost")),
             });
             f.verify = vec![t!("check.config.sqlite_index_statistics.verify")];
@@ -225,5 +222,5 @@ fn foreign_keys_off_finding(s: &Snapshot, count: usize) -> Finding {
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    decide(snapshot).into_iter().map(|case| render(snapshot, case)).collect()
+    decide(snapshot).into_iter().map(|case| render(snapshot, case, crate::signals::test_access(snapshot))).collect()
 }
