@@ -283,15 +283,21 @@ pub fn line_end(bytes: &[u8], from: usize) -> usize {
     bytes[from..].iter().position(|b| matches!(b, b'\n' | b'\r')).map_or(bytes.len(), |p| from + p + 1)
 }
 
-/// The index after a `/* … */` comment starting at `from`. Postgres and SQL Server nest these; MySQL doesn't.
+/// The byte after the closing `*/`. The grammar decides whether inner openers increase depth.
 pub fn block_comment_end(bytes: &[u8], from: usize, nests: bool) -> std::result::Result<usize, LexError> {
+    if !nests {
+        return bytes
+            .get(from..)
+            .and_then(|tail| tail.strip_prefix(b"/*"))
+            .and_then(|body| body.windows(2).position(|pair| pair == b"*/"))
+            .map(|offset| from + offset + 4)
+            .ok_or(LexError::UnclosedComment);
+    }
     let mut depth = 0usize;
     let mut i = from;
     while i + 1 < bytes.len() {
         if bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            if depth == 0 || nests {
-                depth += 1;
-            }
+            depth += 1;
             i += 2;
         } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
             depth -= 1;

@@ -71,7 +71,8 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     line_comment_end: crate::dialect::LineCommentEnd::Lf,
     read_dash_comment: DashCommentRule::Always,
     span_dash_comment: DashCommentRule::Always,
-    nested_block_comments: true,
+    // The bundled tokenizer's CC_SLASH stops at the first closing delimiter.
+    nested_block_comments: false,
     executable_comments: false,
     unclosed_quote_after_separator_is_error: false,
     fingerprint_named_parameters: b":@$",

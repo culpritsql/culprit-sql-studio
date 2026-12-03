@@ -2,7 +2,7 @@
 //! built on [`culprit_core::sql`] lexical primitives.
 
 use culprit_core::dialect::{DashCommentRule, GrammarProfile};
-use culprit_core::sql::dollar_tag;
+use culprit_core::sql::{block_comment_end, dollar_tag};
 
 use super::unquote_ident;
 
@@ -46,21 +46,14 @@ fn line_comment_len(sql: &str, grammar: &GrammarProfile) -> Option<usize> {
     grammar.line_comment(sql, DashCommentRule::Always).map(|(_, len)| len)
 }
 
-fn skip_nested_block_comment(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) {
-    chars.next();
-    let mut depth = 1usize;
-    while let Some((_, ch)) = chars.next() {
-        if ch == '/' && chars.peek().map(|(_, next_ch)| *next_ch) == Some('*') {
-            chars.next();
-            depth += 1;
-        } else if ch == '*' && chars.peek().map(|(_, next_ch)| *next_ch) == Some('/') {
-            chars.next();
-            depth -= 1;
-            if depth == 0 {
-                break;
-            }
-        }
-    }
+fn skip_block_comment(
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+    text: &str,
+    start: usize,
+    grammar: &GrammarProfile,
+) {
+    let end = block_comment_end(text.as_bytes(), start, grammar.nested_block_comments).unwrap_or(text.len());
+    while chars.next_if(|(at, _)| *at < end).is_some() {}
 }
 
 pub(super) struct StatementSpan {
@@ -131,7 +124,7 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
                 continue;
             }
             if c == '/' && chars.peek().map(|(_, ch)| *ch) == Some('*') {
-                skip_nested_block_comment(&mut chars);
+                skip_block_comment(&mut chars, sql, idx, grammar);
                 current.push(' ');
                 continue;
             }
@@ -275,7 +268,7 @@ pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-            skip_nested_block_comment(&mut chars);
+            skip_block_comment(&mut chars, stmt, idx, grammar);
             continue;
         }
         if c.is_whitespace() {

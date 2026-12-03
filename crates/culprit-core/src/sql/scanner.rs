@@ -33,7 +33,7 @@ pub(crate) enum RawSpan<'a> {
     },
     /// Malformed text masked only in archive presentation, with no SQL comment semantics.
     OpaqueText(&'a str),
-    /// `/* ... */` (nested except on MySQL).
+    /// `/* ... */`, with nesting determined by the grammar.
     BlockComment {
         raw: &'a str,
         body: &'a str,
@@ -462,7 +462,7 @@ fn quotes_clean_from_bytes(
         if let Some((_, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always) {
             i += end;
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = block_comment_end(bytes, i, true).unwrap_or(bytes.len());
+            i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
         } else if bytes[i] == close {
             count += 1;
             let (end, closed) = skip_quoted_closed_bytes(text, i, close, backslash);

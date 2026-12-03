@@ -6,7 +6,7 @@
 use crate::dialect::{HashLineComment, LineCommentEnd, LineCommentKind};
 use crate::model::Engine;
 use crate::sql::{
-    DoubleQuote, dollar_quoted_end, dollar_tag,
+    DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag,
     scanner::{RawSpan, ScanOptions, scan_spans, skip_quoted_closed_bytes, skip_quoted_smart_bytes},
 };
 
@@ -112,6 +112,16 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             i += comment.len();
             continue;
         }
+        if in_code_span && !grammar.nested_block_comments && text[i..].starts_with("/*") {
+            let tail = &text[i..];
+            let sql = tail.split('`').next().unwrap_or(tail);
+            let end = block_comment_end(sql.as_bytes(), 0, grammar.nested_block_comments).ok();
+            let raw = &sql[..end.unwrap_or(sql.len())];
+            let body_end = if end.is_some() { raw.len() - 2 } else { raw.len() };
+            mask_block_comment(&mut out, raw, &raw[2..body_end], end.is_some());
+            i += raw.len();
+            continue;
+        }
         if in_code_span && double_quote == DoubleQuote::String && ch == '"' {
             let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, true);
             out.push_str("\"?\"");
@@ -207,6 +217,16 @@ fn mask_line_comment(out: &mut String, kind: LineCommentKind, raw: &str) {
     });
 }
 
+fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool) {
+    let safe_hint =
+        closed && body.trim_start().starts_with('+') && !body.contains(['\'', '"', '$']) && !body.contains("/*");
+    if safe_hint || (closed && body.trim() == "culprit") {
+        out.push_str(raw);
+    } else {
+        out.push_str("/* … */");
+    }
+}
+
 fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) -> String {
     let grammar = engine.grammar();
     let mut out = String::with_capacity(text.len());
@@ -224,19 +244,7 @@ fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) 
                 out.push('…');
             }
 
-            RawSpan::BlockComment { raw, body, closed } => {
-                let nests = grammar.nested_block_comments;
-                let safe_hint = closed
-                    && body.trim_start().starts_with('+')
-                    && !body.contains(['\'', '"', '$'])
-                    && (!nests || !body.contains("/*"));
-                // Optimizer hints and Culprit's own tag carry no data; any other comment might.
-                if safe_hint || (closed && body.trim() == "culprit") {
-                    out.push_str(raw);
-                } else {
-                    out.push_str("/* … */");
-                }
-            }
+            RawSpan::BlockComment { raw, body, closed } => mask_block_comment(&mut out, raw, body, closed),
             RawSpan::StringLiteral { quote: '"', .. } => {
                 out.push_str("\"?\"");
                 last_word.clear();

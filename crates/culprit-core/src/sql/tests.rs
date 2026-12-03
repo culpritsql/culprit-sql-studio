@@ -1321,6 +1321,44 @@ fn hash_comments_follow_the_engine_grammar() {
 }
 
 #[test]
+fn block_comment_ends_at_the_first_close_on_sqlite() {
+    let sql = "SELECT 1 /* note ' /* inner */ + 2;\nSELECT 3 -- */\n";
+    let first = "SELECT 1 /* note ' /* inner */ + 2";
+    let engine = Engine::Sqlite;
+    assert_eq!(f60_statement_texts(sql, engine), vec![vec!["SELECT 1 /* note ' /* inner */ + 2;", "SELECT 3"]; 2]);
+    assert_eq!(read_only_statement(first, engine).unwrap(), first);
+    assert_eq!(
+        read_only_statement(sql, engine).unwrap_err().detail,
+        Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+    );
+    assert_eq!(f60_statement_texts(sql, Engine::Postgres), vec![vec!["SELECT 1"]; 2]);
+    assert!(read_only_statement(sql, Engine::Postgres).is_ok());
+
+    let overlap = "SELECT 1 /* note ' /*/ + 2;\nSELECT 3";
+    let expected = vec!["SELECT 1 /* note ' /*/ + 2;", "SELECT 3"];
+    assert_eq!(f60_statement_texts(overlap, Engine::Mysql), vec![expected.clone(); 4]);
+    assert_eq!(f60_statement_texts(overlap, engine), [expected.clone(), expected]);
+    assert_eq!(f60_statement_texts(overlap, Engine::Postgres), [Vec::<&str>::new(), Vec::new()]);
+    assert!(read_only_statement("SELECT 1 /* note */ + 2", Engine::Mysql).is_ok());
+    let executable = read_only_statement("SELECT 1 /*!80000 + 2 */", Engine::Mysql).unwrap_err();
+    assert_eq!(
+        executable.detail,
+        Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::ExecutableComment)))
+    );
+    assert_eq!(crate::redact::redact_sql(first, engine), "SELECT ? /* … */ + ?");
+    assert_eq!(
+        crate::redact::redact_prose(&format!("Query `{first}` done"), engine),
+        "Query `SELECT ? /* … */ + ?` done"
+    );
+    assert_eq!(crate::redact::redact_sql("SELECT /*+ note /* sample */ 1", engine), "SELECT /* … */ ?");
+    assert_eq!(
+        crate::fingerprint::fingerprint(first, engine).key,
+        crate::fingerprint::fingerprint("SELECT 1 + 2", engine).key
+    );
+    assert!(read_only_statement("SELECT 1 /* note", engine).is_err());
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 

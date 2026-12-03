@@ -1172,6 +1172,19 @@ fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
 }
 
 #[test]
+fn non_nesting_comment_keeps_following_diagnostic_spans() {
+    use super::lex::{compact_sql, split_statements};
+
+    let sql = "SELECT 1 /* note ' /* inner */ + 2;\nSELECT 3 -- */\n";
+    let statements = split_statements(sql, Engine::Sqlite.grammar());
+    assert_eq!(
+        statements.iter().map(|statement| compact_sql(statement)).collect::<Vec<_>>(),
+        ["SELECT 1 + 2", "SELECT 3"]
+    );
+    assert_eq!(split_statements(sql, Engine::Postgres.grammar()), ["SELECT 1"]);
+}
+
+#[test]
 fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     use super::{lex::split_statements, rewrite::confirmed_statement_spans};
     for engine in [Engine::Postgres, Engine::Yugabyte] {
