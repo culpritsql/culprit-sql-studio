@@ -30,7 +30,7 @@ pub struct ReadOnlyFixture {
 pub struct ReadOnlyStore {
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     rows: BTreeMap<String, Vec<Vec<Value>>>,
-    publication: Vec<Value>,
+    publications: BTreeMap<String, Vec<Value>>,
 }
 impl ReadOnlyFixture {
     pub async fn capture(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
@@ -44,6 +44,28 @@ impl ReadOnlyFixture {
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
+        Self::capture_after(None, source, records, sequence, collected_from, collected_until).await
+    }
+
+    pub async fn append(
+        &self,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+        collected_from: &str,
+        collected_until: &str,
+    ) -> Self {
+        Self::capture_after(Some(self), source, records, sequence, collected_from, collected_until).await
+    }
+
+    async fn capture_after(
+        previous: Option<&Self>,
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        sequence: u64,
+        collected_from: &str,
+        collected_until: &str,
+    ) -> Self {
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
         let native = Recovery::capture("boundary:warehouse", catalog.digest(), source, records, sequence);
         let mut manifest = native.manifest;
@@ -51,20 +73,28 @@ impl ReadOnlyFixture {
         manifest.collected_until = collected_until.into();
         manifest.validate().unwrap();
         let objects = Arc::new(Blobs::default());
-        let mut root = Root::new(manifest.contract.clone()).unwrap();
+        let mut root = if let Some(previous) = previous {
+            let copied = previous.objects.objects.lock().unwrap().clone();
+            let root = serde_json::from_slice::<Root>(&copied["recovery.json"]).unwrap();
+            *objects.objects.lock().unwrap() = copied;
+            root
+        } else {
+            Root::new(manifest.contract.clone()).unwrap()
+        };
         root.epoch = 1;
         root.token = Some("controlled-writer".into());
         let high_sequence = manifest.capture.revision.as_ref().unwrap().sequence.parse().unwrap();
+        assert!(high_sequence > root.high_sequence);
         let index = CommitIndex {
             store_id: root.store_id.clone(),
-            order: 1,
+            order: root.indexed_order + 1,
             range_id: manifest.range_id.clone(),
             manifest_digest: manifest.digest().unwrap(),
             high_sequence,
-            previous: None,
+            previous: root.head.as_ref().map(|previous| previous.range_id.clone()),
         };
         root.high_sequence = high_sequence;
-        root.indexed_order = 1;
+        root.indexed_order = index.order;
         root.head = Some(index.clone());
         root.validate(&manifest.contract).unwrap();
         {
@@ -79,7 +109,7 @@ impl ReadOnlyFixture {
         let recovery = ObjectRecoveryReader::open(objects.clone(), manifest.contract.clone()).await.unwrap();
         let range = reopen(&recovery, &manifest.range_id).await.unwrap();
         let indexes = ProjectionIndexWriter::new(objects.clone());
-        let mut rows = BTreeMap::new();
+        let mut rows = previous.map(|previous| previous.store.rows.clone()).unwrap_or_default();
         for batch in &range.manifest().batches {
             if !batch.delivery_required {
                 continue;
@@ -113,11 +143,13 @@ impl ReadOnlyFixture {
         let publication =
             catalog.publication().project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap();
         let publication = physical_values(catalog.publication(), &publication);
+        let mut publications = previous.map(|previous| previous.store.publications.clone()).unwrap_or_default();
+        publications.insert(manifest.range_id.clone(), publication);
         Self {
             contract: manifest.contract.clone(),
             manifest,
             objects,
-            store: Arc::new(ReadOnlyStore { catalog, rows, publication }),
+            store: Arc::new(ReadOnlyStore { catalog, rows, publications }),
         }
     }
     pub fn transport(&self) -> Arc<dyn ObjectReadTransport> {
@@ -156,8 +188,8 @@ impl AnalyticalReadStore for ReadOnlyStore {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }
-    async fn publication_rows(&self, _: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
-        let rows = vec![self.publication.clone()];
+    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+        let rows = vec![self.publications[&range.manifest().range_id].clone()];
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }
@@ -168,20 +200,29 @@ impl AnalyticalReadStore for ReadOnlyStore {
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         request.validate(contract)?;
-        let values = self.catalog.publication().logical_values(&self.publication)?;
-        let include = values.get("ContractId").and_then(Value::as_str) == Some(&contract.id()?)
-            && values.get("SchemaDigest").and_then(Value::as_str) == Some(contract.schema_digest())
-            && values.get("RecoveryStoreId").and_then(Value::as_str) == Some(request.recovery_store_id.as_str())
-            && values.get("ResourceKind").and_then(Value::as_str) == Some("database")
-            && values
-                .get("CollectedFrom")
-                .and_then(Value::as_str)
-                .zip(values.get("CollectedUntil").and_then(Value::as_str))
-                .is_some_and(|(from, until)| request.selection.accepts_acquisition(from, until))
-            && request.selection.after.as_ref().is_none_or(|cursor| {
-                values.get("ResourceId").and_then(Value::as_str).is_some_and(|id| id > cursor.resource_id.as_str())
-            });
-        let rows = if include { vec![self.publication.clone()] } else { vec![] };
+        let contract_id = contract.id()?;
+        let mut selected = Vec::new();
+        for publication in self.publications.values() {
+            let values = self.catalog.publication().logical_values(publication)?;
+            let include = values.get("ContractId").and_then(Value::as_str) == Some(contract_id.as_str())
+                && values.get("SchemaDigest").and_then(Value::as_str) == Some(contract.schema_digest())
+                && values.get("RecoveryStoreId").and_then(Value::as_str) == Some(request.recovery_store_id.as_str())
+                && values.get("ResourceKind").and_then(Value::as_str) == Some("database")
+                && values
+                    .get("CollectedFrom")
+                    .and_then(Value::as_str)
+                    .zip(values.get("CollectedUntil").and_then(Value::as_str))
+                    .is_some_and(|(from, until)| request.selection.accepts_acquisition(from, until))
+                && request.selection.after.as_ref().is_none_or(|cursor| {
+                    values.get("ResourceId").and_then(Value::as_str).is_some_and(|id| id > cursor.resource_id.as_str())
+                });
+            if include {
+                selected.push((values["ResourceId"].as_str().unwrap().to_owned(), publication.clone()));
+            }
+        }
+        selected.sort_by(|(left, _), (right, _)| left.cmp(right));
+        let rows =
+            selected.into_iter().take(request.selection.page_rows as usize + 1).map(|(_, row)| row).collect::<Vec<_>>();
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }

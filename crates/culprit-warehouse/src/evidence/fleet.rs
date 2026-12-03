@@ -6,15 +6,40 @@ use super::{
 use culprit_core::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
 use culprit_evidence::{
     analytical::evidence::{
-        EvidenceFamily, EvidenceReadBudget, FleetResourceQuery, PublishedResourceHint, resource_namespace_id,
+        EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, FleetResourceQuery,
+        PublishedResourceHint, resource_namespace_id,
     },
     delivery::{
         object_store::ObjectRecoveryReader,
-        recovery::{CommittedRange, RecoveryRead, reopen},
+        recovery::{RecoveryRead, reopen},
     },
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
+
+enum FleetOriginal {
+    Derived(EvidenceCapture),
+    Raw(EvidenceCaptureMetadata),
+}
+
+impl FleetOriginal {
+    fn source(&self) -> &CollectionDescription {
+        match self {
+            Self::Derived(capture) => capture.source(),
+            Self::Raw(metadata) => metadata.source(),
+        }
+    }
+
+    fn admit(&self, roster: &Roster) -> Result<()> {
+        roster.admit_value(self.source())?;
+        if let Self::Derived(capture) = self {
+            for row in capture.records() {
+                roster.admit_value(&row.row().record)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 impl EvidenceService {
     pub fn fleet_budget() -> EvidenceReadBudget {
@@ -90,7 +115,7 @@ async fn evaluate_fleet(
     let page = service.reader.fleet_candidates(&service.contract, &query, budget).await?;
     let mut remaining = deduct(budget, &page.metrics)?;
     let mut metrics = page.metrics;
-    let mut verified_rows = Vec::new();
+    let mut originals = Vec::new();
     let mut gaps = Vec::new();
 
     for hint in &page.candidates {
@@ -117,7 +142,7 @@ async fn evaluate_fleet(
             .filter(|bytes| *bytes > 0)
             .ok_or_else(capacity)?;
         fence.check()?;
-        if matches!(&range.manifest().source.observation, SourceObservation::DerivedDiagnosis(_)) {
+        let original = if matches!(&range.manifest().source.observation, SourceObservation::DerivedDiagnosis(_)) {
             let families =
                 [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
             let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
@@ -130,7 +155,10 @@ async fn evaluate_fleet(
             if !capture.is_read_complete() {
                 gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
             }
-            verified_rows.push(project_derived(hint, &range, &capture, &namespace_id, selection)?);
+            if capture.derived_description().is_none() {
+                return Err(invalid());
+            }
+            FleetOriginal::Derived(capture)
         } else {
             let metadata = service.reader.read_metadata(&range, step_budget).await?;
             remaining = deduct(remaining, metadata.metrics())?;
@@ -139,8 +167,18 @@ async fn evaluate_fleet(
                 gaps.push(WarehouseFleetGap::NotPublished);
                 continue;
             }
-            verified_rows.push(project_raw(hint, &metadata, &namespace_id, selection)?);
+            FleetOriginal::Raw(metadata)
+        };
+        let source = original.source();
+        if range.manifest().source != *source {
+            return Err(invalid());
         }
+        let database = source.target.database().ok_or_else(invalid)?;
+        let selector = PublishedResourceSelector {
+            namespace_id: namespace_id.clone(),
+            database: IncidentDatabaseSelector::from_route(database)?,
+        };
+        originals.push((hint, selector, original));
     }
 
     if page.next.is_some() {
@@ -149,6 +187,20 @@ async fn evaluate_fleet(
     let metadata_work = accounting.work()?;
     metrics.proof_bytes = metrics.proof_bytes.checked_add(metadata_work.bytes).ok_or_else(capacity)?;
 
+    for (_, _, original) in &originals {
+        fence.check()?;
+        original.admit(service.roster())?;
+    }
+    let verified_rows = originals
+        .iter()
+        .map(|(hint, selector, original)| {
+            fence.check()?;
+            match original {
+                FleetOriginal::Derived(capture) => project_derived(hint, capture, selector.clone(), selection),
+                FleetOriginal::Raw(metadata) => project_raw(hint, metadata, selector.clone(), selection),
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
     let summary = summarize(&verified_rows);
     let mut rows = verified_rows.into_iter().filter(|row| matches_filter(row, &selection.filter)).collect::<Vec<_>>();
     sort_rows(&mut rows, selection.sort);
@@ -179,17 +231,13 @@ async fn evaluate_fleet(
 
 fn project_derived(
     hint: &PublishedResourceHint,
-    range: &CommittedRange,
-    capture: &culprit_evidence::analytical::evidence::EvidenceCapture,
-    namespace_id: &str,
+    capture: &EvidenceCapture,
+    selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
 ) -> Result<WarehouseFleetRow> {
     let source = capture.source();
     let database = source.target.database().ok_or_else(invalid)?;
     let description = capture.derived_description().ok_or_else(invalid)?;
-    if range.manifest().source != *source {
-        return Err(invalid());
-    }
 
     let mut episode_heads: BTreeMap<(&str, u32), (&IncidentHistoryEntry, u64)> = BTreeMap::new();
     for incident in capture.derived_incidents() {
@@ -267,10 +315,7 @@ fn project_derived(
 
     Ok(WarehouseFleetRow {
         resource_id: hint.position.resource_id.clone(),
-        selector: PublishedResourceSelector {
-            namespace_id: namespace_id.into(),
-            database: IncidentDatabaseSelector::from_route(database)?,
-        },
+        selector,
         engine: database.engine,
         database_name: description.display.database_name.clone().unwrap_or_else(|| database.database.clone()),
         connection_alias: Some(description.display.connection_alias.clone()),
@@ -295,8 +340,8 @@ fn project_derived(
 
 fn project_raw(
     hint: &PublishedResourceHint,
-    metadata: &culprit_evidence::analytical::evidence::EvidenceCaptureMetadata,
-    namespace_id: &str,
+    metadata: &EvidenceCaptureMetadata,
+    selector: PublishedResourceSelector,
     selection: &WarehouseFleetRequest,
 ) -> Result<WarehouseFleetRow> {
     let source = metadata.source();
@@ -314,10 +359,7 @@ fn project_raw(
     };
     Ok(WarehouseFleetRow {
         resource_id: hint.position.resource_id.clone(),
-        selector: PublishedResourceSelector {
-            namespace_id: namespace_id.into(),
-            database: IncidentDatabaseSelector::from_route(database)?,
-        },
+        selector,
         engine: database.engine,
         database_name: database.database.clone(),
         connection_alias: None,
@@ -510,6 +552,107 @@ mod tests {
     };
     use std::sync::Arc;
 
+    fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
+        let transport = fixture.transport();
+        EvidenceService {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            roster: Arc::new(roster),
+            recovery: transport.clone(),
+            contract: fixture.contract.clone(),
+            reader: EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(transport))),
+        }
+    }
+
+    #[tokio::test]
+    async fn damaged_later_derived_receipt_precedes_admission_of_an_earlier_raw_resource() {
+        let (source, records) = derived_diagnosis_evidence_cases().remove(0);
+        let later_id = source.target.telemetry_id().unwrap();
+        let mut earlier = waits("boundary:warehouse", &"a".repeat(64), 880_011, true, true).manifest.source;
+        earlier.target = (0..256)
+            .map(|index| {
+                CollectionTarget::Database(DatabaseIdentity::server(
+                    Engine::Mssql,
+                    &format!("orders-{index}"),
+                    "orders.example.test",
+                    1433,
+                    None,
+                ))
+            })
+            .find(|candidate| candidate.telemetry_id().unwrap() < later_id)
+            .expect("an earlier resource cursor");
+        let raw =
+            ReadOnlyFixture::capture_at(earlier, vec![], 880_011, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
+        let both = raw.append(source, records, 880_012, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
+        let cancellation = CollectionCancellation::default();
+        let budget = EvidenceService::fleet_budget();
+        let full = culprit_core::builtin_roster();
+        let narrow = Roster::new([Engine::Sqlite]).unwrap();
+        let owner_error = serde_json::to_vec(&narrow.require(&Engine::Mssql).unwrap_err()).unwrap();
+
+        assert_eq!(service(&both, full).fleet(&request, budget, &cancellation).await.unwrap().rows.len(), 2);
+        for fixture in [&raw, &both] {
+            let refusal = service(fixture, Roster::new([Engine::Sqlite]).unwrap())
+                .fleet(&request, budget, &cancellation)
+                .await
+                .unwrap_err();
+            assert_eq!(serde_json::to_vec(&refusal).unwrap(), owner_error);
+        }
+        let batch =
+            both.manifest.batches.iter().find(|batch| batch.stream == TelemetryStream::DerivedIncidents).unwrap();
+        let proof_path =
+            format!("validation/{}/{}/{}/", both.contract.id().unwrap(), both.manifest.range_id, batch.batch_id);
+        {
+            let mut blobs = both.objects.objects.lock().unwrap();
+            let (_, proof) = blobs.iter_mut().find(|(path, _)| path.starts_with(&proof_path)).unwrap();
+            proof[0] ^= 1;
+        }
+        let full =
+            service(&both, culprit_core::builtin_roster()).fleet(&request, budget, &cancellation).await.unwrap_err();
+        let narrow = service(&both, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
+        assert_eq!(full.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
+    }
+
+    #[tokio::test]
+    async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
+        let (source, mut records) = derived_diagnosis_evidence_cases().remove(0);
+        assert_eq!(source.target.engine(), Engine::Mssql);
+        let incident = records
+            .iter_mut()
+            .find_map(|record| match record {
+                TelemetryRecord::DerivedIncident(incident) => Some(incident),
+                _ => None,
+            })
+            .unwrap();
+        incident.caller = Some(DerivedCaller {
+            client: None,
+            evidence: incident.affected_queries[0].evidence[0].clone(),
+            session_context: Some(Box::new(ActivitySessionContext {
+                lifecycle: SessionLifecycle::Running,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
+                    default_database: Some("orders".into()),
+                    request_schema: None,
+                    thread_type: None,
+                    thread_name: None,
+                }))),
+            })),
+        });
+        let fixture =
+            ReadOnlyFixture::capture_at(source, records, 880_013, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
+        let cancellation = CollectionCancellation::default();
+        let budget = EvidenceService::fleet_budget();
+        let narrow = Roster::new([Engine::Mssql]).unwrap();
+        let expected = narrow.require(&Engine::Mysql).unwrap_err();
+        let error = service(&fixture, narrow).fleet(&request, budget, &cancellation).await.unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+    }
+
     #[tokio::test]
     async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
         let (source, records) = derived_diagnosis_evidence_cases().remove(0);
@@ -572,6 +715,20 @@ mod tests {
             .unwrap();
         assert_eq!(stale.rows[0].freshness, WarehouseFleetFreshness::Stale);
         assert!(stale.rows[0].needs_attention());
+
+        let roster = Arc::new(culprit_core::Roster::new([excluded]).unwrap());
+        let expected = roster.require(&owner).unwrap_err();
+        let selection = WarehouseFleetRequest {
+            filter: WarehouseFleetFilter { engine: Some(excluded), ..Default::default() },
+            as_of: "2020-01-01T12:10:00Z".into(),
+            ..Default::default()
+        };
+        let filtered = service.fleet(&selection, EvidenceService::fleet_budget(), &cancellation).await.unwrap();
+        assert!(filtered.rows.is_empty());
+        assert_eq!(filtered.summary.evaluated_resources, 1, "the display filter runs after the summary");
+        let restricted = EvidenceService { roster, ..service };
+        let error = restricted.fleet(&selection, EvidenceService::fleet_budget(), &cancellation).await.unwrap_err();
+        assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
     }
 
     #[tokio::test]
