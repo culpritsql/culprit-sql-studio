@@ -1198,10 +1198,11 @@ impl Connections<'_> {
 
     async fn prepare_saved_probe(
         &self,
-        route: SavedRoute,
+        mut route: SavedRoute,
         ssh_override: Option<Option<culprit_core::SshConfig>>,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
+        route.changed = store::connection_not_found;
         self.require_current_route(&route)?;
         let admitted = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
         let ssh = ssh_override.unwrap_or_else(|| route.stored.ssh.clone());
@@ -1414,6 +1415,7 @@ impl crate::Workspace {
         name: &str,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<(ConnectionInfo, culprit_core::ProviderCall<ServerInfo>)> {
+        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
         let connections = self.connection_service();
         let route = connections.saved_route(name)?;
         let (info, _) = connections.connection_at_route_in(&route, self.roster())?;

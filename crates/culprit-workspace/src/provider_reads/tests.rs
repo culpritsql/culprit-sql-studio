@@ -13,6 +13,10 @@ use std::sync::{
 #[derive(Default)]
 struct State {
     factories: AtomicUsize,
+    probe_hosts: std::sync::Mutex<Vec<String>>,
+    probe_database: Option<String>,
+    hold_probe: bool,
+    release_probe: tokio::sync::Notify,
     mode: AtomicUsize,
     entered: tokio::sync::Notify,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
@@ -55,6 +59,10 @@ impl Provider for FixtureProvider {
             std::future::pending::<()>().await;
         }
         let mode = self.state.mode.load(Ordering::Acquire);
+        if self.state.hold_probe {
+            self.state.entered.notify_one();
+            self.state.release_probe.notified().await;
+        }
         let failed = (1..=4).contains(&mode);
         metrics.finish(
             template.as_deref(),
@@ -69,6 +77,9 @@ impl Provider for FixtureProvider {
         }
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
         let mut server = snapshot.server;
+        if let Some(database) = &self.state.probe_database {
+            server.database.clone_from(database);
+        }
         if mode >= 5 {
             server.engine = Engine::Mysql;
             server.product = "Unowned server marker".into();
@@ -119,7 +130,8 @@ fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstru
     Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
         Engine::Postgres,
         ProviderRegistration::new(
-            Arc::new(move |_, context| {
+            Arc::new(move |spec, context| {
+                state.probe_hosts.lock().unwrap().push(spec.host.clone());
                 if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
                     assert!(context.is_observed(), "context reaches the factory before any provider method");
                 }
@@ -480,6 +492,87 @@ async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_fac
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
+#[tokio::test]
+async fn doctor_does_not_publish_a_server_from_a_replaced_or_removed_route() {
+    for replace in [false, true] {
+        let state =
+            Arc::new(State { hold_probe: true, probe_database: Some("observed-label".into()), ..Default::default() });
+        let home = tempfile::tempdir().unwrap();
+        let ws = saved(home.path(), &state);
+        let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+        let mut probe = Box::pin(ws.probe_connection_in("pilot", owner.operation().unwrap()));
+        tokio::select! {
+            _ = state.entered.notified() => (),
+            _ = &mut probe => panic!("the original provider must start"),
+        }
+        ws.rename_connection("pilot", "original").unwrap();
+        if replace {
+            ws.add_connection(NewConnection {
+                name: "pilot".into(),
+                input: "postgres://reader@replacement.invalid/demo".into(),
+                ..input()
+            })
+            .unwrap();
+        }
+        state.release_probe.notify_one();
+        let (_, call) = probe.await.unwrap();
+        let attempt = owner.finish_call(Ok(call));
+        assert_eq!(attempt.acquisition().native_disposition, ProviderReadDisposition::Quiescent);
+        let reply = project_probe_attempt_in(attempt, ws.roster()).unwrap();
+        let error = reply.require_connected().unwrap_err();
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            serde_json::to_value(crate::store::connection_not_found("pilot")).unwrap()
+        );
+        assert!(!serde_json::to_string(&reply).unwrap().contains("observed-label"));
+        assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+        assert_eq!(*state.probe_hosts.lock().unwrap(), ["fixture.invalid"]);
+    }
+}
+
+#[tokio::test]
+async fn draft_and_doctor_publish_the_same_server_label_for_a_different_requested_database() {
+    let mut replies = Vec::new();
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        let state = Arc::new(State { probe_database: Some("observed-label".into()), ..Default::default() });
+        let home = tempfile::tempdir().unwrap();
+        let mut ws = saved(home.path(), &state);
+        ws.roster = Arc::new(roster);
+        let draft_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+        let draft_call = ws.test_connection_in(&input(), draft_read.operation().unwrap()).await;
+        let draft = project_probe_attempt_in(draft_read.finish_call(draft_call), ws.roster()).unwrap();
+        let doctor_read = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+        let (info, doctor_call) = ws.probe_connection_in("pilot", doctor_read.operation().unwrap()).await.unwrap();
+        let doctor = project_probe_attempt_in(doctor_read.finish_call(Ok(doctor_call)), ws.roster()).unwrap();
+        assert_eq!(info.database.as_deref(), Some("demo"));
+        assert_eq!(draft.require_connected().unwrap().database, "observed-label");
+        assert_eq!(doctor.require_connected().unwrap().database, "observed-label");
+        replies.push((
+            serde_json::to_vec(draft.require_connected().unwrap()).unwrap(),
+            serde_json::to_vec(doctor.require_connected().unwrap()).unwrap(),
+        ));
+        assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+    }
+    assert_eq!(replies[0], replies[1]);
+    assert_eq!(replies[0].0, replies[0].1);
+}
+
+#[tokio::test]
+async fn doctor_checks_the_observation_kind_before_reading_the_saved_row_or_tls() {
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    ws.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
+    let expected = scan.operation().unwrap().require_kind(ProviderReadKind::Probe).unwrap_err();
+    for alias in ["pilot", "missing"] {
+        let scan = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
+        let error = ws.probe_connection_in(alias, scan.operation().unwrap()).await.err().unwrap();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+    }
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gate() {
     let home = tempfile::tempdir().unwrap();

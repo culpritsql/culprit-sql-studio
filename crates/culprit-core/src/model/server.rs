@@ -17,6 +17,7 @@ pub struct ServerInfo {
     pub cloud: Option<String>,
     /// The managed service it runs on (`None`: a server you run yourself).
     pub platform: Option<crate::platform::Platform>,
+    /// The database name reported by the server for the session the provider reached.
     pub database: String,
     pub database_size_bytes: Option<f64>,
     pub started_at: Option<String>,

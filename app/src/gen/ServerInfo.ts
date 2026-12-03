@@ -13,4 +13,8 @@ cloud: string | null,
 /**
  * The managed service it runs on (`None`: a server you run yourself).
  */
-platform: Platform | null, database: string, database_size_bytes: number | null, started_at: string | null, read_only_session: boolean, capabilities: Array<Capability>, missing: Array<MissingCapability>, };
+platform: Platform | null, 
+/**
+ * The database name reported by the server for the session the provider reached.
+ */
+database: string, database_size_bytes: number | null, started_at: string | null, read_only_session: boolean, capabilities: Array<Capability>, missing: Array<MissingCapability>, };

@@ -220,6 +220,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// Connect, identify the server and report which capabilities this login can use. Cheap; used by `conn test` and `doctor`.
+    /// The database label is the server's own statement about the session reached.
     async fn probe(&self) -> Result<ServerInfo>;
 
     /// Collect a normalized snapshot. Reads statistics views only; must be safe on production. Bind the database's
