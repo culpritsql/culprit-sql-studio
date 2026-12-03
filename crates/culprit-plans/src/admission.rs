@@ -87,6 +87,16 @@ impl<'a> PlanRoster<'a> {
         crate::read_plan_with(text, crate::PlanSource::Retained(owner), true, Some(self), observe)
     }
 
+    /// Admit and decode a portable wire plan without changing its node IDs or rendering it.
+    pub fn decode_portable(
+        &self,
+        text: &str,
+        observe: impl FnMut(PlanReadStep, PlanPolicy),
+    ) -> Result<Plan, PlanReadError> {
+        crate::decode_admitted_portable(text, crate::PortableInput::Wire, None, self, observe, |error| error)
+            .map(|(plan, _)| plan)
+    }
+
     pub fn new(roster: &'a Roster, installed: &'a [PlanFormat]) -> Self {
         Self { roster, installed }
     }
@@ -103,8 +113,15 @@ impl<'a> PlanRoster<'a> {
         Ok(())
     }
 
+    pub(crate) fn resolve_tag(&self, tag: &str) -> ResolveResult<PlanPolicy> {
+        self.roster.resolve_tag(tag).map(ResolvedEngine::plan_policy)
+    }
+
     pub fn open<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
-        PlanView::resolve(wire, self.roster)
+        let view = PlanView::resolve(wire, self.roster)?;
+        crate::view::require_showplan_fact_owner(view.id(), wire.facts().current_type_schema.is_some())?;
+        self.roster.admit_value(wire).map_err(EngineRefusal::from)?;
+        Ok(view)
     }
 }
 
@@ -220,5 +237,167 @@ mod tests {
         assert_eq!(scoped_error.code, raw_error.code);
         assert_eq!(scoped_error.message, raw_error.message);
         assert_eq!(scoped_error.hint, raw_error.hint);
+    }
+
+    #[test]
+    fn portable_decoder_waits_for_the_receiving_roster_and_codec() {
+        let full = culprit_core::builtin_roster();
+        let owner = full.require(&Engine::Postgres).unwrap();
+        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let postgres = Roster::new([Engine::Postgres]).unwrap();
+        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let text = serde_json::to_string(&plan).unwrap();
+        for (roster, codecs, refusal) in [
+            (&sqlite, BUILTIN_PLAN_FORMATS, EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+            (&postgres, &[][..], EngineRefusal::ParserNotInstalled { id: Engine::Postgres }),
+        ] {
+            let parser = PlanRoster::new(roster, codecs);
+            let error = parser.parse_retained(&text, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
+            assert!(matches!(&error, PlanReadError::Refused(actual) if *actual == refusal), "{error:?}");
+        }
+        for (field, invalid) in [("root", serde_json::Value::Null), ("total_cost", "1.0".into())] {
+            let mut malformed = serde_json::to_value(&plan).unwrap();
+            malformed[field] = invalid;
+            let malformed = malformed.to_string();
+            let mut errors = Vec::new();
+            for (roster, codecs) in
+                [(&full, BUILTIN_PLAN_FORMATS), (&sqlite, BUILTIN_PLAN_FORMATS), (&postgres, &[][..])]
+            {
+                let parser = PlanRoster::new(roster, codecs);
+                let error = parser.parse_retained(&malformed, owner, |step, _| panic!("entered {step:?}")).unwrap_err();
+                assert!(matches!(&error, PlanReadError::Invalid(_)));
+                errors.push(serde_json::to_value(error.into_error()).unwrap());
+            }
+            assert!(errors.windows(2).all(|pair| pair[0] == pair[1]), "{field}: {errors:?}");
+        }
+
+        let parser = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
+        let mut steps = Vec::new();
+        let parsed = parser
+            .parse_retained(&text, owner, |step, policy| {
+                assert_eq!(policy.id(), Engine::Postgres);
+                steps.push(step);
+            })
+            .unwrap();
+        assert_eq!(steps, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
+        assert_eq!(
+            serde_json::to_vec(&parsed).unwrap(),
+            serde_json::to_vec(&crate::parse_plan(&text).unwrap()).unwrap()
+        );
+        for malformed in
+            [format!("[{text}]"), format!(r#"{{"EXPLAIN":{text}}}"#), text.replace(r#""postgres""#, "false")]
+        {
+            let error = parser.parse(&malformed, None, |step, _| panic!("unexpected {step:?}")).unwrap_err();
+            assert!(matches!(error, PlanReadError::Invalid(_)));
+        }
+    }
+
+    #[test]
+    fn portable_plan_refuses_foreign_type_schema_before_its_decoder() {
+        use culprit_core::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+
+        let mut plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+            "2026-11-19T12:00:00Z".into(),
+            MssqlCurrentTypeSchemaStatus::Restricted,
+        )));
+        for engine in [Engine::Sqlite, Engine::Postgres] {
+            plan.engine = engine;
+            let valid = serde_json::to_string(&plan).unwrap();
+            let mut invalid = serde_json::to_value(&plan).unwrap();
+            invalid["facts"]["current_type_schema"]["observed_at"] = "invalid-clock".into();
+            let invalid = invalid.to_string();
+            for roster in [culprit_core::builtin_roster(), Roster::new([engine]).unwrap()] {
+                let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                let owner = roster.require(&engine).unwrap();
+                assert_eq!(parser.open(&plan).err(), Some(EngineRefusal::InvalidSource));
+                for text in [&valid, &invalid] {
+                    let error =
+                        parser.parse_retained(text, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
+                    assert!(matches!(error, PlanReadError::Refused(EngineRefusal::InvalidSource)), "{error:?}");
+                }
+            }
+        }
+        let full = culprit_core::builtin_roster();
+        let parser = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
+        plan.engine = Engine::Mssql;
+        let text = serde_json::to_string(&plan).unwrap();
+        let accepted = parser.parse(&text, None, |_, _| {}).unwrap();
+        assert!(crate::view::plan_type_schema_in(parser.open(&accepted).unwrap()).is_some());
+    }
+    #[test]
+    fn portable_decoder_refuses_foreign_page_server_io_without_validating_the_counter() {
+        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let mut wire = serde_json::to_value(plan).unwrap();
+        wire["root"]["runtime"] = serde_json::to_value(culprit_core::NodeRuntime::default()).unwrap();
+        let facts = serde_json::json!({
+            "threads_observed": 1, "reads": "2", "read_aheads": "0", "lob_reads": "0", "lob_read_aheads": "0", "issues": []
+        });
+        for parser_roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+            let parser = PlanRoster::new(&parser_roster, BUILTIN_PLAN_FORMATS);
+            for payload in [facts.clone(), serde_json::json!({"threads_observed": 0, "reads":"private-counter"})] {
+                wire["root"]["runtime"]["page_server_io"] = payload;
+                let text = wire.to_string();
+                let owner = parser_roster.require(&Engine::Postgres).unwrap();
+                for error in [
+                    parser.parse(&text, None, |step, _| panic!("entered {step:?}")).unwrap_err(),
+                    parser.parse_retained(&text, owner, |step, _| panic!("entered {step:?}")).unwrap_err(),
+                    parser.decode_portable(&text, |step, _| panic!("entered {step:?}")).unwrap_err(),
+                ] {
+                    assert!(matches!(error, PlanReadError::Refused(EngineRefusal::InvalidSource)));
+                }
+            }
+        }
+        let roster = Roster::new([Engine::Mssql]).unwrap();
+        let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+        wire["engine"] = "mssql".into();
+        wire["root"]["runtime"]["page_server_io"] = facts;
+        let mut observed = Vec::new();
+        let plan =
+            parser.decode_portable(&wire.to_string(), |step, policy| observed.push((step, policy.id()))).unwrap();
+        assert_eq!(observed, [(PlanReadStep::Codec, Engine::Mssql)]);
+        assert!(plan.root.runtime.unwrap().page_server_io.is_some());
+    }
+
+    #[test]
+    fn portable_decoder_refuses_foreign_facts_that_typed_normalization_would_clear() {
+        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+        let source = serde_json::to_value(plan).unwrap();
+        for (parent, field, invalid) in [
+            (
+                "/facts",
+                "memory_grant_feedback",
+                serde_json::json!({
+                    "state": "unrecognized", "previous_grant_kb": "not-a-count",
+                    "runtime_observed": false, "issues": []
+                }),
+            ),
+            (
+                "/root/facts",
+                "relational_input",
+                serde_json::json!({
+                    "kind": "table-valued-parameter", "provenance": "unresolved"
+                }),
+            ),
+        ] {
+            let mut wire = source.clone();
+            wire.pointer_mut(parent).unwrap()[field] = invalid;
+            let text = wire.to_string();
+            let saved = crate::parse_plan(&text).unwrap();
+            assert!(serde_json::to_value(&saved).unwrap().pointer(&format!("{parent}/{field}")).is_none());
+            let error = parser.decode_portable(&text, |step, _| panic!("entered {step:?}")).unwrap_err();
+            assert!(matches!(error, PlanReadError::Refused(EngineRefusal::InvalidSource)));
+        }
+    }
+
+    #[test]
+    fn detected_codec_cannot_return_a_different_admitted_owner() {
+        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let policy = roster.require(&Engine::Sqlite).unwrap().plan_policy();
+        let error = crate::require_codec_owner(&plan, policy).unwrap_err();
+        assert_eq!(error.message, culprit_core::t!("engine.plans.source_engine_mismatch"));
     }
 }

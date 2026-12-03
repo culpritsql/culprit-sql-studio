@@ -34,14 +34,13 @@ pub fn diff_plans(
     context_json: &str,
 ) -> std::result::Result<String, String> {
     let compare = || {
-        let a: Plan = decode(a_json)?;
-        let b: Plan = decode(b_json)?;
-        let context: CompareContext = decode(context_json)?;
         let roster = culprit_core::builtin_roster();
-        let owner_a = roster.require(&a.engine)?;
-        let owner_b = roster.require(&b.engine)?;
-        let view_a = culprit_core::engines::PlanView::open(&a, owner_a.plan_policy())?;
-        let view_b = culprit_core::engines::PlanView::open(&b, owner_b.plan_policy())?;
+        let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+        let a = decode_browser_plan(a_json, &plans)?;
+        let b = decode_browser_plan(b_json, &plans)?;
+        let context: CompareContext = decode(context_json)?;
+        let view_a = plans.open(&a)?;
+        let view_b = plans.open(&b)?;
         Ok(culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, &context))
     };
     encode(compare())
@@ -83,14 +82,19 @@ pub fn export_plan(
     exported_at: &str,
 ) -> std::result::Result<String, String> {
     let export = || {
-        let plan: Plan = decode(plan_json)?;
+        let roster = culprit_core::builtin_roster();
+        let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+        let plan = decode_browser_plan(plan_json, &plans)?;
         let format = decode(format_json)?;
         let options = decode(options_json)?;
-        let engine = culprit_core::builtin_roster().require(&plan.engine)?;
-        let view = culprit_core::engines::PlanView::open(&plan, engine.plan_policy())?;
+        let view = plans.open(&plan)?;
         culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
     };
     encode(export())
+}
+
+fn decode_browser_plan(input: &str, plans: &PlanRoster<'_>) -> Result<Plan> {
+    plans.decode_portable(input, |_, _| {}).map_err(PlanReadError::into_error)
 }
 
 fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {

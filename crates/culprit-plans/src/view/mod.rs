@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
 
 mod current_type_schema;
+pub(crate) use current_type_schema::require_owner as require_showplan_fact_owner;
 mod page_server_io;
 pub use current_type_schema::{explain as plan_type_schema, explain_in as plan_type_schema_in};
 

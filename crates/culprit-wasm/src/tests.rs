@@ -289,3 +289,22 @@ fn parser_error_abi_reports_category_and_position_without_document_text() {
         assert_eq!(failure["message"], expected);
     }
 }
+
+#[test]
+fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can_drop_it() {
+    let source = serde_json::to_value(plan()).unwrap();
+    let mut foreign = source.clone();
+    foreign["facts"]["current_type_schema"] = serde_json::json!({
+        "observed_at": "not-a-clock", "status": "restricted", "types": []
+    });
+    let wire = foreign.to_string();
+    let original = source.to_string();
+    for result in [
+        response(diff_plans(&wire, "A", &original, "B", "{}")),
+        response(diff_plans(&original, "A", &wire, "B", "{}")),
+        response(export_plan(&wire, "Plan", r#""markdown""#, "{}", "2026-10-11T12:00:00Z")),
+    ] {
+        assert_eq!(result["Err"]["code"], "invalid_input", "{result}");
+        assert_eq!(result["Err"]["message"], culprit_core::t!("collection.invalid_source"));
+    }
+}

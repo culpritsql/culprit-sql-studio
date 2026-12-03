@@ -3,9 +3,17 @@ use culprit_core::{
     Engine, Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus,
 };
 
+pub(crate) fn require_owner(id: Engine, present: bool) -> culprit_core::ResolveResult<()> {
+    if present && id != Engine::Mssql {
+        return Err(culprit_core::EngineRefusal::InvalidSource);
+    }
+    Ok(())
+}
+
 /// Render the recorded type-schema context attached to an admitted plan.
 pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurrentTypeSchemaView> {
-    (view.id() == Engine::Mssql).then(|| explain_fact(view.wire())).flatten()
+    require_owner(view.id(), view.wire().facts().current_type_schema.is_some()).ok()?;
+    explain_fact(view.wire())
 }
 
 pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {

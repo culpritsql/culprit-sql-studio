@@ -187,7 +187,7 @@ fn text(bytes: &[u8]) -> Result<String> {
 /// Which plan format the text is in, if Culprit reads it.
 pub fn detect(text: &str) -> Option<PlanFormat> {
     let text = clean(text);
-    detect_clean(text.trim(), false, None).ok().flatten()
+    detect_clean(text.trim(), false).ok().flatten()
 }
 
 /// A verified native source selects its engine's parser when multiple engines share a serialization format.
@@ -265,37 +265,9 @@ fn read_plan_with(
     let preserves_document = without_bom.len() == input.len() && input.trim_matches([' ', '\t', '\r', '\n']) == text;
     let document = if preserves_document { input } else { text };
     let positioned = original_input && preserves_document;
-    let retained_owner = match source {
-        PlanSource::Retained(owner) => Some(owner.id()),
-        _ => None,
-    };
-    let detected = detect_clean(document, positioned, retained_owner)?.ok_or_else(|| unrecognized(text))?;
+    let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
     let owner_hint = source.id();
     let format = owner_hint.map_or(detected, |engine| native_format(detected, engine));
-    let codec = codec_owner(format);
-    let hinted_policy = match (roster, source) {
-        (_, PlanSource::Retained(owner)) => {
-            if codec.is_some_and(|id| id != owner.id()) {
-                return Err(source_engine_mismatch().into());
-            }
-            Some(owner.plan_policy())
-        }
-        (Some(roster), PlanSource::Hint(hint)) => Some(roster.resolve(&hint)?),
-        _ => None,
-    };
-    // Structural detection stays first. A native codec and its error formatting require its admitted owner.
-    let admitted = match (roster, codec) {
-        (Some(roster), Some(owner)) => {
-            let policy = match hinted_policy.filter(|policy| policy.id() == owner) {
-                Some(policy) => policy,
-                None => roster.resolve(&owner)?,
-            };
-            roster.require_parser(policy, format)?;
-            observe(PlanReadStep::Codec, policy);
-            Some(policy)
-        }
-        _ => None,
-    };
     let unreadable = |e: Error| {
         let error =
             Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
@@ -304,23 +276,60 @@ fn read_plan_with(
             None => error,
         }
     };
-    let mut plan = match format {
-        PlanFormat::ClickHouseJson => clickhouse::parse(text),
-        PlanFormat::ShowplanXml => showplan(document, positioned),
-        PlanFormat::PostgresJson => postgres_json(document, positioned),
-        PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
-        PlanFormat::PostgresText => postgres_text(block),
-        PlanFormat::MysqlJson => mysql_json(document, positioned, admitted),
-        PlanFormat::MysqlTree => mysql_tree(text),
-        PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
-            sqlite::parse_text_at(without_bom, original_input, admitted)
+    // Portable inputs enter the same checked decoder used by browser diff and export.
+    let portable = match (roster, format) {
+        (Some(roster), PlanFormat::Culprit) => Some(decode_admitted_portable(
+            document,
+            PortableInput::Text { positioned },
+            owner_hint,
+            roster,
+            &mut observe,
+            unreadable,
+        )?),
+        _ => None,
+    };
+    let admitted = if let Some((_, policy)) = &portable {
+        Some(*policy)
+    } else if let Some(roster) = roster {
+        let owner = codec_owner(format).expect("native formats have a codec owner");
+        if matches!(source, PlanSource::Retained(source) if source.id() != owner) {
+            return Err(source_engine_mismatch().into());
         }
-        PlanFormat::SqliteText => sqlite::parse_text_at(text, false, admitted),
-        PlanFormat::Culprit => culprit_json(document, positioned),
-    }
-    .map_err(unreadable)?;
+        if let PlanSource::Hint(hint) = source {
+            roster.resolve(&hint)?;
+        }
+        let policy = roster.resolve(&owner)?;
+        roster.require_parser(policy, format)?;
+        observe(PlanReadStep::Codec, policy);
+        Some(policy)
+    } else {
+        None
+    };
+    let mut plan = if let Some((mut plan, _)) = portable {
+        renumber_saved_plan(&mut plan);
+        plan
+    } else {
+        match format {
+            PlanFormat::ClickHouseJson => clickhouse::parse(text),
+            PlanFormat::ShowplanXml => showplan(document, positioned),
+            PlanFormat::PostgresJson => postgres_json(document, positioned),
+            PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
+            PlanFormat::PostgresText => postgres_text(block),
+            PlanFormat::MysqlJson => mysql_json(document, positioned, admitted),
+            PlanFormat::MysqlTree => mysql_tree(text),
+            PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
+                sqlite::parse_text_at(without_bom, original_input, admitted)
+            }
+            PlanFormat::SqliteText => sqlite::parse_text_at(text, false, admitted),
+            PlanFormat::Culprit => culprit_json(document, positioned),
+        }
+        .map_err(unreadable)?
+    };
     if owner_hint.is_some_and(|engine| engine != plan.engine) {
         return Err(source_engine_mismatch().into());
+    }
+    if let Some(policy) = admitted {
+        require_codec_owner(&plan, policy)?;
     }
     // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
     if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
@@ -329,20 +338,9 @@ fn read_plan_with(
     if format != PlanFormat::Culprit {
         plan.raw = Some(block.into());
     }
-    let policy = match (roster, admitted) {
-        (Some(roster), None) => {
-            // A portable plan read without an authenticated owner carries its own owner.
-            let policy = match source {
-                PlanSource::Retained(owner) => owner.plan_policy(),
-                _ => roster.resolve(&plan.engine)?,
-            };
-            roster.require_parser(policy, format)?;
-            Some(policy)
-        }
-        (_, policy) => policy,
-    };
-    if let Some(policy) = policy {
-        let view = PlanView::open(&plan, policy)?;
+    if let Some(roster) = roster {
+        let view = roster.open(&plan)?;
+        let policy = view.policy();
         observe(PlanReadStep::Insights, view.policy());
         plan.insights = Some(crate::insights::annotate_resolved(view));
         let view = PlanView::open(&plan, policy)?;
@@ -358,7 +356,7 @@ fn read_plan_with(
         return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))).into());
     }
     if let Some(roster) = roster {
-        roster.resolve(&plan.engine)?;
+        roster.open(&plan)?;
     }
     Ok(plan)
 }
@@ -400,22 +398,14 @@ fn can_reopen(plan: &Plan) -> bool {
     true
 }
 
-fn detect_clean(text: &str, positioned: bool, retained_owner: Option<Engine>) -> Result<Option<PlanFormat>> {
+fn detect_clean(text: &str, positioned: bool) -> Result<Option<PlanFormat>> {
     let prefix = text.trim_start();
     if prefix.starts_with('<') {
         return Ok(text.contains("ShowPlanXML").then_some(PlanFormat::ShowplanXml));
     }
     if prefix.starts_with('{') || prefix.starts_with('[') {
         let (value, _) = read_json(text, positioned)?;
-        let format = json_format(&value);
-        if format == Some(PlanFormat::Culprit)
-            && let Some(owner) = retained_owner
-            && let Some(engine) = value.get("engine").and_then(Value::as_str)
-            && engine != culprit_core::wire_name(&owner)
-        {
-            return Err(source_engine_mismatch());
-        }
-        return Ok(format);
+        return Ok(json_format(&value));
     }
     let first = prefix.lines().next().unwrap_or("").trim();
     if is_sqlite_text(text) {
@@ -639,17 +629,127 @@ fn mysql_tree(text: &str) -> Result<Plan> {
     Ok(plan)
 }
 
-fn culprit_json(text: &str, positioned: bool) -> Result<Plan> {
-    let mut plan: Plan = serde_json::from_str(text).map_err(|error| {
-        Error::invalid(message!(
-            "engine.plans.saved_json_unreadable",
-            reason = json_parse_message(&error, positioned.then_some(text.as_bytes()))
-        ))
+fn portable_plan_owner(value: &Value) -> Option<&str> {
+    let object = value.as_object()?;
+    let owner = object.get("engine")?.as_str()?;
+    if !object.get("root").is_some_and(Value::is_object)
+        || !object.get("total_cost").is_some_and(Value::is_number)
+        || object.get("kind").is_some_and(|kind| !kind.is_string())
+        || ["warnings", "index_hints"].iter().any(|field| object.get(*field).is_some_and(|v| !v.is_array()))
+        || ["props", "facts"].iter().any(|field| object.get(*field).is_some_and(|v| !v.is_object()))
+        || ["statement", "raw"]
+            .iter()
+            .any(|field| object.get(*field).is_some_and(|value| !(value.is_null() || value.is_string())))
+    {
+        return None;
+    }
+    Some(owner)
+}
+
+fn carries_showplan_native_facts(value: &Value) -> bool {
+    fn present(value: &Value, path: &str) -> bool {
+        value.pointer(path).is_some_and(|fact| !fact.is_null())
+    }
+
+    fn has_native_node_fact(node: &Value) -> bool {
+        // The untyped decoder already bounded JSON nesting.
+        present(node, "/runtime/page_server_io")
+            || present(node, "/facts/scan_completion")
+            || matches!(
+                node.pointer("/facts/relational_input/kind").and_then(Value::as_str),
+                Some("table-valued-parameter" | "local-table-variable")
+            )
+            || node
+                .get("children")
+                .and_then(Value::as_array)
+                .is_some_and(|children| children.iter().any(has_native_node_fact))
+    }
+
+    // These are the Showplan fields whose deserializers validate or discard native evidence.
+    // The full typed owner walk still checks the surviving facts and their containing records.
+    present(value, "/facts/current_type_schema")
+        || present(value, "/facts/memory_grant_feedback")
+        || value.get("root").is_some_and(has_native_node_fact)
+}
+
+fn require_codec_owner(plan: &Plan, policy: PlanPolicy) -> Result<()> {
+    if plan.engine != policy.id() {
+        return Err(source_engine_mismatch());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum PortableInput {
+    Text { positioned: bool },
+    Wire,
+}
+
+impl PortableInput {
+    fn error(self, reason: culprit_core::i18n::Message) -> Error {
+        match self {
+            Self::Text { .. } => saved_json_error(reason),
+            Self::Wire => Error::invalid(reason),
+        }
+    }
+
+    fn coordinates(self, text: &str) -> Option<&[u8]> {
+        matches!(self, Self::Text { positioned: true }).then_some(text.as_bytes())
+    }
+}
+
+fn decode_admitted_portable(
+    text: &str,
+    input: PortableInput,
+    expected: Option<Engine>,
+    roster: &PlanRoster<'_>,
+    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
+    unreadable: impl Fn(Error) -> Error,
+) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
+    if text.len() > MAX_PLAN_BYTES {
+        return Err(too_large(text.len()).into());
+    }
+    let envelope: Value = decode_saved_json(text, input, || {}).map_err(&unreadable)?;
+    let tag = portable_plan_owner(&envelope).ok_or_else(|| unreadable(input.error(message!("plans.parse.data"))))?;
+    if expected.is_some_and(|id| tag != culprit_core::wire_name(&id)) {
+        return Err(source_engine_mismatch().into());
+    }
+    let policy = roster.resolve_tag(tag)?;
+    roster.require_parser(policy, PlanFormat::Culprit)?;
+    view::require_showplan_fact_owner(policy.id(), carries_showplan_native_facts(&envelope))?;
+    drop(envelope);
+    let plan = decode_saved_json(text, input, || observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
+    require_codec_owner(&plan, policy)?;
+    if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
+        return Err(unreadable(culprit_core::plan::too_deep()).into());
+    }
+    roster.open(&plan)?;
+    Ok((plan, policy))
+}
+
+fn saved_json_error(reason: culprit_core::i18n::Message) -> Error {
+    Error::invalid(message!("engine.plans.saved_json_unreadable", reason = reason))
         .with_hint(message!("engine.plans.saved_json_hint"))
-    })?;
-    let original_ids = unique_node_ids(&plan);
-    renumber(&mut plan.root, &mut 0, original_ids.as_ref());
+}
+
+fn decode_saved_json<T: serde::de::DeserializeOwned>(
+    text: &str,
+    input: PortableInput,
+    enter_decoder: impl FnOnce(),
+) -> Result<T> {
+    enter_decoder();
+    serde_json::from_str(text).map_err(|error| input.error(json_parse_message(&error, input.coordinates(text))))
+}
+
+fn culprit_json(text: &str, positioned: bool) -> Result<Plan> {
+    let mut plan = decode_saved_json(text, PortableInput::Text { positioned }, || {})?;
+    renumber_saved_plan(&mut plan);
     Ok(plan)
+}
+
+fn renumber_saved_plan(plan: &mut Plan) {
+    let original_ids = unique_node_ids(plan);
+    renumber(&mut plan.root, &mut 0, original_ids.as_ref());
 }
 
 fn unique_node_ids(plan: &Plan) -> Option<BTreeMap<u32, u32>> {
