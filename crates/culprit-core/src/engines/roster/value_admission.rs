@@ -436,7 +436,7 @@ mod tests {
 
         #[test]
         fn plan_views_refuse_operator_depth_before_a_lookup_or_handle_check() {
-            use crate::engines::{PlanView, lookup_observer::observe};
+            use crate::engines::{PlanView, lookup_observer::observe_policy};
 
             let full = builtin_roster();
             let narrow = sqlite_only();
@@ -455,13 +455,17 @@ mod tests {
             assert_eq!(full.admit_value(&plan), Err(ValueAdmissionError::DepthLimit));
             let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
             for roster in [&full, &narrow] {
-                assert_eq!(observe(|| PlanView::resolve(&plan, roster).err()), (Some(EngineRefusal::DepthLimit), 0, 0));
+                assert_eq!(
+                    observe_policy(|| PlanView::resolve(&plan, roster).err()),
+                    (Some(EngineRefusal::DepthLimit), 0, 0, 0)
+                );
             }
             for policy in [postgres.plan_policy(), sqlite.plan_policy()] {
-                let (error, roster_calls, native_calls) = observe(|| PlanView::open(&plan, policy).err());
+                let (error, roster_calls, native_calls, profile_calls) =
+                    observe_policy(|| PlanView::open(&plan, policy).err());
                 assert_eq!(
-                    (serde_json::to_value(error.unwrap()).unwrap(), roster_calls, native_calls),
-                    (public_error.clone(), 0, 0)
+                    (serde_json::to_value(error.unwrap()).unwrap(), roster_calls, native_calls, profile_calls),
+                    (public_error.clone(), 0, 0, 0)
                 );
             }
         }

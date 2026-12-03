@@ -210,7 +210,7 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
 
 #[test]
 fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
-    use culprit_core::engines::lookup_observer::observe;
+    use culprit_core::engines::lookup_observer::observe_policy;
 
     let dir = tempfile::tempdir().unwrap();
     let mut plan = postgres_wire_plan(1);
@@ -225,8 +225,8 @@ fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let errors = [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()].map(|roster| {
         let workspace = Workspace::open_in(dir.path(), Arc::new(roster));
-        let (error, roster, native) = observe(|| workspace.analyze_file(&path).unwrap_err());
-        assert_eq!((roster, native), (0, 0));
+        let (error, roster, native, profile) = observe_policy(|| workspace.analyze_file(&path).unwrap_err());
+        assert_eq!((roster, native, profile), (0, 0, 0));
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         serde_json::to_value(error).unwrap()
     });

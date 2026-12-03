@@ -181,6 +181,8 @@ impl Engine {
 
     /// Everything Culprit knows about this engine.
     pub fn spec(self) -> &'static Profile {
+        #[cfg(any(test, feature = "test-support"))]
+        lookup_observer::profile();
         builtin_profile(self)
     }
 

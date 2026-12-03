@@ -78,7 +78,7 @@ fn output_stage(sequence: u64) -> (DiagnosticEpisode, SourceReadFocus, Collectio
 
 #[test]
 fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe};
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
 
     let (valid, focus, source, original) = output_stage(1);
     let full = crate::builtin_roster();
@@ -87,34 +87,34 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
         [(valid.clone(), true), (DiagnosticEpisode { revision: "0".into(), ..valid }, false)]
     {
         let bytes = serde_json::to_vec(&episode).unwrap();
-        let (decoded, membership, native) = observe(|| serde_json::from_slice::<DiagnosticEpisode>(&bytes).unwrap());
-        assert_eq!((membership, native), (0, 0));
-        assert_eq!(observe(|| decoded.is_valid()), (valid_revision, 0, 0));
+        let (decoded, membership, native, profile) =
+            observe(|| serde_json::from_slice::<DiagnosticEpisode>(&bytes).unwrap());
+        assert_eq!((membership, native, profile), (0, 0, 0));
+        assert_eq!(observe(|| decoded.is_valid()), (valid_revision, 0, 0, 0));
         if valid_revision {
-            assert_eq!(observe(|| full.admit_value(&decoded)), (Ok(()), 1, 1));
+            assert_eq!(observe(|| full.admit_value(&decoded)), (Ok(()), 1, 1, 0));
             let refusal = excluding.resolve(&Engine::Mssql).unwrap_err();
-            assert_eq!(observe(|| excluding.admit_value(&decoded)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0));
+            assert_eq!(
+                observe(|| excluding.admit_value(&decoded)),
+                (Err(ValueAdmissionError::Refused(refusal)), 1, 0, 0)
+            );
         } else {
             for roster in [&full, &excluding] {
-                assert_eq!(observe(|| roster.admit_value(&decoded)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+                assert_eq!(observe(|| roster.admit_value(&decoded)), (Err(ValueAdmissionError::InvalidValue), 0, 0, 0));
             }
         }
     }
 
-    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 1));
+    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 1, 1));
     let mut wrong_row = original;
     let TelemetryRecord::Activity(row) = &mut wrong_row.record else { panic!("expected an Activity original") };
     row.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());
-    assert_eq!(observe(|| focus.matches_original(&source, &wrong_row)), (false, 0, 0));
+    assert_eq!(observe(|| focus.matches_original(&source, &wrong_row)), (false, 0, 0, 0));
 
     let mut unsupported = focus;
-    let original_with_other_wait = ExportedRecord::new_in(
-        &source,
-        &wrong_row.capture,
-        wrong_row.record,
-        full.require(&Engine::Mssql).unwrap(),
-    )
-    .unwrap();
+    let original_with_other_wait =
+        ExportedRecord::new_in(&source, &wrong_row.capture, wrong_row.record, full.require(&Engine::Mssql).unwrap())
+            .unwrap();
     let receipt = DiagnosticEvidenceRef::from_export(
         &source,
         &unsupported.basis.manifest_sha256,
@@ -132,12 +132,12 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     request.original = row.as_ref().clone();
     *unsupported.basis = receipt;
     assert!(unsupported.is_valid());
-    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 1));
+    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 1, 1));
 }
 
 #[test]
 fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
-    use crate::engines::{ValueAdmissionError, lookup_observer::observe};
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe_policy as observe};
 
     let (mut first, _, _, _) = output_stage(1);
     let (second, _, _, _) = output_stage(2);
@@ -146,14 +146,14 @@ fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
     assert_eq!(first.scope.target, second.scope.target);
     assert_ne!(first.first, second.first);
     for candidate in [&first, &second] {
-        assert_eq!(observe(|| full.admit_value(candidate)), (Ok(()), 1, 1));
+        assert_eq!(observe(|| full.admit_value(candidate)), (Ok(()), 1, 1, 0));
     }
     let refusal = excluding.resolve(&Engine::Mssql).unwrap_err();
-    assert_eq!(observe(|| excluding.admit_value(&first)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0));
+    assert_eq!(observe(|| excluding.admit_value(&first)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0, 0));
 
     first.source_reads = second.source_reads;
     for roster in [&full, &excluding] {
-        assert_eq!(observe(|| roster.admit_value(&first)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+        assert_eq!(observe(|| roster.admit_value(&first)), (Err(ValueAdmissionError::InvalidValue), 0, 0, 0));
     }
 }
 

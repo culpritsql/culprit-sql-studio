@@ -185,7 +185,7 @@ fn digest_preserves_single_report_redacted_output() {
 fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     use culprit_core::{
         Engine, Observation, ObservationBody,
-        engines::lookup_observer::observe,
+        engines::lookup_observer::observe_policy,
         facts::{EngineFact, PostgresFact},
         operations::FreezeAge,
     };
@@ -221,11 +221,11 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     for roster in [&sqlite, &full] {
-        let (error, lookups, native) = observe(|| digest(roster).unwrap_err());
+        let (error, lookups, native, profiles) = observe_policy(|| digest(roster).unwrap_err());
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(error.message, "The telemetry source returned missing, invalid or unsupported fields.");
         assert_eq!(error.hint, None);
-        assert_eq!((lookups, native), (0, 0));
+        assert_eq!((lookups, native, profiles), (0, 0, 0));
     }
 }
 

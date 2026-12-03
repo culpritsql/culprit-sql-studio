@@ -75,15 +75,17 @@ impl ResolvedEngine {
     }
 
     pub fn spec(self) -> &'static Profile {
+        #[cfg(any(test, feature = "test-support"))]
+        super::lookup_observer::profile();
         self.profile
     }
 
     pub fn label(self) -> &'static str {
-        self.profile.label()
+        self.spec().label()
     }
 
     pub fn grammar(self) -> &'static GrammarProfile {
-        self.profile.grammar()
+        self.spec().grammar()
     }
 }
 
@@ -136,8 +138,6 @@ impl Roster {
     }
 
     pub fn resolve(&self, id: &EngineId) -> ResolveResult<ResolvedEngine> {
-        #[cfg(any(test, feature = "test-support"))]
-        super::lookup_observer::roster();
         self.engines().find(|engine| engine.id == *id).ok_or_else(|| EngineRefusal::unknown(&crate::wire_name(id)))
     }
 
@@ -156,6 +156,8 @@ impl Roster {
     }
 
     pub fn engines(&self) -> impl ExactSizeIterator<Item = ResolvedEngine> + '_ {
+        #[cfg(any(test, feature = "test-support"))]
+        super::lookup_observer::roster();
         self.entries.iter().copied()
     }
 
