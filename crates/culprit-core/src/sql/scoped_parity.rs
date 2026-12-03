@@ -41,9 +41,9 @@ fn scoped_lexical_readers_match_saved_entries() {
 
 #[test]
 fn scoped_statement_admission_matches_saved_entries() {
-    for engine in Engine::ALL {
-        let grammar = engine.grammar();
-        let profile = engine.spec();
+    for owner in crate::builtin_roster().engines() {
+        let engine = owner.id();
+        let grammar = owner.grammar();
         for sql in [
             " SELECT * FROM orders; -- note",
             "SELECT 'semicolon; in text'",
@@ -58,11 +58,11 @@ fn scoped_statement_admission_matches_saved_entries() {
                 "{engine:?}: {sql}",
             );
             assert_eq!(
-                comparable(read_only_statement_for_grammar(sql, profile)),
+                comparable(read_only_statement_for_grammar(sql, owner)),
                 comparable(read_only_statement(sql, engine)),
                 "{engine:?}: {sql}",
             );
-            assert_eq!(check_for_grammar(sql, profile), check(sql, engine), "{engine:?}: {sql}");
+            assert_eq!(check_for_grammar(sql, owner), check(sql, engine), "{engine:?}: {sql}");
         }
     }
 }

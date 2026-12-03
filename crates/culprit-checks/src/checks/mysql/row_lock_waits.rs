@@ -75,8 +75,13 @@ fn row_lock_time(snapshot: &Snapshot, access: EngineAccess) -> Vec<RowLockWaits<
     let serializable = ["transaction_isolation", "tx_isolation"]
         .iter()
         .any(|n| snapshot.setting(n).is_some_and(|s| s.value.to_ascii_uppercase().contains("SERIALIZABLE")));
-    let takes_row_locks =
-        |q: &QueryStat| serializable || !culprit_core::sql::reads_only_for_grammar(&q.text, access.profile());
+    let takes_row_locks = |q: &QueryStat| {
+        serializable
+            || !match access.resolved() {
+                Some(engine) => culprit_core::sql::reads_only_for_grammar(&q.text, engine),
+                None => culprit_core::sql::reads_only(&q.text, access.id()),
+            }
+    };
     // A statement whose own time is mostly lock waits is where they show; one with a little lock time isn't named
     // as their cause, nor one whose lock time MariaDB made of its whole run.
     let top = app_queries_in(snapshot, access)

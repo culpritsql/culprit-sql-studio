@@ -111,11 +111,50 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 /// User-defined functions can still have side effects, so callers also run reads in a read-only transaction where the
 /// engine has one, and a read-only login is the only complete guarantee.
 pub fn reads_only(text: &str, engine: Engine) -> bool {
-    reads_only_for_grammar(text, engine.spec())
+    reads_only_for_profile(text, engine.spec())
 }
 
-/// Classify a read using the owner's grammar and read-safety facts.
-pub fn reads_only_for_grammar(text: &str, profile: &crate::Profile) -> bool {
+/// Classify a read using the grammar and policy of the admitted engine.
+///
+/// ```
+/// use culprit_core::{Engine, builtin_roster, sql};
+/// let engine = builtin_roster().require(&Engine::Postgres).unwrap();
+/// assert!(sql::reads_only_for_grammar("SELECT 1", engine));
+/// assert_eq!(sql::read_only_statement_for_grammar("SELECT 1", engine).unwrap(), "SELECT 1");
+/// assert!(sql::check_for_grammar("SELECT 1", engine).reads_only);
+/// ```
+///
+/// Outside callers cannot supply a profile assembled from independent facts.
+///
+/// ```compile_fail,E0308
+/// use culprit_core::{Engine, Profile, sql};
+/// let postgres = Engine::Postgres.spec();
+/// let profile = Profile {
+///     products: postgres.products,
+///     connection: Engine::Sqlite.spec().connection,
+///     plan: postgres.plan,
+///     grammar: postgres.grammar,
+///     catalog: postgres.catalog,
+///     capabilities: postgres.capabilities,
+///     reporting: postgres.reporting,
+/// };
+/// sql::reads_only_for_grammar("SELECT 1", &profile);
+/// ```
+///
+/// ```compile_fail,E0308
+/// use culprit_core::{Engine, sql};
+/// sql::read_only_statement_for_grammar("SELECT 1", Engine::Postgres.spec()).unwrap();
+/// ```
+///
+/// ```compile_fail,E0308
+/// use culprit_core::{Engine, sql};
+/// sql::check_for_grammar("SELECT 1", Engine::Postgres.spec());
+/// ```
+pub fn reads_only_for_grammar(text: &str, engine: crate::ResolvedEngine) -> bool {
+    reads_only_for_profile(text, engine.spec())
+}
+
+pub(crate) fn reads_only_for_profile(text: &str, profile: &crate::Profile) -> bool {
     let grammar = profile.grammar();
     single_statement_for_grammar(text, grammar)
         .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, profile.read_safety()))
@@ -127,7 +166,11 @@ pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
 }
 
 /// Return the admitted read using the owner's grammar and read-safety facts.
-pub fn read_only_statement_for_grammar<'a>(text: &'a str, profile: &crate::Profile) -> Result<&'a str> {
+pub fn read_only_statement_for_grammar(text: &str, engine: crate::ResolvedEngine) -> Result<&str> {
+    read_only_statement_for_profile(text, engine.spec())
+}
+
+pub(crate) fn read_only_statement_for_profile<'a>(text: &'a str, profile: &crate::Profile) -> Result<&'a str> {
     read_only_statement_with_policy(text, profile.grammar(), profile.read_safety())
 }
 
@@ -209,10 +252,14 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
 
 /// Classify `text` for the run path: reads run as they are, anything else needs confirmation on production.
 pub fn check(text: &str, engine: Engine) -> StatementCheck {
-    check_for_grammar(text, engine.spec())
+    check_for_profile(text, engine.spec())
 }
 
-pub fn check_for_grammar(text: &str, profile: &crate::Profile) -> StatementCheck {
+pub fn check_for_grammar(text: &str, engine: crate::ResolvedEngine) -> StatementCheck {
+    check_for_profile(text, engine.spec())
+}
+
+pub(crate) fn check_for_profile(text: &str, profile: &crate::Profile) -> StatementCheck {
     let grammar = profile.grammar();
     let statement = match single_statement_for_grammar(text, grammar) {
         Ok(statement) => statement,
@@ -333,7 +380,8 @@ mod tests {
 
     #[test]
     fn reads_only_for_grammar_matches_the_admission_corpus() {
-        for engine in Engine::ALL {
+        for owner in crate::builtin_roster().engines() {
+            let engine = owner.id();
             for sql in [
                 "SELECT ';' /* ; hidden in comment */",
                 "SELECT id INTO archived_orders FROM orders",
@@ -356,7 +404,7 @@ mod tests {
                 "SELECT `a;b` FROM orders; SELECT 2",
                 "EXPLAIN QUERY PLAN PRAGMA query_only",
             ] {
-                let scoped = reads_only_for_grammar(sql, engine.spec());
+                let scoped = reads_only_for_grammar(sql, owner);
                 assert_eq!(scoped, reads_only(sql, engine), "{engine:?}: {sql:?}");
                 assert_eq!(scoped, read_only_statement(sql, engine).is_ok(), "{engine:?}: {sql:?}");
             }

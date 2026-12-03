@@ -19,7 +19,7 @@ use codebase::codebase;
 
 /// A self-contained markdown brief a coding agent can act on without access to the database.
 pub fn agent_brief(report: &Report, finding: &Finding) -> String {
-    brief_with_profile(report, finding, report.snapshot.server.engine.spec(), None)
+    brief_with_profile(report, finding, report.snapshot.server.engine.spec(), None, None)
         .expect("legacy briefs do not admit plans")
 }
 
@@ -30,7 +30,7 @@ pub fn agent_brief_in(
     plans: CheckPlans<'_>,
 ) -> culprit_core::Result<String> {
     engine.require_owner(report.snapshot.server.engine)?;
-    brief_with_profile(report, finding, engine.profile(), Some(plans))
+    brief_with_profile(report, finding, engine.profile(), Some(plans), engine.resolved())
 }
 
 fn brief_with_profile(
@@ -38,6 +38,7 @@ fn brief_with_profile(
     finding: &Finding,
     profile: &Profile,
     plans: Option<CheckPlans<'_>>,
+    owner: Option<culprit_core::ResolvedEngine>,
 ) -> culprit_core::Result<String> {
     let s = &report.snapshot;
     let mut out = String::new();
@@ -139,7 +140,8 @@ fn brief_with_profile(
         }
         let _ = writeln!(out);
     }
-    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile, plans));
+    let _ =
+        writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile, plans, owner));
     Ok(out)
 }
 

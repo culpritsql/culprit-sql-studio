@@ -15,6 +15,7 @@ pub(super) fn codebase(
     finding: &Finding,
     profile: &Profile,
     plans: Option<culprit_core::CheckPlans<'_>>,
+    owner: Option<culprit_core::ResolvedEngine>,
 ) -> String {
     let s = &report.snapshot;
     let statements: Vec<&QueryStat> =
@@ -40,7 +41,11 @@ pub(super) fn codebase(
             s.connection
         );
     }
-    let sql = FixSql::read(finding, profile);
+    let reads_only = |statement: &str| match owner {
+        Some(engine) => culprit_core::sql::reads_only_for_grammar(statement, engine),
+        None => culprit_core::sql::reads_only(statement, s.server.engine),
+    };
+    let sql = FixSql::read(finding, reads_only);
     let mut said: Vec<String> = Vec::new();
     if finding.inactive && statements.is_empty() && finding.facts.refine_role == Some(FindingRole::MissingIndex) {
         said.push("This scan identifies no statement behind this historical index request. Make no change for it unless the optimizer asks again; a later scan can show the new request.".into());
@@ -131,7 +136,7 @@ fn where_the_change_is(
              pool options)."
                 .into(),
         );
-    } else if let Some(waited) = wait_investigation(s, finding, app, profile).filter(|_| !app.is_empty()) {
+    } else if let Some(waited) = wait_investigation(s, finding, app, profile, sql).filter(|_| !app.is_empty()) {
         said.push(waited.sentence(s, app, profile, plans));
     } else if sql.fallback {
         said.push(format!(
@@ -546,7 +551,7 @@ struct FixSql {
 }
 
 impl FixSql {
-    fn read(finding: &Finding, profile: &Profile) -> FixSql {
+    fn read(finding: &Finding, reads_only: impl Fn(&str) -> bool) -> FixSql {
         let sql = finding.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
         let code: Vec<&str> = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
         let mut out = FixSql {
@@ -604,7 +609,7 @@ impl FixSql {
                 out.index |= has("INDEX");
                 out.creates_index |= first == "CREATE" && has("INDEX");
                 out.concurrently |= has("CONCURRENTLY");
-            } else if culprit_core::sql::reads_only_for_grammar(statement, profile) {
+            } else if reads_only(statement) {
                 out.reads = true;
             } else {
                 match finding.facts.fix_kind {
@@ -714,9 +719,14 @@ enum Waited {
 }
 
 /// Route recorded or candidate waits to evidence gathering before proposing an application edit.
-fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat], profile: &Profile) -> Option<Waited> {
+fn wait_investigation(
+    s: &Snapshot,
+    finding: &Finding,
+    app: &[&QueryStat],
+    profile: &Profile,
+    sql: &FixSql,
+) -> Option<Waited> {
     finding.fix.as_ref()?;
-    let sql = FixSql::read(finding, profile);
     if sql.upkeep || sql.schema || sql.plan_pin || sql.local || sql.other || sql.in_the_application {
         return None;
     }

@@ -133,7 +133,7 @@ impl Execution<'_> {
         // One statement only: Analyze runs it inside a transaction that's rolled back, and a second statement
         // (`… COMMIT …` on SQL Server, which needs no semicolons) could end that transaction early.
         culprit_core::sql::single_statement_for_grammar(sql, engine.grammar())?;
-        guard_execution_in(&info, sql, mode == ExplainMode::Analyze, engine.spec())?;
+        guard_execution_in(&info, sql, mode == ExplainMode::Analyze, engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(
@@ -708,7 +708,7 @@ impl Execution<'_> {
         let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
         let route = self.connections.saved_route(name)?;
         let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
-        let check = culprit_core::sql::check_for_grammar(sql, engine.spec());
+        let check = culprit_core::sql::check_for_grammar(sql, engine);
         // Text that isn't exactly one statement never runs, confirmed or not: on SQL Server, statements need no
         // semicolon between them, so `SELECT 1 COMMIT CREATE TABLE …` would otherwise run all three.
         if let Some(problem) = check.problem {
@@ -783,7 +783,7 @@ impl Execution<'_> {
         let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
         let route = self.execution_route(name, route)?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
-        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, engine.spec())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(
@@ -863,8 +863,13 @@ fn reads_as(types: &[culprit_core::ServerStatement]) -> String {
 /// Explain Analyze executes the statement. On production it only does that for a statement Culprit's classifier proves
 /// reads (SQL Server has no read-only transactions, so the classifier is the whole guard there); a write is never
 /// executed just to measure it.
-fn guard_execution_in(info: &ConnectionInfo, sql: &str, executes: bool, profile: &culprit_core::Profile) -> Result<()> {
-    if !executes || !info.environment.is_production() || culprit_core::sql::reads_only_for_grammar(sql, profile) {
+fn guard_execution_in(
+    info: &ConnectionInfo,
+    sql: &str,
+    executes: bool,
+    engine: culprit_core::ResolvedEngine,
+) -> Result<()> {
+    if !executes || !info.environment.is_production() || culprit_core::sql::reads_only_for_grammar(sql, engine) {
         return Ok(());
     }
     Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.analyze_production", name = &info.name))
@@ -897,7 +902,7 @@ fn present_plan_in(plan: &mut Plan, policy: PlanPolicy, query: Option<&culprit_c
 
 #[cfg(test)]
 fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed: bool) -> Result<()> {
-    guard_execution_in(info, sql, executes, info.engine.spec())
+    guard_execution_in(info, sql, executes, culprit_core::builtin_roster().require(&info.engine)?)
 }
 
 #[cfg(test)]
