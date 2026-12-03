@@ -1040,6 +1040,28 @@ async fn settings_test_hides_a_connection_replaced_during_the_probe() {
 }
 
 #[tokio::test]
+async fn settings_test_validates_the_observation_before_capturing_the_saved_row() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = saved(home.path(), &state);
+    let settings = ConnectionSettings { environment: culprit_core::Environment::Local, security: None };
+    let selected = Arc::new(AtomicUsize::new(0));
+    let counter = selected.clone();
+    crate::connection::route_change_test::change_once(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let owner = ws.begin_provider_read(ProviderReadKind::Scan).unwrap();
+    let operation = owner.operation().unwrap();
+    let expected = operation.require_kind(ProviderReadKind::Probe).unwrap_err();
+    let actual = ws.test_connection_settings_in("pilot", &settings, operation).await.err().unwrap();
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(selected.load(Ordering::SeqCst), 0);
+    crate::connection::route_change_test::after_snapshot();
+    assert_eq!(selected.load(Ordering::SeqCst), 1);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gate() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

@@ -129,6 +129,10 @@ pub(crate) async fn test_connection_settings(
     let operation = observation.operation().map_err(reject)?;
     let result =
         tests.0.run(window.label(), &request_id, ws.test_connection_settings_in(&name, &settings, operation)).await;
+    let result = match result {
+        Err(error) if error.code == culprit_core::ErrorCode::NotFound => return Err(reject(error)),
+        other => other,
+    };
     let attempt =
         culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster()).map_err(reject)?;
     Ok(DesktopAttempt::probe(attempt, asked_for))

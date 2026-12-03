@@ -1621,8 +1621,9 @@ impl crate::Workspace {
         settings: &ConnectionSettings,
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        observation.require_kind(culprit_core::ProviderReadKind::Probe)?;
         let connections = self.connection_service();
-        let selected = connections.saved_route(name);
+        let selected = connections.saved_route(name)?;
         connections
             .probe_with_scope(
                 culprit_core::telemetry::SourceAdmissionRoute::SavedConnectionTest {
@@ -1630,7 +1631,7 @@ impl crate::Workspace {
                     test: culprit_core::telemetry::ConnectionTestKind::Settings,
                 },
                 observation,
-                async { connections.settings_spec(selected?, settings, Some(self.roster())).await },
+                async { connections.settings_spec(selected, settings, Some(self.roster())).await },
             )
             .await
     }
