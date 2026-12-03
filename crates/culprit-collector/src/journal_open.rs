@@ -94,9 +94,6 @@ pub(crate) mod tests {
         let tx = db.transaction().unwrap();
         // Keep the new marker in the WAL. Reading the main header alone would see the previously accepted format.
         tx.pragma_update(None, "user_version", version).unwrap();
-        if path.file_name().is_some_and(|name| name == "journal.sqlite3") {
-            tx.execute_batch("ALTER TABLE captures DROP COLUMN quarantine_rule;").unwrap();
-        }
         tx.execute_batch("CREATE TABLE old_format_commit(marker INTEGER); INSERT INTO old_format_commit VALUES(7);")
             .unwrap();
         tx.commit().unwrap();

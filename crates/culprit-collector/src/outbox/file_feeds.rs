@@ -277,6 +277,50 @@ mod tests {
     }
 
     #[test]
+    fn checkpointed_format_36_is_refused_with_or_without_an_installed_worker() {
+        use crate::journal_open::tests::sidecars;
+        // The format-36 registration has no engine-policy field and uses the v1 policy key.
+        const REGISTRATION: &str = r#"{"analyzer":{"component":"fixture-analyzer","version":"1","revision":null},"rules_version":"1","context_policy":3}"#;
+        for installed in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("outbox");
+            let files = Files::create(&path, OutboxLimits::default()).unwrap();
+            let connection = &files.journal.conn;
+            if installed {
+                let key = digest(format!(r#"["automatic-synthesis-policy-v1",{REGISTRATION}]"#).as_bytes());
+                connection
+                    .execute(
+                        "INSERT INTO synthesis_configuration VALUES (1,?1,?2,0,0)",
+                        rusqlite::params![key, REGISTRATION],
+                    )
+                    .unwrap();
+            }
+            connection.pragma_update(None, "user_version", 36).unwrap();
+            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+            drop(files);
+            let database = path.join("journal.sqlite3");
+            let before = sidecars(&database);
+            assert!(before[0].is_some());
+            assert!(before[1..].iter().all(Option::is_none));
+            let expected = crate::outbox::problem(OutboxProblem::UnsupportedFormat)
+                .with_message("This Outbox journal uses an unsupported format.");
+            for inspect in [true, false] {
+                let error = if inspect {
+                    Files::inspect(&path, 1, None).err().unwrap()
+                } else {
+                    Files::open(&path).err().unwrap()
+                };
+                assert_eq!(error.code, expected.code);
+                assert_eq!(error.detail, expected.detail);
+                assert_eq!(error.message, expected.message);
+                assert_eq!(error.hint, expected.hint);
+                assert_eq!(error.diagnostic().unwrap().locator(), Some("outbox.journal.format_supported"));
+                assert_eq!(sidecars(&database), before);
+            }
+        }
+    }
+
+    #[test]
     fn old_outbox_format_in_abandoned_wal_preserves_the_main_and_log_on_both_paths() {
         use crate::journal_open::tests::{assert_wal_preserved, leave_abandoned_wal, sidecars};
         for inspect in [true, false] {
@@ -284,7 +328,7 @@ mod tests {
             let path = root.path().join("outbox");
             drop(Files::create(&path, OutboxLimits::default()).unwrap());
             let database = path.join("journal.sqlite3");
-            leave_abandoned_wal(&database, 35);
+            leave_abandoned_wal(&database, 36);
             let before = sidecars(&database);
             let error =
                 if inspect { Files::inspect(&path, 1, None).err().unwrap() } else { Files::open(&path).err().unwrap() };
