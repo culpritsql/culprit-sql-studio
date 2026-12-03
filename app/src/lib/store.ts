@@ -264,10 +264,25 @@ export function notifyError(error: ApiError): void {
   toast(error.message);
 }
 
-export async function loadConnections(saved: readonly ConnectionInfo[] = []): Promise<ConnectionInfo[]> {
+export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
+  connectionRequests.invalidate();
+  const connections = new Map(getState().connections.map((connection) => [connection.name, connection]));
+  for (const connection of saved) connections.set(connection.name, connection);
+  setState({ connections: [...connections.values()] });
+}
+
+export async function loadConnections(onRefreshFailure?: (error: unknown) => void): Promise<ConnectionInfo[]> {
   const owns = connectionRequests.start();
-  const warnings = new Map(saved.flatMap((row) => row.save_warning ? [[row.name, row.save_warning] as const] : []));
-  const connections = (await (await api()).connections()).map((row) => {
+  let refreshed: ConnectionInfo[];
+  try {
+    refreshed = await (await api()).connections();
+  } catch (error) {
+    if (!onRefreshFailure) throw error;
+    if (owns()) onRefreshFailure(error);
+    return getState().connections;
+  }
+  const warnings = new Map(getState().connections.flatMap((row) => row.save_warning ? [[row.name, row.save_warning] as const] : []));
+  const connections = refreshed.map((row) => {
     const warning = warnings.get(row.name);
     return warning ? { ...row, save_warning: warning } : row;
   });

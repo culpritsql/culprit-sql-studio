@@ -19,7 +19,7 @@ import { EnginePicker } from "./EnginePicker";
 
 import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
-import { displayedSecurity, securityDraft } from "../../lib/connection-security";
+import { displayedSecurity, sameSecurity, securityDraft } from "../../lib/connection-security";
 
 type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string } | { status: "error"; error: ApiError; nativeDetail?: string };
 
@@ -172,7 +172,9 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const needsUser = ready && parsed.auth === "password" && !parsed.user;
   const needsPassword = ready && parsed.auth === "password" && !parsed.has_password;
 
-  const resolvedSecurity = security ?? securityDraft(parsed?.security, securityFacts);
+  const parsedSecurity = securityDraft(parsed?.security, securityFacts);
+  const resolvedSecurity = security ?? parsedSecurity;
+  const securityChanged = security !== null && !sameSecurity(security, parsedSecurity);
 
   const request = () => ({
     name,
@@ -183,7 +185,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     user: needsUser && user ? user : null,
     password: needsPassword && password ? password : null,
     password_env: null,
-    ...(securityFacts && { security: displayedSecurity(securityFacts, parsed?.security, resolvedSecurity) }),
+    ...(securityFacts && securityChanged && { security: displayedSecurity(securityFacts, parsed?.security, resolvedSecurity) }),
     auth: null,
     ssh: facts?.ssh ? sshConfig(ssh) ?? undefined : undefined,
   });

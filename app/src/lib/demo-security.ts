@@ -1,6 +1,7 @@
 import type { AuthKind } from "../gen/AuthKind";
 import type { Engine } from "../gen/Engine";
 import type { ConnectionSecurityInfo } from "../gen/ConnectionSecurityInfo";
+import type { ConnectionSecuritySpec } from "../gen/ConnectionSecuritySpec";
 import type { ConnectionSettings } from "../gen/ConnectionSettings";
 import { connectionSecurityFacts } from "./engines";
 import { certificateControls, emptySecurity } from "./connection-security";
@@ -8,13 +9,18 @@ import { t } from "./i18n";
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/[ _-]/g, "");
 
+function modeForValue(facts: ConnectionSecuritySpec, raw: string | null) {
+  if (raw === null) return undefined;
+  return facts.modes.find((mode) => [mode.value, ...mode.aliases].some((value) => normalize(value) === normalize(raw)));
+}
+
 /** Demo metadata uses the provider's generated facts. The desktop resolves this from its saved spec in Rust. */
 export function demoSecurityInfo(engine: Engine, host: string, auth: AuthKind, options: Record<string, string> = {}): ConnectionSecurityInfo | undefined {
   const facts = connectionSecurityFacts(engine);
   if (!facts) return undefined;
   const read = (...names: (string | null)[]) => names.flatMap((name) => name ? Object.entries(options).filter(([key]) => normalize(key) === normalize(name)).map(([, value]) => value) : [])[0] ?? null;
   const raw = read(...facts.mode_aliases);
-  const mode = facts.modes.find((mode) => [mode.value, ...mode.aliases].some((value) => raw !== null && normalize(value) === normalize(raw)));
+  const mode = modeForValue(facts, raw);
   const requires_verified_tls = auth === "entra" || auth === "aws-iam";
   const local = host === "localhost" || host.endsWith(".localhost") || /^127\./.test(host) || host === "::1";
   const default_mode = !requires_verified_tls && local ? facts.local_default_mode : facts.default_mode;
@@ -24,7 +30,7 @@ export function demoSecurityInfo(engine: Engine, host: string, auth: AuthKind, o
   };
 }
 
-export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInfo | undefined, settings: ConnectionSettings): void {
+export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInfo | undefined, settings: ConnectionSettings) {
   const { security } = settings;
   if (!security) return;
   const facts = connectionSecurityFacts(engine);
@@ -33,13 +39,17 @@ export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInf
     if (Object.keys(empty).some((key) => security[key as keyof typeof empty] !== empty[key as keyof typeof empty])) throw { code: "invalid_input", message: t("core.connection_security.not_applicable"), hint: null };
     return;
   }
-  const mode = facts.modes.find((mode) => mode.value === (security.mode ?? info?.default_mode ?? facts.default_mode));
+  const mode = modeForValue(facts, security.mode ?? info?.default_mode ?? facts.default_mode);
   if (!mode) throw { code: "invalid_input", message: t("core.connection_security.unknown_mode", { mode: security.mode ?? "" }), hint: null };
-  const controls = certificateControls(facts, info, security);
-  if ((security.ca_certificate !== null && !controls.ca)
+  const canonical = { ...security, mode: security.mode === null ? null : mode.value };
+  const controls = certificateControls(facts, info, canonical);
+  // Match Rust's has_system_ca_selector for CA-dependent wire policy.
+  const systemSelector = security.ca_certificate?.trim() === "system" && facts.modes.some((option) => option.ca_verifies_certificate);
+  if ((security.ca_certificate !== null && (!controls.ca || (systemSelector && !mode.verifies_identity)))
     || (security.certificate_hostname !== null && !controls.hostname)
-    || (security.trust_server_certificate && (!mode.allows_trust_certificate || controls.trust === "hidden"))) {
+    || (security.trust_server_certificate && (!mode.allows_trust_certificate || controls.trust === "hidden" || security.ca_certificate !== null))) {
     throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
   }
   if (info?.requires_verified_tls && (!mode.verifies_identity || security.trust_server_certificate)) throw { code: "invalid_input", message: t("core.connection_security.verified_required"), hint: null };
+  return canonical;
 }

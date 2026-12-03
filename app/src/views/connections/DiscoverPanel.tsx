@@ -1,17 +1,19 @@
 import { Search } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { EngineBadge } from "../../components/EngineBadge";
 import type { Cloud as CloudKind } from "../../gen/Cloud";
 import type { ConnectionReview } from "../../gen/ConnectionReview";
+import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSource } from "../../gen/ImportSource";
 import { api, errorMessage, type ApiError } from "../../lib/api";
 import { admitEngine, engineLabel, unsupportedEngineMessage } from "../../lib/engines";
+import { hostAndPort } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { discoveryKey, preselectedDiscoveries, type DiscoveryPage } from "../../lib/discovery-results";
 import { LatestRequest } from "../../lib/requests";
-import { loadConnections } from "../../lib/store";
+import { loadConnections, notifyError, recordConnectionSaves } from "../../lib/store";
 import { remember, remembered } from "../../lib/prefs";
 import { slot, withElements } from "../../lib/message-parts";
 
@@ -47,6 +49,12 @@ function selections(rows: Candidate[], aliases: Record<string, string>): ImportS
   return rows.filter(canSelect).map(({ candidate_id, alias, environment }) => ({
     candidate_id, alias: aliases[candidate_id] ?? alias, environment,
   }));
+}
+
+function showCommittedSave(saved: ConnectionInfo[], close?: () => void) {
+  recordConnectionSaves(saved);
+  close?.();
+  void loadConnections((error) => notifyError(errorMessage(error)));
 }
 
 type DiscoverState = { status: "idle" } | { status: "busy" } | ({ status: "done" } & DiscoveryPage) | { status: "error"; error: ApiError };
@@ -117,8 +125,7 @@ export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () 
       const client = await api();
       if (!current()) return;
       const saved = await client.addDiscovered(selections(selected, aliases));
-      await loadConnections(saved);
-      if (current()) onDone();
+      showCommittedSave(saved, current() ? onDone : undefined);
     } catch (e) {
       if (current()) setDiscover({ status: "error", error: errorMessage(e) });
     } finally {
@@ -177,27 +184,12 @@ export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () 
           {state.warnings.length > 0 && <div className="notice" role="status"><div>{state.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
           {state.items.map((d) => {
             const key = keyOf(d);
-            const supported = Boolean(admitEngine(d.engine));
-            const selectable = canSelect(d);
             const target = d.review ?? d;
             return (
-              <div key={key}>
-                <label className={`discover-row ${d.saved_as ? "saved" : ""}`}>
-                  <input type="checkbox" disabled={adding || !selectable} checked={!!d.saved_as || (selectable && !!picked[key])} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
-                  <EngineBadge engine={target.engine} environment={d.environment} />
-                  {d.saved_as ? (
-                    <span className="alias">{d.saved_as}</span>
-                  ) : (
-                    <input className="alias-input" disabled={adding || !selectable} value={aliases[key] ?? d.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
-                  )}
-                  <span className="where muted" title={target.host}>
-                    {d.server} · {engineLabel(target.engine)} · {reviewedTarget(target, d.review?.default_port)} · {d.review?.aws_region ?? d.location}
-                    {target.auth === "aws-iam" ? ` · ${t("ui.discover_panel.auth_iam")}` : target.auth === "password" ? ` · ${t("ui.discover_panel.auth_password")}` : ""}
-                  </span>
-                  <span className="muted">{!supported ? unsupportedEngineMessage(d.engine) : d.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: d.environment })}</span>
-                </label>
-                {d.review && !d.saved_as && <ReviewSecurity review={d.review} />}
-              </div>
+              <CandidateRow key={key} row={d} alias={aliases[key] ?? d.alias} checked={Boolean(picked[key])} busy={adding}
+                identity={reviewedIdentity(target, d.server, d.review?.aws_region ?? d.location)}
+                onPick={(checked) => setPicked((p) => ({ ...p, [key]: checked }))}
+                onAlias={(alias) => setAliases((a) => ({ ...a, [key]: alias }))} />
             );
           })}
           {state.items.length > 0 && <>
@@ -222,9 +214,8 @@ const IMPORT_PRESELECT_LIMIT = 25;
 
 type ImportState = { status: "busy" } | { status: "done"; items: ImportCandidate[] } | { status: "error"; error: ApiError };
 
-function reviewedTarget(row: Pick<ConnectionReview, "host" | "port" | "database">, defaultPort?: number): string {
-  const port = row.port ?? defaultPort;
-  return `${row.host}${port ? `:${port}` : ""}${row.database ? `/${row.database}` : ""}`;
+function reviewedTarget(row: Pick<ConnectionReview, "host" | "port" | "database"> & { default_port?: number }): string {
+  return `${hostAndPort(row.host, row.port ?? row.default_port)}${row.database ? `/${row.database}` : ""}`;
 }
 
 function importKey(c: ImportCandidate): string {
@@ -284,8 +275,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
       const client = await api();
       if (!current()) return;
       const saved = await client.importConnections(selections(selected, aliases));
-      await loadConnections(saved);
-      if (current()) onDone();
+      showCommittedSave(saved, current() ? onDone : undefined);
     } catch (e) {
       if (current()) setImport({ status: "error", error: errorMessage(e) });
     } finally {
@@ -295,28 +285,12 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
 
   const renderRow = (c: ImportCandidate) => {
     const key = importKey(c);
-    const supported = Boolean(admitEngine(c.engine));
-    const selectable = canSelect(c);
-    const target = c.review ?? c;
     return (
-      <div key={key}>
-        <label className={`discover-row ${c.saved_as ? "saved" : ""}`}>
-          <input type="checkbox" disabled={adding || !selectable} checked={!!c.saved_as || (selectable && !!picked[key])} onChange={(e) => setPicked((p) => ({ ...p, [key]: e.target.checked }))} />
-          <EngineBadge engine={target.engine} environment={c.environment} />
-          {c.saved_as ? (
-            <span className="alias">{c.saved_as}</span>
-          ) : (
-            <input className="alias-input" disabled={adding || !selectable} value={aliases[key] ?? c.alias} onChange={(e) => setAliases((a) => ({ ...a, [key]: e.target.value }))} />
-          )}
-          <span className="where muted" title={t("ui.import_panel.origin", { origin: c.origin, tool: SOURCE_LABEL[c.source], file: c.file })}>
-            {engineLabel(target.engine)} · {reviewedTarget(target, c.review?.default_port)}
-            {target.auth === "entra" ? " · Entra ID" : target.user ? ` · ${target.user}` : ""}
-          </span>
-          <span className="muted">{!supported ? unsupportedEngineMessage(c.engine) : c.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: c.environment })}</span>
-        </label>
-        {c.review && !c.saved_as && <ReviewSecurity review={c.review} />}
-        {(c.notice || c.note) && !c.saved_as && <div className="import-note">{importNote(c)}</div>}
-      </div>
+      <CandidateRow key={key} row={c} alias={aliases[key] ?? c.alias} checked={Boolean(picked[key])} busy={adding}
+        identity={reviewedIdentity(c.review ?? c)} note={(c.notice || c.note) && !c.saved_as ? importNote(c) : null}
+        title={t("ui.import_panel.origin", { origin: c.origin, tool: SOURCE_LABEL[c.source], file: c.file })}
+        onPick={(checked) => setPicked((p) => ({ ...p, [key]: checked }))}
+        onAlias={(alias) => setAliases((a) => ({ ...a, [key]: alias }))} />
     );
   };
 
@@ -381,15 +355,64 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
   );
 }
 
+function authLabel(auth: ConnectionReview["auth"]): string | undefined {
+  switch (auth) {
+    case "aws-iam": return t("ui.discover_panel.auth_iam");
+    case "password": return t("ui.discover_panel.auth_password");
+    case "entra": return t("ui.discover_panel.auth_entra");
+    case "none": return undefined;
+  }
+}
+
+function reviewedIdentity(target: Pick<ConnectionReview, "engine" | "host" | "port" | "database" | "default_port" | "auth" | "user">, server?: string, location?: string): string {
+  return [server, engineLabel(target.engine), reviewedTarget(target), location, target.user, authLabel(target.auth)].filter(Boolean).join(" · ");
+}
+
+type CandidateRowProps = {
+  row: Candidate & { review?: ConnectionReview };
+  alias: string;
+  checked: boolean;
+  busy: boolean;
+  identity: string;
+  title?: string;
+  note?: string | null;
+  onPick: (checked: boolean) => void;
+  onAlias: (alias: string) => void;
+};
+
+function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick, onAlias }: CandidateRowProps) {
+  const id = useId();
+  const identityId = `${id}-identity`;
+  const review = row.saved_as ? undefined : row.review;
+  const reviewId = review && hasReviewDetails(review) ? `${id}-review` : undefined;
+  const selectable = canSelect(row);
+  return <div role="group" aria-labelledby={identityId}>
+    <div className={`discover-row ${row.saved_as ? "saved" : ""}`}>
+      <input type="checkbox" aria-label={t("ui.discover_panel.select_connection", { name: alias })} aria-describedby={reviewId}
+        disabled={busy || !selectable} checked={Boolean(row.saved_as) || (selectable && checked)} onChange={(e) => onPick(e.target.checked)} />
+      <EngineBadge engine={review?.engine ?? row.engine} environment={row.environment} />
+      {row.saved_as ? <span className="alias">{row.saved_as}</span> : <input className="alias-input" aria-label={t("ui.connection_card.name")}
+        disabled={busy || !selectable} value={alias} onChange={(e) => onAlias(e.target.value)} />}
+      <span className="where muted" id={identityId} title={title ?? identity}>{identity}</span>
+      <span className="muted">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
+    </div>
+    {review && reviewId && <ReviewSecurity review={review} id={reviewId} />}
+    {note && <div className="import-note">{note}</div>}
+  </div>;
+}
+
 function ReviewField({ label, value }: { label: string; value: string }) {
   return <div><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
-function ReviewSecurity({ review }: { review: ConnectionReview }) {
+function hasReviewDetails(review: ConnectionReview): boolean {
+  return review.tls_mode.kind !== "not_applicable" || review.source_tls_not_imported || Boolean(review.application_intent);
+}
+
+function ReviewSecurity({ review, id }: { review: ConnectionReview; id: string }) {
   const mode = review.tls_mode;
   const ca = review.bundled_rds_ca ? t("ui.discover_panel.aws.ca_certificate") : review.ca_certificate;
-  if (mode.kind === "not_applicable" && !review.application_intent) return null;
-  return <div className="connection-review">
+  return <div className="connection-review" id={id}>
     <dl>
       {mode.kind === "explicit" && <ReviewField label={t("ui.connection_security.tls_mode")} value={t(mode.label_key)} />}
       {mode.kind === "default" && <ReviewField label={t("ui.connection_security.tls_mode")} value={t("ui.connection_security.import_default", { mode: t(mode.label_key) })} />}
@@ -399,7 +422,7 @@ function ReviewSecurity({ review }: { review: ConnectionReview }) {
       {review.application_intent && <ReviewField label={t("ui.import_panel.application_intent")} value={review.application_intent} />}
     </dl>
     {ca && review.ca_extends_default_roots && <p>{t("ui.connection_security.ca_extends_default_roots")}</p>}
-    {mode.kind === "explicit" && review.source_tls_not_imported && <p>{t("ui.connection_security.source_tls_not_imported")}</p>}
+    {review.source_tls_not_imported && <p>{t("ui.connection_security.source_tls_not_imported")}</p>}
     {review.weaker_than_default && <span className="tag medium connection-review-caution">{t("ui.connection_security.weaker_than_default")}</span>}
   </div>;
 }

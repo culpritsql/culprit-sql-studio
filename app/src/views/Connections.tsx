@@ -55,6 +55,11 @@ export function Connections() {
             {active === "import" && <ImportPanel onDone={() => setPanel("none")} />}
           </div>
         )}
+        {connections.filter((connection) => connection.save_warning === "legacy_reports_not_moved").map(({ name }) => (
+          <div className="notice connection-save-warning" role="status" key={name}>
+            <strong>{name}</strong> {t("ui.connection_card.legacy_reports_not_moved")}
+          </div>
+        ))}
         {connections.length > 6 && (
           <label className="search conn-filter">
             <Search size={13} />

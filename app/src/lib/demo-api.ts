@@ -305,8 +305,8 @@ export async function demoApi(): Promise<Api> {
       },
     };
   };
-  const imports = demoConnectionPreview(() => t("engine.import.preview_changed"));
-  const discoveries = demoConnectionPreview(() => t("engine.discovery.preview_changed"));
+  const imports = demoConnectionPreview("import", () => t("engine.import.preview_changed"));
+  const discoveries = demoConnectionPreview("discovery", () => t("engine.discovery.preview_changed"));
   const publishDiscoveries = (items: DiscoveredDatabase[], signal?: AbortSignal) => {
     signal?.throwIfAborted();
     const page = discoveryPage(items);
@@ -337,9 +337,9 @@ export async function demoApi(): Promise<Api> {
     setConnectionSettings: async (name, settings) => {
       const current = knownConnection(name);
       if (!current) throw noConnection(name);
-      validateDemoSettings(current.engine, current.security, settings);
-      const security = current.security && settings.security
-        ? { ...current.security, settings: { ...settings.security }, effective_mode: settings.security.mode ?? current.security.default_mode }
+      const validated = validateDemoSettings(current.engine, current.security, settings);
+      const security = current.security && validated
+        ? { ...current.security, settings: validated, effective_mode: validated.mode ?? current.security.default_mode }
         : current.security;
       const updated = { ...current, environment: settings.environment, security };
       connections = connections.map((connection) => connection.name === name ? updated : connection);
@@ -391,7 +391,7 @@ export async function demoApi(): Promise<Api> {
         .map((c) => ({ ...c, saved_as: connections.find((x) => x.host === c.host && x.database === c.database)?.name ?? null })));
     },
     importConnections: async (items) => {
-      const added = imports.save(items);
+      const added = imports.save(items, connections);
       connections = [...connections, ...added];
       return added;
     },
@@ -416,7 +416,7 @@ export async function demoApi(): Promise<Api> {
     cancelSignIn: async () => {},
     openSignInPage: async () => {},
     addDiscovered: async (items) => {
-      const added = discoveries.save(items);
+      const added = discoveries.save(items, connections);
       connections = [...connections, ...added];
       return added;
     },

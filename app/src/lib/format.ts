@@ -295,3 +295,8 @@ export function windowSpan(hours: number): string {
 export function oneLine(sql: string): string {
   return sql.replace(/\s+/g, " ").trim();
 }
+export function hostAndPort(host: string, port: number | null | undefined): string {
+  if (!port) return host;
+  const address = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${address}:${port}`;
+}

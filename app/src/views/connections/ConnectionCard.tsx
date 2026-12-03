@@ -8,7 +8,7 @@ import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
 import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
-import { ago } from "../../lib/format";
+import { ago, hostAndPort } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { loadConnections, openConnection, removeConnection, renameConnection } from "../../lib/store";
 
@@ -39,8 +39,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
   const product = serverName(c.engine, c.last_report?.product);
   const file = facts.connect.file;
   const database = c.database ?? (file ? c.host.split(/[\\/]/).pop() : null);
-  const host = c.host.includes(":") && !c.host.startsWith("[") ? `[${c.host}]` : c.host;
-  const endpoint = file ? c.display : `${host}${c.port ? `:${c.port}` : ""}`;
+  const endpoint = file ? c.display : hostAndPort(c.host, c.port);
   // A headline with only a count (no workload, or no finding above 5% of database time) still gets a line, so every
   // scanned card has the same shape.
   const headline = c.last_report
@@ -106,7 +105,6 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         </span>
         {headline && <span className="conn-summary" title={headline}>{headline}</span>}
       </button>
-      {c.save_warning === "legacy_reports_not_moved" && <div className="import-note" role="status">{t("ui.connection_card.legacy_reports_not_moved")}</div>}
       <div className="conn-card-footer">
         <span className={`conn-when ${c.last_report && stale(c.last_report.taken_at) ? "stale" : ""}`}
           title={c.last_report ? (stale(c.last_report.taken_at) ? t("ui.connection_card.stale", { time: c.last_report.taken_at }) : c.last_report.taken_at) : undefined}>

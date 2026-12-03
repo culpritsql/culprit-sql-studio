@@ -67,10 +67,42 @@ test("the projection and demo reject certificate fields a selected mode cannot u
         certificate_hostname: mode.certificate_options && facts.hostname_option ? draft.certificate_hostname : null,
         trust_server_certificate: Boolean(mode.certificate_options && mode.allows_trust_certificate && facts.trust_certificate_option),
       });
-      expect(() => validateDemoSettings(engine, info, { environment: "staging", security: projected })).not.toThrow();
+      const validate = (security: typeof projected) => validateDemoSettings(engine, info, { environment: "staging", security });
+      if (projected.ca_certificate && projected.trust_server_certificate) {
+        expect(() => validate(projected)).toThrow();
+        expect(() => validate({ ...projected, trust_server_certificate: false })).not.toThrow();
+        expect(() => validate({ ...projected, ca_certificate: null })).not.toThrow();
+      } else {
+        expect(() => validate(projected)).not.toThrow();
+      }
       if (!mode.uses_ca) {
-        expect(() => validateDemoSettings(engine, info, { environment: "staging", security: { ...projected, ca_certificate: draft.ca_certificate } })).toThrow();
+        expect(() => validate({ ...projected, ca_certificate: draft.ca_certificate })).toThrow();
       }
     }
+  }
+});
+
+test("demo settings accept generated aliases and save the canonical mode", () => {
+  for (const engine of ENGINES) {
+    const facts = connectionSecurityFacts(engine);
+    if (!facts) continue;
+    const info = demoSecurityInfo(engine, "db.example.test", "password");
+    for (const mode of facts.modes) {
+      for (const alias of mode.aliases) {
+        const security = { ...emptySecurity(), mode: ` ${alias.toUpperCase()} ` };
+        expect(validateDemoSettings(engine, info, { environment: "staging", security })?.mode).toBe(mode.value);
+      }
+    }
+  }
+});
+
+test.each(["postgres", "yugabyte"] as const)("%s only accepts the system CA selector when verifying the hostname", (engine) => {
+  const facts = connectionSecurityFacts(engine)!;
+  const info = demoSecurityInfo(engine, "db.example.test", "password");
+  for (const mode of facts.modes) {
+    const security = { ...emptySecurity(), mode: mode.value, ca_certificate: "system" };
+    const validate = () => validateDemoSettings(engine, info, { environment: "staging", security });
+    if (mode.value === "verify-full") expect(validate).not.toThrow();
+    else expect(validate).toThrow();
   }
 });

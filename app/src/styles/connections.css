@@ -205,6 +205,13 @@
 .connection-review p { margin: 0; }
 .connection-review-policy { margin: 8px 8px 0; }
 
+.connection-save-warning {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  background: var(--medium-bg);
+  color: var(--medium-text);
+}
+
 .discovery-search input {
   min-width: 0;
 }
@@ -240,16 +247,19 @@
     border-inline-start: 0;
     padding-inline-start: 0;
   }
-  .cloud-discovery .discover-row {
+  .discover-list .discover-row {
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     gap: 6px 10px;
   }
-  .cloud-discovery .discover-row .where {
+  .discover-list .discover-row .where {
     grid-column: 3 / -1;
     grid-row: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
-  .cloud-discovery .discover-row > span:last-child {
+  .discover-list .discover-row > span:last-child {
     grid-column: 4;
     grid-row: 1;
   }
+  .discover-list .discover-row .alias-input { width: 100%; }
 }
