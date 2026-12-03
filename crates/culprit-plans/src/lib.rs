@@ -141,7 +141,8 @@ impl DecodedPlan {
 
     /// Read a decoded file with its admitted parser, preserving its error-position policy.
     pub fn parse_in(&self, roster: &PlanRoster<'_>) -> Result<Plan> {
-        read_plan_with(&self.text, None, !self.transformed, Some(roster), |_, _| {}).map_err(PlanReadError::into_error)
+        read_plan_with(&self.text, PlanSource::Detect, !self.transformed, Some(roster), |_, _| {})
+            .map_err(PlanReadError::into_error)
     }
 }
 
@@ -177,7 +178,7 @@ fn text(bytes: &[u8]) -> Result<String> {
 /// Which plan format the text is in, if Culprit reads it.
 pub fn detect(text: &str) -> Option<PlanFormat> {
     let text = clean(text);
-    detect_clean(text.trim(), false).ok().flatten()
+    detect_clean(text.trim(), false, None).ok().flatten()
 }
 
 /// A verified native source selects its engine's parser when multiple engines share a serialization format.
@@ -202,13 +203,36 @@ pub fn parse_native_plan(input: &str, engine: Engine) -> Result<Plan> {
     read_plan(input, Some(engine), true)
 }
 
+/// A format hint can route a shared serialization. Retained evidence instead has an authenticated owner.
+#[derive(Clone, Copy)]
+enum PlanSource {
+    Detect,
+    Hint(Engine),
+    Retained(culprit_core::ResolvedEngine),
+}
+
+impl PlanSource {
+    fn hint(engine: Option<Engine>) -> Self {
+        engine.map_or(Self::Detect, Self::Hint)
+    }
+
+    fn id(self) -> Option<Engine> {
+        match self {
+            Self::Detect => None,
+            Self::Hint(id) => Some(id),
+            Self::Retained(owner) => Some(owner.id()),
+        }
+    }
+}
+
 fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -> Result<Plan> {
-    read_plan_with(input, source_engine, original_input, None, |_, _| {}).map_err(PlanReadError::into_error)
+    read_plan_with(input, PlanSource::hint(source_engine), original_input, None, |_, _| {})
+        .map_err(PlanReadError::into_error)
 }
 
 fn read_plan_with(
     input: &str,
-    source_engine: Option<Engine>,
+    source: PlanSource,
     original_input: bool,
     roster: Option<&PlanRoster<'_>>,
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
@@ -232,15 +256,26 @@ fn read_plan_with(
     let preserves_document = without_bom.len() == input.len() && input.trim_matches([' ', '\t', '\r', '\n']) == text;
     let document = if preserves_document { input } else { text };
     let positioned = original_input && preserves_document;
-    let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
-    let hinted_policy = match (roster, source_engine) {
-        (Some(roster), Some(hint)) => Some(roster.resolve(&hint)?),
+    let retained_owner = match source {
+        PlanSource::Retained(owner) => Some(owner.id()),
         _ => None,
     };
-    let owner_hint = hinted_policy.map(PlanPolicy::id).or(source_engine);
+    let detected = detect_clean(document, positioned, retained_owner)?.ok_or_else(|| unrecognized(text))?;
+    let owner_hint = source.id();
     let format = owner_hint.map_or(detected, |engine| native_format(detected, engine));
+    let codec = codec_owner(format);
+    let hinted_policy = match (roster, source) {
+        (_, PlanSource::Retained(owner)) => {
+            if codec.is_some_and(|id| id != owner.id()) {
+                return Err(source_engine_mismatch().into());
+            }
+            Some(owner.plan_policy())
+        }
+        (Some(roster), PlanSource::Hint(hint)) => Some(roster.resolve(&hint)?),
+        _ => None,
+    };
     // Structural detection stays first. A native codec and its error formatting require its admitted owner.
-    let admitted = match (roster, codec_owner(format)) {
+    let admitted = match (roster, codec) {
         (Some(roster), Some(owner)) => {
             let policy = match hinted_policy.filter(|policy| policy.id() == owner) {
                 Some(policy) => policy,
@@ -274,7 +309,7 @@ fn read_plan_with(
     }
     .map_err(unreadable)?;
     if owner_hint.is_some_and(|engine| engine != plan.engine) {
-        return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")).into());
+        return Err(source_engine_mismatch().into());
     }
     // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
     if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
@@ -285,8 +320,11 @@ fn read_plan_with(
     }
     let policy = match (roster, admitted) {
         (Some(roster), None) => {
-            // A saved portable plan carries its own owner. Admit it after structural decoding.
-            let policy = roster.resolve(&plan.engine)?;
+            // A portable plan read without an authenticated owner carries its own owner.
+            let policy = match source {
+                PlanSource::Retained(owner) => owner.plan_policy(),
+                _ => roster.resolve(&plan.engine)?,
+            };
             roster.require_parser(policy, format)?;
             Some(policy)
         }
@@ -312,6 +350,10 @@ fn read_plan_with(
         roster.resolve(&plan.engine)?;
     }
     Ok(plan)
+}
+
+fn source_engine_mismatch() -> Error {
+    Error::invalid(t!("engine.plans.source_engine_mismatch"))
 }
 
 fn codec_owner(format: PlanFormat) -> Option<Engine> {
@@ -347,14 +389,22 @@ fn can_reopen(plan: &Plan) -> bool {
     true
 }
 
-fn detect_clean(text: &str, positioned: bool) -> Result<Option<PlanFormat>> {
+fn detect_clean(text: &str, positioned: bool, retained_owner: Option<Engine>) -> Result<Option<PlanFormat>> {
     let prefix = text.trim_start();
     if prefix.starts_with('<') {
         return Ok(text.contains("ShowPlanXML").then_some(PlanFormat::ShowplanXml));
     }
     if prefix.starts_with('{') || prefix.starts_with('[') {
         let (value, _) = read_json(text, positioned)?;
-        return Ok(json_format(&value));
+        let format = json_format(&value);
+        if format == Some(PlanFormat::Culprit)
+            && let Some(owner) = retained_owner
+            && let Some(engine) = value.get("engine").and_then(Value::as_str)
+            && engine != culprit_core::wire_name(&owner)
+        {
+            return Err(source_engine_mismatch());
+        }
+        return Ok(format);
     }
     let first = prefix.lines().next().unwrap_or("").trim();
     if is_sqlite_text(text) {

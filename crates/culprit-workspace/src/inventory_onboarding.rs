@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_collector::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory,
+    plan_inventory_in, validate_onboarding_options,
 };
 use culprit_core::{AuthKind, Error, Result, Roster, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
@@ -101,16 +102,21 @@ pub trait InventoryRenderer: Send + Sync {
 /// Convert a bounded cloud `DiscoveryResult` into `OnboardingCandidate` entries, refusing incomplete pages
 /// or cloud warnings so partial discovery never silently omits databases from static shard assignments.
 pub fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
+    require_complete_discovery(result)?;
     candidates_from_discovery_with_roster(result, None)
+}
+
+fn require_complete_discovery(result: &DiscoveryResult) -> Result<()> {
+    if result.has_more || !result.warnings.is_empty() {
+        return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
+    }
+    Ok(())
 }
 
 fn candidates_from_discovery_with_roster(
     result: &DiscoveryResult,
     roster: Option<&Roster>,
 ) -> Result<Vec<OnboardingCandidate>> {
-    if result.has_more || !result.warnings.is_empty() {
-        return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
-    }
     let mut out = Vec::with_capacity(result.items.len());
     for item in &result.items {
         out.push(candidate_from_discovered_with_roster(item, roster)?);
@@ -155,8 +161,10 @@ pub fn plan_discovered_inventory_in(
     options: &OnboardingOptions,
     roster: &Roster,
 ) -> Result<OnboardingPlan> {
+    require_complete_discovery(result)?;
+    validate_onboarding_options(options)?;
     let candidates = candidates_from_discovery_with_roster(result, Some(roster))?;
-    plan_inventory(&candidates, options)
+    plan_inventory_in(&candidates, options, roster)
 }
 
 pub fn write_rendered_artifacts(output_dir: &Path, artifacts: &[RenderedArtifact]) -> Result<Vec<PathBuf>> {
@@ -710,6 +718,27 @@ mod tests {
         let expected = plan_discovered_inventory(&truncated, &options).unwrap_err();
         let actual = plan_discovered_inventory_in(&truncated, &options, &excluded).unwrap_err();
         assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+    }
+
+    #[test]
+    fn scoped_inventory_checks_incomplete_discovery_then_options_before_resolving_rows() {
+        let discovery = sample_discovery();
+        let incomplete = DiscoveryResult { has_more: true, ..sample_discovery() };
+        for options in [
+            OnboardingOptions { shard_count: 0, ..Default::default() },
+            OnboardingOptions { shard_prefix: "Bad prefix".into(), ..Default::default() },
+        ] {
+            for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+                for (discovery, key) in [
+                    (&incomplete, t!("onboarding.discovery_incomplete")),
+                    (&discovery, t!("onboarding.invalid_options")),
+                ] {
+                    let actual = plan_discovered_inventory_in(discovery, &options, &roster).unwrap_err();
+                    assert_eq!(actual.message, key);
+                    assert!(actual.hint.is_none());
+                }
+            }
+        }
     }
 
     #[test]

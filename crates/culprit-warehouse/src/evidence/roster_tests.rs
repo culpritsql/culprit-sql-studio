@@ -204,6 +204,38 @@ async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() 
 }
 
 #[tokio::test]
+async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner() {
+    let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
+    let malformed = r#"{"query_block":null}"#;
+    for text in [mysql, malformed] {
+        let (mut service, manifest) = archive(Engine::Postgres, Some(text)).await;
+        let (artifact, window, _) = queries(&service, &manifest).await;
+        let cancellation = CollectionCancellation::default();
+        for roster in [builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+            service.roster = Arc::new(roster);
+            let report =
+                service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
+            let field = &report.records[0].artifacts[0];
+            assert_eq!(field.kind, DefinitionContentKind::Plan);
+            assert!(matches!(
+                field.payload,
+                WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { .. } }
+            ));
+            assert!(field.plan.is_none());
+            assert_eq!(field.limitations, [t!("artifact.reader.plan_unavailable")]);
+
+            let report = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap();
+            let WindowWorkload::Evaluated { analysis } = report.workload else {
+                panic!("expected compatible workload");
+            };
+            assert!(analysis.sections.iter().any(|section| {
+                section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::PlanUnavailable)
+            }));
+        }
+    }
+}
+
+#[tokio::test]
 async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_interpretation() {
     let (service, manifest) = archive(Engine::Postgres, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;

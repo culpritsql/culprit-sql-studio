@@ -1,5 +1,7 @@
 //! An operation's admitted engines and installed plan formats.
-use culprit_core::{EngineId, EngineRefusal, Plan, PlanPolicy, ResolveResult, Roster, engines::PlanView};
+use culprit_core::{
+    EngineId, EngineRefusal, Plan, PlanPolicy, ResolveResult, ResolvedEngine, Roster, engines::PlanView,
+};
 
 use crate::PlanFormat;
 
@@ -72,7 +74,17 @@ impl<'a> PlanRoster<'a> {
         hint: Option<EngineId>,
         observe: impl FnMut(PlanReadStep, PlanPolicy),
     ) -> Result<Plan, PlanReadError> {
-        crate::read_plan_with(text, hint, true, Some(self), observe)
+        crate::read_plan_with(text, crate::PlanSource::hint(hint), true, Some(self), observe)
+    }
+
+    /// Interpret retained evidence only through the codecs belonging to its authenticated owner.
+    pub fn parse_retained(
+        &self,
+        text: &str,
+        owner: ResolvedEngine,
+        observe: impl FnMut(PlanReadStep, PlanPolicy),
+    ) -> Result<Plan, PlanReadError> {
+        crate::read_plan_with(text, crate::PlanSource::Retained(owner), true, Some(self), observe)
     }
 
     pub fn new(roster: &'a Roster, installed: &'a [PlanFormat]) -> Self {
@@ -126,6 +138,53 @@ mod tests {
         assert_eq!(excluded.require_parser(policy, PlanFormat::PostgresJson), Err(refusal));
         let other = excluded.resolve(&Engine::Sqlite).unwrap();
         assert!(PlanView::open(&plan, other).is_err());
+    }
+
+    #[test]
+    fn retained_parser_rejects_foreign_native_formats_before_entering_any_codec() {
+        let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+        let malformed = "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan /></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
+        assert!(crate::parse_plan(showplan).is_ok());
+        assert!(crate::parse_plan(malformed).is_err());
+        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+            let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+            let owner = roster.require(&Engine::Postgres).unwrap();
+            for text in [showplan, malformed] {
+                let error = parser.parse_retained(text, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
+                let PlanReadError::Invalid(error) = error else { panic!("foreign format should be invalid") };
+                assert_eq!(error.message, culprit_core::t!("engine.plans.source_engine_mismatch"));
+            }
+        }
+    }
+
+    #[test]
+    fn retained_portable_plan_cannot_choose_a_foreign_policy() {
+        let full = culprit_core::builtin_roster();
+        let plan = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS).parse(POSTGRES_PLAN, None, |_, _| {}).unwrap();
+        let portable = serde_json::to_string(&plan).unwrap();
+        for roster in [full, Roster::new([Engine::Sqlite]).unwrap()] {
+            let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+            let owner = roster.require(&Engine::Sqlite).unwrap();
+            let error = parser.parse_retained(&portable, owner, |step, _| panic!("unexpected {step:?}")).unwrap_err();
+            assert!(matches!(error, PlanReadError::Invalid(_)));
+        }
+    }
+
+    #[test]
+    fn retained_yugabyte_owner_accepts_shared_postgres_json_shape() {
+        let roster = Roster::new([Engine::Yugabyte]).unwrap();
+        let parser = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+        let owner = roster.require(&Engine::Yugabyte).unwrap();
+        let mut steps = vec![];
+        let retained = parser
+            .parse_retained(POSTGRES_PLAN, owner, |step, policy| {
+                assert_eq!(policy.id(), Engine::Yugabyte);
+                steps.push(step);
+            })
+            .unwrap();
+        let hinted = parser.parse(POSTGRES_PLAN, Some(Engine::Yugabyte), |_, _| {}).unwrap();
+        assert_eq!(serde_json::to_vec(&retained).unwrap(), serde_json::to_vec(&hinted).unwrap());
+        assert_eq!(steps, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
     }
 
     #[test]

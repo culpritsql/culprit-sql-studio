@@ -341,7 +341,7 @@ fn parsed_plan(
         return Ok((None, vec![]));
     };
     let owner = roster.require(&engine)?;
-    Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse(text, Some(owner.id()), |_, _| {}) {
+    Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, |_, _| {}) {
         Ok(mut plan) => {
             plan.raw = None;
             plan.facts_mut().constants_redacted = true;

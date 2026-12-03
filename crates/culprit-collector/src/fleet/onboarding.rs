@@ -155,11 +155,7 @@ pub fn plan_inventory_in(
     plan_inventory_with(candidates, options, Some(roster))
 }
 
-fn plan_inventory_with(
-    candidates: &[OnboardingCandidate],
-    options: &OnboardingOptions,
-    roster: Option<&Roster>,
-) -> Result<OnboardingPlan> {
+pub fn validate_onboarding_options(options: &OnboardingOptions) -> Result<()> {
     let prefix = slug_identifier(&options.shard_prefix, "");
     if !(1..=MAX_ONBOARDING_SHARDS).contains(&options.shard_count)
         || prefix.is_empty()
@@ -168,6 +164,16 @@ fn plan_inventory_with(
         return Err(locate_error!(Error::invalid(t!("onboarding.invalid_options"))));
     }
 
+    Ok(())
+}
+
+fn plan_inventory_with(
+    candidates: &[OnboardingCandidate],
+    options: &OnboardingOptions,
+    roster: Option<&Roster>,
+) -> Result<OnboardingPlan> {
+    validate_onboarding_options(options)?;
+    let prefix = &options.shard_prefix;
     let mut skipped_production = 0u32;
     let mut sorted: Vec<&OnboardingCandidate> = Vec::new();
     for candidate in candidates {
@@ -220,7 +226,7 @@ fn plan_inventory_with(
             if candidate.server_group.trim().is_empty() { &candidate.host } else { &candidate.server_group };
         let group_slug = slug_identifier(group_source, "server");
         let admission_group = format!("{}-{group_slug}", engine_slug(candidate.engine));
-        let shard = deterministic_shard_name(&prefix, &admission_group, options.shard_count);
+        let shard = deterministic_shard_name(prefix, &admission_group, options.shard_count);
 
         let raw_alias = if candidate.alias.trim().is_empty() {
             if candidate.database.trim().is_empty() { group_source.as_str() } else { candidate.database.as_str() }

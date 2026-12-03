@@ -50,7 +50,7 @@ impl<'a> RetainedAccess<'a> {
     pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
         match self {
             Self::Admitted { roster, owner } => {
-                match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse(text, Some(owner.id()), |_, _| {}) {
+                match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, |_, _| {}) {
                     Ok(plan) => Ok(Some(plan)),
                     Err(PlanReadError::Invalid(_)) => Ok(None),
                     Err(refusal) => Err(refusal.into_error()),
