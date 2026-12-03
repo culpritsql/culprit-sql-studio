@@ -1056,8 +1056,7 @@ pub fn explain_waits_in(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Option
 
 /// A finding brief with the report's policy and each captured plan's own policy.
 pub fn agent_brief_in(report: &culprit_core::ResolvedReport<'_>, finding: &culprit_core::Finding) -> Result<String> {
-    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_checks::agent_brief_in(report.wire(), finding, engine, plans)
+    culprit_checks::agent_brief_in(report, finding)
 }
 
 /// Index advice for a report that has already been checked.

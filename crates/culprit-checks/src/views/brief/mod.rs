@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use culprit_core::{
-    Category, CheckPlans, EngineAccess, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
-    Report, Snapshot, SubjectKind, Unit, Workload, format, t,
+    Category, CheckEngines, CheckPlans, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
+    Report, ResolvedReport, Snapshot, SubjectKind, Unit, Workload, format, t,
 };
 
 use crate::queries::IdleKind;
@@ -23,14 +23,11 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
         .expect("legacy briefs do not admit plans")
 }
 
-pub fn agent_brief_in(
-    report: &Report,
-    finding: &Finding,
-    engine: EngineAccess,
-    plans: CheckPlans<'_>,
-) -> culprit_core::Result<String> {
-    engine.require_owner(report.snapshot.server.engine)?;
-    brief_with_profile(report, finding, engine.profile(), Some(plans), engine.resolved())
+pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<String> {
+    let snapshot = report.snapshot();
+    let owner = snapshot.engine();
+    let plans = CheckEngines::Admitted(snapshot.roster()).plans();
+    brief_with_profile(report.wire(), finding, owner.spec(), Some(plans), Some(owner))
 }
 
 fn brief_with_profile(
@@ -236,6 +233,18 @@ pub fn metric_text(m: &Metric) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_admitted_brief_uses_the_reports_roster_and_owner() {
+        let wire: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let report = ResolvedReport::resolve(&wire, &roster).unwrap();
+        let finding = &wire.findings[0];
+        assert_eq!(agent_brief_in(&report, finding).unwrap(), agent_brief(&wire, finding));
+
+        let wrong = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+        assert_eq!(ResolvedReport::resolve(&wire, &wrong).err(), wrong.resolve(&culprit_core::Engine::Postgres).err());
+    }
 
     // A metric that totals a wait is said to the second by what it is, whatever language its label is in.
     #[test]
