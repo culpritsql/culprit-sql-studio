@@ -1,17 +1,20 @@
 use culprit_core::{LiveState, Plan, PlanNode, ResultSet, Severity, format, t};
+use culprit_plans::insights::{self, PlanInput};
 use culprit_plans::view::{StepShare, hottest_step};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
 
 impl Out {
-    pub fn plan(&self, plan: &Plan) {
-        let found = plan.insights.clone().unwrap_or_else(|| culprit_plans::insights::PlanInsights {
+    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) {
+        let input = PlanInput::Resolved(view);
+        let plan = view.wire();
+        let found = plan.insights.clone().unwrap_or_else(|| insights::PlanInsights {
             scan_context: Some(false),
-            items: culprit_plans::insights::insights(plan),
-            note: culprit_plans::insights::coverage_note(plan),
+            items: insights::insights_in(input),
+            note: insights::coverage_note_in(input),
         });
-        let summary = culprit_core::actual_summary(plan);
+        let summary = culprit_core::actual::actual_summary_in(view);
         if self.format == Format::Json {
             let mut value = json!(plan);
             value["raw"] = Value::Null;
@@ -89,7 +92,7 @@ impl Out {
         }
         let total_time = own.as_ref().map(|t| t.values().sum::<f64>()).filter(|t| *t > 0.0);
         let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
-        self.plan_node(plan, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
+        self.plan_node(input, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
         if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step(plan) {
             println!(
                 "{}",
@@ -162,7 +165,7 @@ impl Out {
 
     fn plan_node(
         &self,
-        plan: &Plan,
+        input: PlanInput<'_>,
         node: &PlanNode,
         depth: usize,
         time: Option<(&std::collections::HashMap<u32, f64>, f64)>,
@@ -173,10 +176,10 @@ impl Out {
         // puts no cost on, nor on rows that rest on a default guess).
         let pct = match time {
             Some((t, total)) => Some(t.get(&node.id).copied().unwrap_or(0.0) / total),
-            None => plan.step_share(node),
+            None => input.step_share(node),
         };
         // A plan without costs or times (SQLite) has no shares or estimates to print.
-        let weighed = time.is_some() || plan.weighed();
+        let weighed = time.is_some() || input.wire().weighed();
         let rows = match node.act_rows {
             // The estimate for the runs that happened, so an inner seek estimated right per run isn't shown as off.
             Some(a) => t!(
@@ -215,7 +218,7 @@ impl Out {
             }
         );
         for child in &node.children {
-            self.plan_node(plan, child, depth + 1, time, flagged);
+            self.plan_node(input, child, depth + 1, time, flagged);
         }
     }
 

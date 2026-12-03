@@ -108,18 +108,18 @@ pub fn extract_source_locations(sql: &str) -> Vec<String> {
 pub struct TriageEvaluationInput<'a> {
     pub alias: &'a str,
     pub database_name: &'a str,
-    pub engine: culprit_core::Engine,
+    pub engine: culprit_core::ResolvedEngine,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
     pub recent_regressions: u32,
     pub findings: Vec<(culprit_core::Finding, Option<String>)>,
-    pub snapshot: &'a culprit_core::Snapshot,
+    pub snapshot: culprit_core::ResolvedSnapshot<'a>,
     pub proposed_sql: Option<&'a str>,
     pub fail_on: Severity,
 }
 
-pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> WarehouseTriageReport {
+pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<WarehouseTriageReport> {
     let TriageEvaluationInput {
         alias,
         database_name,
@@ -165,7 +165,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> WarehouseTriag
 
     let mut lint_findings = Vec::new();
     for candidate in &sql_candidates {
-        lint_findings.extend(culprit_workspace::lint_sql(snapshot, candidate));
+        lint_findings.extend(culprit_workspace::lint_sql_in(&snapshot, candidate)?);
     }
     let blocking_titles: Vec<String> =
         lint_findings.iter().filter(|f| f.severity >= fail_on).map(|f| f.title.clone()).collect();
@@ -178,10 +178,10 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> WarehouseTriag
 
     let pr_markdown = render_pr_markdown(alias, database_name, engine, &window, &briefs, &lint_gate, proposed_sql);
 
-    WarehouseTriageReport {
+    Ok(WarehouseTriageReport {
         resource_alias: alias.into(),
         database_name: database_name.into(),
-        engine,
+        engine: engine.id(),
         window,
         active_incidents,
         high_findings,
@@ -189,13 +189,13 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> WarehouseTriag
         findings: briefs,
         lint_gate,
         pr_markdown,
-    }
+    })
 }
 
 fn render_pr_markdown(
     alias: &str,
     database_name: &str,
-    engine: culprit_core::Engine,
+    engine: culprit_core::ResolvedEngine,
     window: &PublishedResourceWindow,
     findings: &[TriageFindingBrief],
     gate: &TriageLintGate,
@@ -220,14 +220,14 @@ fn render_pr_markdown(
             lines.push(format!("- **Source provenance:** `{}`", f.source_locations.join("`, `")));
         }
         if let Some(sql) = &f.fix_sql {
-            let redacted = redact::redact_sql(sql, engine);
+            let redacted = redact::redact_sql_for_grammar(sql, engine.grammar());
             lines.push(format!("```sql\n{redacted}\n```"));
         }
         lines.push(format!("- **Post-deploy verification:** `{}`", f.verify_command));
         lines.push(String::new());
     }
     if let Some(sql) = proposed_sql {
-        let redacted = redact::redact_sql(sql, engine);
+        let redacted = redact::redact_sql_for_grammar(sql, engine.grammar());
         lines.push("### Proposed Migration SQL".into());
         lines.push(format!("```sql\n{redacted}\n```"));
         lines.push(String::new());
@@ -250,6 +250,7 @@ fn load_or_empty_snapshot(
     if let Some(p) = path {
         return Ok(ws.analyze_file(p)?.snapshot);
     }
+    let engine = ws.roster().require(&engine)?;
     Ok(culprit_core::Snapshot {
         observations: Vec::new(),
         format: culprit_core::SNAPSHOT_FORMAT,
@@ -259,7 +260,7 @@ fn load_or_empty_snapshot(
         taken_at: chrono::Utc::now().to_rfc3339(),
         duration_ms: 0.0,
         server: culprit_core::ServerInfo {
-            engine,
+            engine: engine.id(),
             product: engine.label().into(),
             version: String::new(),
             edition: None,
@@ -374,16 +375,16 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
     let triage = evaluate_triage_brief(TriageEvaluationInput {
         alias,
         database_name: &selected.database_name,
-        engine: selected.engine,
+        engine: ws.roster().require(&selected.engine)?,
         window,
         active_incidents: selected.active_incidents,
         high_findings: selected.high_findings,
         recent_regressions: selected.recent_regressions,
         findings: extracted,
-        snapshot: &snapshot,
+        snapshot: culprit_workspace::resolve_snapshot(&snapshot, ws.roster())?,
         proposed_sql: proposed_text.as_deref(),
         fail_on: Severity::from(args.fail_on),
-    });
+    })?;
 
     match out.format() {
         Format::Json => out.value(&serde_json::to_value(&triage).map_err(|e| Error::internal(e.to_string()))?),
@@ -424,16 +425,17 @@ mod tests {
         let blocked = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: culprit_core::Engine::Postgres,
+            engine: ws.roster().require(&culprit_core::Engine::Postgres).unwrap(),
             window: window.clone(),
             active_incidents: 0,
             high_findings: 1,
             recent_regressions: 1,
             findings: vec![(report.findings[0].clone(), Some(sql_with_tag.into()))],
-            snapshot: &report.snapshot,
+            snapshot: culprit_workspace::resolve_snapshot(&report.snapshot, ws.roster()).unwrap(),
             proposed_sql: Some(&unsafe_ddl),
             fail_on: Severity::High,
-        });
+        })
+        .unwrap();
         assert!(!blocked.lint_gate.passed);
         assert!(!blocked.lint_gate.blocking_titles.is_empty());
         assert!(blocked.pr_markdown.contains("app/repositories/order_repo.rs:142"));
@@ -444,16 +446,17 @@ mod tests {
         let passed = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: culprit_core::Engine::Postgres,
+            engine: ws.roster().require(&culprit_core::Engine::Postgres).unwrap(),
             window,
             active_incidents: 0,
             high_findings: 1,
             recent_regressions: 0,
             findings: vec![(report.findings[0].clone(), Some(sql_with_tag.into()))],
-            snapshot: &report.snapshot,
+            snapshot: culprit_workspace::resolve_snapshot(&report.snapshot, ws.roster()).unwrap(),
             proposed_sql: Some(&safe_ddl),
             fail_on: Severity::High,
-        });
+        })
+        .unwrap();
         assert!(passed.lint_gate.passed);
         let _ = std::fs::remove_dir_all(&dir);
     }

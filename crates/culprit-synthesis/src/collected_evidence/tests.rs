@@ -56,6 +56,23 @@ async fn the_cache_archive_reports_the_recorded_child_source() {
 }
 
 #[tokio::test]
+async fn captured_property_reports_keep_their_words_and_require_the_original_owner() {
+    let (source, rows) = test_support::database_properties_evidence(test_support::DatabasePropertiesCase::Exact);
+    let archive =
+        capture_selected(source, rows, 1, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let full = culprit_core::builtin_roster();
+    let legacy = crate::collected_resources::database_properties(&archive).unwrap();
+    let scoped = crate::collected_resources::database_properties_in(&archive, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+
+    let excluded = culprit_core::Roster::new([]).unwrap();
+    let error = crate::collected_resources::database_properties_in(&archive, &excluded).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("mssql"));
+}
+
+#[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
     let pipeline = culprit_checks::Pipeline::builtin();
     let (source, rows) = test_support::backup_history_evidence(test_support::BackupHistoryCase::MsdbNative);

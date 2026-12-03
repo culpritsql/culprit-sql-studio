@@ -52,7 +52,7 @@ pub use suspect_pages::suspect_pages;
 pub use table_full_text::table_full_text;
 pub use table_temporal::table_temporal;
 mod memory_clerks;
-pub use database_properties::database_properties;
+pub use database_properties::{database_properties, database_properties_in};
 pub use memory_clerks::memory_clerks;
 use mssql::tempdb_metadata_memory;
 pub use tempdb_metadata_memory::tempdb_metadata_memory;
@@ -61,7 +61,7 @@ pub use compiler_admission::compiler_admission;
 pub use counter_ratios::counter_ratios;
 use mssql::performance_counters;
 pub use mssql::wait_counters::wait_counters;
-pub use performance_counters::performance_counters;
+pub use performance_counters::{performance_counters, performance_counters_in};
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress;
 mod maintenance_blocking;
@@ -85,7 +85,7 @@ use mssql::page_waits;
 use mssql::request_memory;
 use mysql::session_memory;
 pub use page_waits::page_waits;
-pub use request_memory::request_memory;
+pub use request_memory::{request_memory, request_memory_in};
 pub use session_memory::session_memory;
 pub mod page_server_reads;
 pub use page_server_reads::page_server_reads;
@@ -103,7 +103,7 @@ use mssql::statement_grants;
 use mssql::task_space;
 pub use mysql::runtime_distributions::runtime_distributions;
 pub use statement_grants::statement_grants;
-pub use statement_work::statement_work;
+pub use statement_work::{statement_work, statement_work_in};
 pub use task_space::task_space;
 
 pub use mssql::memory_failures::{memory_failures, memory_failures_from_original};
@@ -210,3 +210,12 @@ use mssql::index_configuration;
 
 pub use indexed_views::indexed_views;
 use mssql::indexed_views;
+
+fn capture_access(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<Option<culprit_core::EngineAccess>> {
+    roster
+        .map(|roster| roster.require(&capture.source().target.engine()).map(culprit_core::EngineAccess::admitted))
+        .transpose()
+}

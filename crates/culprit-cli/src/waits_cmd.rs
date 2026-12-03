@@ -45,12 +45,13 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
         eprintln!("{}", t!("cli.waits.sampling", connection = &connection, seconds = seconds.to_string()));
     }
     let sample = ws.wait_sample(&connection, seconds).await?;
+    let engine = ws.roster().require(&sample.engine)?;
     match out.format() {
         Format::Json => println!(
             "{}",
             serde_json::to_string_pretty(&json!({ "connection": connection, "sample": sample })).unwrap_or_default()
         ),
-        _ => print_sample(&connection, &sample),
+        _ => print_sample(&connection, &sample, engine.spec()),
     }
     Ok(0)
 }
@@ -67,7 +68,7 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
     let report = ws.analyze_file(path)?;
-    print_snapshot(&report.snapshot.connection, &report, out);
+    print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out);
     Ok(0)
 }
 
@@ -76,13 +77,14 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
         Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
             .with_hint(t!("engine.reporting.no_report_yet_hint"))
     })?;
-    print_snapshot(connection, &report, out);
+    print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out);
     Ok(0)
 }
 
-fn print_snapshot(name: &str, report: &culprit_core::Report, out: &Out) {
-    let snapshot = &report.snapshot;
-    let waits = culprit_workspace::explain_waits(snapshot);
+fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) {
+    let report = admitted.wire();
+    let snapshot = admitted.snapshot().wire();
+    let waits = culprit_workspace::explain_waits_in(admitted.snapshot());
     match out.format() {
         Format::Json => {
             let mut value = json!({ "connection": name, "waits": waits, "pressure": snapshot.pressure, "operations": snapshot.counters_summary() });
@@ -411,7 +413,7 @@ fn flag_label(value: Option<bool>) -> String {
     }
 }
 
-fn print_sample(name: &str, s: &WaitSample) {
+fn print_sample(name: &str, s: &WaitSample, profile: &culprit_core::Profile) {
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
     println!("{title} · {}", s.method);
     println!();
@@ -420,7 +422,7 @@ fn print_sample(name: &str, s: &WaitSample) {
     }
     for c in &s.categories {
         let share = if s.total_ms > 0.0 { c.wait_ms / s.total_ms } else { 0.0 };
-        let (label, _) = culprit_core::waits::category_info(culprit_core::waits::category_key(&c.category), s.engine);
+        let (label, _) = culprit_core::waits::category_info_in(culprit_core::waits::category_key(&c.category), profile);
         println!(
             "{:>5}  {}  {:<22} {:>9}   {}",
             format::percent(share),

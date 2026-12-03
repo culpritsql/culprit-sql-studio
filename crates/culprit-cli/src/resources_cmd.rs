@@ -53,17 +53,18 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let request = args.request()?;
-    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = EvidenceRuntime::new(roster.clone()).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     let report = crate::collection_shutdown::run(
         &cancellation,
         service.resources(&request, EvidenceReadBudget::default(), &cancellation),
     )
     .await?;
+    let owners = admit_resources(&report, &roster)?;
     let bytes = if out.format() == Format::Json {
         bounded_output::json(&report, args.max_output_bytes)?
     } else {
-        let text = human(&report);
+        let text = human(&report, &owners);
         if text.len() > args.max_output_bytes {
             return Err(DeliveryProblem::Capacity.error());
         }
@@ -83,7 +84,14 @@ pub(crate) fn parse_cursor(value: &str) -> std::result::Result<PublishedResource
     }
     Ok(cursor)
 }
-fn human(report: &PublishedResources) -> String {
+fn admit_resources(
+    report: &PublishedResources,
+    roster: &culprit_core::Roster,
+) -> Result<Vec<culprit_core::ResolvedEngine>> {
+    report.resources.iter().map(|resource| roster.require(&resource.engine)).collect()
+}
+
+fn human(report: &PublishedResources, owners: &[culprit_core::ResolvedEngine]) -> String {
     let mut lines = vec![
         t!("resources.cli.scope", as_of = preview(&report.as_of)),
         t!(
@@ -92,11 +100,11 @@ fn human(report: &PublishedResources) -> String {
             count = format::count(report.resources.len() as f64)
         ),
     ];
-    for resource in &report.resources {
+    for (resource, owner) in report.resources.iter().zip(owners) {
         lines.push(t!(
             "resources.cli.entry",
             database = preview(&resource.database_name),
-            engine = resource.engine.label(),
+            engine = owner.label(),
             source = preview(&resource.source_name),
             from = preview(&resource.collected_from),
             until = preview(&resource.collected_until)

@@ -50,6 +50,18 @@ fn report(n: usize) -> PublishedResources {
         },
     }
 }
+fn human(report: &PublishedResources) -> String {
+    let owners = admit_resources(report, &culprit_core::builtin_roster()).unwrap();
+    super::human(report, &owners)
+}
+
+#[test]
+fn resource_reply_refuses_an_excluded_engine_before_using_its_label() {
+    let error = admit_resources(&report(1), &culprit_core::Roster::new([]).unwrap()).unwrap_err();
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("postgres"));
+}
+
 #[test]
 fn ordinary_resources_command_needs_only_archive_config_and_keeps_window_pairs_explicit() {
     use clap::Parser;

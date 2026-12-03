@@ -41,7 +41,8 @@ pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8
             return Err(error);
         }
     };
-    out.scan(&report, args.full, &ws.connection_reports_dir(&args.connection));
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    out.scan(&admitted, args.full, &ws.connection_reports_dir(&args.connection));
     Ok(fail_code(&report, args.fail_on))
 }
 
@@ -64,7 +65,8 @@ pub(super) fn show(
         Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
             .with_hint(t!("cli.list_findings", connection = &connection))
     })?;
-    out.show(&report, f);
+    let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+    out.show_in(&admitted, f)?;
     Ok(0)
 }
 
@@ -122,7 +124,7 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
                     r
                 }),
             };
-            culprit_workspace::drift_reports(&side(&a, fa)?, &side(&b, fb)?)?
+            culprit_workspace::drift_reports_in(&side(&a, fa)?, &side(&b, fb)?, ws.roster())?
         }
     };
     out.drift(&drift);
@@ -136,7 +138,11 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
     let advice = match report_file(&connection) {
-        Some(path) => culprit_workspace::index_advice(&ws.analyze_file(&path)?),
+        Some(path) => {
+            let report = ws.analyze_file(&path)?;
+            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+            culprit_workspace::index_advice_in(&admitted)?
+        }
         None => ws.index_advice(&connection)?,
     };
     out.index_advice(&advice);
@@ -168,7 +174,7 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
             ws.explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
         }
     };
-    out.plan(&plan);
+    out.plan_in(ws.plan_view(&plan)?);
     Ok(0)
 }
 

@@ -379,7 +379,7 @@ pub(crate) async fn run(
         return source_overhead(&common, out, roster).await;
     }
     let request = common.request(plan.families.clone(), out.format())?;
-    let service = common.service(roster)?;
+    let service = common.service(roster.clone())?;
     let cancellation = CollectionCancellation::default();
     let reading = read_captures(&service, &request, &plan.companions, &cancellation);
     let captures = crate::collection_shutdown::run(&cancellation, reading).await?;
@@ -413,7 +413,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::retained(&analysis.report))?;
         }
         Some(Analysis::RequestMemory) => {
-            let analysis = culprit_workspace::collected_resources::request_memory(&capture)?;
+            let analysis = culprit_workspace::collected_resources::request_memory_in(&capture, &roster)?;
             emit(out, &analysis, common.max_output_bytes, || observations::participants(&analysis.report))?;
         }
         Some(Analysis::SessionMemory) => {
@@ -437,7 +437,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::task_space(&analysis.report))?;
         }
         Some(Analysis::StatementWork) => {
-            let analysis = culprit_workspace::collected_resources::statement_work(&capture)?;
+            let analysis = culprit_workspace::collected_resources::statement_work_in(&capture, &roster)?;
             emit(out, &analysis, common.max_output_bytes, || observations::statement_work(&analysis.report))?;
         }
         Some(Analysis::CompletedSpills) => {
@@ -545,7 +545,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::table_full_text(&analysis.report))?;
         }
         Some(Analysis::DatabaseProperties) => {
-            let analysis = culprit_workspace::collected_resources::database_properties(&capture)?;
+            let analysis = culprit_workspace::collected_resources::database_properties_in(&capture, &roster)?;
             emit(out, &analysis, common.max_output_bytes, || observations::database_properties(&analysis.report))?;
         }
         Some(Analysis::MemoryClerks) => {
@@ -593,7 +593,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::tempdb_metadata_memory(&analysis.report))?;
         }
         Some(Analysis::PerformanceCounters) => {
-            let analysis = culprit_workspace::collected_resources::performance_counters(&capture)?;
+            let analysis = culprit_workspace::collected_resources::performance_counters_in(&capture, &roster)?;
             emit(out, &analysis, common.max_output_bytes, || observations::performance_counters(&analysis.report))?;
         }
         Some(Analysis::CounterRatios) => {

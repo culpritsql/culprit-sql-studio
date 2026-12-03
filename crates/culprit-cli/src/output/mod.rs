@@ -500,13 +500,14 @@ impl Out {
             println!("{}", observations::provider_acquisition_brief(summary));
         }
     }
-    pub fn scan(&self, report: &Report, full: bool, dir: &Path) {
+    pub fn scan(&self, admitted: &culprit_core::ResolvedReport<'_>, full: bool, dir: &Path) {
+        let report = admitted.wire();
         let path = dir.join(format!("{}.json", report.snapshot.id));
         if self.format == Format::Json {
             if full {
                 return self.json(&json!(culprit_workspace::reports::display(report)));
             }
-            return self.json(&compact_report(report, &path));
+            return self.json(&compact_report_in(report, &path, admitted.snapshot().engine().spec()));
         }
         if self.format == Format::Sarif {
             let list: Vec<&Finding> = report.findings.iter().collect();
@@ -732,8 +733,9 @@ impl Out {
         }
     }
 
-    pub fn show(&self, report: &Report, finding: &Finding) {
-        let brief = culprit_workspace::agent_brief(report, finding);
+    pub fn show_in(&self, admitted: &culprit_core::ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<()> {
+        let brief = culprit_workspace::agent_brief_in(admitted, finding)?;
+        let report = admitted.wire();
         if self.format == Format::Json {
             let queries: Vec<Value> = finding
                 .queries
@@ -741,9 +743,11 @@ impl Out {
                 .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
                 .map(|q| query_json(report, q))
                 .collect();
-            return self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
+            self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
+        } else {
+            print!("{brief}");
         }
-        print!("{brief}");
+        Ok(())
     }
 
     pub fn top(&self, report: &Report, by: TopBy, limit: usize) {
@@ -804,16 +808,16 @@ impl Out {
         }
     }
 
-    pub fn sources(&self, engines: &[(Engine, &[culprit_core::Source])]) {
+    pub fn sources(&self, engines: &[(culprit_core::ResolvedEngine, &[culprit_core::Source])]) {
         if self.format == Format::Json {
             let by_engine: serde_json::Map<String, Value> =
-                engines.iter().map(|(e, s)| (format!("{e:?}").to_ascii_lowercase(), json!(s))).collect();
+                engines.iter().map(|(e, s)| (format!("{:?}", e.id()).to_ascii_lowercase(), json!(s))).collect();
             return self.json(&Value::Object(by_engine));
         }
         for (engine, sources) in engines.iter().filter(|(_, s)| !s.is_empty()) {
             println!("{}", self.paint(BOLD, engine.label()));
             for s in *sources {
-                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for(*engine)).collect();
+                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for(engine.id())).collect();
                 println!(
                     "  {:<25} {}",
                     s.name,
@@ -830,17 +834,23 @@ impl Out {
         }
     }
 
-    pub fn checks(&self, checks: &[CheckInfo]) {
+    pub fn checks_in(&self, checks: &[CheckInfo], roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+        let admitted = checks
+            .iter()
+            .map(|check| check.engines.iter().map(|id| roster.require(id)).collect::<culprit_core::Result<Vec<_>>>())
+            .collect::<culprit_core::Result<Vec<_>>>()?;
         if self.format == Format::Json {
-            return self.json(&json!(checks));
+            self.json(&json!(checks));
+            return Ok(());
         }
-        for c in checks {
+        for (c, engines) in checks.iter().zip(admitted) {
             // The MySQL provider serves MariaDB too, and every MySQL check runs on both.
             let engines: Vec<&str> =
-                c.engines.iter().map(|e| if *e == Engine::Mysql { "MySQL/MariaDB" } else { e.label() }).collect();
+                engines.iter().map(|e| if e.id() == Engine::Mysql { "MySQL/MariaDB" } else { e.label() }).collect();
             println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id)), c.title);
             println!("{}", self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description)));
         }
+        Ok(())
     }
 }
 
@@ -919,6 +929,7 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
     })
 }
 
+#[cfg(test)]
 pub(super) fn compact_report(report: &Report, path: &Path) -> Value {
     compact_report_in(report, path, report.snapshot.server.engine.spec())
 }

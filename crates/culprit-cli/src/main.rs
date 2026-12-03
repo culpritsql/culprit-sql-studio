@@ -640,11 +640,12 @@ fn dispatch<'a>(command: Command, ws: Workspace, out: &'a Out) -> CommandTask<'a
         Command::Saved(command) => Box::pin(async move { commands::saved(&ws, command, out).await }),
         Command::Catalog { connection } => Box::pin(async move { commands::catalog(&ws, &connection, out).await }),
         Command::Checks => Box::pin(async move {
-            out.checks(&ws.checks());
+            out.checks_in(&ws.checks(), ws.roster())?;
             Ok(0)
         }),
         Command::Sources => Box::pin(async move {
-            out.sources(&culprit_core::Engine::ALL.map(|e| (e, culprit_workspace::registry::sources(e))));
+            let engines = ws.roster().engines().map(|e| (e, culprit_workspace::registry::sources(e.id())));
+            out.sources(&engines.collect::<Vec<_>>());
             Ok(0)
         }),
         Command::Drift { a, b } => Box::pin(async move { commands::drift(&ws, a, b, out) }),

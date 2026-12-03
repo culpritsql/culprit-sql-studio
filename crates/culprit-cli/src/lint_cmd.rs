@@ -39,17 +39,19 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
     let mut all_findings = Vec::new();
 
     if let Some(s) = sql {
-        let findings = culprit_workspace::lint_sql(&base_report.snapshot, &s);
+        let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
+        let findings = culprit_workspace::lint_sql_in(&snapshot, &s)?;
         all_findings.extend(findings.clone());
         batches.push((None, s, findings));
     } else if !files.is_empty() {
         let resolved = collect_sql_files(&files)?;
         let multi = resolved.len() > 1;
+        let snapshot = culprit_workspace::resolve_snapshot(&base_report.snapshot, ws.roster())?;
         for path in resolved {
             let uri = path.to_string_lossy().into_owned();
             let raw = std::fs::read_to_string(&path).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
             let sql_text = if write {
-                let (rewritten, applied) = culprit_workspace::apply_sql_fixes(&base_report.snapshot, &raw);
+                let (rewritten, applied) = culprit_workspace::apply_sql_fixes_in(&snapshot, &raw)?;
                 if applied > 0 && rewritten != raw {
                     std::fs::write(&path, &rewritten)
                         .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
@@ -58,7 +60,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
             } else {
                 raw
             };
-            let findings = culprit_workspace::lint_sql(&base_report.snapshot, &sql_text);
+            let findings = culprit_workspace::lint_sql_in(&snapshot, &sql_text)?;
             for mut f in findings.clone() {
                 if multi {
                     f.title = format!("[{uri}] {}", f.title);

@@ -52,7 +52,7 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
     match command {
         PlanCommand::Show { source } => {
             let (plan, _) = load(ws, &plan_roster, &source).await?;
-            out.plan(&plan);
+            out.plan_in(ws.plan_view(&plan)?);
         }
         PlanCommand::Diff { a, b } => {
             if a == "-" && b == "-" {

@@ -29,18 +29,19 @@ pub struct DashboardArgs {
 pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::CommandTask<'a> {
     match crate::report_file(&args.connection) {
         Some(path) => Box::pin(async move {
-            print_dashboard(from_file(ws, &path)?, out);
+            print_dashboard(from_file(ws, &path)?, out, ws.roster())?;
             Ok(0)
         }),
         None => Box::pin(async move {
-            print_dashboard(from_connection(ws, &args, out).await?, out);
+            print_dashboard(from_connection(ws, &args, out).await?, out, ws.roster())?;
             Ok(0)
         }),
     }
 }
 
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
-    Ok(culprit_workspace::dashboard_report(&ws.analyze_file(path)?))
+    let report = ws.analyze_file(path)?;
+    culprit_workspace::dashboard_report_in(&culprit_workspace::resolve_report(&report, ws.roster())?)
 }
 
 async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Result<Dashboard> {
@@ -66,27 +67,29 @@ async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Res
     ws.dashboard(&args.connection, window, !args.no_live).await
 }
 
-fn print_dashboard(mut dashboard: Dashboard, out: &Out) {
+fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::Roster) -> Result<()> {
     let connection = dashboard.connection.clone();
-    let engine = dashboard.engine;
+    let engine = roster.require(&dashboard.engine)?;
     for tile in &mut dashboard.tiles {
-        tile.next = next(tile, &connection, engine);
+        tile.next = next(tile, &connection, engine.spec());
     }
     match out.format() {
         Format::Json | Format::Sarif => out.value(&json!(dashboard)),
         Format::Md => print_markdown(&dashboard),
         Format::Text => print_text(&dashboard, out),
     }
+    Ok(())
 }
 
 /// The command that shows more of what a tile is about; none where the engine has nothing more to say (SQLite has no
 /// server to ask about sessions, waits or deadlocks, and no history to compare periods of).
-fn next(tile: &Tile, connection: &str, engine: culprit_core::Engine) -> Option<String> {
-    if tile.key == TileKey::Deadlocks && !engine.abilities().deadlocks {
+fn next(tile: &Tile, connection: &str, profile: &culprit_core::Profile) -> Option<String> {
+    let abilities = profile.abilities();
+    if tile.key == TileKey::Deadlocks && !abilities.deadlocks {
         return None;
     }
     let c = shell_word(connection);
-    if !engine.has_server() {
+    if !abilities.sessions {
         return match tile.key {
             TileKey::Findings | TileKey::Failures => Some(format!("culprit findings {c}")),
             TileKey::TopQueries => Some(format!("culprit top {c}")),
@@ -246,11 +249,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn report_file_refuses_an_excluded_engine_before_dashboard_rendering() {
+        let home = std::env::temp_dir();
+        let roster = std::sync::Arc::new(culprit_core::Roster::new([]).unwrap());
+        let ws = Workspace::open_in(home, roster);
+        let fixture =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
+        let error = from_file(&ws, fixture).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
+
+    #[test]
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
         let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
-        assert!(next(&tile, "native", culprit_core::Engine::Yugabyte).is_none());
+        assert!(next(&tile, "native", culprit_core::Engine::Yugabyte.spec()).is_none());
         assert_eq!(
-            next(&tile, "postgres", culprit_core::Engine::Postgres).as_deref(),
+            next(&tile, "postgres", culprit_core::Engine::Postgres.spec()).as_deref(),
             Some("culprit deadlocks postgres")
         );
     }
