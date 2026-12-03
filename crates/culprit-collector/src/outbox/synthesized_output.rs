@@ -22,11 +22,15 @@ impl Files {
         input: &SynthesisInput,
         diagnosis: DerivedDiagnosis,
         analyzer: &ComponentVersion,
+        roster: Option<&culprit_core::Roster>,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<DiagnosticCaptureRef> {
         check()?;
         json_size(&diagnosis, OUTPUT_BYTES as usize).map_err(output_size_error)?;
-        input.validate_diagnosis(&diagnosis, analyzer)?;
+        let rows = input.validate_diagnosis(&diagnosis, analyzer)?;
+        if let Some(roster) = roster {
+            rows.admit_diagnosis(&diagnosis, roster)?;
+        }
         check()?;
         if !self.local_output_mutation_ready()? {
             return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));

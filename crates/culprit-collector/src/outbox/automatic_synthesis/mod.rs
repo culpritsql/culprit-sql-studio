@@ -98,7 +98,7 @@ impl OutboxDelivery {
                         input
                     }
                 };
-                files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration))
+                files.synthesize_input(&mut read, input, analyzer.as_ref(), Some(&registration), roster.as_deref())
             })();
             match attempted {
                 Ok(output) => {

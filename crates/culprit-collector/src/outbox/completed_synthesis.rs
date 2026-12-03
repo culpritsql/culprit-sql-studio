@@ -90,7 +90,7 @@ impl OutboxDelivery {
         synthesizer: Arc<dyn Synthesizer>,
     ) -> Result<DiagnosticCaptureRef> {
         self.with_synthesis_worker(request, operation, worker_guard, move |files, read, input| {
-            files.synthesize_input(read, input, synthesizer.as_ref(), None).map(CaptureWork::Committed)
+            files.synthesize_input(read, input, synthesizer.as_ref(), None, None).map(CaptureWork::Committed)
         })
         .await
     }
@@ -130,6 +130,7 @@ impl Files {
         input: SynthesisInput,
         synthesizer: &dyn Synthesizer,
         registration: Option<&crate::synthesis::SynthesisRegistration>,
+        roster: Option<&culprit_core::Roster>,
     ) -> Result<DiagnosticCaptureRef> {
         if registration.is_some_and(|identity| !identity.matches(synthesizer)) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -145,7 +146,7 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         read.check()?;
-        self.commit_synthesized_output(&input, diagnosis, &analyzer, &|| read.check())
+        self.commit_synthesized_output(&input, diagnosis, &analyzer, roster, &|| read.check())
     }
 }
 

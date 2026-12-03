@@ -1,10 +1,63 @@
 //! The existing canonical worker authenticates inputs; this binds every emitted row reference to those inputs.
 use super::*;
-use culprit_core::locate_error;
-use std::collections::BTreeSet;
+use culprit_core::{EngineId, EngineRefusal, Roster, locate_error};
+use std::collections::BTreeMap;
+
+pub(crate) struct AuthenticatedRows(BTreeMap<String, EngineId>);
+
+#[derive(culprit_core::EngineOwners)]
+#[engine_owners(api = culprit_core, owner = Self::enclosing_owner)]
+struct IncidentWithOwner<'a> {
+    owner: EngineId,
+    incident: &'a DerivedIncident,
+}
+
+impl IncidentWithOwner<'_> {
+    fn enclosing_owner(&self) -> Option<EngineId> {
+        Some(self.owner)
+    }
+}
+
+impl AuthenticatedRows {
+    fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<EngineId> {
+        self.0.get(&reference.key()?).copied().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+    }
+
+    pub(crate) fn admit_diagnosis(&self, diagnosis: &DerivedDiagnosis, roster: &Roster) -> Result<()> {
+        let DerivedDiagnosis { description, incidents, findings, changes } = diagnosis;
+        let mut bound = Vec::with_capacity(incidents.len());
+        for incident in incidents {
+            let owner = self.owner(&incident.revision_reference)?;
+            // A contextual caller speaks the revision's native format only if its own evidence
+            // was captured under that owner. The opaque references cannot establish this alone.
+            for caller in incident_callers(incident) {
+                if caller.session_context.as_deref().is_some_and(|context| context.native.is_some())
+                    && self.owner(&caller.evidence)? != owner
+                {
+                    return Err(EngineRefusal::InvalidSource.into());
+                }
+            }
+            bound.push(IncidentWithOwner { owner, incident });
+        }
+        roster.admit_value(&(description, bound, findings, changes))?;
+        Ok(())
+    }
+}
+
+fn incident_queries(incident: &DerivedIncident) -> impl Iterator<Item = &DerivedIncidentQuery> {
+    incident.affected_queries.iter().chain(&incident.culprit_queries).chain(&incident.candidate_queries)
+}
+
+fn incident_callers(incident: &DerivedIncident) -> impl Iterator<Item = &DerivedCaller> {
+    incident_queries(incident).filter_map(|query| query.caller.as_ref()).chain(incident.caller.as_ref())
+}
 
 impl SynthesisInput {
-    pub(crate) fn validate_diagnosis(&self, diagnosis: &DerivedDiagnosis, analyzer: &ComponentVersion) -> Result<()> {
+    pub(crate) fn validate_diagnosis(
+        &self,
+        diagnosis: &DerivedDiagnosis,
+        analyzer: &ComponentVersion,
+    ) -> Result<AuthenticatedRows> {
         diagnosis.validate()?;
         let description = &diagnosis.description;
         if description.analyzer != *analyzer
@@ -24,31 +77,22 @@ impl SynthesisInput {
         {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        let mut authenticated_rows = BTreeSet::new();
+        let mut authenticated_rows = BTreeMap::new();
         for capture in self.captures() {
             for reference in capture.row_references() {
-                authenticated_rows.insert(reference?.key()?);
+                authenticated_rows.insert(reference?.key()?, capture.source().target.engine());
             }
         }
-        let selected = |reference: &DiagnosticEvidenceRef| -> Result<()> {
-            if !authenticated_rows.contains(&reference.key()?) {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            }
-            Ok(())
-        };
+        let rows = AuthenticatedRows(authenticated_rows);
+        let selected = |reference: &DiagnosticEvidenceRef| rows.owner(reference).map(|_| ());
         for incident in &diagnosis.incidents {
             selected(&incident.revision_reference)?;
-            for query in
-                incident.affected_queries.iter().chain(&incident.culprit_queries).chain(&incident.candidate_queries)
-            {
+            for query in incident_queries(incident) {
                 for reference in &query.evidence {
                     selected(reference)?;
                 }
-                if let Some(caller) = &query.caller {
-                    selected(&caller.evidence)?;
-                }
             }
-            if let Some(caller) = &incident.caller {
+            for caller in incident_callers(incident) {
                 selected(&caller.evidence)?;
             }
         }
@@ -65,6 +109,6 @@ impl SynthesisInput {
                 selected(reference)?;
             }
         }
-        Ok(())
+        Ok(rows)
     }
 }

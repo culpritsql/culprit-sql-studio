@@ -268,7 +268,8 @@ async fn a_known_committed_diagnosis_keeps_its_receipt_after_caller_cancellation
         .with_synthesis_worker(selected(parent, vec![]), handle.clone(), (), move |files, read, input| {
             let analyzer = ControlledAnalysis { invalid_reference: false, cancel: None };
             let diagnosis = analyzer.synthesize(&input)?;
-            let receipt = files.commit_synthesized_output(&input, diagnosis, &analyzer.analyzer(), &|| read.check())?;
+            let receipt =
+                files.commit_synthesized_output(&input, diagnosis, &analyzer.analyzer(), None, &|| read.check())?;
             drop(operation);
             assert!(read.check().is_err());
             Ok(CaptureWork::Committed(receipt))
@@ -313,7 +314,9 @@ async fn cancellation_during_local_stream_writes_cannot_be_recovered_as_a_comple
                 }
                 read.check()
             };
-            files.commit_synthesized_output(&input, diagnosis, &analyzer.analyzer(), &check).map(CaptureWork::Committed)
+            files
+                .commit_synthesized_output(&input, diagnosis, &analyzer.analyzer(), None, &check)
+                .map(CaptureWork::Committed)
         })
         .await
         .unwrap_err();
