@@ -987,3 +987,37 @@ fn asserted_import_ca_policy(case: &str, omitted_ca: &str) {
         }
     }
 }
+
+#[test]
+fn raw_mode_spellings_do_not_widen_import_aliases() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"
+        <project>
+          <data-source name="sql-raw"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;database=orders;encrypt=no</jdbc-url>
+          </data-source>
+          <data-source name="pg-raw"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/orders?sslmode=allow</jdbc-url>
+          </data-source>
+          <data-source name="mysql-raw"><driver-ref>mariadb</driver-ref>
+            <jdbc-url>jdbc:mariadb://orders.example/orders?sslmode=on</jdbc-url>
+          </data-source>
+        </project>"#,
+    );
+    for (row, mode, raw, raw_mode) in [
+        (&rows[0], "true", "no", "false"),
+        (&rows[1], "verify-full", "allow", "prefer"),
+        (&rows[2], "VERIFY_IDENTITY", "on", "REQUIRED"),
+    ] {
+        let descriptor = row.engine.spec().connection_security().unwrap();
+        assert_eq!(descriptor.raw_mode(raw).unwrap().value, raw_mode);
+        assert!(descriptor.import_mode(raw).is_none());
+        assert_default(row.review.as_ref().unwrap(), mode, true);
+        assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
+    }
+}

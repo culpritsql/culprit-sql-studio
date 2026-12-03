@@ -8,6 +8,10 @@ use super::normalized;
 pub struct ConnectionSecurityMode {
     pub value: String,
     pub aliases: Vec<String>,
+    /// Native input spellings, independent of the import allow-list.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) raw_aliases: &'static [&'static str],
     pub label: String,
     pub description: String,
     pub allows_plaintext: bool,
@@ -27,6 +31,7 @@ impl ConnectionSecurityMode {
         Self {
             value: value.into(),
             aliases: Vec::new(),
+            raw_aliases: &[],
             label: label.into(),
             description: description.into(),
             allows_plaintext: false,
@@ -37,6 +42,10 @@ impl ConnectionSecurityMode {
             allows_trust_certificate: false,
             ca_verifies_certificate: false,
         }
+    }
+
+    pub fn raw_aliases(&self) -> &[&str] {
+        self.raw_aliases
     }
 
     pub fn ca_verifies_certificate(mut self) -> Self {
@@ -88,6 +97,15 @@ impl ConnectionSecurityMode {
 #[ts(export)]
 pub struct ConnectionSecuritySpec {
     pub modes: Vec<ConnectionSecurityMode>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) raw_mode_trims_whitespace: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) raw_mode_ignores_separators: bool,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) raw_mode_fallback: Option<&'static str>,
     pub default_mode: String,
     pub local_default_mode: String,
     pub mode_option: String,
@@ -106,6 +124,33 @@ impl ConnectionSecuritySpec {
             normalized(&mode.value) == normalized(value)
                 || mode.aliases.iter().any(|alias| normalized(alias) == normalized(value))
         })
+    }
+
+    /// Read the first declared mode option as the native connector receives it.
+    pub fn raw_mode_option<'a>(&self, spec: &'a crate::ConnectionSpec) -> Option<&'a str> {
+        self.mode_aliases
+            .iter()
+            .find_map(|name| spec.option(name))
+            .filter(|value| !self.raw_mode_ignores_separators || !value.trim().is_empty())
+    }
+
+    /// Decode raw connection-string and saved values, leaving the import vocabulary independent.
+    pub fn raw_mode(&self, value: &str) -> Option<&ConnectionSecurityMode> {
+        let value = if self.raw_mode_trims_whitespace { value.trim() } else { value };
+        let matches = |name: &str| {
+            if self.raw_mode_ignores_separators {
+                normalized(name) == normalized(value)
+            } else {
+                name.eq_ignore_ascii_case(value)
+            }
+        };
+        self.modes
+            .iter()
+            .find(|mode| matches(&mode.value) || mode.raw_aliases.iter().any(|name| matches(name)))
+            .or_else(|| {
+                let fallback = self.raw_mode_fallback?;
+                self.modes.iter().find(|mode| mode.value == fallback)
+            })
     }
 
     /// Whether this value selects the built-in roots instead of a CA file.

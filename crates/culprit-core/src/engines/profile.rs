@@ -284,6 +284,7 @@ impl EvidenceValues {
 pub struct TlsModeValues {
     pub value: &'static str,
     pub aliases: &'static [&'static str],
+    pub raw_aliases: &'static [&'static str],
     pub label: &'static str,
     pub description: &'static str,
     pub allows_plaintext: bool,
@@ -300,6 +301,7 @@ impl TlsModeValues {
         crate::ConnectionSecurityMode {
             value: self.value.to_owned(),
             aliases: self.aliases.iter().map(|value| (*value).to_owned()).collect(),
+            raw_aliases: self.raw_aliases,
             label: self.label.to_owned(),
             description: self.description.to_owned(),
             allows_plaintext: self.allows_plaintext,
@@ -315,6 +317,9 @@ impl TlsModeValues {
 
 pub struct TlsValues {
     pub modes: &'static [TlsModeValues],
+    pub raw_mode_trims_whitespace: bool,
+    pub raw_mode_ignores_separators: bool,
+    pub raw_mode_fallback: Option<&'static str>,
     pub default_mode: &'static str,
     pub local_default_mode: &'static str,
     pub mode_option: &'static str,
@@ -330,6 +335,9 @@ impl TlsValues {
     fn to_wire(&self) -> crate::ConnectionSecuritySpec {
         crate::ConnectionSecuritySpec {
             modes: self.modes.iter().map(TlsModeValues::to_wire).collect(),
+            raw_mode_trims_whitespace: self.raw_mode_trims_whitespace,
+            raw_mode_ignores_separators: self.raw_mode_ignores_separators,
+            raw_mode_fallback: self.raw_mode_fallback,
             default_mode: self.default_mode.to_owned(),
             local_default_mode: self.local_default_mode.to_owned(),
             mode_option: self.mode_option.to_owned(),

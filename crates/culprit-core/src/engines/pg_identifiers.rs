@@ -278,10 +278,14 @@ pub(super) mod family {
     }
 
     pub(in crate::engines) const TLS: TlsValues = TlsValues {
+        raw_mode_trims_whitespace: false,
+        raw_mode_ignores_separators: false,
+        raw_mode_fallback: None,
         modes: &[
             TlsModeValues {
                 value: "disable",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.disabled"),
                 description: key!("ui.connection_security.description.disabled"),
                 allows_plaintext: true,
@@ -295,6 +299,7 @@ pub(super) mod family {
             TlsModeValues {
                 value: "prefer",
                 aliases: &[],
+                raw_aliases: &["allow"],
                 label: key!("ui.connection_security.mode.preferred"),
                 description: key!("ui.connection_security.description.preferred"),
                 allows_plaintext: true,
@@ -308,6 +313,7 @@ pub(super) mod family {
             TlsModeValues {
                 value: "require",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.required"),
                 description: key!("ui.connection_security.description.required"),
                 allows_plaintext: false,
@@ -321,6 +327,7 @@ pub(super) mod family {
             TlsModeValues {
                 value: "verify-ca",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.verify_ca"),
                 description: key!("ui.connection_security.description.verify_ca"),
                 allows_plaintext: false,
@@ -334,6 +341,7 @@ pub(super) mod family {
             TlsModeValues {
                 value: "verify-full",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.verify_identity"),
                 description: key!("ui.connection_security.description.verify_identity"),
                 allows_plaintext: false,

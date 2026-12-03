@@ -109,25 +109,29 @@ pub enum Tls {
 }
 
 impl Tls {
-    fn parse(value: &str) -> Result<Tls> {
-        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "disabled" | "disable" | "false" | "off" => Ok(Tls::Disabled),
-            "preferred" | "prefer" | "allow" => Ok(Tls::Preferred),
-            "required" | "require" | "true" | "on" => Ok(Tls::Required),
-            "verify_ca" => Ok(Tls::VerifyCa),
-            "verify_identity" | "verify_full" => Ok(Tls::VerifyIdentity),
-            other => Err(Error::invalid(t!("provider.mysql.connect.unknown_ssl_mode", mode = other))
-                .with_hint(t!("provider.mysql.connect.ssl_modes_hint"))),
-        }
+    fn parse(security: &culprit_core::ConnectionSecuritySpec, value: &str) -> Result<Tls> {
+        let mode = security.raw_mode(value).ok_or_else(|| {
+            let mode = value.trim().to_ascii_lowercase().replace('-', "_");
+            Error::invalid(t!("provider.mysql.connect.unknown_ssl_mode", mode = mode))
+                .with_hint(t!("provider.mysql.connect.ssl_modes_hint"))
+        })?;
+        Ok(match mode.value.as_str() {
+            "DISABLED" => Tls::Disabled,
+            "PREFERRED" => Tls::Preferred,
+            "REQUIRED" => Tls::Required,
+            "VERIFY_CA" => Tls::VerifyCa,
+            "VERIFY_IDENTITY" => Tls::VerifyIdentity,
+            _ => unreachable!("MySQL profile returned an unsupported TLS mode"),
+        })
     }
 }
 
 fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecuritySpec) -> Result<Tls> {
-    let mode = ["sslmode", "ssl-mode", "ssl_mode"].iter().find_map(|k| spec.option(k));
+    let mode = security.raw_mode_option(spec);
     // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
     // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
-    let default = Tls::parse(&culprit_core::describe_connection_security(security, spec).default_mode)?;
-    let requested = mode.map(Tls::parse).transpose()?.unwrap_or(default);
+    let default = culprit_core::describe_connection_security(security, spec).default_mode;
+    let requested = Tls::parse(security, mode.unwrap_or(&default))?;
     // Tokens travel in the cleartext authentication plugin, over fully verified TLS.
     Ok(if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) { Tls::VerifyIdentity } else { requested })
 }
@@ -792,11 +796,12 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        assert_eq!(Tls::parse("DISABLED").unwrap(), Tls::Disabled);
-        assert_eq!(Tls::parse("verify-identity").unwrap(), Tls::VerifyIdentity);
-        assert_eq!(Tls::parse("verify_ca").unwrap(), Tls::VerifyCa);
-        assert_eq!(Tls::parse("require").unwrap(), Tls::Required);
-        assert!(Tls::parse("bogus").is_err());
+        let security = Engine::Mysql.spec().connection_security().unwrap();
+        assert_eq!(Tls::parse(&security, "DISABLED").unwrap(), Tls::Disabled);
+        assert_eq!(Tls::parse(&security, "verify-identity").unwrap(), Tls::VerifyIdentity);
+        assert_eq!(Tls::parse(&security, "verify_ca").unwrap(), Tls::VerifyCa);
+        assert_eq!(Tls::parse(&security, "require").unwrap(), Tls::Required);
+        assert!(Tls::parse(&security, "bogus").is_err());
         // Remote hosts verify the certificate unless the connection string asks for less; local ones stay opportunistic.
         assert_eq!(Connector::new(&spec()).unwrap().tls, Tls::VerifyIdentity);
         let local = ConnectionSpec { host: "127.0.0.1".into(), ..spec() };
@@ -874,8 +879,9 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
+        let security = Engine::Mysql.spec().connection_security().unwrap();
         assert_eq!(
-            said(Tls::parse("bogus").unwrap_err()),
+            said(Tls::parse(&security, "bogus").unwrap_err()),
             (
                 ErrorCode::InvalidInput,
                 "Unknown ssl-mode `bogus`".into(),

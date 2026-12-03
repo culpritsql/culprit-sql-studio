@@ -6,6 +6,8 @@ use ts_rs::TS;
 mod descriptor;
 #[cfg(not(target_family = "wasm"))]
 mod exclusive_ca_hint;
+#[cfg(not(target_family = "wasm"))]
+mod refusal_hint;
 mod review;
 pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};

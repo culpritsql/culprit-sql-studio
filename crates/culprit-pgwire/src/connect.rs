@@ -316,26 +316,27 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
     let mode = if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) {
         default
     } else {
-        spec.option("sslmode").unwrap_or(&default).to_ascii_lowercase()
+        security.raw_mode_option(spec).unwrap_or(&default).to_ascii_lowercase()
     };
+    let mode = security.raw_mode(&mode).ok_or_else(|| {
+        Error::invalid(t!("provider.postgres.connect.unknown_sslmode", mode = &mode))
+            .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint"))
+    })?;
     let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
     let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
     let root_cert = ca.filter(|_| !system_ca);
-    let (ssl_mode, verification) = match mode.as_str() {
+    let (ssl_mode, verification) = match mode.value.as_str() {
         "disable" => (SslMode::Disable, Verification::None),
-        "allow" | "prefer" => (SslMode::Prefer, Verification::None),
+        "prefer" => (SslMode::Prefer, Verification::None),
         // libpq: `require` with a root certificate behaves like `verify-ca`.
         "require" if root_cert.is_some() => (SslMode::Require, Verification::Chain),
         "require" => (SslMode::Require, Verification::None),
         "verify-ca" => (SslMode::Require, Verification::Chain),
         "verify-full" => (SslMode::Require, Verification::Full),
-        other => {
-            return Err(Error::invalid(t!("provider.postgres.connect.unknown_sslmode", mode = other))
-                .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint")));
-        }
+        _ => unreachable!("PostgreSQL profile returned an unsupported TLS mode"),
     };
-    if system_ca && verification != Verification::Full {
-        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+    if system_ca {
+        security.validate_certificate_options(Some(mode), ca, None, false)?;
     }
     Ok((ssl_mode, verification, root_cert))
 }

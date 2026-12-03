@@ -1048,7 +1048,7 @@ fn prepare_security(spec: &mut ConnectionSpec, settings: Option<&culprit_core::C
     }
 }
 
-fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
+pub(crate) fn merge(new: &NewConnection) -> Result<ConnectionSpec> {
     let mut spec = connstr::parse_as(new.input.expose_secret(), new.engine)?;
     if let Some(var) = new.password_env.as_deref().filter(|v| !v.is_empty()) {
         spec.password = std::env::var(var).ok().map(Into::into).or(spec.password);
@@ -1581,5 +1581,57 @@ mod tests {
         assert_eq!(error.code, ErrorCode::AuthFailed);
         assert_eq!(secrets.forgotten.lock().unwrap().as_slice(), [admitted.stored.id]);
         assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("eus-db").await.unwrap()));
+    }
+}
+
+#[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
+mod raw_tls_spellings_tests {
+    use super::*;
+
+    #[test]
+    fn raw_spellings_agree_between_descriptor_and_native_connector() {
+        let mut checked = 0;
+        for engine in Engine::ALL {
+            let Some(security) = engine.spec().connection_security() else { continue };
+            for mode in &security.modes {
+                for raw in std::iter::once(mode.value.as_str()).chain(mode.raw_aliases().iter().copied()) {
+                    assert_decodes_as(engine, &security, raw, &mode.value);
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 41);
+
+        // These use a matching rule or a fallback instead of a separately enumerated alias.
+        for (engine, raw, canonical) in [
+            (Engine::Clickhouse, "VERIFY_FULL", "verify-full"),
+            (Engine::Clickhouse, "Verify Full", "verify-full"),
+            (Engine::Mysql, " VERIFY-IDENTITY ", "VERIFY_IDENTITY"),
+            (Engine::Mssql, "  YeS  ", "true"),
+            (Engine::Mssql, "legacy-unknown", "true"),
+        ] {
+            let security = engine.spec().connection_security().unwrap();
+            assert_decodes_as(engine, &security, raw, canonical);
+        }
+    }
+
+    fn assert_decodes_as(engine: Engine, security: &culprit_core::ConnectionSecuritySpec, raw: &str, canonical: &str) {
+        let mut spec = ConnectionSpec {
+            engine: Some(engine),
+            host: "db.example".into(),
+            user: Some("reader".into()),
+            ..Default::default()
+        };
+        spec.options.insert(security.mode_option.clone(), raw.into());
+        let mode = security.raw_mode(raw).unwrap();
+        assert_eq!(mode.value, canonical, "{engine:?} {raw}");
+        if let Some(key) = &security.trust_certificate_option
+            && mode.allows_trust_certificate
+        {
+            spec.options.insert(key.clone(), "true".into());
+        }
+        culprit_core::validate_connection_security(&spec).unwrap();
+        assert_eq!(culprit_core::connection_security(&spec).unwrap().effective_mode, canonical, "{engine:?} {raw}");
+        assert_eq!(native_tls_mode(&spec), canonical, "{engine:?} {raw}");
     }
 }

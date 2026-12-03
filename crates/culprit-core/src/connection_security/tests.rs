@@ -149,8 +149,6 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
 
 #[test]
 fn certificate_options_are_refused_in_every_mode_without_them() {
-    let expected = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
-    let expected = serde_json::to_value(expected).unwrap();
     let mut checked_modes = 0;
     for engine in Engine::ALL {
         let Some(facts) = engine.spec().connection_security() else { continue };
@@ -180,7 +178,14 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
                 settings.mode = Some(mode.value.clone());
                 let context = format!("{engine:?}, {}, {field}", mode.value);
                 let error = apply_connection_security(&mut connection, &settings).expect_err(&context);
-                assert_eq!(serde_json::to_value(error).unwrap(), expected, "{context}");
+                let mut expected = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
+                if field == "CA path" {
+                    expected = expected.with_hint(format!(
+                        "Remove {}, or choose a TLS mode that uses a CA certificate.",
+                        facts.ca_option
+                    ));
+                }
+                assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap(), "{context}");
                 assert_eq!(connection.options, before, "{context}");
             }
         }

@@ -74,10 +74,14 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
     system_databases: &["information_schema", "mysql", "performance_schema", "sys"],
     default_port: Some(3306),
     connection_security: Some(TlsValues {
+        raw_mode_trims_whitespace: true,
+        raw_mode_ignores_separators: false,
+        raw_mode_fallback: None,
         modes: &[
             TlsModeValues {
                 value: "DISABLED",
                 aliases: &["disable"],
+                raw_aliases: &["disable", "false", "off"],
                 label: key!("ui.connection_security.mode.disabled"),
                 description: key!("ui.connection_security.description.disabled"),
                 allows_plaintext: true,
@@ -91,6 +95,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "PREFERRED",
                 aliases: &[],
+                raw_aliases: &["prefer", "allow"],
                 label: key!("ui.connection_security.mode.preferred"),
                 description: key!("ui.connection_security.description.preferred"),
                 allows_plaintext: true,
@@ -104,6 +109,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "REQUIRED",
                 aliases: &["trust"],
+                raw_aliases: &["require", "true", "on", "trust"],
                 label: key!("ui.connection_security.mode.required"),
                 description: key!("ui.connection_security.description.required"),
                 allows_plaintext: false,
@@ -117,6 +123,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "VERIFY_CA",
                 aliases: &["verify-ca"],
+                raw_aliases: &["verify-ca"],
                 label: key!("ui.connection_security.mode.verify_ca"),
                 description: key!("ui.connection_security.description.verify_ca"),
                 allows_plaintext: false,
@@ -130,6 +137,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "VERIFY_IDENTITY",
                 aliases: &["verify-full"],
+                raw_aliases: &["verify-identity", "verify_full", "verify-full"],
                 label: key!("ui.connection_security.mode.verify_identity"),
                 description: key!("ui.connection_security.description.verify_identity"),
                 allows_plaintext: false,

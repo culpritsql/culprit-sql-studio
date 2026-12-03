@@ -106,10 +106,14 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
     system_databases: &["system", "information_schema"],
     default_port: Some(8443),
     connection_security: Some(TlsValues {
+        raw_mode_trims_whitespace: true,
+        raw_mode_ignores_separators: true,
+        raw_mode_fallback: None,
         modes: &[
             TlsModeValues {
                 value: "verify-full",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.verify_identity"),
                 description: key!("ui.connection_security.description.verify_identity"),
                 allows_plaintext: false,
@@ -123,6 +127,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "disable",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.disabled"),
                 description: key!("ui.connection_security.description.disabled"),
                 allows_plaintext: true,

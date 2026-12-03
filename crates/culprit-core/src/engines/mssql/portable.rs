@@ -58,10 +58,14 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
     system_databases: &["master"],
     default_port: Some(1433),
     connection_security: Some(TlsValues {
+        raw_mode_trims_whitespace: true,
+        raw_mode_ignores_separators: false,
+        raw_mode_fallback: Some("true"),
         modes: &[
             TlsModeValues {
                 value: "false",
                 aliases: &["optional"],
+                raw_aliases: &["optional", "no", "0"],
                 label: key!("ui.connection_security.mode.optional"),
                 description: key!("ui.connection_security.description.optional"),
                 allows_plaintext: true,
@@ -75,6 +79,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "true",
                 aliases: &["mandatory"],
+                raw_aliases: &["mandatory", "yes", "1"],
                 label: key!("ui.connection_security.mode.required"),
                 description: key!("ui.connection_security.description.mssql_required"),
                 allows_plaintext: false,
@@ -88,6 +93,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
             TlsModeValues {
                 value: "strict",
                 aliases: &[],
+                raw_aliases: &[],
                 label: key!("ui.connection_security.mode.strict"),
                 description: key!("ui.connection_security.description.strict"),
                 allows_plaintext: false,

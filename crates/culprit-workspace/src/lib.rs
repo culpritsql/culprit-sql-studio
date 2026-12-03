@@ -1059,6 +1059,11 @@ pub fn apply_sql_fixes(snapshot: &culprit_core::Snapshot, sql: &str) -> (String,
     culprit_checks::apply_sql_fixes(snapshot, sql)
 }
 
+/// Parse and validate a draft before requesting credentials. No provider is opened or row stored.
+pub fn validate_connection_draft(draft: &NewConnection) -> Result<()> {
+    connection::merge(draft).map(drop)
+}
+
 /// What `input` connects to, read as `engine` wherever the text leaves the engine open (see `connstr::parse_as`).
 pub fn parse_connection(input: &str, engine: Option<Engine>) -> Result<ParsedConnection> {
     connection::parse_connection(input, engine, false)

@@ -471,3 +471,42 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     assert!(stored.contains("sslmode = \"on\""));
     assert!(!stored.contains("ignored-ca"));
 }
+
+#[test]
+fn invalid_connection_is_refused_before_reading_password_stdin() {
+    let home = home("tls-password-stdin");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_culprit"))
+        .args([
+            "conn",
+            "add",
+            "invalid-ca",
+            "--no-test",
+            "--password-stdin",
+            "--url",
+            "postgres://reader@db.example/orders?sslmode=prefer&sslrootcert=/certs/orders.pem",
+        ])
+        .env("CULPRIT_HOME", &home.0)
+        .env("CULPRIT_KEYCHAIN", "off")
+        .env("NO_COLOR", "1")
+        .env_remove("CULPRIT_LANG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Taking the handle also keeps wait_with_output from closing the writer itself.
+    let silent_writer = child.stdin.take().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("invalid TLS input waited for the open password pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    drop(silent_writer);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("These certificate settings are not supported"));
+}

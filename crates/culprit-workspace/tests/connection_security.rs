@@ -125,9 +125,10 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
         ..Default::default()
     };
     let settings = ConnectionSettings { environment: Environment::Staging, security: Some(security) };
-    let expected = serde_json::to_value(Error::invalid(culprit_core::t!(
-        "core.connection_security.unsupported_certificate_options"
-    )))
+    let expected = serde_json::to_value(
+        Error::invalid(culprit_core::t!("core.connection_security.unsupported_certificate_options"))
+            .with_hint("Remove ssl-ca, or choose a TLS mode that uses a CA certificate."),
+    )
     .unwrap();
     let new_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.test_connection(&new, operation).await
@@ -499,7 +500,6 @@ fn seed_legacy_tls(ws: &Workspace, valid_input: &str, legacy: &NewConnection) {
 fn assert_unsupported_certificates(error: Error) {
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_core::t!("core.connection_security.unsupported_certificate_options"));
-    assert_eq!(error.hint, None);
 }
 
 #[tokio::test]
@@ -665,4 +665,114 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
         assert_eq!(saved, parsed);
         assert!(ws.provider(name).await.is_ok(), "{name}");
     }
+}
+
+#[cfg(feature = "mssql")]
+#[tokio::test]
+async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_override() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Mssql,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(|spec, _| {
+                culprit_mssql_provider::MssqlProvider::new(spec)?;
+                Ok(Box::new(Probe { engine: Engine::Mssql, started: None, released: Arc::new(AtomicUsize::new(0)) }))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    for (spelling, canonical) in [("yes", "true"), ("1", "true"), ("no", "false"), ("0", "false")] {
+        let input = format!("mssql://reader@db.example/orders?encrypt={spelling}&trustServerCertificate=true");
+        let draft = NewConnection { name: spelling.into(), input: input.as_str().into(), ..Default::default() };
+        let parsed = culprit_workspace::parse_connection(&input, None);
+        let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+            ws.test_connection(&draft, operation).await
+        })
+        .await;
+        let saved = ws.add_connection(draft);
+        assert!(
+            parsed.is_ok() && tested.is_ok() && saved.is_ok(),
+            "{spelling}: Parse={:?}, Test={:?}, Add={:?}",
+            parsed.as_ref().err(),
+            tested.as_ref().err(),
+            saved.as_ref().err(),
+        );
+        let policy = parsed.unwrap().security.unwrap();
+        assert_eq!(policy.effective_mode, canonical);
+        assert!(policy.settings.trust_server_certificate);
+        assert_eq!(saved.unwrap().security.unwrap(), policy);
+        let stored = Store::new(ws.paths()).get(spelling).unwrap();
+        assert_eq!(stored.options.get("encrypt").map(String::as_str), Some(spelling));
+        assert!(ws.provider(spelling).await.is_ok());
+    }
+}
+
+#[test]
+fn raw_and_structured_certificate_refusals_name_the_option_in_english() {
+    culprit_core::i18n::scope("en", || {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let mut hints = Vec::new();
+        let mut expected = Vec::new();
+        for (input, raw, mode, ca, trust, hint) in [
+            (
+                "postgres://reader@db.example/orders",
+                "sslmode=prefer&sslrootcert=/certs/orders.pem",
+                "prefer",
+                Some("/certs/orders.pem"),
+                false,
+                "Remove sslrootcert, or choose a TLS mode that uses a CA certificate.",
+            ),
+            (
+                "mssql://reader@db.example/orders",
+                "encrypt=strict&trustServerCertificate=true",
+                "strict",
+                None,
+                true,
+                "Turn off trustServerCertificate to use Strict encryption.",
+            ),
+            (
+                "mssql://reader@db.example/orders",
+                "encrypt=true&trustServerCertificateCA=/certs/orders.pem&trustServerCertificate=true",
+                "true",
+                Some("/certs/orders.pem"),
+                true,
+                "Turn off trustServerCertificate to use a CA certificate.",
+            ),
+            (
+                "postgres://reader@db.example/orders",
+                "sslmode=require&sslrootcert=system",
+                "require",
+                Some("system"),
+                false,
+                "sslrootcert=system needs a TLS mode that verifies the server's identity.",
+            ),
+        ] {
+            let raw_input = format!("{input}?{raw}");
+            let raw = culprit_workspace::parse_connection(&raw_input, None).unwrap_err();
+            let structured = ws
+                .add_connection(NewConnection {
+                    name: "draft".into(),
+                    input: input.into(),
+                    security: Some(ConnectionSecurity {
+                        mode: Some(mode.into()),
+                        ca_certificate: ca.map(str::to_owned),
+                        trust_server_certificate: trust,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .unwrap_err();
+            for error in [raw, structured] {
+                assert_eq!(error.code, ErrorCode::InvalidInput);
+                assert_eq!(error.message, "These certificate settings are not supported by the selected TLS mode.");
+                hints.push(error.hint);
+                expected.push(Some(hint.to_owned()));
+            }
+        }
+        assert_eq!(hints, expected);
+        assert!(ws.connections().unwrap().is_empty());
+    });
 }

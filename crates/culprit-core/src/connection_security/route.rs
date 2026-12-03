@@ -32,17 +32,18 @@ pub fn describe_connection_security(
 ) -> ConnectionSecurityInfo {
     let requires_verified_tls = requires_verified_tls(spec);
     let (default_mode, _) = route_default(security, spec);
-    let mode = option(spec, &security.mode_aliases.iter().map(String::as_str).collect::<Vec<_>>())
-        .map(|value| security.mode(&value).map_or(value.clone(), |mode| mode.value.clone()));
+    let mode = security
+        .raw_mode_option(spec)
+        .map(|value| security.raw_mode(value).map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
     let trust_server_certificate =
         security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
     let selected = mode.as_deref().unwrap_or(default_mode);
-    let effective_mode = if requires_verified_tls && security.mode(selected).is_none_or(|mode| !mode.verifies_identity)
-    {
-        security.default_mode.clone()
-    } else {
-        selected.into()
-    };
+    let effective_mode =
+        if requires_verified_tls && security.raw_mode(selected).is_none_or(|mode| !mode.verifies_identity) {
+            security.default_mode.clone()
+        } else {
+            selected.into()
+        };
     ConnectionSecurityInfo {
         settings: ConnectionSecurity {
             mode,
@@ -56,6 +57,14 @@ pub fn describe_connection_security(
     }
 }
 
+pub(super) enum CertificateRefusal {
+    UnusedCa,
+    ForbiddenTrustOverride,
+    CaWithTrustOverride,
+    SystemCaNeedsIdentity,
+    UnsupportedOptions,
+}
+
 impl ConnectionSecuritySpec {
     /// Check that the selected mode can honour the supplied certificate options.
     /// A native connector can pass the mode it decoded into its own configuration.
@@ -66,22 +75,36 @@ impl ConnectionSecuritySpec {
         hostname: Option<&str>,
         trust_override: bool,
     ) -> Result<()> {
+        use CertificateRefusal::*;
         let supplied = trust_override || ca.is_some() || hostname.is_some();
-        // A native-only spelling can carry a CA if all modes use one.
-        let uses_ca = mode.map_or_else(|| self.modes.iter().all(|mode| mode.uses_ca), |mode| mode.uses_ca);
-        if (trust_override
-            && (!mode.is_some_and(|mode| mode.allows_trust_certificate) || self.trust_certificate_option.is_none()))
-            || (hostname.is_some() && self.hostname_option.is_none())
-            || ca.is_some_and(|ca| {
-                !uses_ca
-                    || (trust_override && !ca.is_empty())
-                    || (self.is_system_ca(ca) && !mode.is_some_and(|mode| mode.verifies_identity))
-            })
+        let refusal = if trust_override
+            && (!mode.is_some_and(|mode| mode.allows_trust_certificate) || self.trust_certificate_option.is_none())
+        {
+            ForbiddenTrustOverride
+        } else if ca.is_some_and(|path| self.is_system_ca(path)) && !mode.is_some_and(|mode| mode.verifies_identity) {
+            SystemCaNeedsIdentity
+        } else if ca.is_some() && !mode.is_some_and(|mode| mode.uses_ca) {
+            UnusedCa
+        } else if trust_override && ca.is_some_and(|ca| !ca.is_empty()) {
+            CaWithTrustOverride
+        } else if (hostname.is_some() && self.hostname_option.is_none())
             || (supplied && mode.is_some_and(|mode| !mode.certificate_options))
         {
-            return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
-        }
-        Ok(())
+            UnsupportedOptions
+        } else {
+            return Ok(());
+        };
+        Err(self.certificate_refusal(refusal, mode))
+    }
+
+    fn certificate_refusal(&self, _refusal: CertificateRefusal, _mode: Option<&ConnectionSecurityMode>) -> Error {
+        let error = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
+        #[cfg(not(target_family = "wasm"))]
+        let error = match super::refusal_hint::hint(self, _refusal, _mode) {
+            Some(hint) => error.with_hint(hint),
+            None => error,
+        };
+        error
     }
 }
 
@@ -89,7 +112,7 @@ impl ConnectionSecuritySpec {
 pub fn validate_connection_security(spec: &ConnectionSpec) -> Result<()> {
     let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
     let info = describe_connection_security(&security, spec);
-    let mode = security.mode(&info.effective_mode);
+    let mode = security.raw_mode(&info.effective_mode);
     // A native client can receive a raw path as supplied, including a whitespace-only filename.
     let ca = security.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
     security.validate_certificate_options(

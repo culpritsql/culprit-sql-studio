@@ -273,14 +273,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 AuthArg::AwsIam => AuthKind::AwsIam,
                 AuthArg::None => AuthKind::None,
             });
-            let password = if args.password_stdin {
-                let mut buf = String::new();
-                std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
-                Some(buf.trim_end_matches(['\r', '\n']).into())
-            } else {
-                None
-            };
-            let new = NewConnection {
+            let mut new = NewConnection {
                 security: None,
                 name: args.name.clone(),
                 input: std::sync::Arc::try_unwrap(args.url).unwrap_or_else(|shared| shared.copy_secret()),
@@ -294,10 +287,16 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 ssh: args.ssh.config(),
                 database: args.database,
                 user: args.user,
-                password,
+                password: None,
                 password_env: args.password_env,
                 auth,
             };
+            if args.password_stdin {
+                culprit_workspace::validate_connection_draft(&new)?;
+                let mut buf = String::new();
+                std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
+                new.password = Some(buf.trim_end_matches(['\r', '\n']).into());
+            }
             let attempt = if args.no_test {
                 None
             } else {
