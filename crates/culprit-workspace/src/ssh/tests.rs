@@ -494,16 +494,21 @@ async fn testing_a_draft_uses_saved_credentials_and_preserves_the_saved_route() 
 /// The test uses its own SSH configuration and known_hosts; it never changes the user's SSH files.
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "requires CULPRIT_SSH_LIVE_CONFIG, CULPRIT_SSH_LIVE_PG_PORT and CULPRIT_SSH_LIVE_CA"]
+#[ignore = "requires the private OpenSSH fixture from dev/smoke-providers.py"]
 async fn real_openssh_preserves_strict_tls_identity_and_rejects_a_mismatched_hostname() {
     let config = std::env::var("CULPRIT_SSH_LIVE_CONFIG").unwrap();
     let port = std::env::var("CULPRIT_SSH_LIVE_PG_PORT").unwrap();
     let ca = std::env::var("CULPRIT_SSH_LIVE_CA").unwrap();
+    let executable = std::path::PathBuf::from(std::env::var_os("CULPRIT_SSH_LIVE_EXECUTABLE").unwrap());
+    assert!(executable.is_absolute() && executable.is_file(), "fixture SSH must be an explicit executable");
     let temp = Temp::new();
     let mut ws = crate::Workspace::open_in(&temp.0, std::sync::Arc::new(culprit_core::builtin_roster()));
     ws.ssh.factory = Arc::new(move |ssh, target| {
-        let mut command = crate::program::command(crate::program::Cli::Ssh)?;
-        command.args(["-F", &config]);
+        let mut command = Command::new(&executable);
+        command
+            .args(["-F", &config, "-o", "IdentityAgent=none"])
+            .env_remove("SSH_AUTH_SOCK")
+            .env_remove("SSH_AGENT_PID");
         Ok(command::configure(command, ssh, target))
     });
     for (name, host) in [("valid", "localhost"), ("mismatch", "127.0.0.1")] {

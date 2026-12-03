@@ -139,7 +139,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         assert_eq!(captured["hottest"], label, "{name}: {captured}");
         assert_eq!(captured["hottest_cost_pct"], (time_share.unwrap_or(cost_share) * 1000.0).round() / 10.0, "{name}");
 
-        let output = execute(&h.0, &["--format", "json", "top", &connection], None);
+        let output = execute(&h, &["--format", "json", "top", &connection], None);
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
         let cli: Value = serde_json::from_slice(&output.stdout).unwrap();
         let hottest = &cli["queries"][0]["hottest_operator"];
@@ -153,7 +153,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
 fn cli_plan_text_labels_the_measured_winner_and_share() {
     let h = home("measured-operator-text");
     let captured = super::repo().join("crates/culprit-workspace/tests/insights/mssql-grant.sqlplan");
-    let output = execute(&h.0, &["--format", "text", "plan", "show", captured.to_str().unwrap()], None);
+    let output = execute(&h, &["--format", "text", "plan", "show", captured.to_str().unwrap()], None);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("Most operator time: Sort · 18 ms (46% of timed operators)"), "{text}");

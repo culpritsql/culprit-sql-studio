@@ -7,6 +7,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from test_workspace import launcher
+
 
 CLIENTS = 4
 RATE = 200
@@ -30,8 +32,8 @@ def collector_counters(database):
     return json.loads(value)
 
 
-def capture(database, binary, environment, output):
-    database.commands.run([binary, "collect", "once", "sample", "--collection", "activity", "--output", output],
+def capture(database, cli, environment, output):
+    database.commands.run([*cli, "collect", "once", "sample", "--collection", "activity", "--output", output],
                           env=environment, timeout=8)
     manifest = json.loads((output / "manifest.json").read_text())
     if manifest["status"]["state"] != "complete" or not manifest["source_queries"]:
@@ -71,7 +73,7 @@ def source_cgroup(database):
             "written_bytes": sum(int(device["wbytes"]) for device in devices) if devices else None}
 
 
-def window(database, binary, directory, environment, index, sampled):
+def window(database, cli, directory, environment, index, sampled):
     before = collector_counters(database)
     source_before = source_cgroup(database)
     sizes = []
@@ -96,7 +98,7 @@ def window(database, binary, directory, environment, index, sampled):
                 time.sleep(max(0, start + offset - time.monotonic()))
                 if workload.done() or time.monotonic() - start - offset > 1:
                     raise RuntimeError("Missed the scheduled sample during the workload")
-                sizes.append(capture(database, binary, environment, directory / f"capture-{index}-{offset}"))
+                sizes.append(capture(database, cli, environment, directory / f"capture-{index}-{offset}"))
             if workload.done():
                 raise RuntimeError("The last sample did not finish inside the workload window")
         latencies = workload.result()
@@ -117,15 +119,15 @@ def measure_activity_cost(database, binary):
                  f"CREATE ROLE activity_reader LOGIN PASSWORD '{database.limited_password}' IN ROLE pg_monitor;")
     pgbench(database, ["-i", "-s", "1"])
     pgbench(database, ["-n", "-S", "-c", str(CLIENTS), "-T", "3"])
-    with tempfile.TemporaryDirectory(prefix="culprit-activity-cost-") as temp:
+    with tempfile.TemporaryDirectory(prefix="culprit-activity-cost-") as temp, launcher() as isolated:
         directory = Path(temp)
-        environment = {"CULPRIT_HOME": str(directory / "workspace"), "CULPRIT_KEYCHAIN": "off",
-                       "CULPRIT_FIXTURE_READER": database.limited_password}
+        cli = [isolated, binary]
+        environment = {"CULPRIT_FIXTURE_READER": database.limited_password}
         url = f"postgres://activity_reader@127.0.0.1:{database.port}/{database.fixture.database}?sslmode=disable"
-        database.commands.run([binary, "conn", "add", "sample", "--env", "local", "--url", url,
+        database.commands.run([*cli, "conn", "add", "sample", "--env", "local", "--url", url,
                                "--password-env", "CULPRIT_FIXTURE_READER", "--no-test"], env=environment)
-        capture(database, binary, environment, directory / "warmup")
+        capture(database, cli, environment, directory / "warmup")
         for index, sampled in enumerate((False, True, True, False), start=1):
-            result = window(database, binary, directory, environment, index, sampled)
+            result = window(database, cli, directory, environment, index, sampled)
             print(json.dumps({"window": index, "seconds": WINDOW_SECONDS, "clients": CLIENTS,
                               "target_tps": RATE, **result}), flush=True)

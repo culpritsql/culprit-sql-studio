@@ -711,8 +711,11 @@ pub(crate) fn report_file(arg: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../tests/workspace.rs"]
+#[path = "../../../dev/test_workspace.rs"]
 mod test_home;
+
+#[cfg(test)]
+mod test_process;
 
 #[cfg(test)]
 mod tests {
@@ -728,27 +731,135 @@ mod tests {
         assert!(bytes <= 4096, "command entry retains {bytes} inline bytes; only the selected handler owns its state");
     }
 
+    const CHILD_MARKER: &str = "CULPRIT_TEST_SMALL_MAIN_STACK";
+    const STACK_FIXTURE: &str = "stack-fixture";
+    const CHILD_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+    fn child_command(home: &test_home::Home, test: &str) -> std::process::Command {
+        let mut command = home.command(std::env::current_exe().unwrap());
+        command.args(["--exact", test, "--ignored", "--nocapture"]);
+        command
+    }
+
+    fn set_up_child(home: &test_home::Home, test: &str) -> std::process::Command {
+        std::fs::write(home.0.join(STACK_FIXTURE), STACK_FIXTURE).unwrap();
+        let mut command = child_command(home, test);
+        command.env(CHILD_MARKER, &home.0);
+        command
+    }
+
+    fn require_fixture_home() -> PathBuf {
+        let home = std::env::var_os("CULPRIT_HOME").map(PathBuf::from).unwrap_or_default();
+        assert!(
+            home.is_absolute()
+                && std::env::var_os(CHILD_MARKER).as_deref() == Some(home.as_os_str())
+                && matches!(std::env::var("CULPRIT_KEYCHAIN").as_deref(), Ok("off"))
+                && std::fs::symlink_metadata(&home).is_ok_and(|entry| entry.is_dir())
+                && std::fs::read_to_string(home.join(STACK_FIXTURE)).as_deref().is_ok_and(|s| s == STACK_FIXTURE),
+            "this fixture requires a private test home with the keychain off"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&home).unwrap().permissions().mode() & 0o077, 0);
+        }
+        home
+    }
+
     #[test]
     fn saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack() {
-        const CHILD: &str = "CULPRIT_TEST_SMALL_MAIN_STACK";
-        if std::env::var_os(CHILD).is_none() {
-            let home = test_home::home("small-main-stack");
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"])
-                .env(CHILD, "1")
-                .env("CULPRIT_HOME", &home.0)
-                .env("CULPRIT_KEYCHAIN", "off")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "small-stack commands in the empty home failed:\n{stdout}{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
+        let home = test_home::home("small-main-stack");
+        let mut command = set_up_child(&home, "tests::saved_report_small_stack_fixture");
+        let (output, timed_out) =
+            test_process::CapturedChild::spawn(&mut command, &home.0).unwrap().wait(CHILD_WAIT).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !timed_out && output.status.success() && stdout.contains("1 passed"),
+            "small-stack commands in the empty home failed (timed out: {timed_out}):\n{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn inherited_stack_marker_cannot_open_the_default_workspace() {
+        let home = test_home::home("inherited-stack-marker");
+        let config = home.0.join("config");
+        let default = config.join("culprit");
+        std::fs::create_dir_all(&default).unwrap();
+        let store = default.join("connections.toml");
+        let canary = "deliberately malformed = [";
+        std::fs::write(&store, canary).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&default, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut command = home.command(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"])
+            .env(CHILD_MARKER, "")
+            .env_remove("CULPRIT_HOME")
+            .env("XDG_CONFIG_HOME", &config)
+            .env("XDG_DATA_HOME", home.0.join("data"))
+            .env("HOME", &home.0)
+            .env("USERPROFILE", &home.0)
+            .env("APPDATA", &config)
+            .env("LOCALAPPDATA", home.0.join("data"));
+        let (output, timed_out) =
+            test_process::CapturedChild::spawn(&mut command, &home.0).unwrap().wait(CHILD_WAIT).unwrap();
+        assert!(!timed_out && output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert_eq!(std::fs::read_to_string(&store).unwrap(), canary);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(default).unwrap().permissions().mode() & 0o777, 0o755);
         }
 
+        let direct = test_home::home("direct-stack-child");
+        let mut command = child_command(&direct, "tests::saved_report_small_stack_fixture");
+        command.env(CHILD_MARKER, "").env_remove("CULPRIT_HOME").env_remove("CULPRIT_KEYCHAIN");
+        let (output, timed_out) =
+            test_process::CapturedChild::spawn(&mut command, &direct.0).unwrap().wait(CHILD_WAIT).unwrap();
+        assert!(!timed_out && !output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("this fixture requires a private test home"));
+    }
+
+    #[test]
+    fn child_deadline_preserves_output_and_reaps_the_stalled_fixture() {
+        let home = test_home::home("stalled-child");
+        let mut command = set_up_child(&home, "tests::stalled_stack_fixture");
+        let mut child = test_process::CapturedChild::spawn(&mut command, &home.0).unwrap();
+        let deadline = std::time::Instant::now() + CHILD_WAIT;
+        while !home.0.join("entered").exists() {
+            assert!(std::time::Instant::now() < deadline && !child.exited().unwrap(), "fixture did not enter");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (output, timed_out) = child.wait(std::time::Duration::ZERO).unwrap();
+        assert!(timed_out && !output.status.success());
+        assert!(child.exited().unwrap());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("stalled fixture stdout"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("stalled fixture stderr"));
+    }
+
+    #[test]
+    #[ignore = "child of the isolated deadline regression"]
+    fn stalled_stack_fixture() {
+        use std::io::Write;
+        let home = require_fixture_home();
+        println!("stalled fixture stdout");
+        eprintln!("stalled fixture stderr");
+        std::io::stdout().flush().unwrap();
+        std::fs::write(home.join("entered"), b"ready").unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+
+    #[test]
+    #[ignore = "child of the isolated one-MiB stack regression"]
+    fn saved_report_small_stack_fixture() {
+        require_fixture_home();
         let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
         let report_str = report.display().to_string();
         std::thread::Builder::new()

@@ -17,6 +17,7 @@ from boundary_rust import (
     module_item_surface, module_surface, path_parts, production_source, without_doc_attributes,
 )
 from boundary_secrets import ACCESS_METHODS, GRAPH_LIMIT, secret_access_ceilings, verify_secret_holders
+from boundary_test_home import verify_test_workspaces
 from boundary_typescript import TypeScriptSource
 from browser_inputs import BrowserInputs, export_map
 
@@ -3108,6 +3109,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                                 f"[workspace.dependencies.{dep}] enables default features; use an explicit path dependency"
                             )
     verify_rust_source_includes(root)
+    verify_test_workspaces(root, boundary_source_files(root))
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 

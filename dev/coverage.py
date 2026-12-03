@@ -17,6 +17,8 @@ import re
 import subprocess
 import sys
 
+from test_workspace import launcher
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "target", "coverage")
 # Test code, generated bindings and dependencies aren't what the tests are meant to cover.
@@ -43,12 +45,12 @@ def rust():
         CARGO_TARGET_DIR=OUT,
         RUSTFLAGS="-C instrument-coverage",
         LLVM_PROFILE_FILE=os.path.join(raw, "%p-%m.profraw"),
-        CULPRIT_KEYCHAIN="off",
     )
-    test = ["cargo", "test", "--locked", "--workspace", "--exclude", "culprit-app"]
-    run(test, env=env)
-    built = subprocess.run(test + ["--no-run", "--message-format=json"], cwd=ROOT, env=env, check=True,
-                           capture_output=True, text=True).stdout
+    with launcher() as isolated:
+        test = [isolated, "cargo", "test", "--locked", "--workspace", "--exclude", "culprit-app"]
+        run(test, env=env)
+        built = subprocess.run(test + ["--no-run", "--message-format=json"], cwd=ROOT, env=env, check=True,
+                               capture_output=True, text=True).stdout
     objects = sorted({m["executable"] for m in map(json.loads, built.splitlines())
                       if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]})
     profdata = os.path.join(OUT, "tests.profdata")

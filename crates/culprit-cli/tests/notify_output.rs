@@ -1,6 +1,6 @@
-use super::workspace::home;
+use super::workspace::{cli, home};
 use serde_json::{Value, json};
-use std::{fs, process::Command};
+use std::fs;
 
 #[test]
 fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
@@ -17,13 +17,12 @@ fn discard_uses_human_stderr_and_preserves_the_json_report_and_error_streams() {
     fs::write(&batch, br#"{"evaluated_at":"2026-11-25T12:00:00Z"}"#).unwrap();
 
     let run = |format: &str, dry: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_culprit"));
+        let mut command = cli(&home);
         command
             .args(["collect", "notify", "evaluate", "--format", format, "--config"])
             .arg(&config)
             .arg("--input")
             .arg(&batch)
-            .env("CULPRIT_HOME", root)
             .env("NO_COLOR", "1")
             .env("CULPRIT_LANG", "en")
             .env_remove("CULPRIT_NOTIFY_OUTPUT_TEST_SECRET");

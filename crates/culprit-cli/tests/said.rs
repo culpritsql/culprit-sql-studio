@@ -4,9 +4,9 @@
 //! the English to what it printed when its words were in code. To write a pin from the code as it is, run its test
 //! with `CULPRIT_PIN_RECORD=1`. Nothing here connects to a database.
 
-use super::workspace::home;
+use super::workspace::{Home, cli, home};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 #[path = "../../../tests/support/paths.rs"]
 mod paths;
@@ -41,7 +41,7 @@ fn without_ages(text: &str) -> String {
 
 /// Runs `culprit <args>` in `home` and says what it printed: the command, its standard output, its standard error and
 /// its exit code when not 0.
-fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> String {
+fn run(home: &Home, args: &[&str], stdin: Option<&str>) -> String {
     let output = execute(home, args, stdin);
     let mut said = format!("$ culprit {}\n{}", args.join(" "), String::from_utf8_lossy(&output.stdout));
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -51,16 +51,14 @@ fn run(home: &Path, args: &[&str], stdin: Option<&str>) -> String {
     if !output.status.success() {
         said.push_str(&format!("[exit {}]\n", output.status.code().unwrap_or(-1)));
     }
-    let said = paths::normalize(&said, &[(&repo(), "<repo>"), (home, "<home>")]);
+    let said = paths::normalize(&said, &[(&repo(), "<repo>"), (&home.0, "<home>")]);
     without_ages(&said)
 }
 
-fn execute(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_culprit"));
+fn execute(home: &Home, args: &[&str], stdin: Option<&str>) -> Output {
+    let mut command = cli(home);
     command
         .args(args)
-        .env("CULPRIT_HOME", home)
-        .env("CULPRIT_KEYCHAIN", "off")
         .env("NO_COLOR", "1")
         .env_remove("CULPRIT_LANG")
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -103,7 +101,7 @@ fn pin(name: &str, text: &str) {
     );
 }
 
-fn session(home: &Path, commands: &[&[&str]]) -> String {
+fn session(home: &Home, commands: &[&[&str]]) -> String {
     commands.iter().map(|args| run(home, args, None)).collect::<Vec<_>>().join("\n")
 }
 
@@ -113,7 +111,7 @@ mod plan_parity;
 fn connections_and_saved_queries_say_what_they_said() {
     let h = home("connections");
     let said = session(
-        &h.0,
+        &h,
         &[
             &["--format", "text", "conn", "list"],
             &[
@@ -178,7 +176,7 @@ fn json_connection_warnings_stay_in_the_right_document() {
     let h = home("connection-warnings");
     let url = "postgres://reader:example-password@db.invalid/shop";
     let add = ["--format", "json", "conn", "add", "shop", "--no-test", "--url", url];
-    let success = execute(&h.0, &add, None);
+    let success = execute(&h, &add, None);
     assert!(success.status.success());
     assert!(success.stderr.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&success.stdout).unwrap();
@@ -187,7 +185,7 @@ fn json_connection_warnings_stay_in_the_right_document() {
     assert!(body["provider_acquisition"].is_null());
     assert!(!String::from_utf8_lossy(&success.stdout).contains("example-password"));
 
-    let failure = execute(&h.0, &add, None);
+    let failure = execute(&h, &add, None);
     assert_eq!(failure.status.code(), Some(1));
     assert!(failure.stdout.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&failure.stderr).unwrap();
@@ -195,12 +193,12 @@ fn json_connection_warnings_stay_in_the_right_document() {
     assert_eq!(body["error"]["code"], "invalid_input");
     assert!(!String::from_utf8_lossy(&failure.stderr).contains("example-password"));
 
-    let markdown = execute(&h.0, &["--format", "md", "conn", "add", "shop", "--no-test", "--url", url], None);
+    let markdown = execute(&h, &["--format", "md", "conn", "add", "shop", "--no-test", "--url", url], None);
     assert_eq!(markdown.status.code(), Some(1));
     assert!(markdown.stdout.is_empty());
     assert!(String::from_utf8_lossy(&markdown.stderr).starts_with(&culprit_core::t!("cli.password_in_url_warning")));
 
-    let removed = execute(&h.0, &["--format", "json", "conn", "rm", "shop"], None);
+    let removed = execute(&h, &["--format", "json", "conn", "rm", "shop"], None);
     assert!(removed.status.success());
     assert!(removed.stderr.is_empty());
     let body: serde_json::Value = serde_json::from_slice(&removed.stdout).unwrap();
@@ -210,13 +208,12 @@ fn json_connection_warnings_stay_in_the_right_document() {
 #[test]
 fn sqlite_add_rejects_credentials_without_echoing_or_saving_the_input() {
     let h = home("sqlite-input");
-    let saved =
-        execute(&h.0, &["--format", "json", "conn", "add", "keep", "--no-test", "--url", "sqlite:keep.db"], None);
+    let saved = execute(&h, &["--format", "json", "conn", "add", "keep", "--no-test", "--url", "sqlite:keep.db"], None);
     assert!(saved.status.success());
     let file = h.0.join("connections.toml");
     let before = std::fs::read(&file).unwrap();
     let result = execute(
-        &h.0,
+        &h,
         &[
             "--format",
             "json",
@@ -251,7 +248,7 @@ fn audit_displays_hypothetical_statements_in_request_order() {
     culprit_workspace::Workspace::open_in(&h.0, std::sync::Arc::new(culprit_core::builtin_roster()))
         .audit(&entry)
         .unwrap();
-    let output = run(&h.0, &["--format", "text", "audit"], None);
+    let output = run(&h, &["--format", "text", "audit"], None);
     assert!(output.contains("SELECT total FROM shop.orders\n    CREATE INDEX by_total ON shop.orders (total)\n    CREATE INDEX by_status ON shop.orders (status)"));
 }
 
@@ -304,7 +301,7 @@ fn reports_read_from_files_say_what_they_said() {
     ]);
     commands.push(text(&["show", "x", "nope", "--report", &pg]));
     let said: Vec<String> =
-        commands.iter().map(|c| run(&h.0, &c.iter().map(String::as_str).collect::<Vec<_>>(), None)).collect();
+        commands.iter().map(|c| run(&h, &c.iter().map(String::as_str).collect::<Vec<_>>(), None)).collect();
     pin("reports", &said.join("\n"));
 }
 
@@ -322,18 +319,18 @@ fn plans_say_what_they_said() {
         "sqlite-scan.txt",
         "yugabyte-scan.json",
     ] {
-        said.push(run(&h.0, &["--format", "text", "plan", "show", &plan(name)], None));
+        said.push(run(&h, &["--format", "text", "plan", "show", &plan(name)], None));
     }
-    said.push(run(&h.0, &["--format", "text", "plan", "diff", &plan("pg-index.json"), &plan("pg-seqscan.json")], None));
+    said.push(run(&h, &["--format", "text", "plan", "diff", &plan("pg-index.json"), &plan("pg-seqscan.json")], None));
     said.push(run(
-        &h.0,
+        &h,
         &["--format", "text", "plan", "diff", &plan("mssql-seek.sqlplan"), &plan("mssql-scan.sqlplan")],
         None,
     ));
-    said.push(run(&h.0, &["--format", "text", "plan", "show", "nowhere.sqlplan"], None));
-    said.push(run(&h.0, &["--format", "text", "plan", "diff", "-", "-"], None));
+    said.push(run(&h, &["--format", "text", "plan", "show", "nowhere.sqlplan"], None));
+    said.push(run(&h, &["--format", "text", "plan", "diff", "-", "-"], None));
     said.push(run(
-        &h.0,
+        &h,
         &["--format", "text", "plan", "export", &plan("pg-index.json"), &plan("pg-seqscan.json"), "--native"],
         None,
     ));
@@ -354,29 +351,29 @@ fn everything_else_says_what_it_said() {
     let h = home("rest");
     let pg = fixture("pg-demo.report.json");
     let mut said = vec![
-        run(&h.0, &["--format", "text", "checks"], None),
-        run(&h.0, &["--format", "text", "sources"], None),
-        run(&h.0, &["--format", "text", "deadlocks", "--file", "-"], Some(DEADLOCK)),
-        run(&h.0, &["--format", "text", "deadlocks"], None),
-        run(&h.0, &["--format", "text", "deadlocks", "x", "--since", "soon"], None),
-        run(&h.0, &["--format", "text", "deadlocks", "x", "--since", "3w"], None),
-        run(&h.0, &["--format", "text", "deadlocks", "x", "--since", "0h"], None),
-        run(&h.0, &["--format", "text", "waits"], None),
-        run(&h.0, &["--format", "text", "waits", "--now"], None),
-        run(&h.0, &["--format", "text", "findings", "nope"], None),
-        run(&h.0, &["--format", "text", "export", "nope"], None),
-        run(&h.0, &["--format", "text", "verify", "nope"], None),
-        run(&h.0, &["--format", "text", "lint-sql", "x", "--report", &pg], None),
-        run(&h.0, &["--format", "text", "lint-sql", "x", "--report", &pg, "--write"], None),
-        run(&h.0, &["--format", "text", "lint-sql", "x", "--report", &pg, "--file", "nowhere.sql"], None),
-        run(&h.0, &["--format", "text", "explain", "x"], None),
-        run(&h.0, &["--format", "md", "waits", "--file", &pg], None),
-        run(&h.0, &["--format", "sarif", "top", "x", "--report", &pg], None),
-        run(&h.0, &["--format", "text", "--lang", "xx", "plan", "show", "nowhere"], None),
-        run(&h.0, &["--format", "text", "changes", "x", "--recent", "soon"], None),
+        run(&h, &["--format", "text", "checks"], None),
+        run(&h, &["--format", "text", "sources"], None),
+        run(&h, &["--format", "text", "deadlocks", "--file", "-"], Some(DEADLOCK)),
+        run(&h, &["--format", "text", "deadlocks"], None),
+        run(&h, &["--format", "text", "deadlocks", "x", "--since", "soon"], None),
+        run(&h, &["--format", "text", "deadlocks", "x", "--since", "3w"], None),
+        run(&h, &["--format", "text", "deadlocks", "x", "--since", "0h"], None),
+        run(&h, &["--format", "text", "waits"], None),
+        run(&h, &["--format", "text", "waits", "--now"], None),
+        run(&h, &["--format", "text", "findings", "nope"], None),
+        run(&h, &["--format", "text", "export", "nope"], None),
+        run(&h, &["--format", "text", "verify", "nope"], None),
+        run(&h, &["--format", "text", "lint-sql", "x", "--report", &pg], None),
+        run(&h, &["--format", "text", "lint-sql", "x", "--report", &pg, "--write"], None),
+        run(&h, &["--format", "text", "lint-sql", "x", "--report", &pg, "--file", "nowhere.sql"], None),
+        run(&h, &["--format", "text", "explain", "x"], None),
+        run(&h, &["--format", "md", "waits", "--file", &pg], None),
+        run(&h, &["--format", "sarif", "top", "x", "--report", &pg], None),
+        run(&h, &["--format", "text", "--lang", "xx", "plan", "show", "nowhere"], None),
+        run(&h, &["--format", "text", "changes", "x", "--recent", "soon"], None),
     ];
     let (mssql, staging) = (fixture("mssql-demo.report.json"), fixture("mssql-demo-staging.report.json"));
-    said.push(run(&h.0, &["--format", "sarif", "drift", &mssql, &staging], None));
+    said.push(run(&h, &["--format", "sarif", "drift", &mssql, &staging], None));
     pin("rest", &said.join("\n"));
 }
 
@@ -407,7 +404,7 @@ fn snapshot_with_sessions_issue(directory: &Path, also_docdb: bool) -> PathBuf {
 fn waits_file_text_keeps_a_withheld_sessions_source_visible_without_a_raw_carrier() {
     let h = home("waits-sessions-source-text");
     let path = snapshot_with_sessions_issue(&h.0, false);
-    let output = run(&h.0, &["--format", "text", "waits", "--file", path.to_str().unwrap()], None);
+    let output = run(&h, &["--format", "text", "waits", "--file", path.to_str().unwrap()], None);
     assert!(!output.contains("[exit"), "{output}");
     assert!(output.contains(&culprit_core::t!("view.connection_outcomes.invalid")), "{output}");
     assert!(!output.contains("9007199254740993"));
@@ -418,7 +415,7 @@ fn waits_file_text_keeps_a_withheld_sessions_source_visible_without_a_raw_carrie
 fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_fabricating_counts() {
     let h = home("waits-sessions-source-json");
     let path = snapshot_with_sessions_issue(&h.0, true);
-    let output = run(&h.0, &["--format", "json", "waits", "--file", path.to_str().unwrap()], None);
+    let output = run(&h, &["--format", "json", "waits", "--file", path.to_str().unwrap()], None);
     assert!(!output.contains("[exit"), "{output}");
     let (_, body) = output.split_once('\n').unwrap();
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
@@ -440,7 +437,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
         "mysql://reader@db.example/orders?ssl-mode=on&ssl-ca=/test/ca.pem",
         "clickhouse://reader@db.example/orders?sslmode=disable&sslrootcert=/test/ca.pem",
     ] {
-        let added = execute(&h.0, &["conn", "add", "ignored-ca", "--no-test", "--url", url], None);
+        let added = execute(&h, &["conn", "add", "ignored-ca", "--no-test", "--url", url], None);
         assert!(!added.status.success(), "CLI saved an unused CA for {url}");
         assert!(
             String::from_utf8_lossy(&added.stderr).contains("These certificate settings are not supported"),
@@ -449,7 +446,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
         );
     }
     let valid = execute(
-        &h.0,
+        &h,
         &[
             "conn",
             "add",
@@ -462,7 +459,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
     );
     assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stderr));
     let legacy = execute(
-        &h.0,
+        &h,
         &["conn", "add", "legacy", "--no-test", "--url", "mysql://reader@db.example/orders?ssl-mode=on"],
         None,
     );
@@ -475,7 +472,7 @@ fn raw_add_refuses_a_ca_the_native_mode_ignores() {
 #[test]
 fn invalid_connection_is_refused_before_reading_password_stdin() {
     let home = home("tls-password-stdin");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_culprit"))
+    let mut child = cli(&home)
         .args([
             "conn",
             "add",
@@ -485,8 +482,6 @@ fn invalid_connection_is_refused_before_reading_password_stdin() {
             "--url",
             "postgres://reader@db.example/orders?sslmode=prefer&sslrootcert=/certs/orders.pem",
         ])
-        .env("CULPRIT_HOME", &home.0)
-        .env("CULPRIT_KEYCHAIN", "off")
         .env("NO_COLOR", "1")
         .env_remove("CULPRIT_LANG")
         .stdin(Stdio::piped())

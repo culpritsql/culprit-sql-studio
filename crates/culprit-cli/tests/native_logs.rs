@@ -1,6 +1,6 @@
-use super::workspace::home;
+use super::workspace::{cli, home};
 use serde_json::{Value, json};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn native(code: &str, line: u64) -> Value {
     json!({
@@ -19,7 +19,7 @@ fn run(tag: &str, input: &str, arguments: &[&str]) -> Output {
     std::fs::write(&path, input).unwrap();
     let invalid_home = directory.0.join("not-a-workspace-directory");
     std::fs::write(&invalid_home, "an actual file blocks workspace/configuration access").unwrap();
-    Command::new(env!("CARGO_BIN_EXE_culprit"))
+    cli(&directory)
         .arg("logs")
         .arg(path)
         .args(["--input-format", "json", "--json"])
@@ -86,7 +86,7 @@ fn explicit_extended_event_xml_works_without_a_workspace_and_is_never_binary_xel
     std::fs::write(&path, "<event name='attention' package='sqlserver' timestamp='2020-01-01T12:00:00Z'><action name='sql_text' package='sqlserver'><value>SELECT 'private-xe-canary'</value></action></event>").unwrap();
     let invalid_home = directory.0.join("not-a-workspace");
     std::fs::write(&invalid_home, "not a directory").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_culprit"))
+    let output = cli(&directory)
         .arg("logs")
         .arg(&path)
         .args(["--input-format", "mssql-xe-xml", "--json"])
@@ -101,7 +101,7 @@ fn explicit_extended_event_xml_works_without_a_workspace_and_is_never_binary_xel
     assert!(output["evidence"]["fact"]["data"]["resource"].is_null());
     assert!(!output.to_string().contains("private-xe-canary"));
     std::fs::write(&path, [0x1f, 0x8b, 0x08]).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_culprit"))
+    let output = cli(&directory)
         .arg("logs")
         .arg(&path)
         .args(["--input-format", "mssql-xe-xml", "--json"])
@@ -122,7 +122,7 @@ fn explicit_extended_event_xel_decodes_offline_without_workspace_or_provider_and
     let invalid_home = directory.0.join("blocked-workspace");
     std::fs::write(&invalid_home, "regular file blocks workspace and credential initialization").unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_culprit"))
+    let output = cli(&directory)
         .arg("logs")
         .arg(&path)
         .args(["--input-format", "mssql-xe-xel", "--json"])

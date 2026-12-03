@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
+from test_workspace import launcher
+
 server = runpy.run_path(str(Path(__file__).with_name("smoke-clickhouse-source.py")))["server"]
 CLIENTS = 24
 CLOSED_MINUTES = 5
@@ -60,7 +62,7 @@ def load_closed_minutes(db, endpoint, password):
 
 
 def verify(cli, directory, image):
-    with server(image, True, cpus="0.8", settings_xml=POOL_CONFIGURATION) as db:
+    with server(image, True, cpus="0.8", settings_xml=POOL_CONFIGURATION) as db, launcher() as isolated:
         mapping = subprocess.check_output(["docker", "port", db.container, "8123/tcp"], text=True).strip()
         host, port = mapping.rsplit(":", 1)
         assert host == "127.0.0.1" and port.isdigit(), mapping
@@ -72,9 +74,8 @@ def verify(cli, directory, image):
         db.run("GRANT SELECT ON orders.* TO source_reader")
 
         def run(*args):
-            completed = subprocess.run([cli, *args, "--json"], text=True, capture_output=True, timeout=90,
-                                       env=os.environ | {"CULPRIT_HOME": str(directory / "workspace"),
-                                                         "CULPRIT_KEYCHAIN": "off", "CULPRIT_SOURCE_PASSWORD": password})
+            completed = subprocess.run([isolated, cli, *args, "--json"], text=True, capture_output=True, timeout=90,
+                                       env=os.environ | {"CULPRIT_SOURCE_PASSWORD": password})
             if completed.returncode:
                 raise RuntimeError(completed.stderr or completed.stdout[-1000:])
             return json.loads(completed.stdout)

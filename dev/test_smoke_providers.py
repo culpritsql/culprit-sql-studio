@@ -2,6 +2,8 @@ import importlib.util
 import io
 import json
 import os
+import selectors
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -52,6 +54,58 @@ class ContainerSchema(unittest.TestCase):
                 assets["routes"][0][change] = "unrelated-route"
             with self.assertRaisesRegex(ValueError, "exactly once"):
                 container.verify_schema(assets)
+
+
+class SshFixtureIsolation(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "uses a Unix executable and agent path")
+    def test_explicit_ssh_bypasses_the_user_bin_and_disables_the_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_ssh = root / "ssh"
+            fake_ssh.write_text("#!/bin/sh\nexit 99\n")
+            fake_ssh.chmod(0o700)
+            with patch.dict(os.environ, {"PATH": directory, "SSH_AUTH_SOCK": str(root / "agent.sock")}):
+                try:
+                    fixture = smoke.SshDatabase()
+                except RuntimeError as error:
+                    self.skipTest(str(error))
+                self.addCleanup(fixture.directory.cleanup)
+                fixture.commands.run = Mock()
+                fixture.configure_client("2222", "ssh-ed25519 fixture-public-key")
+                args = fixture.commands.run.call_args.args[0]
+                self.assertNotEqual(Path(args[0]), fake_ssh)
+                self.assertTrue(Path(args[0]).is_absolute())
+                reply = subprocess.run([*args[:3], "-G", "fixture-bastion"], capture_output=True, text=True,
+                                       timeout=15, check=True)
+                self.assertIn("identityagent none", reply.stdout.splitlines())
+                self.assertIn("identityfile " + str(fixture.files / "client"), reply.stdout.splitlines())
+
+
+class DevRunnerTimeout(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "uses Unix process replacement")
+    def test_deadline_owns_the_fixture_pid(self):
+        from test_workspace import launcher
+
+        fixture = "import os, sys; print(os.getpid(), flush=True); sys.stdin.buffer.read()"
+        with launcher() as isolated:
+            with subprocess.Popen([isolated, sys.executable, "-c", fixture], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as process:
+                try:
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(process.stdout, selectors.EVENT_READ)
+                        self.assertTrue(ready.select(timeout=10), "the timed process never entered")
+                    fixture_pid = int(process.stdout.readline())
+                    self.assertEqual(fixture_pid, process.pid)
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        process.wait(timeout=0)
+                    process.kill()
+                    process.wait(timeout=10)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(fixture_pid, 0)
+                finally:
+                    if process.poll() is None:
+                        process.stdin.close()
+                        process.wait(timeout=10)
 
 
 class DisposableOwnership(unittest.TestCase):

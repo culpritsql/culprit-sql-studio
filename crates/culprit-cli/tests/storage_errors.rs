@@ -1,4 +1,4 @@
-use super::workspace::home;
+use super::workspace::{Home, cli, home};
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use culprit_collector::outbox::Outbox;
 use culprit_core::{Result, Secret, error::local_operation_error_detail, telemetry::OutboxLimits};
@@ -8,17 +8,12 @@ use culprit_notify::{
 };
 use culprit_read::cancellation::CollectionCancellation;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-    sync::Arc,
-};
+use std::{fs, path::Path, process::Output, sync::Arc};
 
 const MARKER: &str = "private-storage-directory-canary";
 
 fn outbox(path: &Path, command: &str, format: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_culprit"))
+    cli(&home("outbox-command"))
         .args(["collect", "outbox", command])
         .arg(path)
         .args(["--format", format])
@@ -156,14 +151,12 @@ struct StdioReply {
     tool_replies: Vec<Value>,
 }
 
-async fn call_stdio(root: &Path, aliases: &[&str]) -> StdioReply {
+async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_culprit"))
+    let mut child = tokio::process::Command::from(cli(home))
         .arg("mcp")
-        .env("CULPRIT_HOME", root)
-        .env("CULPRIT_KEYCHAIN", "off")
         .env("CULPRIT_LANG", "en")
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
@@ -221,20 +214,20 @@ async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
     )
     .unwrap();
 
-    let hidden = call_stdio(&hidden.0, &["hidden"]).await;
-    let missing = call_stdio(&missing.0, &["hidden"]).await;
+    let hidden = call_stdio(&hidden, &["hidden"]).await;
+    let missing = call_stdio(&missing, &["hidden"]).await;
     assert!(hidden.status.success());
     assert!(hidden.stderr.is_empty());
     assert_eq!(hidden, missing);
 
-    let hidden = call_stdio(&disputed.0, &["hidden"]).await;
-    let missing = call_stdio(&disputed.0, &["missing"]).await;
-    let visible = call_stdio(&disputed.0, &["visible"]).await;
+    let hidden = call_stdio(&disputed, &["hidden"]).await;
+    let missing = call_stdio(&disputed, &["missing"]).await;
+    let visible = call_stdio(&disputed, &["visible"]).await;
     assert!(hidden.status.success());
     assert_eq!(hidden, missing);
     assert_eq!(hidden, visible);
     assert_eq!(hidden.stderr, b"Culprit could not read the connection store.\n");
-    let repeated = call_stdio(&disputed.0, &["hidden", "missing", "visible"]).await;
+    let repeated = call_stdio(&disputed, &["hidden", "missing", "visible"]).await;
     assert_eq!(repeated.status, hidden.status);
     assert_eq!(repeated.stderr, hidden.stderr);
     assert_eq!(repeated.tool_replies, vec![hidden.tool_replies[0].clone(); 3]);
@@ -246,11 +239,9 @@ fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
     let alias = "shop.json";
     fs::write(home.0.join(alias), include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap();
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_culprit"))
+        cli(&home)
             .args(["findings", alias, "--format", "json"])
             .current_dir(&home.0)
-            .env("CULPRIT_HOME", &home.0)
-            .env("CULPRIT_KEYCHAIN", "off")
             .env("CULPRIT_LANG", "en")
             .output()
             .unwrap()
@@ -285,20 +276,11 @@ async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off
     // An invalid file in the request directory would fail if either command fell back.
     fs::write(home.0.join(name), b"{").unwrap();
 
-    let execute = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_culprit"))
-            .env("CULPRIT_HOME", &home.0)
-            .env("CULPRIT_KEYCHAIN", "off")
-            .current_dir(&home.0)
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    let findings = execute(&["findings", name, "--json"]);
+    let findings = cli(&home).current_dir(&home.0).args(["findings", name, "--json"]).output().unwrap();
     assert!(findings.status.success(), "{}", String::from_utf8_lossy(&findings.stderr));
     let finding = &saved.findings[0].id;
-    let show = execute(&["show", name, finding, "--json"]);
+    let show = cli(&home).current_dir(&home.0).args(["show", name, finding, "--json"]).output().unwrap();
     assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
-    let agent = call_stdio(&home.0, &[name]).await;
+    let agent = call_stdio(&home, &[name]).await;
     assert_eq!(agent.tool_replies[0]["isError"], true);
 }

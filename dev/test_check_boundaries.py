@@ -2395,6 +2395,29 @@ class SecretBoundaryTests(unittest.TestCase):
             self.verify()
 
 
+class TestWorkspaceBoundaries(unittest.TestCase):
+    def test_refuses_a_default_opener_and_a_raw_cli_launch(self):
+        examples = [
+            ("crates/fixture/src/lib.rs", "#[test] fn sample() { Workspace::open(roster); }"),
+            ("crates/fixture/tests/all.rs", 'fn sample() { Command::new(env!("CARGO_BIN_EXE_culprit")); }'),
+            ("crates/fixture/tests/all.rs", 'fn sample() { Command::new("./target/debug/culprit"); }'),
+            ("crates/culprit-cli/src/main.rs", "#[test] fn sample() { entrypoint(cli, roster); }"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, body in examples:
+                with self.subTest(name=name, body=body):
+                    source = root / name
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_text(body)
+                    with self.assertRaisesRegex(RuntimeError, "isolated test workspace launcher"):
+                        BOUNDARIES.verify_test_workspaces(root, [source])
+
+    def test_shared_launcher_and_explicit_workspaces_pass(self):
+        root = BOUNDARIES.ROOT
+        BOUNDARIES.verify_test_workspaces(root, BOUNDARIES.boundary_source_files(root))
+
+
 class SemanticBoundaryTests(unittest.TestCase):
     def test_check_macro_internal_dispatch_is_limited_to_its_definition(self):
         owner = Path("crates/culprit-checks/src/checks/mod.rs")

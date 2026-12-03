@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -813,11 +814,21 @@ class HadrDatabase(Database):
         return environment, command
 
 
+def fixture_ssh_program(name):
+    # Use the platform system search path, independent of the developer's PATH and home.
+    program = shutil.which(name, path=os.defpath)
+    if program is None or not Path(program).is_absolute():
+        raise RuntimeError(f"the SSH fixture requires a system {name} executable")
+    return program
+
+
 class SshDatabase(Database):
     def __init__(self):
         super().__init__(Fixture("ssh", "postgres:18.6", "postgres", 5432, "ssh_fixture", "postgres"))
         self.directory = tempfile.TemporaryDirectory(prefix="culprit-ssh-")
         self.files = Path(self.directory.name)
+        self.ssh = fixture_ssh_program("ssh")
+        self.ssh_keygen = fixture_ssh_program("ssh-keygen")
         self.database_password = "fixture-only-password"
         self.commands.passwords.append(self.database_password)
 
@@ -859,7 +870,7 @@ class SshDatabase(Database):
             self.commands.run(["docker", "exec", self.name, "apt-get", "update"], timeout=300)
             self.commands.run(["docker", "exec", self.name, "apt-get", "install", "-y", "--no-install-recommends",
                                "openssh-server"], timeout=300)
-        self.commands.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.files / "client")])
+        self.commands.run([self.ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(self.files / "client")])
         self.commands.run(["docker", "exec", self.name, "useradd", "--create-home", "--shell", "/bin/sh", "smoke_tunnel"])
         self.commands.run(["docker", "exec", "-i", self.name, "chpasswd"], input=f"smoke_tunnel:{self.password}\n")
         self.commands.run(["docker", "exec", self.name, "install", "-d", "-m", "700", "-o", "smoke_tunnel",
@@ -888,6 +899,9 @@ PidFile /run/culprit-sshd.pid
         if not port.isdigit():
             raise RuntimeError("the SSH fixture must publish exactly one loopback port")
         _, host_key = self.commands.run(["docker", "exec", self.name, "cat", "/etc/ssh/ssh_host_ed25519_key.pub"])
+        self.configure_client(port, host_key)
+
+    def configure_client(self, port, host_key):
         (self.files / "known_hosts").write_text(f"[127.0.0.1]:{port} {host_key.strip()}\n")
         (self.files / "config").write_text(f"""Host fixture-bastion
     HostName 127.0.0.1
@@ -897,14 +911,16 @@ PidFile /run/culprit-sshd.pid
     UserKnownHostsFile "{self.files / 'known_hosts'}"
     StrictHostKeyChecking yes
     IdentitiesOnly yes
+    IdentityAgent none
     BatchMode yes
     HostKeyAlgorithms ssh-ed25519
 """)
-        self.commands.run(["ssh", "-F", str(self.files / "config"), "fixture-bastion", "true"])
+        self.commands.run([self.ssh, "-F", str(self.files / "config"), "fixture-bastion", "true"])
 
     def verify(self, selected_tests=None):
         environment = {"CULPRIT_KEYCHAIN": "off", "CULPRIT_LANG": "en",
                        "CULPRIT_SSH_LIVE_CONFIG": str(self.files / "config"),
+                       "CULPRIT_SSH_LIVE_EXECUTABLE": self.ssh,
                        "CULPRIT_SSH_LIVE_CA": str(self.files / "ca.pem"),
                        "CULPRIT_SSH_LIVE_PG_PORT": str(self.fixture.port)}
         tests = selected_tests or [("culprit-workspace", "ssh::tests::real_openssh_")]

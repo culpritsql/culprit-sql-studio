@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
+from test_workspace import launcher
+
 SQL = Path(__file__).resolve().parents[1] / "crates/providers/culprit-clickhouse/src/sql"
 
 
@@ -85,12 +87,12 @@ def server(image, http, *, cpus="2", settings_xml=""):
 
 
 def verify_cli(cli, port, password, db):
-    with tempfile.TemporaryDirectory(prefix="culprit-clickhouse-") as directory:
+    with tempfile.TemporaryDirectory(prefix="culprit-clickhouse-") as directory, launcher() as isolated:
         workspace = Path(directory)
-        env = os.environ | {"CULPRIT_HOME": str(workspace / "workspace"), "CULPRIT_SOURCE_PASSWORD": password}
+        env = os.environ | {"CULPRIT_SOURCE_PASSWORD": password}
 
         def run(*args, timeout=50):
-            result = subprocess.run([cli, *args, "--json"], env=env,capture_output=True,text=True,timeout=timeout)
+            result = subprocess.run([isolated, cli, *args, "--json"], env=env,capture_output=True,text=True,timeout=timeout)
             if result.returncode:
                 raise RuntimeError(f"Culprit {args[0]} failed: {result.stderr or result.stdout[-1200:]}")
             return result.stdout
