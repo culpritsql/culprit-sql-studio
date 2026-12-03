@@ -109,6 +109,7 @@ header itself.
 Restrict access to the backend listener to that proxy. The viewer checks only that the configured identity
 header has a nonempty value. A non-loopback bind requires `--require-auth-header` or the explicit
 `--allow-unauthenticated-network` override.
+An authorised archive caller can see which database engines the deployment admits.
 
 If the proxy preserves `Host`, the viewer checks the public hostname itself. A proxy that rewrites `Host` to
 the viewer's direct address and port must accept only its intended public hostnames before rewriting.

@@ -260,18 +260,22 @@ impl ArchiveWebApp {
                         if let Err(err) = self.verify_ref(&envelope.connection) {
                             return json_error(409, &err);
                         }
-                        respond_result(
-                            culprit_core::i18n::scope_async(lang, async {
-                                envelope.request.validate()?;
+                        culprit_core::i18n::scope_async(lang, async {
+                            if let Err(error) = envelope.request.validate() {
+                                return json_error(400, &error);
+                            }
+                            let result = async {
                                 if let Some(engine) = envelope.request.filter.engine {
                                     self.roster.require(&engine)?;
                                 }
                                 let report = self.fleet.fleet(&envelope.request, cancellation).await?;
                                 self.roster.admit_value(&report)?;
                                 Ok(report)
-                            })
-                            .await,
-                        )
+                            }
+                            .await;
+                            respond_result(result)
+                        })
+                        .await
                     }
                     Err(err) => json_error(400, &err),
                 }
@@ -684,6 +688,7 @@ mod tests {
     struct StubReader {
         collector_target: Option<culprit_core::WarehouseCollectorTarget>,
         fleet_reads: AtomicUsize,
+        fleet_error: Option<fn() -> Error>,
     }
 
     impl WarehouseIncidentReader for StubReader {
@@ -736,6 +741,9 @@ mod tests {
             self.fleet_reads.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 request.validate()?;
+                if let Some(error) = self.fleet_error {
+                    return Err(error());
+                }
                 Ok(WarehouseFleetReport {
                     request: request.clone(),
                     summary: WarehouseFleetSummary::default(),
@@ -1121,7 +1129,7 @@ mod tests {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         for (request, status, message, hint) in [
-            (malformed, 500, invalid.message.as_str(), invalid.hint.as_deref()),
+            (malformed, 400, invalid.message.as_str(), invalid.hint.as_deref()),
             (request, 400, "Can't tell which database engine this is", Some("postgres")),
         ] {
             let body =
@@ -1136,6 +1144,75 @@ mod tests {
             assert_eq!(error["hint"].as_str(), hint);
         }
         assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn archive_fleet_filter_discloses_roster_only_after_authentication() {
+        use culprit_core::{Engine, Roster};
+
+        let body = filtered_fleet_body();
+        let mut auth_refusals = Vec::new();
+        for (engine, status, reads) in [(Engine::Postgres, 200, 1), (Engine::Sqlite, 400, 0)] {
+            let reader = Arc::new(StubReader::default());
+            let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
+            let roster = Arc::new(Roster::new([engine]).unwrap());
+            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), options, roster);
+            let mut headers =
+                BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+            let denied = app
+                .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &Default::default())
+                .await;
+            assert_eq!(denied.status, 401);
+            assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 0);
+            auth_refusals.push(denied.body);
+
+            headers.insert("x-user".into(), "archive-reader".into());
+            let reply = app
+                .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &Default::default())
+                .await;
+            assert_eq!(reply.status, status);
+            assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), reads);
+            let value: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+            if status == 200 {
+                assert_eq!(value["rows"], serde_json::json!([]));
+            } else {
+                assert_eq!(value["hint"], "postgres");
+            }
+        }
+        assert_eq!(auth_refusals[0], auth_refusals[1]);
+    }
+
+    #[tokio::test]
+    async fn archive_fleet_reader_contract_failure_remains_a_server_error() {
+        use culprit_core::{Engine, Roster, telemetry::DeliveryProblem};
+
+        let reader = Arc::new(StubReader {
+            fleet_error: Some(|| DeliveryProblem::InvalidContract.error()),
+            ..Default::default()
+        });
+        let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let reply = app
+            .dispatch(
+                LOOPBACK.parse().unwrap(),
+                "POST",
+                "/api/archive/fleet",
+                &headers,
+                &filtered_fleet_body(),
+                &Default::default(),
+            )
+            .await;
+        assert_eq!(reply.status, 500);
+        assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(reply.body, json_error(500, &DeliveryProblem::InvalidContract.error()).body);
+    }
+
+    fn filtered_fleet_body() -> Vec<u8> {
+        let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
+        request.filter.engine = Some(culprit_core::Engine::Postgres);
+        serde_json::to_vec(&serde_json::json!({"connection": test_connection().reference, "request": request})).unwrap()
     }
 
     #[tokio::test]
