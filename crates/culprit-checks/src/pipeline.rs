@@ -425,11 +425,19 @@ impl Pipeline {
             if !run {
                 continue;
             }
-            findings.extend(check.run_in(&snapshot, engine, engines.plans()));
+            let emitted = check.run_in(&snapshot, engine, engines.plans());
+            if let Some(roster) = roster {
+                roster.admit_value(&emitted)?;
+            }
+            findings.extend(emitted);
         }
         let mut refinement = Vec::new();
         for rule in &self.refine {
-            refinement.extend(rule.refine_traced_in(&snapshot, &mut findings, engine, engines));
+            let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
+            if let Some(roster) = roster {
+                roster.admit_value(&(&findings, &decisions))?;
+            }
+            refinement.extend(decisions);
         }
         for f in &mut findings {
             f.actionability = if f.inactive {
@@ -457,6 +465,10 @@ impl Pipeline {
             if findings.iter().any(|f| f.check == assessment.check) {
                 assessment.status = culprit_core::CheckStatus::Findings;
             }
+        }
+        if let Some(roster) = roster {
+            // Callback output has already been checked. Validate the derived operational projection independently.
+            roster.admit_value(&operational)?;
         }
         Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
     }
@@ -515,6 +527,9 @@ fn rank(findings: &mut [Finding]) {
             .then(b.impact.score.total_cmp(&a.impact.score))
     });
 }
+
+#[cfg(test)]
+mod owner_output_tests;
 
 #[cfg(test)]
 mod tests {
@@ -663,24 +678,24 @@ mod tests {
 
     #[test]
     fn admitted_prepare_checks_the_root_and_new_evidence_before_the_next_step() {
-        use culprit_core::{DatabaseIdentity, Engine, ErrorCode, Roster};
+        use culprit_core::{Engine, ErrorCode, Roster};
         use std::sync::atomic::{AtomicBool, Ordering};
 
-        struct SetIdentity {
-            identity: DatabaseIdentity,
+        struct SetPlanOwner {
+            plan_owner: Engine,
             replace_root: bool,
         }
 
-        impl Prepare for SetIdentity {
+        impl Prepare for SetPlanOwner {
             fn name(&self) -> &str {
-                "set identity"
+                "set plan owner"
             }
 
             fn prepare_in(&self, snapshot: &mut Snapshot, _: culprit_core::EngineAccess) {
                 if self.replace_root {
                     snapshot.server.engine = Engine::Postgres;
                 }
-                snapshot.identity = Some(self.identity.clone());
+                snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = self.plan_owner;
             }
         }
 
@@ -699,16 +714,15 @@ mod tests {
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
         let roster = Roster::new([Engine::Sqlite]).unwrap();
         let owner = roster.require(&Engine::Sqlite).unwrap();
-        for (identity_owner, replace_root) in [(Engine::Mysql, false), (Engine::Mysql, true), (Engine::Sqlite, false)] {
+        for (plan_owner, replace_root) in [(Engine::Mysql, false), (Engine::Mysql, true), (Engine::Sqlite, false)] {
             let ran = Arc::new(AtomicBool::new(false));
-            let identity = DatabaseIdentity { engine: identity_owner, ..snapshot.database_identity() };
             let mut pipeline = Pipeline::builtin().without_checks();
             pipeline.prepare.clear();
             let pipeline = pipeline
-                .with_prepare(Arc::new(SetIdentity { identity, replace_root }))
+                .with_prepare(Arc::new(SetPlanOwner { plan_owner, replace_root }))
                 .with_prepare(Arc::new(Observe(ran.clone())));
             let result = pipeline.run_admitted(snapshot.clone(), &roster, owner);
-            if identity_owner == Engine::Sqlite {
+            if plan_owner == Engine::Sqlite {
                 assert!(result.is_ok());
                 assert!(ran.load(Ordering::Relaxed));
             } else {

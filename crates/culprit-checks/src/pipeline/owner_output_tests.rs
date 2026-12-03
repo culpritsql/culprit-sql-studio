@@ -1,0 +1,89 @@
+use super::*;
+use culprit_core::{
+    Category, CheckEngines, CheckInfo, CheckPlans, Engine, EngineAccess, Roster, StatementGrantReference,
+    telemetry::{CachedStatementIdentity, CaptureIdentity},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct FixedFinding(Finding);
+impl Check for FixedFinding {
+    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
+        engines.restrict(CheckInfo {
+            id: "fixture-check".into(),
+            title: String::new(),
+            category: Category::Queries,
+            engines: vec![Engine::Sqlite],
+            requires: vec![],
+            description: String::new(),
+        })
+    }
+
+    fn run_in(&self, _: &Snapshot, _: EngineAccess, _: CheckPlans<'_>) -> Vec<Finding> {
+        vec![self.0.clone()]
+    }
+}
+
+struct InsertGrant(StatementGrantReference);
+impl Refine for InsertGrant {
+    fn name(&self) -> &str {
+        "insert native grant"
+    }
+
+    fn refine(&self, _: &Snapshot, findings: &mut Vec<Finding>) {
+        findings[0].facts.statement_grant = Some(self.0.clone());
+    }
+}
+
+struct Observe(Arc<AtomicBool>);
+impl Refine for Observe {
+    fn name(&self) -> &str {
+        "observe callback output"
+    }
+
+    fn refine(&self, _: &Snapshot, _: &mut Vec<Finding>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn grant_reference() -> StatementGrantReference {
+    StatementGrantReference {
+        snapshot_key: "archived-grants".into(),
+        observation_key: "statement-grant".into(),
+        capture: CaptureIdentity { observation_id: "native-capture".into(), revision: None },
+        identity: CachedStatementIdentity {
+            plan_handle: "0102".into(),
+            sql_handle: "0304".into(),
+            statement_start_bytes: 0,
+            statement_end_bytes: -1,
+            created_without_offset: "2026-01-01T00:00:00".into(),
+            plan_generation: "1".into(),
+        },
+    }
+}
+
+#[test]
+fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
+    let report: Report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let owner = roster.require(&Engine::Sqlite).unwrap();
+    let expected = serde_json::to_value(roster.require(&Engine::Mssql).unwrap_err()).unwrap();
+    let engines = CheckEngines::Admitted(&roster);
+
+    for from_check in [true, false] {
+        let observed = Arc::new(AtomicBool::new(false));
+        let mut pipeline = Pipeline::builtin().without_checks();
+        pipeline.refine.clear();
+        let mut finding = report.findings[0].clone();
+        if from_check {
+            finding.facts.statement_grant = Some(grant_reference());
+        } else {
+            pipeline = pipeline.with_refine(Arc::new(InsertGrant(grant_reference())));
+        }
+        let pipeline = pipeline
+            .with_check_in(Arc::new(FixedFinding(finding)), engines)
+            .with_refine(Arc::new(Observe(observed.clone())));
+        let result = pipeline.run_admitted(report.snapshot.clone(), &roster, owner).unwrap_err();
+        assert_eq!(serde_json::to_value(result).unwrap(), expected);
+        assert!(!observed.load(Ordering::Relaxed));
+    }
+}
