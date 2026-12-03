@@ -203,6 +203,76 @@ def verify_foundation_dependencies():
     print("culprit-mssql: direct normal/build consumer boundary verified")
 
 
+def verify_owner_derive_target(root=ROOT):
+    derive = "culprit-engine-owners-derive"
+    manifest = root / "crates/culprit-model/engine-owners-derive/Cargo.toml"
+    if tomllib.loads(manifest.read_text()).get("lib", {}).get("proc-macro") is not True:
+        raise RuntimeError(f"{derive} must be a host proc-macro target")
+    consumers = package_names(tree_output(derive, ALL_FEATURES, "{p}", "all", incoming=True)) - {derive}
+    if consumers != {"culprit-model"}:
+        raise RuntimeError(f"{derive} must have only culprit-model as its direct normal/build consumer: {sorted(consumers)}")
+
+
+ENGINE_OWNER_IMPL = re.compile(r"\bimpl\s*")
+OWNER_IMPL_ANGLES = re.compile(r"<|(?<!-)>")
+
+
+def owner_impl_types(module):
+    syntax = module.syntax
+    for implementation in ENGINE_OWNER_IMPL.finditer(syntax):
+        start = implementation.end()
+        if syntax[start:start + 1] == "<":
+            start = after_balanced(syntax, start + 1, OWNER_IMPL_ANGLES, "<")
+        start = len(syntax) - len(syntax[start:].lstrip())
+        if syntax[start:start + 2] == "::":
+            start = len(syntax) - len(syntax[start + 2:].lstrip())
+        trait = PATH.match(syntax, start)
+        if not trait:
+            continue
+        end = len(syntax) - len(syntax[trait.end():].lstrip())
+        if syntax[end:end + 1] == "<":
+            end = after_balanced(syntax, end + 1, OWNER_IMPL_ANGLES, "<")
+        for_item = re.match(r"\s*for\s+([A-Za-z_]\w*)", syntax[end:])
+        if for_item:
+            yield implementation.start(), path_parts(trait[0]), for_item[1]
+
+
+def verify_engine_owner_implementations(root, rust):
+    # The model's scalar and container implementations are infrastructure. The core ID leaf claims itself.
+    # This walk covers ordinary handwritten item headers. The derive's expanded fields are checked by rustc.
+    for crate in sorted({manifest.parent for manifest in (root / "crates").rglob("Cargo.toml")}
+                        | {root / "app/src-tauri"}):
+        manifest = crate / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        rust.load_crate(crate)
+        for (loaded, _), modules in rust.target_modules.items():
+            if loaded != crate:
+                continue
+            imports = set()
+            for module in modules:
+                for use in USE.finditer(module.syntax):
+                    end = module.syntax.index(";", use.end())
+                    imports.update((path[-1], visible) for path, visible in import_paths(module.syntax[use.end():end])
+                                   if path and visible != "*")
+            # Reserve the trait's name and follow use aliases, including local imports and reexports in this target.
+            # This conservative scan does not expand user-defined macros or resolve other crates' reexport aliases.
+            owners = {"EngineOwners"}
+            while added := {alias for name, alias in imports if name in owners} - owners:
+                owners.update(added)
+            for module in modules:
+                relative = module.path.relative_to(root)
+                for offset, path, item in owner_impl_types(module):
+                    if path[-1] not in owners:
+                        continue
+                    if relative.as_posix() == "crates/culprit-model/src/engine_owners.rs":
+                        continue
+                    if relative.as_posix() == "crates/culprit-core/src/model/mod.rs" and item == "Engine":
+                        continue
+                    raise RuntimeError(location(relative, rust.read(module.path).code, module.offset + offset,
+                                                f"handwritten EngineOwners implementation for {item}; derive it instead"))
+
+
 def verify_no_telemetry_feature(package, features=None, target=None):
     for line in tree_output(package, features, "{p}|{f}", target):
         identity, _, enabled = line.partition("|")
@@ -2732,6 +2802,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
     verify_legacy_engine_access(root, rust)
+    verify_engine_owner_implementations(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     verify_ceilings(root, rust=rust)
 
@@ -3037,6 +3108,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
 def main():
     verify_semantic_boundaries(strict=True)
     verify_foundation_dependencies()
+    verify_owner_derive_target()
     subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)

@@ -64,3 +64,21 @@ fn a_mixed_owner_plan_retains_its_independent_identity() {
     snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
     assert!(ResolvedSnapshot::resolve(&snapshot, &roster).is_ok());
 }
+
+#[test]
+fn the_first_of_two_excluded_typed_plan_owners_wins() {
+    fn plan(snapshot: Snapshot) -> crate::Plan {
+        snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap()
+    }
+
+    let sql_server: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut snapshot = sqlite();
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    queries[0].plan = Some(plan(mysql()));
+    queries[1].plan = Some(plan(sql_server));
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&Engine::Mysql).err());
+    snapshot.workload.as_mut().unwrap().queries.swap(0, 1);
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), roster.resolve(&Engine::Mssql).err());
+    assert!(ResolvedSnapshot::resolve(&snapshot, &crate::builtin_roster()).is_ok());
+}

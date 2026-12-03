@@ -87,3 +87,15 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
         assert!(!observed.load(Ordering::Relaxed));
     }
 }
+
+#[test]
+fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines() {
+    let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let input = report.analysis_input();
+    let roster = culprit_core::builtin_roster();
+    let owner = roster.require(&input.server.engine).unwrap();
+    let pipeline = Pipeline::builtin();
+    let saved = pipeline.run(input.clone());
+    let admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    assert_eq!(serde_json::to_vec(&admitted).unwrap(), serde_json::to_vec(&saved).unwrap());
+}

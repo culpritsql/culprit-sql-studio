@@ -601,6 +601,7 @@ class DependencyBoundaryTests(unittest.TestCase):
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
                 patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
+                patch.object(BOUNDARIES, "verify_owner_derive_target") as owner_derive, \
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
                 patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, \
@@ -610,6 +611,7 @@ class DependencyBoundaryTests(unittest.TestCase):
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
         semantic.assert_called_once_with(strict=True)
+        owner_derive.assert_called_once_with()
         catalogs.assert_called_once_with()
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
@@ -690,6 +692,55 @@ class DependencyBoundaryTests(unittest.TestCase):
                 (root / "dev/build-wasm.py").write_text(actual.replace(previous, replacement, 1))
                 with self.assertRaisesRegex(RuntimeError, "package/target/features"):
                     BOUNDARIES.verify_wasm_build_selection(root)
+
+
+class EngineOwnerBoundaryTests(unittest.TestCase):
+    def assert_handwritten_implementation_refused(self, source):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            crate = root / "crates/culprit-example"
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-example"\n')
+            (crate / "src/lib.rs").write_text(source)
+            with self.assertRaisesRegex(RuntimeError, r"handwritten EngineOwners implementation for Example"):
+                BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+            (crate / "src/lib.rs").write_text("#[derive(culprit_core::EngineOwners)]\nstruct Example;")
+            BOUNDARIES.verify_engine_owner_implementations(root, BOUNDARIES.RustSources(root))
+
+    def test_owner_walk_refuses_split_impl_headers(self):
+        self.assert_handwritten_implementation_refused("""
+            struct Example;
+            impl
+                culprit_core::EngineOwners<culprit_core::EngineId>
+                for Example
+            {}
+        """)
+
+    def test_owner_walk_refuses_impls_of_a_renamed_import(self):
+        self.assert_handwritten_implementation_refused("""
+            use culprit_model::EngineOwners as Owners;
+            struct Example;
+            impl<Id> Owners<Id> for Example {}
+        """)
+
+    def test_owner_derive_has_one_direct_consumer_and_a_host_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "crates/culprit-model/engine-owners-derive/Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            derive = "culprit-engine-owners-derive v0.1.0"
+            model = "culprit-model v0.1.0"
+            manifest.write_text("[lib]\nproc-macro = true\n")
+            with patch.object(BOUNDARIES, "tree_output", return_value=[derive, model]) as tree:
+                BOUNDARIES.verify_owner_derive_target(root)
+                tree.assert_called_once_with("culprit-engine-owners-derive", BOUNDARIES.ALL_FEATURES,
+                                             "{p}", "all", incoming=True)
+            with patch.object(BOUNDARIES, "tree_output", return_value=[derive, model, "culprit-core v0.1.0"]):
+                with self.assertRaisesRegex(RuntimeError, "only culprit-model as its direct .*culprit-core"):
+                    BOUNDARIES.verify_owner_derive_target(root)
+            manifest.write_text("[lib]\nproc-macro = false\n")
+            with self.assertRaisesRegex(RuntimeError, "must be a host proc-macro target"):
+                BOUNDARIES.verify_owner_derive_target(root)
 
 
 class WasmDistributionBoundaryTests(unittest.TestCase):

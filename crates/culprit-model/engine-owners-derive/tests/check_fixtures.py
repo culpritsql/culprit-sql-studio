@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import runpy
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -41,6 +42,11 @@ def check(cases, externs, dependencies):
             for error in errors
         ):
             raise SystemExit(f"{name}: expected {expected}\n{result.stderr}")
+        if name == "unsupported_field":
+            spans = (span for error in errors if (error.get("code") or {}).get("code") == expected[0]
+                     for span in error["spans"] if span["is_primary"])
+            if not any("hidden:" in line["text"] for span in spans for line in span["text"]):
+                raise SystemExit(f"{name}: expected the primary diagnostic on the hidden field\n{result.stderr}")
         print(f"{name}: passed")
 
 
@@ -49,21 +55,16 @@ def audit_manual_walks():
     # The compiler checks derived fields. This source audit inventories the deliberate exceptions.
     root = Path(__file__).resolve().parents[4]
     sys.path.insert(0, str(root / "dev"))
-    from boundary_rust import production_source
+    from boundary_rust import RustSources, production_source
 
-    allowed = {
-        Path("crates/culprit-model/src/engine_owners.rs"),
-        Path("crates/culprit-core/src/model/mod.rs"),
-    }
+    boundary = runpy.run_path(root / "dev/check-boundaries.py")
+    boundary["verify_engine_owner_implementations"](root, RustSources(root))
     for path in sorted((root / "crates").rglob("*.rs")):
         source = path.read_text()
-        if "EngineOwners" not in source and "engine_owners(ignore" not in source:
+        if "engine_owners(ignore" not in source:
             continue
         production = production_source(source)
         relative = path.relative_to(root)
-        for match in re.finditer(r"(?m)^\s*impl[^\n]*\bEngineOwners\s*<[^\n]*>\s+for\s+([\w:]+)", production):
-            if relative not in allowed or (relative.name == "mod.rs" and match[1] != "Engine"):
-                raise SystemExit(f"{relative}: unreviewed handwritten EngineOwners impl for {match[1]}")
         for match in re.finditer(r'#\[engine_owners\(ignore = "([^"]+)"\)\]', production):
             line = production.count("\n", 0, match.start()) + 1
             print(f"{relative}:{line}: {match[1]}")
