@@ -385,6 +385,101 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
     assert!(root.0.join("AGENTS.md").exists());
 }
 
+const JSON_ALIAS: &str = "shop.json";
+const FILE_REPORT: &str = include_str!("../../../fixtures/sqlite-demo.report.json");
+const SAVED_REPORT: &str = include_str!("../../../fixtures/pg-demo.report.json");
+
+fn report_command(home: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_culprit"))
+        .args(args)
+        .args(["--format", "json"])
+        .current_dir(home)
+        .env("CULPRIT_HOME", home)
+        .env("CULPRIT_KEYCHAIN", "off")
+        .env("CULPRIT_LANG", "en")
+        .output()
+        .unwrap()
+}
+
+fn successful_json(output: &Output) -> Value {
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
+    use culprit_core::AuthKind;
+    use culprit_workspace::{NewConnection, Workspace, reports};
+
+    let ws = Workspace::open_in(home, Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: JSON_ALIAS.into(),
+        input: "postgres://reader@example.invalid/shop".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let report = serde_json::from_str(SAVED_REPORT).unwrap();
+    reports::save(&ws.connection_reports_dir(JSON_ALIAS), &report).unwrap();
+    ws
+}
+
+#[test]
+fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
+    use culprit_workspace::AgentAccess;
+
+    let dir = home("owner-json-alias-collision");
+    let ws = saved_json_alias(&dir.0);
+    let run = |args: &[&str]| report_command(&dir.0, args);
+    let saved_findings = run(&["findings", JSON_ALIAS]);
+    fs::write(dir.0.join(JSON_ALIAS), FILE_REPORT).unwrap();
+    let explicit_findings = run(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]);
+    let saved = successful_json(&saved_findings);
+    let file = successful_json(&explicit_findings);
+    assert_ne!(saved, file);
+    let pick_distinct = |one: &Value, other: &Value| {
+        one["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| &finding["id"])
+            .find(|id| other["findings"].as_array().unwrap().iter().all(|finding| &finding["id"] != *id))
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let saved_id = pick_distinct(&saved, &file);
+    let file_id = pick_distinct(&file, &saved);
+    let explicit_show = run(&["show", JSON_ALIAS, &file_id, "--report", JSON_ALIAS]);
+    assert_eq!(successful_json(&explicit_show)["finding"]["id"], file_id);
+    for grant in [AgentAccess::Off, AgentAccess::Stats, AgentAccess::Query] {
+        ws.set_agent_access(JSON_ALIAS, grant).unwrap();
+        let reply = run(&["findings", JSON_ALIAS]);
+        assert!(reply.status.success());
+        assert_eq!(reply.stdout, saved_findings.stdout, "{grant:?}");
+        let reply = run(&["show", JSON_ALIAS, &saved_id]);
+        assert_eq!(successful_json(&reply)["finding"]["id"], saved_id);
+        assert!(failed_stderr(run(&["show", JSON_ALIAS, &file_id])).contains(&file_id));
+    }
+
+    let path = ws.paths().connections_file();
+    let store = fs::read_to_string(&path).unwrap();
+    ws.remove_connection(JSON_ALIAS).unwrap().report_retirement.unwrap();
+    let selected_file = run(&["findings", JSON_ALIAS]);
+    assert!(selected_file.status.success());
+    assert_eq!(selected_file.stdout, explicit_findings.stdout);
+    let selected_show = run(&["show", JSON_ALIAS, &file_id]);
+    assert!(selected_show.status.success());
+    assert_eq!(selected_show.stdout, explicit_show.stdout);
+
+    fs::write(&path, format!("{store}\n{}", store.replace(JSON_ALIAS, "another"))).unwrap();
+    for args in [vec!["findings", JSON_ALIAS], vec!["show", JSON_ALIAS, &file_id]] {
+        assert!(failed_stderr(run(&args)).contains("connections.toml"));
+    }
+    assert_eq!(run(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]).stdout, explicit_findings.stdout);
+    assert_eq!(run(&["show", JSON_ALIAS, &file_id, "--report", JSON_ALIAS]).stdout, explicit_show.stdout);
+}
+
 #[test]
 fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
     let home = home("json-alias-store-failure");

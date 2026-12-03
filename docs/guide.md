@@ -508,6 +508,8 @@ Cursor (`.cursor/mcp.json`), Codex (`~/.codex/config.toml`, `[mcp_servers.culpri
 
 **What agents may do** is set per connection, in the app (the "Agents" menu on each connection) or with `culprit conn set <name> --agent off|stats|query`:
 
+Direct Culprit commands use the owner's access regardless of a connection's MCP agent grant.
+
 | Access | Agents can |
 |---|---|
 | `off` | Nothing; the connection is hidden from them |
