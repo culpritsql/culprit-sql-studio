@@ -27,7 +27,7 @@ impl Events<'_> {
     /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
     pub(crate) async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
         request.validate()?;
-        let info = self.connections.connection(name)?;
+        let stored = self.connections.store.get(name)?;
         let report_name = name.to_owned();
         let requested_population = request.workload_population.clone();
         let context = self
@@ -44,25 +44,22 @@ impl Events<'_> {
                 })
             })
             .await?;
+        let (info, engine) = self.connections.info_in(name, &stored, self.reports.roster)?;
         let options = changes::options(request);
         let now = chrono::Utc::now().timestamp() as f64;
         // A log Culprit read is one period, and nothing counts between scans of it.
         if let Some(log) = context.log {
-            return Err(Error::new(
-                ErrorCode::Unsupported,
-                t!("engine.events.no_history", engine = info.engine.label()),
-            )
-            .with_hint(t!("engine.events.no_history_hint", log = &log)));
+            return Err(Error::new(ErrorCode::Unsupported, t!("engine.events.no_history", engine = engine.label()))
+                .with_hint(t!("engine.events.no_history_hint", log = &log)));
         }
         // A database with no statement history of its own (SQLite) has no two periods to compare.
-        if !info.engine.abilities().periods {
-            return Err(info.engine.refused(culprit_core::Ability::Periods));
+        if !engine.spec().abilities().periods {
+            return Err(culprit_core::EngineAccess::admitted(engine).refused(culprit_core::Ability::Periods));
         }
-        let windowed =
-            context.windowed.unwrap_or(info.engine.spec().evidence_presentation().workload_windowed_by_default);
+        let windowed = context.windowed.unwrap_or(engine.spec().evidence_presentation().workload_windowed_by_default);
         if windowed {
             let (baseline, recent) = changes::resolve(request, (context.since.unwrap_or(now - 86_400.0), now))?;
-            let observed = self.connections.observed_provider(name).await?;
+            let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
             let provider = observed.provider();
             let compared = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
                 if let Some(data) = self.connections.forget_rejected(

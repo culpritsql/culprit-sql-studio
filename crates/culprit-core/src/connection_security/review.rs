@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::route::{option, route_default};
-use crate::{AuthKind, ConnectionSpec, Engine, cloud::aws::RDS_CA};
+use crate::{AuthKind, ConnectionSpec, Engine, ResolvedConnection, cloud::aws::RDS_CA, engines::Profile};
 
 /// The TLS policy expressed by the stored connection options.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -54,6 +54,25 @@ impl ConnectionReview {
         imported_mode: bool,
         source_tls_not_imported: bool,
     ) -> Self {
+        Self::from_profile(engine, spec, engine.spec(), imported_mode, source_tls_not_imported)
+    }
+
+    pub fn from_preview_in(
+        connection: ResolvedConnection<'_>,
+        imported_mode: bool,
+        source_tls_not_imported: bool,
+    ) -> Self {
+        let engine = connection.engine();
+        Self::from_profile(engine.id(), connection.wire(), engine.spec(), imported_mode, source_tls_not_imported)
+    }
+
+    fn from_profile(
+        engine: Engine,
+        spec: &ConnectionSpec,
+        profile: &Profile,
+        imported_mode: bool,
+        source_tls_not_imported: bool,
+    ) -> Self {
         let mut trust_server_certificate = None;
         let mut certificate_hostname = None;
         let mut ca_certificate = None;
@@ -61,7 +80,7 @@ impl ConnectionReview {
         let mut ca_extends_default_roots = false;
         let mut weaker_than_default = false;
         let mut tls_mode = ReviewedTlsMode::NotApplicable;
-        if let Some(security) = engine.spec().connection_security() {
+        if let Some(security) = profile.connection_security() {
             let (default, local) = route_default(&security, spec);
             let default = security.import_mode(default).expect("a descriptor declares its route defaults");
             let explicit = security
@@ -97,7 +116,7 @@ impl ConnectionReview {
             application_intent: spec.option("applicationIntent").map(str::to_owned),
             bundled_rds_ca,
             weaker_than_default,
-            default_port: spec.port.is_none().then(|| engine.spec().default_port()).flatten(),
+            default_port: spec.port.is_none().then(|| profile.default_port()).flatten(),
             aws_region: spec.option("region").map(str::to_owned),
             ca_certificate,
             ca_extends_default_roots,

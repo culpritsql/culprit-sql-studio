@@ -55,7 +55,7 @@ async fn aws_stops_after_one_bounded_page_when_twenty_matches_are_available() {
         identity(),
         Ok(json!({"DBInstances":(0..PAGE_SIZE).map(instance).collect::<Vec<_>>(),"NextToken":"later"})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline()).await.unwrap();
+    let result = aws_with(&fake, &region(), &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), DISCOVERY_LIMIT);
     assert!(result.has_more && result.warnings.is_empty());
     let calls = fake.aws_calls.lock().unwrap();
@@ -76,7 +76,9 @@ async fn aws_search_can_find_a_match_in_the_ten_thousandth_record() {
         fake.aws.lock().unwrap().push_back(Ok(value));
     }
     fake.aws.lock().unwrap().push_back(Ok(json!({"DBClusters":[]})));
-    let result = aws_with(&fake, &region(), &["db-9999".into()], deadline()).await.unwrap();
+    let result = aws_with(&fake, &region(), &["db-9999".into()], deadline(), Some(&culprit_core::builtin_roster()))
+        .await
+        .unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "db-9999");
     assert!(!result.has_more && result.warnings.is_empty());
@@ -94,7 +96,7 @@ async fn repeated_tokens_preserve_partial_results_instead_of_looping() {
         Ok(json!({"DBInstances":[instance(1)],"NextToken":"same"})),
         Ok(json!({"DBClusters":[]})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline()).await.unwrap();
+    let result = aws_with(&fake, &region(), &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), 1, "Resources must be deduplicated");
     assert!(result.has_more && result.warnings[0].contains("repeated"));
 }
@@ -106,7 +108,7 @@ async fn azure_follows_graph_tokens_and_stops_without_loading_flexible_servers()
         Ok(json!({"data":[sql(999)],"$skipToken":"sql-page-2"})),
         Ok(json!({"data":(0..PAGE_SIZE).map(sql).collect::<Vec<_>>()})),
     ]);
-    let result = azure_with(&fake, &[], deadline()).await.unwrap();
+    let result = azure_with(&fake, &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), DISCOVERY_LIMIT);
     assert!(result.has_more && result.warnings.is_empty());
     assert_eq!(*fake.graph_calls.lock().unwrap(), vec![None, Some("sql-page-2".into())]);
@@ -117,7 +119,7 @@ async fn azure_follows_graph_tokens_and_stops_without_loading_flexible_servers()
 async fn a_missing_azure_continuation_is_reported_and_preserves_collected_rows() {
     let fake = Fake::default();
     fake.graph.lock().unwrap().push_back(Ok(json!({"data":[sql(1)],"resultTruncated":"true"})));
-    let result = azure_with(&fake, &[], deadline()).await.unwrap();
+    let result = azure_with(&fake, &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), 1);
     assert!(result.has_more && result.warnings[0].contains("continuation"));
 }
@@ -140,7 +142,8 @@ async fn flexible_server_and_database_pages_reach_later_matches() {
         Ok(json!({"value":[{"name":"postgres"},{"name":"other"}],"nextLink":next})),
         Ok(json!({"value":[{"name":"needle"}]})),
     ]);
-    let result = azure_with(&fake, &["needle".into()], deadline()).await.unwrap();
+    let result =
+        azure_with(&fake, &["needle".into()], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "needle");
     assert_eq!(result.items[0].auth, AuthKind::Entra);
@@ -157,7 +160,7 @@ async fn a_foreign_continuation_never_receives_the_bearer_token() {
         .lock()
         .unwrap()
         .push_back(Ok(json!({"value":[{"name":"found"}],"nextLink":"https://attacker.invalid/databases"})));
-    let result = azure_with(&fake, &[], deadline()).await.unwrap();
+    let result = azure_with(&fake, &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), 1);
     assert!(result.has_more && !result.warnings.is_empty());
     assert_eq!(fake.arm_calls.lock().unwrap().len(), 1);
@@ -182,7 +185,7 @@ fn continuation_validation_rejects_other_collections_and_authorities() {
 
 #[tokio::test]
 async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
-    let mut search = Search::new(&[], deadline());
+    let mut search = Search::new(&[], deadline(), None);
     search.success = true;
     search.requests = MAX_REQUESTS;
     let touched = std::sync::atomic::AtomicBool::new(false);
@@ -198,7 +201,7 @@ async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
     assert!(!touched.load(std::sync::atomic::Ordering::SeqCst));
     let result = search.finish().unwrap();
     assert!(result.has_more && !result.warnings.is_empty());
-    assert!(Search::new(&[], Instant::now()).request(async { Ok(()) }).await.is_err());
+    assert!(Search::new(&[], Instant::now(), None).request(async { Ok(()) }).await.is_err());
 }
 
 #[tokio::test]
@@ -209,7 +212,7 @@ async fn failed_sources_do_not_become_an_empty_complete_inventory() {
         Err(Error::new(ErrorCode::PermissionDenied, "No RDS permission")),
         Err(Error::new(ErrorCode::PermissionDenied, "No cluster permission")),
     ]);
-    assert!(aws_with(&fake, &region(), &[], deadline()).await.is_err());
+    assert!(aws_with(&fake, &region(), &[], deadline(), Some(&culprit_core::builtin_roster())).await.is_err());
 }
 
 #[tokio::test]
@@ -221,7 +224,7 @@ async fn an_empty_aws_page_with_a_cursor_does_not_end_the_search() {
         Ok(json!({"DBInstances":[instance(4)]})),
         Ok(json!({"DBClusters":[]})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline()).await.unwrap();
+    let result = aws_with(&fake, &region(), &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items[0].database, "db-4");
     assert!(!result.has_more);
 }
@@ -231,7 +234,7 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
     let fake = Fake::default();
     fake.graph.lock().unwrap().extend([Ok(json!({"data":[]})), Ok(json!({"data":[flexible()]}))]);
     fake.arm.lock().unwrap().push_back(Err(Error::new(ErrorCode::PermissionDenied, "Cannot list databases")));
-    let result = azure_with(&fake, &[], deadline()).await.unwrap();
+    let result = azure_with(&fake, &[], deadline(), Some(&culprit_core::builtin_roster())).await.unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "postgres");
     assert_eq!(result.items[0].auth, AuthKind::Entra);
@@ -241,10 +244,10 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
 #[test]
 fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let server: FlexibleServer = serde_json::from_value(flexible()).unwrap();
-    let mut search = Search::new(&[], deadline());
+    let mut search = Search::new(&[], deadline(), None);
     search.accept([
-        flexible_database(&server, Engine::Postgres, "Reports".into(), true),
-        flexible_database(&server, Engine::Postgres, "reports".into(), true),
+        flexible_database(&server, Engine::Postgres, Engine::Postgres.spec(), "Reports".into(), true),
+        flexible_database(&server, Engine::Postgres, Engine::Postgres.spec(), "reports".into(), true),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());
@@ -256,7 +259,7 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
 
 #[tokio::test(start_paused = true)]
 async fn an_inflight_request_has_a_deadline() {
-    let mut search = Search::new(&[], deadline());
+    let mut search = Search::new(&[], deadline(), None);
     let error = search
         .request(async {
             tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
@@ -276,7 +279,10 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
         "Use up to 16 search terms of 1–64 letters, digits, hyphens, underscores or dots"
     );
     assert_eq!(
-        aws_rds(&crate::test_support::aws(), &["nowhere".into()], &[]).await.unwrap_err().message,
+        aws_rds(&crate::test_support::aws(), &["nowhere".into()], &[], Some(&culprit_core::builtin_roster()))
+            .await
+            .unwrap_err()
+            .message,
         "Use at most 100 AWS region codes, such as us-east-1 or eu-central-1"
     );
     let said = |result: Result<Option<String>>| result.unwrap_err().message;
@@ -300,14 +306,14 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
         cursor.advance(Some("a".into())).unwrap_err().message,
         "The cloud returned an invalid or repeated continuation token"
     );
-    let mut search = Search::new(&[], Instant::now());
+    let mut search = Search::new(&[], Instant::now(), None);
     assert_eq!(
         search.request(async { Ok(()) }).await.unwrap_err().message,
         "Discovery reached its search budget; narrow the search or choose specific regions"
     );
     search.success = true;
     assert_eq!(search.finish().unwrap().warnings, ["Discovery reached its search budget; more matches may exist"]);
-    let mut search = Search::new(&[], deadline());
+    let mut search = Search::new(&[], deadline(), None);
     let slow = search.request(async {
         tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
         Ok(())

@@ -1,4 +1,4 @@
-use culprit_core::{Engine, Error, Result, SshConfig, t};
+use culprit_core::{Error, Profile, Result, SshConfig, t};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Target {
@@ -38,12 +38,12 @@ impl Target {
 
 /// Validate before persisting or resolving database credentials. Never let SSH turn an input into shell syntax,
 /// including through `%h` / `%r` expansion in a trusted ProxyCommand configuration.
-pub(crate) fn normalize(mut ssh: SshConfig, engine: Engine) -> Result<SshConfig> {
-    if !engine.has_server() {
+pub(crate) fn normalize_in(mut ssh: SshConfig, profile: &Profile) -> Result<SshConfig> {
+    if !profile.abilities().sessions {
         return Err(Error::invalid(t!("engine.ssh.file_database")));
     }
-    if !engine.spec().connect().ssh {
-        return Err(Error::invalid(t!("engine.ssh.unsupported", engine = engine.label())));
+    if !profile.connect().ssh {
+        return Err(Error::invalid(t!("engine.ssh.unsupported", engine = profile.label())));
     }
     let input = ssh.destination.trim().strip_prefix("ssh://").unwrap_or(ssh.destination.trim());
     let (user, host) = input.rsplit_once('@').map_or((None, input), |(user, host)| (Some(user), host));
@@ -110,4 +110,9 @@ pub(crate) fn normalize(mut ssh: SshConfig, engine: Engine) -> Result<SshConfig>
         })
         .transpose()?;
     Ok(ssh)
+}
+
+#[cfg(test)]
+pub(crate) fn normalize(ssh: SshConfig, engine: culprit_core::Engine) -> Result<SshConfig> {
+    normalize_in(ssh, engine.spec())
 }

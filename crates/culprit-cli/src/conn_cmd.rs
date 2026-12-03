@@ -163,12 +163,12 @@ pub(crate) enum AuthArg {
 pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
     match command {
         ConnCommand::List => {
-            out.connections(&ws.connections()?);
+            out.connections(&ws.connections_in()?);
             Ok(0)
         }
         ConnCommand::Test { name } => {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-            let result = ws.probe(&name, observation.operation()?).await;
+            let result = ws.probe_in(&name, observation.operation()?).await;
             let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
             out.observed_probe(&attempt);
             attempt.require_connected()?;
@@ -186,7 +186,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                         return Err(Error::invalid(culprit_core::t!("cli.discover.region_aws")));
                     }
                     out.progress(&culprit_core::t!("cli.discover.searching_azure"));
-                    ws.discover_azure(&args.terms).await?
+                    ws.discover_azure_in(&args.terms).await?
                 }
                 CloudArg::Aws => {
                     let message = if args.regions.is_empty() {
@@ -195,7 +195,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                         culprit_core::t!("cli.discover.searching_aws", regions = args.regions.join(", "))
                     };
                     out.progress(&message);
-                    ws.discover_aws(&args.regions, &args.terms).await?
+                    ws.discover_aws_in(&args.regions, &args.terms).await?
                 }
             };
             let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
@@ -211,11 +211,11 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 ImportFrom::Datagrip => Some(ImportSource::Datagrip),
             };
             let mut found = if args.files.is_empty() {
-                ws.import_candidates(source)?
+                ws.import_candidates_in(source)?
             } else {
                 let mut all = Vec::new();
                 for file in &args.files {
-                    all.extend(ws.import_file(file, source)?);
+                    all.extend(ws.import_file_in(file, source)?);
                 }
                 all
             };
@@ -226,7 +226,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 terms.iter().all(|t| text.contains(t.as_str()))
             });
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
-            let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections(&new)? };
+            let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
             out.imported(&found, &saved, args.dry_run);
             Ok(0)
         }
@@ -236,7 +236,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 password::PasswordInput::Line(password) => password,
                 password::PasswordInput::Interrupted(status) => return Ok(status),
             };
-            let info = ws.set_password(&name, &password)?;
+            let info = ws.set_password_in(&name, &password)?;
             out.done(&culprit_core::t!("cli.password_stored", name = &info.name));
             Ok(0)
         }
@@ -263,7 +263,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             if let Some(warning) = &argv_warning {
                 out.warning(warning);
             }
-            if !args.replace && ws.connection(&args.name).is_ok() {
+            if !args.replace && ws.connection_id(&args.name).is_ok() {
                 return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
                     .with_hint(culprit_core::t!("engine.connection.replace_hint")));
             }
@@ -292,7 +292,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 auth,
             };
             if args.password_stdin {
-                culprit_workspace::validate_connection_draft(&new)?;
+                ws.validate_connection_draft_in(&new)?;
                 let mut buf = String::new();
                 std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
                 new.password = Some(buf.trim_end_matches(['\r', '\n']).into());
@@ -302,7 +302,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             } else {
                 out.progress(&culprit_core::t!("cli.testing", name = &args.name));
                 let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-                let result = ws.test_connection(&new, observation.operation()?).await;
+                let result = ws.test_connection_in(&new, observation.operation()?).await;
                 let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
                 if let Err(error) = attempt.require_connected() {
                     out.observed_probe(&attempt);
@@ -311,7 +311,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 Some(attempt)
             };
             let (mut info, cleanup_warning) =
-                if args.replace { ws.replace_connection(new)? } else { (ws.add_connection(new)?, None) };
+                if args.replace { ws.replace_connection_in(new)? } else { (ws.add_connection_in(new)?, None) };
             if let Some(log) = args.query_log.as_deref() {
                 info = cleanup_result(ws.set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
             }
@@ -342,7 +342,7 @@ fn save_discoveries(
         return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
             .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
     }
-    ws.add_discoveries(
+    ws.add_discoveries_in(
         found
             .items
             .iter()

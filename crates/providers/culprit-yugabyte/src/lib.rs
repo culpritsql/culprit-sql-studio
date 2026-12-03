@@ -61,7 +61,7 @@ impl YugabyteProvider {
     }
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
         let spec = Self::connection_spec(spec)?;
-        let connector = Connector::new(&spec)?;
+        let connector = Connector::new_in(&spec, Engine::Yugabyte.spec())?;
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,

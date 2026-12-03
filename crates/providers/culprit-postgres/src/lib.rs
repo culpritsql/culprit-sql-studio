@@ -70,7 +70,7 @@ impl PostgresProvider {
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
-        let connector = Connector::new(spec)?;
+        let connector = Connector::new_in(spec, Engine::Postgres.spec())?;
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),

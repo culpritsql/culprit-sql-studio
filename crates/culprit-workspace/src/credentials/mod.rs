@@ -59,12 +59,12 @@ pub(crate) fn rds_ca_file(data_dir: &Path) -> Result<PathBuf> {
 mod tests;
 
 pub(crate) fn authentication() -> AuthenticationRegistry {
-    AuthenticationRegistry::builtins(vec![
-        #[cfg(feature = "auth-azure")]
-        Arc::new(entra()),
-        #[cfg(feature = "auth-aws")]
-        Arc::new(aws()),
-    ])
+    let registry = AuthenticationRegistry::default();
+    #[cfg(feature = "auth-azure")]
+    let registry = registry.with_azure(entra());
+    #[cfg(feature = "auth-aws")]
+    let registry = registry.with_aws(aws());
+    registry
 }
 
 #[cfg(feature = "auth-azure")]

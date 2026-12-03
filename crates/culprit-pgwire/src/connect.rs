@@ -2,11 +2,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use culprit_core::engines::Profile;
 use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_core::i18n::Message;
 use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
-    aws_iam_host_allowed, entra_host_allowed, message, t, transport_error,
+    AuthKind, ConnectionEndpoint, ConnectionSecuritySpec, ConnectionSpec, ConnectionTransport, Engine, Error,
+    ErrorCode, Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, message, t, transport_error,
 };
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -38,7 +39,7 @@ pub const EXECUTION: SessionLimits =
 
 #[derive(Clone)]
 pub struct Connector {
-    wire_engine: Engine,
+    wire_profile: &'static Profile,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
     certificate_hint: Option<Message>,
@@ -122,7 +123,7 @@ impl Drop for SettledClient {
 
 impl Connector {
     pub(crate) fn dialect(&self) -> &'static dyn culprit_core::Dialect {
-        self.wire_engine.dialect()
+        self.wire_profile.dialect()
     }
 
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Self {
@@ -147,15 +148,29 @@ impl Connector {
     }
 
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        let postgres = Engine::Postgres.spec();
+        let wire = match spec.engine {
+            Some(Engine::Yugabyte) => Engine::Yugabyte.spec(),
+            _ => postgres,
+        };
+        // Standalone legacy callers previously used the PostgreSQL Entra host rule for either wire profile.
+        Self::new_with_host_policy(spec, wire, postgres.entra_allowed_host_suffixes())
+    }
+
+    /// Build the shared wire connector from the native provider's own profile.
+    pub fn new_in(spec: &ConnectionSpec, wire: &'static Profile) -> Result<Self> {
+        Self::new_with_host_policy(spec, wire, wire.entra_allowed_host_suffixes())
+    }
+
+    fn new_with_host_policy(spec: &ConnectionSpec, wire: &'static Profile, entra_suffixes: &[&str]) -> Result<Self> {
         spec.check_transport()?;
         if spec.host.trim().is_empty() {
             return Err(Error::invalid(t!("provider.postgres.connect.no_host")));
         }
-        let wire_engine = match spec.engine {
-            Some(Engine::Yugabyte) => Engine::Yugabyte,
-            _ => Engine::Postgres,
-        };
-        let port = wire_engine.network_port(spec.port)?;
+        let port = spec
+            .port
+            .or_else(|| wire.default_port())
+            .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("core.connection.network_port_unavailable")))?;
         let mut config = tokio_postgres::Config::new();
         config.host(spec.host.trim()).application_name("culprit").connect_timeout(CONNECT_TIMEOUT).keepalives(true);
         if let Some(database) = spec.database.as_deref().filter(|d| !d.is_empty()) {
@@ -172,7 +187,7 @@ impl Connector {
                 }
             }
             AuthKind::Entra => {
-                if !entra_host_allowed(Engine::Postgres, &spec.host) {
+                if !entra_host_allowed_for_suffixes(&spec.host, entra_suffixes) {
                     return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.postgres.connect.entra_host")));
                 }
                 let token = spec.token.as_ref().ok_or_else(|| {
@@ -193,14 +208,13 @@ impl Connector {
             }
             AuthKind::None => {}
         }
-        let (ssl_mode, tls, verifier_ca) = tls_for(spec)?;
-        let certificate_hint = wire_engine
-            .spec()
-            .connection_security()
-            .and_then(|security| security.exclusive_ca_hint(spec, verifier_ca.map(|_| "sslrootcert")));
+        let security =
+            wire.connection_security().ok_or_else(|| Error::invalid(t!("core.connection_security.not_applicable")))?;
+        let (ssl_mode, tls, verifier_ca) = tls_for_in(spec, &security)?;
+        let certificate_hint = security.exclusive_ca_hint(spec, verifier_ca.map(|_| "sslrootcert"));
         config.ssl_mode(ssl_mode);
         Ok(Connector {
-            wire_engine,
+            wire_profile: wire,
             fence: culprit_read::ReadFence::default(),
             observation: culprit_core::ProviderReadContext::unobserved(),
             config,
@@ -308,10 +322,11 @@ pub fn session_setup(limits: SessionLimits) -> String {
     setup.iter().map(|statement| crate::rows::tagged(statement)).collect::<Vec<_>>().join("; ")
 }
 
-fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&str>)> {
+fn tls_policy_in<'a>(
+    spec: &'a ConnectionSpec,
+    security: &ConnectionSecuritySpec,
+) -> Result<(SslMode, Verification, Option<&'a str>)> {
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
-    let security =
-        culprit_core::Engine::Postgres.spec().connection_security().expect("PostgreSQL has network security settings");
     let mode = security.resolve_raw_mode(spec)?;
     let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
     let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
@@ -330,6 +345,12 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
         security.validate_certificate_options(Some(mode), ca, None, false)?;
     }
     Ok((ssl_mode, verification, root_cert))
+}
+
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&str>)> {
+    let security = Engine::Postgres.spec().connection_security().unwrap();
+    tls_policy_in(spec, &security)
 }
 
 /// Report the wire connector's actual policy without opening a native connection.
@@ -363,9 +384,12 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
     Ok(true)
 }
 
-fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
+fn tls_for_in<'a>(
+    spec: &'a ConnectionSpec,
+    security: &ConnectionSecuritySpec,
+) -> Result<(SslMode, MakeRustlsConnect, Option<&'a str>)> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let (ssl_mode, verification, root_cert) = tls_policy(spec)?;
+    let (ssl_mode, verification, root_cert) = tls_policy_in(spec, security)?;
     let builder =
         ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| {
             Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
@@ -678,6 +702,11 @@ mod trust_anchor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
+        let security = Engine::Postgres.spec().connection_security().unwrap();
+        tls_for_in(spec, &security)
+    }
 
     #[test]
     fn user_configured_system_selector_keeps_bundled_verification() {

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use culprit_core::{AuthKind, Engine, Environment, Error, ErrorCode, Result, connection_security::ConnectionReview, t};
+use culprit_core::{Profile, ResolvedEngine, Roster};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -102,15 +103,15 @@ pub fn validate_terms(terms: &[String]) -> Result<()> {
     Err(Error::invalid(t!("engine.discover.bad_terms")))
 }
 
-fn query(terms: &[String]) -> String {
+fn query_for_type(terms: &[String], resource_type: &str) -> String {
     let filters: String =
         terms.iter().map(|t| format!("| where name contains '{t}' or server contains '{t}' ")).collect();
     format!(
         "resources \
-         | where type =~ 'microsoft.sql/servers/databases' and name !~ 'master' \
+         | where type =~ '{resource_type}/databases' and name !~ 'master' \
          | extend server = tostring(split(id, '/')[8]), serverId = tolower(substring(id, 0, indexof(tolower(id), '/databases/'))) \
          {filters}\
-         | join kind=leftouter (resources | where type =~ 'microsoft.sql/servers' \
+         | join kind=leftouter (resources | where type =~ '{resource_type}' \
              | project serverId = tolower(id), fqdn = tostring(properties.fullyQualifiedDomainName)) on serverId \
          | project id, server, database = name, location, resourceGroup, subscriptionId, fqdn \
          | order by database asc, server asc, id asc"
@@ -124,7 +125,15 @@ pub(crate) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &Azur
 
 /// Read matching cloud resources a page at a time, retaining at most 20 database entries.
 pub async fn azure(client: &AzureCloud, terms: &[String]) -> Result<DiscoveryResult> {
-    paging::azure(client, terms).await
+    azure_with_roster(client, terms, None).await
+}
+
+pub(crate) async fn azure_with_roster(
+    client: &AzureCloud,
+    terms: &[String],
+    roster: Option<&Roster>,
+) -> Result<DiscoveryResult> {
+    paging::azure(client, terms, roster).await
 }
 
 #[derive(Deserialize)]
@@ -145,37 +154,43 @@ struct FlexibleServer {
     state: Option<String>,
 }
 
-const FLEXIBLE_QUERY: &str = "resources \
-     | where type in~ ('microsoft.dbforpostgresql/flexibleservers', 'microsoft.dbformysql/flexibleservers') \
+fn flexible_query(kinds: &str) -> String {
+    format!(
+        "resources \
+     | where type in~ ({kinds}) \
      | project id, name, type, location, resourceGroup, subscriptionId, \
          fqdn = tostring(properties.fullyQualifiedDomainName), \
          entra = tostring(properties.authConfig.activeDirectoryAuth), \
          admin = tostring(properties.administratorLogin), state = tostring(properties.state) \
-     | order by name asc, id asc";
+     | order by name asc, id asc"
+    )
+}
 
 /// Databases that come with every server and hold nothing of the application's.
-fn system_database(engine: Engine, name: &str) -> bool {
-    engine.spec().system_databases().iter().any(|system| name.eq_ignore_ascii_case(system))
+fn system_database(engine: Engine, profile: &Profile, name: &str) -> bool {
+    profile.system_databases().iter().any(|system| name.eq_ignore_ascii_case(system))
         || (engine == Engine::Postgres
             && ["azure_maintenance", "azure_sys"].iter().any(|system| name.eq_ignore_ascii_case(system)))
 }
 
 /// Resource ids from Resource Graph become Resource Manager URLs; anything but a plain flexible-server id is refused.
-fn flexible_server_url(id: &str, child: &str, engine: Engine) -> Option<String> {
-    let provider = match engine {
-        Engine::Postgres => "/providers/microsoft.dbforpostgresql/flexibleservers/",
-        Engine::Mysql => "/providers/microsoft.dbformysql/flexibleservers/",
-        Engine::Mssql | Engine::Sqlite | Engine::Yugabyte | Engine::Clickhouse => return None,
-    };
+fn flexible_server_url(id: &str, child: &str, engine: Engine, resource_type: &str) -> Option<String> {
+    let provider = format!("/providers/{}/", resource_type.to_ascii_lowercase());
     let version = if engine == Engine::Postgres { "2024-08-01" } else { "2023-12-30" };
     let plain = id.starts_with("/subscriptions/")
         && !id.contains("..")
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | '(' | ')'))
-        && id.to_ascii_lowercase().contains(provider);
+        && id.to_ascii_lowercase().contains(&provider);
     plain.then(|| format!("{MANAGEMENT}{id}/{child}?api-version={version}"))
 }
 
-fn flexible_database(server: &FlexibleServer, engine: Engine, database: String, entra: bool) -> DiscoveredDatabase {
+fn flexible_database(
+    server: &FlexibleServer,
+    engine: Engine,
+    profile: &Profile,
+    database: String,
+    entra: bool,
+) -> DiscoveredDatabase {
     let suffix = if engine == Engine::Postgres { "postgres.database.azure.com" } else { "mysql.database.azure.com" };
     DiscoveredDatabase {
         alias: String::new(),
@@ -188,7 +203,7 @@ fn flexible_database(server: &FlexibleServer, engine: Engine, database: String, 
         location: server.location.clone(),
         subscription: server.subscription.clone(),
         resource_group: server.resource_group.clone(),
-        port: Some(if engine == Engine::Postgres { 5432 } else { 3306 }),
+        port: profile.default_port(),
         user: if entra { None } else { server.admin.clone().filter(|a| !a.is_empty()) },
         region: None,
         auth: if entra { AuthKind::Entra } else { AuthKind::Password },
@@ -203,6 +218,19 @@ fn flexible_engine(kind: &str) -> Option<Engine> {
         "microsoft.dbforpostgresql/flexibleservers" => Some(Engine::Postgres),
         "microsoft.dbformysql/flexibleservers" => Some(Engine::Mysql),
         _ => None,
+    }
+}
+
+fn azure_owner(roster: &Roster, resource_type: &str) -> Option<ResolvedEngine> {
+    roster.engines().find(|engine| {
+        engine.spec().connection.azure_resource_type.is_some_and(|kind| kind.eq_ignore_ascii_case(resource_type))
+    })
+}
+
+fn discovery_profile(id: Engine, roster: Option<&Roster>) -> Option<&'static Profile> {
+    match roster {
+        Some(roster) => roster.resolve(&id).ok().map(ResolvedEngine::spec),
+        None => Some(id.spec()),
     }
 }
 
@@ -237,8 +265,8 @@ pub fn infer_environment(text: &str) -> Environment {
 
 /// `shop-alp-db` becomes `shop-alpha-db`; a database that also lives on a failover server gets `-failover`. On AWS the
 /// instance or cluster identifier names the database better than its DBName, which is often just `postgres`.
-fn alias_for(d: &DiscoveredDatabase) -> String {
-    let default = d.database.is_empty() || d.database == d.engine.spec().default_database();
+fn alias_for(d: &DiscoveredDatabase, profile: Option<&Profile>) -> String {
+    let default = d.database.is_empty() || profile.is_some_and(|profile| d.database == profile.default_database());
     let name = match d.cloud {
         Cloud::Azure if !default => &d.database,
         _ => &d.server,
@@ -258,9 +286,9 @@ fn alias_for(d: &DiscoveredDatabase) -> String {
     alias.chars().take(64).collect()
 }
 
-fn assign_aliases(list: &mut [DiscoveredDatabase]) {
+fn assign_aliases(list: &mut [DiscoveredDatabase], roster: Option<&Roster>) {
     for d in list.iter_mut() {
-        d.alias = alias_for(d);
+        d.alias = alias_for(d, discovery_profile(d.engine, roster));
     }
     let clashes: Vec<bool> =
         (0..list.len()).map(|i| list.iter().enumerate().any(|(j, o)| j != i && o.alias == list[i].alias)).collect();
@@ -278,7 +306,16 @@ fn assign_aliases(list: &mut [DiscoveredDatabase]) {
 
 /// RDS instances and Aurora clusters the signed-in AWS CLI can see in `regions` (all enabled regions when empty).
 pub async fn aws_rds(client: &AwsCloud, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
-    paging::aws_rds(client, regions, terms).await
+    aws_rds_with_roster(client, regions, terms, None).await
+}
+
+pub(crate) async fn aws_rds_with_roster(
+    client: &AwsCloud,
+    regions: &[String],
+    terms: &[String],
+    roster: Option<&Roster>,
+) -> Result<DiscoveryResult> {
+    paging::aws_rds(client, regions, terms, roster).await
 }
 
 fn rds_engine(engine: &str) -> Option<Engine> {
@@ -328,10 +365,11 @@ fn rds_rows(
     account: &str,
     instances: &serde_json::Value,
     clusters: &serde_json::Value,
+    roster: Option<&Roster>,
 ) -> Vec<DiscoveredDatabase> {
     let mut out = Vec::new();
     let row = |server: &str,
-               engine: Engine,
+               (engine, profile): (Engine, &Profile),
                host: &str,
                port: Option<u64>,
                db: Option<&str>,
@@ -345,7 +383,7 @@ fn rds_rows(
             environment,
             server: server.to_string(),
             host: host.to_string(),
-            database: db.unwrap_or(engine.spec().default_database()).to_string(),
+            database: db.unwrap_or(profile.default_database()).to_string(),
             location: region.to_string(),
             subscription: account.to_string(),
             resource_group: String::new(),
@@ -366,6 +404,7 @@ fn rds_rows(
         else {
             continue;
         };
+        let Some(profile) = discovery_profile(engine, roster) else { continue };
         let Some(endpoint) = i.get("Endpoint") else { continue };
         let Some(host) = str_of(endpoint, "Address") else { continue };
         let db = str_of(i, "DBName");
@@ -373,7 +412,7 @@ fn rds_rows(
         let iam = i.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
         out.push(row(
             id,
-            engine,
+            (engine, profile),
             host,
             endpoint.get("Port").and_then(|p| p.as_u64()),
             db,
@@ -387,16 +426,17 @@ fn rds_rows(
         else {
             continue;
         };
+        let Some(profile) = discovery_profile(engine, roster) else { continue };
         let db = str_of(c, "DatabaseName");
         let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
         let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
         let port = c.get("Port").and_then(|p| p.as_u64());
         let user = str_of(c, "MasterUsername");
         if let Some(host) = str_of(c, "Endpoint") {
-            out.push(row(id, engine, host, port, db, user, iam, environment));
+            out.push(row(id, (engine, profile), host, port, db, user, iam, environment));
         }
         if let Some(host) = str_of(c, "ReaderEndpoint") {
-            out.push(row(&format!("{id}-reader"), engine, host, port, db, user, iam, environment));
+            out.push(row(&format!("{id}-reader"), (engine, profile), host, port, db, user, iam, environment));
         }
     }
     out
@@ -446,7 +486,7 @@ mod tests {
             db("sql-acme-prd", "shop-prd-db"),
             db("sql-acme-prd-failover", "shop-prd-db"),
         ];
-        assign_aliases(&mut list);
+        assign_aliases(&mut list, Some(&culprit_core::builtin_roster()));
         assert_eq!(list[0].alias, "shop-alpha-db");
         assert_eq!(list[0].environment, Environment::Staging);
         assert_eq!(list[1].alias, "shop-prod-db");
@@ -491,6 +531,7 @@ mod tests {
             "111122223333",
             &serde_json::from_str(INSTANCES).unwrap(),
             &serde_json::from_str(CLUSTERS).unwrap(),
+            Some(&culprit_core::builtin_roster()),
         )
     }
 
@@ -525,12 +566,12 @@ mod tests {
     #[test]
     fn same_names_in_two_regions_get_region_suffixes() {
         let mut list: Vec<DiscoveredDatabase> = rows("us-east-1").into_iter().chain(rows("eu-central-1")).collect();
-        assign_aliases(&mut list);
+        assign_aliases(&mut list, Some(&culprit_core::builtin_roster()));
         let aliases: Vec<&str> = list.iter().map(|d| d.alias.as_str()).collect();
         assert!(aliases.contains(&"shop-prod-db-use1") && aliases.contains(&"shop-prod-db-euc1"), "{aliases:?}");
         assert!(aliases.contains(&"orders-reader-euc1"));
         let mut single = rows("us-east-1");
-        assign_aliases(&mut single);
+        assign_aliases(&mut single, Some(&culprit_core::builtin_roster()));
         assert_eq!(single[0].alias, "shop-prod-db");
     }
 

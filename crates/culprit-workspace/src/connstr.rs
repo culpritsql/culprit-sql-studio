@@ -1,6 +1,6 @@
 //! Turns whatever a person pastes (URL, ADO, JDBC, libpq key/value, bare host) into a `ConnectionSpec`.
 
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Error, Result, t};
+use culprit_core::{AuthKind, ConnectionSpec, Engine, Error, ResolvedEngine, Result, Roster, t};
 
 mod properties;
 
@@ -17,7 +17,11 @@ struct ParsedInput {
 }
 
 pub fn parse(input: &str) -> Result<ConnectionSpec> {
-    read(input).spec
+    parse_with_roster(input, None)
+}
+
+pub(crate) fn parse_with_roster(input: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
+    read_in(input, roster).spec
 }
 
 /// Recognize password syntax even when the complete connection string cannot be parsed.
@@ -58,7 +62,21 @@ fn has_password_syntax(input: &str) -> bool {
 /// SQLite file's name), and the pick settles what the text leaves open: a bare host or an unknown port, an ADO.NET
 /// string (SqlClient, Npgsql and MySqlConnector all read one), a path whatever its name.
 pub fn parse_as(input: &str, picked: Option<Engine>) -> Result<ConnectionSpec> {
-    let ParsedInput { syntax, spec } = read(input);
+    parse_as_with_roster(input, picked, None)
+}
+
+pub(crate) fn parse_as_in(
+    input: &str,
+    picked: Option<Engine>,
+    roster: &Roster,
+) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+    let spec = parse_as_with_roster(input, picked, Some(roster))?;
+    let engine = spec.engine.map(|id| roster.require(&id)).transpose()?;
+    Ok((spec, engine))
+}
+
+fn parse_as_with_roster(input: &str, picked: Option<Engine>, roster: Option<&Roster>) -> Result<ConnectionSpec> {
+    let ParsedInput { syntax, spec } = read_in(input, roster);
     match (picked, spec) {
         (None, text) => text,
         (Some(Engine::Yugabyte), Ok(spec)) if spec.engine == Some(Engine::Postgres) => {
@@ -66,14 +84,14 @@ pub fn parse_as(input: &str, picked: Option<Engine>) -> Result<ConnectionSpec> {
         }
         (Some(_), text) if syntax == ConnectionSyntax::Explicit => text,
         (Some(Engine::Sqlite), text) if syntax == ConnectionSyntax::ServerProperties => text,
-        (Some(Engine::Sqlite), _) => parse_sqlite(input),
+        (Some(Engine::Sqlite), _) => parse_sqlite_in(input, roster),
         (Some(engine), text) => text.map(|spec| ConnectionSpec { engine: Some(engine), ..spec }),
     }
 }
 
 /// Keep syntax authority even when parsing fails: a named connection or server-property string must never
 /// become a literal file path merely because a different engine was selected.
-fn read(input: &str) -> ParsedInput {
+fn read_in(input: &str, roster: Option<&Roster>) -> ParsedInput {
     let input = input.trim();
     if input.is_empty() {
         return ParsedInput {
@@ -93,14 +111,14 @@ fn read(input: &str) -> ParsedInput {
             ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
         };
     }
-    if let Some(parsed) = read_server_url(input, &lower) {
+    if let Some(parsed) = read_server_url(input, &lower, roster) {
         return explicit(parsed);
     }
     if input.contains("://") {
         return explicit(Err(Error::invalid(t!("engine.connstr.invalid_url"))));
     }
     if input.contains('=') {
-        return read_properties(input);
+        return read_properties(input, roster);
     }
     if has_sqlite_extension(&lower) {
         return explicit(sqlite(input, input));
@@ -108,11 +126,11 @@ fn read(input: &str) -> ParsedInput {
     ParsedInput { syntax: ConnectionSyntax::Inferred, spec: parse_bare(input) }
 }
 
-fn read_properties(input: &str) -> ParsedInput {
-    if let Ok(spec) = parse_libpq(input) {
+fn read_properties(input: &str, roster: Option<&Roster>) -> ParsedInput {
+    if let Ok(spec) = parse_libpq(input, roster) {
         return ParsedInput { syntax: ConnectionSyntax::Explicit, spec: Ok(spec) };
     }
-    if let Ok(spec) = parse_ado(input) {
+    if let Ok(spec) = parse_ado(input, roster) {
         return ParsedInput { syntax: ConnectionSyntax::ServerProperties, spec: Ok(spec) };
     }
     ParsedInput { syntax: ConnectionSyntax::Explicit, spec: Err(properties::invalid()) }
@@ -120,6 +138,10 @@ fn read_properties(input: &str) -> ParsedInput {
 
 /// A path as a SQLite file whatever its name (`db/production`), when the person said the engine is SQLite.
 pub fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
+    parse_sqlite_in(input, None)
+}
+
+fn parse_sqlite_in(input: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
     let input = input.trim();
     if let Some(path) = input.strip_prefix("file:") {
         return sqlite(input, path);
@@ -127,7 +149,7 @@ pub fn parse_sqlite(input: &str) -> Result<ConnectionSpec> {
     if is_anchored_path(&input.to_ascii_lowercase()) {
         return sqlite(input, input);
     }
-    let ParsedInput { syntax, spec } = read(input);
+    let ParsedInput { syntax, spec } = read_in(input, roster);
     if syntax != ConnectionSyntax::Inferred {
         return match spec {
             Ok(spec) if spec.engine == Some(Engine::Sqlite) => Ok(spec),
@@ -184,7 +206,7 @@ enum ServerUrlGrammar {
     SqlServerJdbc,
 }
 
-fn read_server_url(input: &str, lower: &str) -> Option<Result<ConnectionSpec>> {
+fn read_server_url(input: &str, lower: &str, roster: Option<&Roster>) -> Option<Result<ConnectionSpec>> {
     use ServerUrlGrammar::{Authority, SqlServerJdbc};
     const SCHEMES: &[(&str, ServerUrlGrammar)] = &[
         ("jdbc:sqlserver:", SqlServerJdbc),
@@ -207,8 +229,8 @@ fn read_server_url(input: &str, lower: &str) -> Option<Result<ConnectionSpec>> {
         return Some(Err(Error::invalid(t!("engine.connstr.invalid_url"))));
     };
     let parsed = match grammar {
-        Authority(engine) => parse_url(*engine, rest),
-        SqlServerJdbc => parse_jdbc_sqlserver(rest),
+        Authority(engine) => parse_url(*engine, rest, roster),
+        SqlServerJdbc => parse_jdbc_sqlserver(rest, roster),
     };
     // A malformed authority can put userinfo where a port was expected. Never echo that token in an error.
     Some(parsed.map_err(|_| Error::invalid(t!("engine.connstr.invalid_url"))))
@@ -259,7 +281,7 @@ fn url_properties<'a>(query: &'a str, bare_value: &'static str) -> impl Iterator
     })
 }
 
-fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
+fn parse_url(engine: Engine, rest: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
     let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (authority, path) = main.split_once('/').unwrap_or((main, ""));
     let (userinfo, hostport) = match authority.rsplit_once('@') {
@@ -290,12 +312,12 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
         spec.database = Some(database);
     }
     for (key, value) in url_properties(query, "true") {
-        absorb_option(&mut spec, &key, &value);
+        absorb_option(&mut spec, &key, &value, roster);
     }
     finish(spec)
 }
 
-fn parse_ado(input: &str) -> Result<ConnectionSpec> {
+fn parse_ado(input: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
     let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), ..Default::default() };
     let mut looks_postgres = false;
     for (key, value) in properties::parse(input, properties::Grammar::Ado)? {
@@ -315,7 +337,7 @@ fn parse_ado(input: &str) -> Result<ConnectionSpec> {
             "user id" | "uid" | "user" | "username" => spec.user = Some(value),
             "password" | "pwd" => spec.password = Some(value.into()),
             "dbname" | "hostaddr" => return Err(properties::invalid()),
-            _ => absorb_option(&mut spec, key, &value),
+            _ => absorb_option(&mut spec, key, &value, roster),
         }
     }
     if looks_postgres {
@@ -324,7 +346,7 @@ fn parse_ado(input: &str) -> Result<ConnectionSpec> {
     finish_properties(spec)
 }
 
-fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionSpec> {
+fn parse_jdbc_sqlserver(rest: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
     let (hostport, props) = rest.split_once(';').unwrap_or((rest, ""));
     let (host, port) = split_url_host_port(hostport)?;
     let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), host, port, ..Default::default() };
@@ -336,13 +358,13 @@ fn parse_jdbc_sqlserver(rest: &str) -> Result<ConnectionSpec> {
             "databasename" | "database" => spec.database = Some(value),
             "user" | "username" => spec.user = Some(value),
             "password" | "pwd" => spec.password = Some(value.into()),
-            _ => absorb_option(&mut spec, key, &value),
+            _ => absorb_option(&mut spec, key, &value, roster),
         }
     }
     finish(spec)
 }
 
-fn parse_libpq(input: &str) -> Result<ConnectionSpec> {
+fn parse_libpq(input: &str, roster: Option<&Roster>) -> Result<ConnectionSpec> {
     let mut spec = ConnectionSpec { engine: Some(Engine::Postgres), ..Default::default() };
     for (key, value) in properties::parse(input, properties::Grammar::Libpq)? {
         if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
@@ -355,7 +377,7 @@ fn parse_libpq(input: &str) -> Result<ConnectionSpec> {
             "user" => spec.user = Some(value),
             "password" => spec.password = Some(value.into()),
             "server" | "database" | "uid" | "pwd" | "username" => return Err(properties::invalid()),
-            _ => absorb_option(&mut spec, key, &value),
+            _ => absorb_option(&mut spec, key, &value, roster),
         }
     }
     finish_properties(spec)
@@ -439,7 +461,7 @@ fn parse_port(port: &str) -> Result<u16> {
     port.trim().parse().map_err(|_| Error::invalid(t!("engine.connstr.bad_port")))
 }
 
-fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str) {
+fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str, roster: Option<&Roster>) {
     let normalized = key.to_ascii_lowercase().replace([' ', '_', '-'], "");
     match normalized.as_str() {
         "authentication" => {
@@ -473,7 +495,11 @@ fn absorb_option(spec: &mut ConnectionSpec, key: &str, value: &str) {
             spec.options.insert("connectTimeout".into(), value.to_string());
         }
         _ => {
-            if let Some(key) = spec.engine.and_then(|engine| engine.spec().connection_option(&normalized)) {
+            let profile = spec.engine.and_then(|id| match roster {
+                Some(roster) => roster.resolve(&id).ok().map(ResolvedEngine::spec),
+                None => Some(id.spec()),
+            });
+            if let Some(key) = profile.and_then(|profile| profile.connection_option(&normalized)) {
                 spec.options.insert(key.into(), value.to_owned());
             }
         }
@@ -502,7 +528,11 @@ fn is_azure_sql(host: &str) -> bool {
 
 /// A display form with no secrets, used in lists and error messages.
 pub fn describe(spec: &ConnectionSpec) -> String {
-    if spec.engine == Some(Engine::Sqlite) {
+    describe_in(spec, spec.engine == Some(Engine::Sqlite))
+}
+
+pub(crate) fn describe_in(spec: &ConnectionSpec, file: bool) -> String {
+    if file {
         return spec.database.clone().unwrap_or_default();
     }
     let mut out = String::new();

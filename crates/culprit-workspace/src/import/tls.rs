@@ -48,9 +48,9 @@ impl SourceTls {
     }
 
     /// The parser's options map is lossy. Use the original property pairs to detect disagreement.
-    pub(super) fn apply(&self, spec: &mut ConnectionSpec) -> ImportTls {
+    pub(super) fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> ImportTls {
         spec.options = application_intent(&spec.options);
-        let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else {
+        let Some(security) = security else {
             return ImportTls::default();
         };
         let mode =
@@ -77,7 +77,7 @@ impl SourceTls {
         let Some(mode) = mode else {
             result.omitted |= !matches!((ca, hostname, trust), (Ok(None), Ok(None), Ok(None | Some(false))));
             if token {
-                store_verified_default(spec, &security);
+                store_verified_default(spec, security);
             }
             return result;
         };
@@ -89,8 +89,8 @@ impl SourceTls {
         // when the CA itself must be omitted.
         result.omitted |= match trust {
             Ok(Some(true)) if mode.certificate_options && mode.allows_trust_certificate && !token && !ca_declared => {
-                let key = security.trust_certificate_option.expect("a carried override has a declared key");
-                spec.options.insert(key, "true".into());
+                let key = security.trust_certificate_option.as_ref().expect("a carried override has a declared key");
+                spec.options.insert(key.clone(), "true".into());
                 false
             }
             Ok(None | Some(false)) => false,

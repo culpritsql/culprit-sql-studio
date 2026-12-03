@@ -3,7 +3,7 @@
 use super::normalized;
 use crate::{
     AuthKind, ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
-    ConnectionSpec, Error, Result, is_local_host, t,
+    ConnectionSpec, Error, ResolvedConnection, Result, is_local_host, t,
 };
 
 pub(super) fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
@@ -191,11 +191,24 @@ pub fn connection_security(spec: &ConnectionSpec) -> Option<ConnectionSecurityIn
     spec.engine?.spec().connection_security().map(|security| describe_connection_security(&security, spec))
 }
 
+impl ResolvedConnection<'_> {
+    pub fn connection_security(&self) -> Option<ConnectionSecurityInfo> {
+        let security = self.engine().spec().connection_security()?;
+        Some(describe_connection_security(&security, self.wire()))
+    }
+}
+
 pub fn apply_connection_security(spec: &mut ConnectionSpec, settings: &ConnectionSecurity) -> Result<()> {
     let security = spec.engine.and_then(|engine| engine.spec().connection_security());
-    match security {
-        Some(security) => apply(&security, spec, settings),
-        None if settings == &ConnectionSecurity::default() => Ok(()),
-        None => Err(Error::invalid(t!("core.connection_security.not_applicable"))),
+    settings.apply_in(spec, security.as_ref())
+}
+
+impl ConnectionSecurity {
+    pub fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> Result<()> {
+        match security {
+            Some(security) => apply(security, spec, self),
+            None if self == &Self::default() => Ok(()),
+            None => Err(Error::invalid(t!("core.connection_security.not_applicable"))),
+        }
     }
 }

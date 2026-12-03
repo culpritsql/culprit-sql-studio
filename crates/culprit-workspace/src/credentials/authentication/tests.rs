@@ -10,7 +10,7 @@ use std::sync::{
 #[test]
 fn builtin_registration_matches_compiled_capabilities_without_acquiring_credentials() {
     let registry = crate::credentials::authentication();
-    let kinds = registry.0.iter().map(|provider| provider.auth_kind()).collect::<Vec<_>>();
+    let kinds = registry.0.iter().map(|provider| provider.adapter().auth_kind()).collect::<Vec<_>>();
     assert_eq!(kinds.contains(&AuthKind::Entra), cfg!(feature = "auth-azure"));
     assert_eq!(kinds.contains(&AuthKind::AwsIam), cfg!(feature = "auth-aws"));
     assert_eq!(kinds.len(), usize::from(cfg!(feature = "auth-azure")) + usize::from(cfg!(feature = "auth-aws")));
@@ -32,7 +32,7 @@ impl SecretStore for UntouchedSecrets {
 }
 #[tokio::test]
 async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
-    let registry = AuthenticationRegistry::builtins(vec![]);
+    let registry = AuthenticationRegistry::default();
     for auth in [AuthKind::Entra, AuthKind::AwsIam] {
         let spec = ConnectionSpec { auth, ..Default::default() };
         let error = registry.credential(&spec, &UntouchedSecrets).await.err().unwrap();

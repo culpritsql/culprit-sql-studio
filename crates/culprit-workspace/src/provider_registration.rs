@@ -359,6 +359,15 @@ impl ProviderRegistration {
     pub(crate) fn open(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
         (self.factory)(spec, culprit_core::ProviderReadContext::unobserved())
     }
+
+    pub(crate) fn open_unobserved_in(
+        &self,
+        connection: culprit_core::ResolvedConnection<'_>,
+    ) -> Result<Box<dyn Provider>> {
+        let context =
+            culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(connection.engine());
+        (self.factory)(connection.wire(), context)
+    }
     pub(crate) fn open_observed(
         &self,
         spec: &ConnectionSpec,

@@ -76,6 +76,7 @@ const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 
 struct Search<'a> {
     terms: &'a [String],
+    roster: Option<&'a Roster>,
     result: DiscoveryResult,
     seen: BTreeSet<(String, Option<u16>, String)>,
     requests: usize,
@@ -86,9 +87,10 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(terms: &'a [String], deadline: Instant) -> Self {
+    fn new(terms: &'a [String], deadline: Instant, roster: Option<&'a Roster>) -> Self {
         Self {
             terms,
+            roster,
             result: DiscoveryResult::default(),
             seen: BTreeSet::new(),
             requests: 0,
@@ -157,7 +159,7 @@ impl<'a> Search<'a> {
         self.result
             .items
             .sort_by(|a, b| a.database.cmp(&b.database).then(a.server.cmp(&b.server)).then(a.host.cmp(&b.host)));
-        assign_aliases(&mut self.result.items);
+        assign_aliases(&mut self.result.items, self.roster);
         Ok(self.result)
     }
 }
@@ -227,18 +229,23 @@ pub(super) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &Azur
         .collect()
 }
 
-pub(super) async fn azure(client: &AzureCloud, terms: &[String]) -> Result<DiscoveryResult> {
+pub(super) async fn azure(client: &AzureCloud, terms: &[String], roster: Option<&Roster>) -> Result<DiscoveryResult> {
     validate_terms(terms)?;
     let deadline = Instant::now() + SEARCH_TIMEOUT;
     let _permit = tokio::time::timeout_at(deadline, SEARCHES.acquire())
         .await
         .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.discover.busy")))?
         .map_err(|_| Error::internal(t!("engine.discover.unavailable")))?;
-    azure_with(client, terms, deadline).await
+    azure_with(client, terms, deadline, roster).await
 }
 
-async fn azure_with(transport: &impl AzureTransport, terms: &[String], deadline: Instant) -> Result<DiscoveryResult> {
-    let mut search = Search::new(terms, deadline);
+async fn azure_with(
+    transport: &impl AzureTransport,
+    terms: &[String],
+    deadline: Instant,
+    roster: Option<&Roster>,
+) -> Result<DiscoveryResult> {
+    let mut search = Search::new(terms, deadline, roster);
     if let Err(error) = azure_sql(transport, &mut search).await {
         search.warning(error)?;
     }
@@ -252,7 +259,15 @@ async fn azure_with(transport: &impl AzureTransport, terms: &[String], deadline:
 }
 
 async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> Result<()> {
-    let query = query(search.terms);
+    let (engine, profile) = match search.roster {
+        Some(roster) => {
+            let Some(engine) = azure_owner(roster, "Microsoft.Sql/servers") else { return Ok(()) };
+            (engine.id(), engine.spec())
+        }
+        None => (Engine::Mssql, Engine::Mssql.spec()),
+    };
+    let resource_type = profile.connection.azure_resource_type.expect("Azure SQL declares its resource type");
+    let query = query_for_type(search.terms, &resource_type.to_ascii_lowercase());
     let mut page = Cursor::default();
     loop {
         let value = search.request(transport.graph(&query, page.current.as_deref())).await?;
@@ -268,7 +283,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
             if search.accept([DiscoveredDatabase {
                 alias: String::new(),
                 cloud: Cloud::Azure,
-                engine: Engine::Mssql,
+                engine,
                 environment: infer_environment(&format!("{} {}", row.database, row.server)),
                 server: row.server,
                 host,
@@ -276,7 +291,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
                 location: row.location,
                 subscription: row.subscription,
                 resource_group: row.resource_group,
-                port: Some(1433),
+                port: profile.default_port(),
                 user: None,
                 region: None,
                 auth: AuthKind::Entra,
@@ -335,14 +350,15 @@ async fn flexible_children(
     transport: &impl AzureTransport,
     search: &mut Search<'_>,
     server: &FlexibleServer,
-    engine: Engine,
+    (engine, profile): (Engine, &Profile),
     bearer: &Secret,
 ) -> Result<()> {
-    let url = flexible_server_url(&server.id, "databases", engine)
+    let kind = profile.connection.azure_resource_type.expect("flexible servers declare their resource type");
+    let url = flexible_server_url(&server.id, "databases", engine, kind)
         .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.bad_flexible_id")))?;
     let entra = if engine == Engine::Postgres {
         server.entra.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("enabled"))
-    } else if let Some(admins) = flexible_server_url(&server.id, "administrators", engine) {
+    } else if let Some(admins) = flexible_server_url(&server.id, "administrators", engine, kind) {
         match mysql_entra(transport, search, &admins, bearer).await {
             Ok(enabled) => enabled,
             Err(error) => {
@@ -364,11 +380,11 @@ async fn flexible_children(
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_database_name")))?;
-            if system_database(engine, database) || (engine == Engine::Postgres && database == "postgres") {
+            if system_database(engine, profile, database) || (engine == Engine::Postgres && database == "postgres") {
                 continue;
             }
             application_database = true;
-            if search.accept([flexible_database(server, engine, database.into(), entra)]) {
+            if search.accept([flexible_database(server, engine, profile, database.into(), entra)]) {
                 return Ok(());
             }
         }
@@ -379,35 +395,62 @@ async fn flexible_children(
         next.clone_from(page.current.as_ref().expect("advanced"));
     }
     if !application_database {
-        search.accept([flexible_database(server, engine, engine.spec().default_database().into(), entra)]);
+        search.accept([flexible_database(server, engine, profile, profile.default_database().into(), entra)]);
     }
     Ok(())
 }
 
 async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>) -> Result<()> {
+    let query = match search.roster {
+        Some(roster) => {
+            let kinds = roster
+                .engines()
+                .filter_map(|engine| engine.spec().connection.azure_resource_type)
+                .filter(|kind| kind.to_ascii_lowercase().ends_with("/flexibleservers"))
+                .map(|kind| format!("'{}'", kind.to_ascii_lowercase()))
+                .collect::<Vec<_>>();
+            if kinds.is_empty() {
+                return Ok(());
+            }
+            flexible_query(&kinds.join(", "))
+        }
+        None => flexible_query("'microsoft.dbforpostgresql/flexibleservers', 'microsoft.dbformysql/flexibleservers'"),
+    };
     let mut page = Cursor::default();
     let mut bearer = None;
     loop {
-        let value = search.request(transport.graph(FLEXIBLE_QUERY, page.current.as_deref())).await?;
+        let value = search.request(transport.graph(&query, page.current.as_deref())).await?;
         let servers = graph_entries(&value)?;
         search.success = true;
         for server in servers {
             let server: FlexibleServer = serde_json::from_value(server.clone())
                 .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_flexible_server")))?;
-            let Some(engine) = flexible_engine(&server.kind) else { continue };
+            let owner = match search.roster {
+                Some(roster) => azure_owner(roster, &server.kind).map(|engine| (engine.id(), engine.spec())),
+                None => flexible_engine(&server.kind).map(|engine| (engine, engine.spec())),
+            };
+            let Some((engine, profile)) = owner else { continue };
+            if !server.kind.to_ascii_lowercase().ends_with("/flexibleservers") {
+                continue;
+            }
             if server.state.as_deref().is_some_and(|v| !v.eq_ignore_ascii_case("ready")) {
                 search.warning(Error::new(ErrorCode::QueryFailed, t!("engine.discover.servers_not_ready")))?;
                 let entra = engine == Engine::Postgres
                     && server.entra.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("enabled"));
-                search.accept([flexible_database(&server, engine, engine.spec().default_database().into(), entra)]);
+                search.accept([flexible_database(&server, engine, profile, profile.default_database().into(), entra)]);
             } else {
                 if bearer.is_none() {
                     bearer = Some(search.request(transport.token()).await?);
                 }
                 let before = search.result.items.len();
-                if let Err(error) =
-                    flexible_children(transport, search, &server, engine, bearer.as_ref().expect("token acquired"))
-                        .await
+                if let Err(error) = flexible_children(
+                    transport,
+                    search,
+                    &server,
+                    (engine, profile),
+                    bearer.as_ref().expect("token acquired"),
+                )
+                .await
                 {
                     search.warning(error)?;
                     if search.result.items.len() == before {
@@ -416,7 +459,8 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
                         search.accept([flexible_database(
                             &server,
                             engine,
-                            engine.spec().default_database().into(),
+                            profile,
+                            profile.default_database().into(),
                             entra,
                         )]);
                     }
@@ -432,7 +476,12 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
     }
 }
 
-pub(super) async fn aws_rds(client: &AwsCloud, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
+pub(super) async fn aws_rds(
+    client: &AwsCloud,
+    regions: &[String],
+    terms: &[String],
+    roster: Option<&Roster>,
+) -> Result<DiscoveryResult> {
     validate_terms(terms)?;
     if regions.len() > MAX_REGIONS || regions.iter().any(|region| !aws::valid_region(region)) {
         return Err(Error::invalid(t!("engine.discover.bad_regions")));
@@ -442,7 +491,7 @@ pub(super) async fn aws_rds(client: &AwsCloud, regions: &[String], terms: &[Stri
         .await
         .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.discover.busy")))?
         .map_err(|_| Error::internal(t!("engine.discover.unavailable")))?;
-    aws_with(client, regions, terms, deadline).await
+    aws_with(client, regions, terms, deadline, roster).await
 }
 
 fn args(parts: &[&str]) -> Vec<String> {
@@ -517,8 +566,9 @@ async fn aws_with(
     regions: &[String],
     terms: &[String],
     deadline: Instant,
+    roster: Option<&Roster>,
 ) -> Result<DiscoveryResult> {
-    let mut search = Search::new(terms, deadline);
+    let mut search = Search::new(terms, deadline, roster);
     let identity = search.request(transport.aws(&args(&["sts", "get-caller-identity", "--output", "json"]))).await?;
     let account = identity
         .get("Account")
@@ -540,9 +590,9 @@ async fn aws_with(
                     }
                     search.success = true;
                     let rows = if field == "DBInstances" {
-                        rds_rows(&region, account, &value, &Value::Null)
+                        rds_rows(&region, account, &value, &Value::Null, search.roster)
                     } else {
-                        rds_rows(&region, account, &Value::Null, &value)
+                        rds_rows(&region, account, &Value::Null, &value, search.roster)
                     };
                     if search.accept(rows) {
                         return Ok(false);

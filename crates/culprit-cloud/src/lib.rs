@@ -6,7 +6,7 @@ pub mod posture;
 pub mod providers;
 use async_trait::async_trait;
 use culprit_core::error::HttpFailure;
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_core::{Error, ErrorCode, Result, Roster, t};
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use providers::{AwsCloud, AzureCloud};
 use serde_json::Value;
@@ -81,14 +81,49 @@ pub trait MetricsCache: Send + Sync {
     /// The provider returned measurements but their cache representation could not be encoded.
     fn encoding_failed(&self) {}
 }
+enum DiscoveryBackend {
+    Azure(Arc<AzureCloud>),
+    Aws(Arc<AwsCloud>),
+    Extension(Arc<dyn DiscoveryProvider>),
+}
+
+impl DiscoveryBackend {
+    fn cloud(&self) -> Cloud {
+        match self {
+            Self::Azure(_) => Cloud::Azure,
+            Self::Aws(_) => Cloud::Aws,
+            Self::Extension(provider) => provider.cloud(),
+        }
+    }
+
+    async fn discover(&self, request: &DiscoveryRequest, roster: Option<&Roster>) -> Result<DiscoveryResult> {
+        match self {
+            Self::Azure(provider) => discovery::azure_with_roster(provider, &request.terms, roster).await,
+            Self::Aws(provider) => {
+                discovery::aws_rds_with_roster(provider, &request.regions, &request.terms, roster).await
+            }
+            Self::Extension(provider) => provider.discover(request).await,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CloudServices {
-    discovery: Vec<Arc<dyn DiscoveryProvider>>,
+    discovery: Vec<DiscoveryBackend>,
     metrics: Vec<Arc<dyn MetricsProvider>>,
     posture: Vec<Arc<dyn PostureProvider>>,
 }
 impl CloudServices {
-    pub fn with_discovery_provider(mut self, provider: Arc<dyn DiscoveryProvider>) -> Self {
+    pub fn with_discovery_provider(self, provider: Arc<dyn DiscoveryProvider>) -> Self {
+        self.with_discovery(DiscoveryBackend::Extension(provider))
+    }
+    pub fn with_azure_discovery(self, provider: Arc<AzureCloud>) -> Self {
+        self.with_discovery(DiscoveryBackend::Azure(provider))
+    }
+    pub fn with_aws_discovery(self, provider: Arc<AwsCloud>) -> Self {
+        self.with_discovery(DiscoveryBackend::Aws(provider))
+    }
+    fn with_discovery(mut self, provider: DiscoveryBackend) -> Self {
         self.discovery.retain(|current| current.cloud() != provider.cloud());
         self.discovery.push(provider);
         self
@@ -111,11 +146,27 @@ impl CloudServices {
         provider.read_posture(connection).await
     }
     pub async fn discover(&self, cloud: Cloud, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
+        self.discover_with_roster(cloud, request, None).await
+    }
+    pub async fn discover_in(
+        &self,
+        cloud: Cloud,
+        request: &DiscoveryRequest,
+        roster: &Roster,
+    ) -> Result<DiscoveryResult> {
+        self.discover_with_roster(cloud, request, Some(roster)).await
+    }
+    async fn discover_with_roster(
+        &self,
+        cloud: Cloud,
+        request: &DiscoveryRequest,
+        roster: Option<&Roster>,
+    ) -> Result<DiscoveryResult> {
         self.discovery
             .iter()
             .find(|provider| provider.cloud() == cloud)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.discover.unavailable")))?
-            .discover(request)
+            .discover(request, roster)
             .await
     }
     pub fn recognizes(&self, connection: &CloudConnection) -> bool {

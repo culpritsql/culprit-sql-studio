@@ -1,10 +1,19 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
-use culprit_core::{Error, QueryProgress, Result, Session, t, telemetry::ActivityFrameEvidence};
+use culprit_core::{
+    Error, QueryProgress, ResolvedEngine, Result, Roster, Session, t, telemetry::ActivityFrameEvidence,
+};
 use std::collections::BTreeMap;
+
+#[cfg(test)]
+fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'_>>) {
+    qualify_live_in(sessions, frame, &culprit_core::builtin_roster());
+}
 
 /// Current acquired Activity metadata may refuse inspection; missing metadata supplies no new qualification.
 /// Providers cannot inject this presentation decision, and displayed IDs never replace an exact native row.
-pub(super) fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'_>>) {
+pub(super) fn qualify_live_in(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'_>>, roster: &Roster) {
+    let profile =
+        frame.and_then(|frame| roster.resolve(&frame.source().target.engine()).ok()).map(ResolvedEngine::spec);
     let displayed = sessions.iter().fold(BTreeMap::new(), |mut counts, row| {
         *counts.entry(row.id.clone()).or_insert(0usize) += 1;
         counts
@@ -17,13 +26,9 @@ pub(super) fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFram
                 frame.has_session_generation_authority(native_session)
                     && !row.idle
                     && row.key.request.is_some()
-                    && frame
-                        .source()
-                        .target
-                        .engine()
-                        .spec()
-                        .live_session_id(&native_session.id, &native_session.generation)
-                        == session.id
+                    && profile.is_some_and(|profile| {
+                        profile.live_session_id(&native_session.id, &native_session.generation) == session.id
+                    })
                     && frame.session_rows(native_session).count() == 1
                     && displayed.get(&session.id) == Some(&1)
             })
@@ -36,14 +41,19 @@ pub(super) fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFram
     }
 }
 
-pub(super) fn present(mut progress: QueryProgress) -> Result<QueryProgress> {
+#[cfg(test)]
+fn present(progress: QueryProgress) -> Result<QueryProgress> {
+    present_in(progress, None)
+}
+
+pub(super) fn present_in(mut progress: QueryProgress, roster: Option<&culprit_core::Roster>) -> Result<QueryProgress> {
     progress.current_work_report = None;
     progress.page_server_reads_report = None;
     validate_session_point(&progress)?;
     if progress.session_context.is_some() {
         progress.request_key = None;
     }
-    explain_current_work(&mut progress)?;
+    explain_current_work(&mut progress, roster)?;
     explain_page_server_reads(&mut progress)?;
     if progress.running != Some(true) {
         progress.request_key = None;
@@ -85,15 +95,19 @@ fn validate_session_point(progress: &QueryProgress) -> Result<()> {
     Ok(())
 }
 
-fn explain_current_work(progress: &mut QueryProgress) -> Result<()> {
+fn explain_current_work(progress: &mut QueryProgress, roster: Option<&culprit_core::Roster>) -> Result<()> {
     let Some(captured) = &progress.current_work else { return Ok(()) };
     if progress.engine != captured.context.target.engine() {
         return Err(invalid());
     }
     let report = culprit_checks::current_request_work::explain(captured, true)?;
+    let profile = match roster {
+        Some(roster) => roster.require(&progress.engine)?.spec(),
+        None => progress.engine.spec(),
+    };
     if report.entries.iter().any(|point| {
         let session = &point.actor.session;
-        progress.engine.spec().live_session_id(&session.id, &session.generation) != progress.session
+        profile.live_session_id(&session.id, &session.generation) != progress.session
     }) {
         return Err(invalid());
     }

@@ -22,8 +22,9 @@ use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinHandle;
 
 use crate::process::OwnedChild;
-use config::Target;
+#[cfg(test)]
 pub(crate) use config::normalize;
+use config::{Target, normalize_in};
 
 /// SSH routes one workspace keeps; a dial past it fails before creating a listener or task.
 const MAX_ROUTES: usize = 16;
@@ -57,10 +58,22 @@ impl Drop for Attempt {
     }
 }
 
-pub(crate) fn validate_spec(spec: &mut ConnectionSpec) -> Result<()> {
+#[cfg(test)]
+fn validate_spec(spec: &mut ConnectionSpec) -> Result<()> {
+    validate_spec_in(spec, None)
+}
+
+pub(crate) fn validate_spec_in(
+    spec: &mut ConnectionSpec,
+    admitted: Option<culprit_core::ResolvedEngine>,
+) -> Result<()> {
     if let Some(ssh) = spec.ssh.take() {
         let engine = spec.engine.ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
-        let ssh = normalize(ssh, engine)?;
+        let profile = match admitted {
+            Some(admitted) => admitted.spec(),
+            None => engine.spec(),
+        };
+        let ssh = normalize_in(ssh, profile)?;
         spec.host = Target::new(&spec.host, spec.port.unwrap_or(1))?.host;
         spec.ssh = Some(ssh);
     }
@@ -92,8 +105,13 @@ impl Default for Manager {
 }
 
 impl Manager {
+    #[cfg(test)]
     pub fn attach(&self, spec: &mut ConnectionSpec) -> Result<()> {
-        validate_spec(spec)?;
+        self.attach_in(spec, None)
+    }
+
+    pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_core::ResolvedEngine>) -> Result<()> {
+        validate_spec_in(spec, engine)?;
         let Some(ssh) = spec.ssh.clone() else { return Ok(()) };
         let target = Target::new(spec.host.trim(), spec.port.unwrap_or(1))?;
         // Fail before database credentials are requested when OpenSSH is missing. This constructs a command only.

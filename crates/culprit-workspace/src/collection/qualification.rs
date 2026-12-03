@@ -23,7 +23,8 @@ impl Workspace {
         let connections = self.connection_service();
         let route = connections.saved_route(name)?;
         let route_revision = crate::connection::native_revision_for(&route.stored)?;
-        let registration = connections.selected_registration(route.stored.engine)?;
+        let engine = self.roster().require(&route.stored.engine)?;
+        let registration = connections.registration_in(engine)?;
         let recipe = registration
             .telemetry_recipes()
             .iter()
@@ -104,7 +105,8 @@ impl Workspace {
             if saved != binding.route_revision() || current != saved {
                 continue;
             }
-            let registration = connections.selected_registration(stored.engine)?;
+            let engine = self.roster().require(&stored.engine)?;
+            let registration = connections.registration_in(engine)?;
             if registration.qualification_component() != Some(&binding.receipt().component) {
                 continue;
             }

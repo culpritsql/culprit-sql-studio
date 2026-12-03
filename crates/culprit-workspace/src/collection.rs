@@ -67,7 +67,7 @@ impl SourceFactory for AuthenticatedSource<'_> {
         }
         let profile_registration = admitted
             .and_then(|value| value.profile.as_ref())
-            .map(|profile| connections.profile_registration(self.name, request, profile))
+            .map(|profile| connections.profile_registration_in(self.name, request, profile, self.workspace.roster()))
             .transpose()?;
         let builtin = if let Some(intent) = admitted.and_then(|admitted| admitted.investigation.as_ref()) {
             if let RecipeExecutionAdmission::BuiltinSafety { policy, scope, .. } = &intent.qualification {
@@ -75,7 +75,10 @@ impl SourceFactory for AuthenticatedSource<'_> {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 let route = connections.saved_route(self.name)?;
-                if !connections.connection_registration_at(self.name, &route.stored)?.verify_builtin_safety(policy)? {
+                if !connections
+                    .connection_registration_at_in(self.name, &route.stored, Some(self.workspace.roster()))?
+                    .verify_builtin_safety(policy)?
+                {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 Some(SourceProfileAdmission::for_builtin(
@@ -93,13 +96,15 @@ impl SourceFactory for AuthenticatedSource<'_> {
         };
         let provider = match &self.selection {
             SourceSelection::Qualification { route, registration } => {
-                return connections.qualification_source_at_route(route, registration, request).await;
+                return connections
+                    .qualification_source_at_route(route, registration, request, self.workspace.roster())
+                    .await;
             }
             SourceSelection::Ordinary { admitted: Some(admitted) } => {
-                connections.provider_admitted(self.name, admitted).await?
+                connections.provider_admitted_in(self.name, admitted, self.workspace.roster()).await?
             }
             SourceSelection::Ordinary { admitted: None } => {
-                std::sync::Arc::from(connections.provider(self.name).await?)
+                std::sync::Arc::from(connections.provider_in(self.name, self.workspace.roster()).await?)
             }
         };
         if let Some(admitted) = admitted {
@@ -111,7 +116,7 @@ impl SourceFactory for AuthenticatedSource<'_> {
         if let (Some(registration), Some(profile)) =
             (profile_registration, admitted.and_then(|value| value.profile.as_ref()))
         {
-            let bound = connections.bound_profile(self.name, request, profile)?;
+            let bound = connections.bound_profile_in(self.name, request, profile, self.workspace.roster())?;
             registration.profile_source(provider.as_ref(), request, &bound)
         } else if let Some(profile) = builtin {
             provider.telemetry()?.telemetry_source_for_safety(request, &profile)
@@ -128,7 +133,7 @@ impl Workspace {
         request: &culprit_core::telemetry::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
-        let observed = self.connection_service().observed_provider(name).await?;
+        let observed = self.connection_service().observed_provider_in(name, self.roster()).await?;
         let result = match observed.provider().telemetry() {
             Ok(telemetry) => telemetry.telemetry_resources(request).await,
             Err(error) => Err(error),
@@ -167,8 +172,8 @@ impl Workspace {
         request.validate()?;
         let connections = self.connection_service();
         let observed = match admitted {
-            Some(admitted) => connections.observed_provider_admitted(name, admitted).await?,
-            None => connections.observed_provider(name).await?,
+            Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await?,
+            None => connections.observed_provider_in(name, self.roster()).await?,
         };
         let result = match observed.provider().telemetry() {
             Err(error) => Err(error),
@@ -280,7 +285,7 @@ impl Workspace {
                 if admitted.is_some_and(|value| value.investigation.is_some()) {
                     return Err(CollectionStop::InvalidPage.error());
                 }
-                self.connection_service().profile_registration(name, &request, profile)?;
+                self.connection_service().profile_registration_in(name, &request, profile, self.roster())?;
             }
             let investigation = admitted
                 .and_then(|admitted| admitted.investigation.as_ref())

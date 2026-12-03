@@ -1,7 +1,7 @@
 //! Workspace-wide native ownership, shared by scans and the capture controller.
 use crate::{connection::Connections, store::Paths};
 use culprit_core::{
-    ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result,
+    ProviderCall, ProviderOperationObservation, ProviderReadDisposition, Result, Roster,
     telemetry::{CollectionStop, SourceAdmissionRoute, SourceShutdown},
 };
 use culprit_read::admission::{SourceAdmission, SourcePermit};
@@ -68,34 +68,30 @@ impl ObservedProvider<'_> {
     }
 }
 impl<'a> Connections<'a> {
-    pub(crate) async fn observed_provider_at_route(
+    pub(crate) async fn observed_provider_at_route_in(
         &self,
         route: &crate::connection::SavedRoute,
+        roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation(&route.name, None).await?;
-        match self.provider_at_route(route).await {
-            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation }),
-            Err(error) => operation.finish(Err(error), SourceShutdown::Quiescent).await,
-        }
+        operation.opened_provider(self.provider_at_route_in(route, roster).await).await
     }
 
-    pub(crate) async fn observed_provider(&self, name: &str) -> Result<ObservedProvider<'a>> {
+    pub(crate) async fn observed_provider_in(&self, name: &str, roster: &Roster) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation(name, None).await?;
-        match self.provider(name).await {
-            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation }),
-            Err(error) => operation.finish(Err(error), SourceShutdown::Quiescent).await,
-        }
+        operation.opened_provider(self.provider_in(name, roster).await).await
     }
     #[cfg(feature = "collector")]
     pub(crate) async fn observed_provider_admitted(
         &self,
         name: &str,
         admission: &culprit_collector::fleet::FleetSourceAdmission,
+        roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         admission.window.check_start()?;
         let operation = self.source_operation(name, Some(admission.window.start_before())).await?;
         let result = match admission.window.check_start() {
-            Ok(()) => self.provider_admitted(name, admission).await,
+            Ok(()) => self.provider_admitted_in(name, admission, roster).await,
             Err(error) => Err(error),
         };
         match result {
@@ -148,6 +144,14 @@ impl<'a> Connections<'a> {
         permit.begin()?;
         observation.admitted();
         Ok(SourceOperation { journal, permit, observation, native_started: false })
+    }
+}
+impl<'a> SourceOperation<'a> {
+    async fn opened_provider(self, result: Result<Box<dyn culprit_core::Provider>>) -> Result<ObservedProvider<'a>> {
+        match result {
+            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation: self }),
+            Err(error) => self.finish(Err(error), SourceShutdown::Quiescent).await,
+        }
     }
 }
 impl SourceOperation<'_> {

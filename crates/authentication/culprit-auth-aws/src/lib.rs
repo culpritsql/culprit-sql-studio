@@ -11,7 +11,7 @@ use culprit_auth::CommandRunner;
 pub use native::NativeAccessKeys;
 use std::sync::Arc;
 
-use culprit_core::{Engine, Error, ErrorCode, Result, aws_iam_host_allowed, t};
+use culprit_core::{Engine, Error, ErrorCode, Profile, ResolvedConnection, Result, aws_iam_host_allowed, t};
 
 /// Amazon's public CA bundle for RDS and Aurora endpoints (truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
 const RDS_CA_BUNDLE: &[u8] = include_bytes!("../certs/rds-global-bundle.pem");
@@ -90,12 +90,24 @@ impl AwsCli {
         user: &str,
         region: &str,
     ) -> Result<culprit_core::Secret> {
+        self.iam_token_for_profile(engine, host, port, user, region, engine.spec()).await
+    }
+
+    async fn iam_token_for_profile(
+        &self,
+        engine: Engine,
+        host: &str,
+        port: u16,
+        user: &str,
+        region: &str,
+        profile: &Profile,
+    ) -> Result<culprit_core::Secret> {
         if engine == Engine::Mssql {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_sql_server"))
                 .with_hint(t!("engine.aws.iam_sql_server_hint")));
         }
         if !matches!(engine, Engine::Postgres | Engine::Mysql) {
-            return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = engine.label())));
+            return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = profile.label())));
         }
         if !aws_iam_host_allowed(host) {
             return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.aws.iam_host_refused", host = host))
@@ -127,6 +139,50 @@ impl AwsCli {
         }
         Ok(token.into())
     }
+
+    pub async fn credential_in(&self, connection: ResolvedConnection<'_>) -> Result<culprit_auth::DatabaseCredential> {
+        let spec = connection.wire();
+        let engine = connection.engine();
+        self.database_token_for_profile(
+            culprit_auth::DatabaseTokenRequest {
+                engine: engine.id(),
+                host: &spec.host,
+                port: spec.port,
+                username: spec.user.as_deref(),
+                region: spec.option("region"),
+            },
+            engine.spec(),
+        )
+        .await
+    }
+
+    async fn database_token_for_profile(
+        &self,
+        request: culprit_auth::DatabaseTokenRequest<'_>,
+        profile: &Profile,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        let engine = request.engine;
+        let user = request
+            .username
+            .map(str::to_string)
+            .filter(|u| !u.is_empty())
+            .ok_or_else(|| Error::invalid(t!("engine.connection.iam_needs_user")))?;
+        let port = request.port.unwrap_or(match engine {
+            Engine::Yugabyte => {
+                return Err(Error::invalid(t!("engine.connection.iam_not_yugabyte")));
+            }
+            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
+            _ => profile.default_port().unwrap_or(0),
+        });
+        let region =
+            request.region.map(str::to_string).or_else(|| region_from_host(request.host)).ok_or_else(|| {
+                Error::invalid(t!("engine.connection.unknown_region"))
+                    .with_hint(t!("engine.connection.unknown_region_hint"))
+            })?;
+
+        let token = self.iam_token_for_profile(engine, request.host, port, &user, &region, profile).await?;
+        Ok(culprit_auth::DatabaseCredential { token, username: Some(user) })
+    }
 }
 
 #[async_trait::async_trait]
@@ -138,30 +194,8 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
         &self,
         request: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let engine = request.engine;
-        let user = request
-            .username
-            .map(str::to_string)
-            .filter(|u| !u.is_empty())
-            .ok_or_else(|| Error::invalid(t!("engine.connection.iam_needs_user")))?;
-        let port = request.port.unwrap_or(match engine {
-            Engine::Postgres => 5432,
-            Engine::Yugabyte => {
-                return Err(Error::invalid(t!("engine.connection.iam_not_yugabyte")));
-            }
-            Engine::Mysql => 3306,
-            Engine::Mssql => 1433,
-            Engine::Sqlite => 0,
-            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-        });
-        let region =
-            request.region.map(str::to_string).or_else(|| region_from_host(request.host)).ok_or_else(|| {
-                Error::invalid(t!("engine.connection.unknown_region"))
-                    .with_hint(t!("engine.connection.unknown_region_hint"))
-            })?;
-
-        let token = self.iam_token(engine, request.host, port, &user, &region).await?;
-        Ok(culprit_auth::DatabaseCredential { token, username: Some(user) })
+        let profile = request.engine.spec();
+        self.database_token_for_profile(request, profile).await
     }
 }
 

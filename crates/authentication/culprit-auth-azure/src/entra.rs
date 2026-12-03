@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use culprit_core::{ConnectionSpec, Engine, Error, ErrorCode, Result, entra_host_allowed, t};
+use culprit_core::{
+    ConnectionSpec, Engine, Error, ErrorCode, Profile, ResolvedConnection, Result,
+    connection::entra_host_allowed_for_suffixes, t,
+};
 use serde_json::Value;
 
 use crate::interactive_http::{self as http, OAuthStatus, Reply};
@@ -214,13 +217,33 @@ impl EntraAuth {
     ) -> Result<culprit_auth::DatabaseCredential> {
         self.token(engine, spec, secrets).await.map(|token| crate::database_credential(engine, token))
     }
+    pub async fn credential_in(
+        &self,
+        connection: ResolvedConnection<'_>,
+        secrets: &dyn SecretStore,
+    ) -> Result<culprit_auth::DatabaseCredential> {
+        let engine = connection.engine();
+        let token = self.token_for_profile(engine.id(), connection.wire(), secrets, engine.spec()).await?;
+        Ok(crate::database_credential(engine.id(), token))
+    }
+
     /// A token for `spec`'s host, refused unless the host is an Azure database host for that engine.
     pub async fn token(&self, engine: Engine, spec: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<Secret> {
+        self.token_for_profile(engine, spec, secrets, engine.spec()).await
+    }
+
+    async fn token_for_profile(
+        &self,
+        engine: Engine,
+        spec: &ConnectionSpec,
+        secrets: &dyn SecretStore,
+        profile: &Profile,
+    ) -> Result<Secret> {
         let host = spec.host.as_str();
-        if !entra_host_allowed(engine, host) {
+        if !entra_host_allowed_for_suffixes(host, profile.entra_allowed_host_suffixes()) {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
-                t!("engine.entra.host_refused", host = host, engine = engine.label()),
+                t!("engine.entra.host_refused", host = host, engine = profile.label()),
             )
             .with_hint(t!("engine.entra.host_refused_hint")));
         }

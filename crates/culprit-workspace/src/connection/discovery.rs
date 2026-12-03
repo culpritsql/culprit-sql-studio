@@ -13,13 +13,21 @@ pub(crate) struct ResolvedCloudTarget {
 
 /// Resolve authentication, default port, and verified TLS options for a cloud-discovered database without wildcards.
 pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedCloudTarget> {
+    resolve_cloud_target_in(d, d.engine.spec())
+}
+
+fn resolve_cloud_target_in(d: &DiscoveredDatabase, profile: &culprit_core::Profile) -> Result<ResolvedCloudTarget> {
     let mut options = std::collections::BTreeMap::new();
-    let default_port = d.engine.spec().default_port();
+    let default_port = profile.default_port();
     let (auth, user) = match d.cloud {
         discover::Cloud::Azure => match d.engine {
             Engine::Mssql => (AuthKind::Entra, None),
             Engine::Postgres | Engine::Mysql => {
-                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
+                let auth = if d.auth == AuthKind::Entra
+                    && culprit_core::connection::entra_host_allowed_for_suffixes(
+                        &d.host,
+                        profile.entra_allowed_host_suffixes(),
+                    ) {
                     AuthKind::Entra
                 } else {
                     AuthKind::Password
@@ -48,7 +56,7 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
             (auth, d.user.clone())
         }
     };
-    let security = d.engine.spec().connection_security().expect("supported discovery engines declare TLS");
+    let security = profile.connection_security().expect("supported discovery engines declare TLS");
     options.insert(security.mode_option, security.default_mode);
     if d.cloud == discover::Cloud::Aws {
         options.insert(security.ca_option, aws::RDS_CA.into());
@@ -56,8 +64,15 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
     Ok(ResolvedCloudTarget { auth, port: d.port.or(default_port), user, options })
 }
 
-fn prepare_discovered(d: &DiscoveredDatabase) -> Result<(StoredConnection, ConnectionReview)> {
-    let resolved = resolve_cloud_target(d)?;
+fn prepare_discovered_in(
+    d: &DiscoveredDatabase,
+    roster: Option<&Roster>,
+) -> Result<(StoredConnection, ConnectionReview)> {
+    let engine = roster.map(|roster| roster.require(&d.engine)).transpose()?;
+    let resolved = match engine {
+        Some(engine) => resolve_cloud_target_in(d, engine.spec())?,
+        None => resolve_cloud_target(d)?,
+    };
     let stored = StoredConnection {
         id: String::new(),
         engine: d.engine,
@@ -75,7 +90,11 @@ fn prepare_discovered(d: &DiscoveredDatabase) -> Result<(StoredConnection, Conne
         query_log: None,
         no_query_log: false,
     };
-    let mut review = ConnectionReview::from_preview(stored.engine, &stored.spec(), false, false);
+    let spec = stored.spec();
+    let mut review = match engine {
+        Some(engine) => ConnectionReview::from_preview_in(ResolvedConnection::open(&spec, engine)?, false, false),
+        None => ConnectionReview::from_preview(stored.engine, &spec, false, false),
+    };
     if d.port.is_none() {
         review.default_port = stored.port;
     }
@@ -86,34 +105,38 @@ impl Connections<'_> {
     /// Azure SQL and Azure Database for PostgreSQL / MySQL flexible-server databases the signed-in Azure CLI account can see,
     /// marked with the saved connection that already points at each.
     pub(crate) async fn discover_azure(&self, terms: &[String]) -> Result<DiscoveryResult> {
-        let mut found = self
-            .cloud
-            .discover(
-                discover::Cloud::Azure,
-                &culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: vec![] },
-            )
-            .await?;
-        self.mark_saved(&mut found.items)?;
-        Ok(found)
+        self.discover_with_roster(discover::Cloud::Azure, &[], terms, None).await
     }
 
     /// RDS instances and Aurora clusters the signed-in AWS CLI can see (all enabled regions when `regions` is empty).
     pub(crate) async fn discover_aws(&self, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
-        let mut found = self
-            .cloud
-            .discover(
-                discover::Cloud::Aws,
-                &culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: regions.to_vec() },
-            )
-            .await?;
-        self.mark_saved(&mut found.items)?;
+        self.discover_with_roster(discover::Cloud::Aws, regions, terms, None).await
+    }
+
+    async fn discover_with_roster(
+        &self,
+        cloud: discover::Cloud,
+        regions: &[String],
+        terms: &[String],
+        roster: Option<&Roster>,
+    ) -> Result<DiscoveryResult> {
+        let request = culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: regions.to_vec() };
+        let mut found = match roster {
+            Some(roster) => self.cloud.discover_in(cloud, &request, roster).await?,
+            None => self.cloud.discover(cloud, &request).await?,
+        };
+        if let Some(roster) = roster {
+            // Extension discovery retains its old contract. Authenticate its optional rows at this boundary.
+            found.items.retain(|row| roster.resolve(&row.engine).is_ok());
+        }
+        self.mark_saved(&mut found.items, roster)?;
         Ok(found)
     }
 
-    fn mark_saved(&self, found: &mut [DiscoveredDatabase]) -> Result<()> {
+    fn mark_saved(&self, found: &mut [DiscoveredDatabase], roster: Option<&Roster>) -> Result<()> {
         let saved = self.store.list()?;
         for d in found {
-            d.review = prepare_discovered(d).ok().map(|(_, review)| review);
+            d.review = prepare_discovered_in(d, roster).ok().map(|(_, review)| review);
             d.saved_as = saved
                 .iter()
                 .find(|(_, c)| {
@@ -130,9 +153,18 @@ impl Connections<'_> {
         preview: &PendingPreview<StoredConnection>,
         rows: &mut [DiscoveredDatabase],
     ) -> Result<()> {
+        self.publish_discoveries_in(preview, rows, None)
+    }
+
+    fn publish_discoveries_in(
+        &self,
+        preview: &PendingPreview<StoredConnection>,
+        rows: &mut [DiscoveredDatabase],
+        roster: Option<&Roster>,
+    ) -> Result<()> {
         preview.publish(rows, preview_changed, |row, id| {
             row.candidate_id = None;
-            let Ok((stored, review)) = prepare_discovered(row) else { return Ok(None) };
+            let Ok((stored, review)) = prepare_discovered_in(row, roster) else { return Ok(None) };
             row.review = Some(review);
             row.candidate_id = Some(id);
             Ok(Some(stored))
@@ -144,9 +176,18 @@ impl Connections<'_> {
         preview: &PendingPreview<StoredConnection>,
         choices: &[ImportSelection],
     ) -> Result<Vec<ConnectionInfo>> {
+        self.add_reviewed_discoveries_in(preview, choices, None)
+    }
+
+    fn add_reviewed_discoveries_in(
+        &self,
+        preview: &PendingPreview<StoredConnection>,
+        choices: &[ImportSelection],
+        roster: Option<&Roster>,
+    ) -> Result<Vec<ConnectionInfo>> {
         let ids = choices.iter().map(|choice| choice.candidate_id.as_str()).collect::<Vec<_>>();
         preview.select(&ids, preview_changed, |rows, retire| {
-            self.save_reviewed_rows(
+            self.save_reviewed_rows_in(
                 rows.into_iter()
                     .zip(choices)
                     .map(|(mut row, choice)| {
@@ -155,6 +196,7 @@ impl Connections<'_> {
                     })
                     .collect(),
                 retire,
+                roster,
             )
         })
     }
@@ -171,14 +213,53 @@ impl Connections<'_> {
         &self,
         items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
     ) -> Result<Vec<ConnectionInfo>> {
+        self.add_discoveries_in(items, None)
+    }
+
+    fn add_discoveries_in<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
+        roster: Option<&Roster>,
+    ) -> Result<Vec<ConnectionInfo>> {
         let rows = items
             .into_iter()
             .map(|candidate| {
-                let (stored, _) = prepare_discovered(candidate)?;
+                let (stored, _) = prepare_discovered_in(candidate, roster)?;
                 Ok((candidate.alias.clone(), stored))
             })
             .collect::<Result<Vec<_>>>()?;
-        self.save_reviewed_rows(rows, &mut || {})
+        self.save_reviewed_rows_in(rows, &mut || {}, roster)
+    }
+}
+
+impl crate::Workspace {
+    pub async fn discover_azure_in(&self, terms: &[String]) -> Result<DiscoveryResult> {
+        self.connection_service().discover_with_roster(discover::Cloud::Azure, &[], terms, Some(self.roster())).await
+    }
+
+    pub async fn discover_aws_in(&self, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
+        self.connection_service().discover_with_roster(discover::Cloud::Aws, regions, terms, Some(self.roster())).await
+    }
+
+    pub fn preview_discoveries_in(&self, mut result: DiscoveryResult) -> Result<DiscoveryResult> {
+        result.items.retain(|row| self.roster().resolve(&row.engine).is_ok());
+        self.connection_service().publish_discoveries_in(
+            &self.pending_discoveries,
+            &mut result.items,
+            Some(self.roster()),
+        )?;
+        Ok(result)
+    }
+
+    pub fn add_reviewed_discoveries_in(&self, items: &[ImportSelection]) -> Result<Vec<ConnectionInfo>> {
+        self.connection_service().add_reviewed_discoveries_in(&self.pending_discoveries, items, Some(self.roster()))
+    }
+
+    pub fn add_discoveries_in<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
+    ) -> Result<Vec<ConnectionInfo>> {
+        self.connection_service().add_discoveries_in(items, Some(self.roster()))
     }
 }
 
@@ -240,7 +321,7 @@ mod tests {
                     review: None,
                     candidate_id: None,
                 };
-                ws.connection_service().mark_saved(std::slice::from_mut(&mut candidate)).unwrap();
+                ws.connection_service().mark_saved(std::slice::from_mut(&mut candidate), Some(ws.roster())).unwrap();
                 let review = candidate.review.as_ref().unwrap();
                 assert_eq!(
                     review.tls_mode,

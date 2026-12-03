@@ -86,7 +86,8 @@ impl Enrollment {
     ) -> Result<()> {
         let connections = workspace.connection_service();
         let saved = connections.saved_route(&target.connection)?;
-        let registration = connections.connection_registration_at(&target.connection, &saved.stored)?;
+        let registration =
+            connections.connection_registration_at_in(&target.connection, &saved.stored, Some(workspace.roster()))?;
         let eligible = registration
             .telemetry_recipes()
             .iter()

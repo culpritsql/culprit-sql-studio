@@ -211,6 +211,10 @@ impl EngineAdmission {
     }
 
     pub(super) fn session(self, info: &ConnectionInfo, session: &str) -> ToolResult<()> {
-        validate_argument(info.engine.spec().validate_session_id(session))
+        self.session_in(info.engine.spec(), session)
+    }
+
+    pub(super) fn session_in(self, profile: &culprit_core::Profile, session: &str) -> ToolResult<()> {
+        validate_argument(profile.validate_session_id(session))
     }
 }
