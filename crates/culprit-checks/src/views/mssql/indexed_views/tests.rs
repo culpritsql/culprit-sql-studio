@@ -83,6 +83,51 @@ fn current() -> Snapshot {
     snapshot
 }
 #[test]
+fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
+    use std::sync::Arc;
+
+    struct AttachCatalog(MssqlIndexedViewCatalog);
+    impl crate::pipeline::Prepare for AttachCatalog {
+        fn name(&self) -> &str {
+            "fixture-indexed-views"
+        }
+
+        fn prepare_in(&self, snapshot: &mut Snapshot, _: culprit_core::EngineAccess) {
+            culprit_core::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone())));
+        }
+    }
+
+    let roster = culprit_core::builtin_roster();
+    let native = current();
+    let catalog = culprit_core::facts::mssql::indexed_views(&native).unwrap().clone();
+    let pipeline = crate::pipeline::Pipeline::builtin();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let report = pipeline.run_admitted(native, &roster, owner).unwrap();
+    assert_eq!(report.operational.indexed_views[0].observed_view_indexes, 1);
+
+    let mut foreign = crate::waits::snapshot_with(Engine::Postgres);
+    foreign.sources.retain(|source| source.source != source_id::INDEXES);
+    foreign.sources.push(outcome(SourceState::Collected));
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let expected = pipeline.run_admitted(foreign.clone(), &roster, owner).unwrap();
+    let callback = pipeline.clone().with_prepare(Arc::new(AttachCatalog(catalog.clone())));
+    let from_prepare = callback.run_admitted(foreign.clone(), &roster, owner).unwrap();
+    culprit_core::facts::mssql::set_indexed_views(&mut foreign, Some(Box::new(catalog)));
+    let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
+    for report in [from_input, from_prepare] {
+        assert!(report.operational.indexed_views.is_empty());
+        assert_eq!(
+            serde_json::to_value(&report.snapshot.sources).unwrap(),
+            serde_json::to_value(&expected.snapshot.sources).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&report.snapshot.notes).unwrap(),
+            serde_json::to_value(&expected.snapshot.notes).unwrap()
+        );
+    }
+}
+
+#[test]
 fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_without_table_advice() {
     let snapshot = current();
     let current = explain_snapshot(&snapshot).unwrap().unwrap();

@@ -86,27 +86,53 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
 #[tokio::test]
 async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_archives() {
     let pipeline = culprit_checks::Pipeline::builtin();
+    let mssql_roster = Roster::new([Engine::Mssql]).unwrap();
+    let postgres_roster = Roster::new([Engine::Postgres]).unwrap();
     let (source, rows) = test_support::backup_history_evidence(test_support::BackupHistoryCase::MsdbNative);
     let mssql = capture_selected(source, rows, 1, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
-    let backup = analyze_operational_original(
+    let backup = analyze_operational_original_in(
         &mssql.verified_original().unwrap(),
         &catalogs::CatalogContext::default(),
         &pipeline,
+        &mssql_roster,
+        mssql_roster.require(&Engine::Mssql).unwrap(),
     )
     .unwrap();
     let (source, rows) = test_support::settings_finding_evidence(test_support::SettingsFindingCase::Enabled);
     let postgres =
         capture_selected(source, rows, 2, "2020-01-01T12:00:00Z", &[EvidenceFamily::SettingObservations]).await;
-    let settings = analyze_settings_original(&postgres.verified_original().unwrap(), &pipeline).unwrap();
+    let settings = settings::analyze_settings_original_impl(
+        &postgres.verified_original().unwrap(),
+        &pipeline,
+        RetainedAccess::resolve(Some(&postgres_roster), Engine::Postgres).unwrap(),
+    )
+    .unwrap();
 
     let backup_posture = [(culprit_core::POSTURE_SOURCE, SourceState::Collected)];
-    for (report, engine, native, state, expected_extra) in [
-        (backup.report, Engine::Mssql, MSSQL_BACKUP_HISTORY_SOURCE, SourceState::Partial, backup_posture.as_slice()),
-        (settings.report, Engine::Postgres, source_id::SETTINGS, SourceState::Collected, &[]),
+    for (report, roster, engine, native, state, expected_extra) in [
+        (
+            backup.report,
+            &mssql_roster,
+            Engine::Mssql,
+            MSSQL_BACKUP_HISTORY_SOURCE,
+            SourceState::Partial,
+            backup_posture.as_slice(),
+        ),
+        (settings.report, &postgres_roster, Engine::Postgres, source_id::SETTINGS, SourceState::Collected, &[]),
     ] {
-        let snapshot = report.snapshot;
+        culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
+        let snapshot = &report.snapshot;
         assert_eq!(snapshot.server.engine, engine);
         assert_eq!(snapshot.source_outcome(native).unwrap().state, state);
+        for id in [
+            DATABASE_PROPERTIES_SOURCE,
+            INSTANCE_RESOURCES_SOURCE,
+            source_id::MEMORY_CLERKS,
+            source_id::PERFORMANCE_COUNTERS,
+            source_id::SUSPECT_PAGES,
+        ] {
+            assert_eq!(snapshot.source_outcome(id).unwrap().state, SourceState::Unavailable, "{id}");
+        }
         let extra: Vec<_> = snapshot
             .sources
             .iter()
@@ -114,6 +140,71 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             .map(|outcome| (outcome.source.as_str(), outcome.state))
             .collect();
         assert_eq!(extra, expected_extra, "{engine:?} archive sources beyond the historical placeholders");
+        let sections = &report.operational;
+        let owns_sections = engine == Engine::Mssql;
+        assert_eq!(sections.database_properties.is_some(), owns_sections);
+        assert_eq!(sections.memory_clerks.is_some(), owns_sections);
+        assert_eq!(sections.instance_resources.is_some(), owns_sections);
+        assert_eq!(!sections.performance_counters.is_empty(), owns_sections);
+        assert_eq!(sections.suspect_pages.is_some(), owns_sections);
+    }
+}
+
+#[tokio::test]
+async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states() {
+    use test_support::SuspectPageHistoryCase;
+    // Serialized OperationalReports captured with the parent composition at 143e52aa9.
+    for (index, (case, expected)) in [
+        (None, "96ebeb18e607efe12b42f746c53de590fcad7dd28f649b6f27d51ce6ef899598"),
+        (Some(SuspectPageHistoryCase::Denied), "a0743eeec5d8b304d93d6f117cb6367552a31f9c1ae40ea37765488dc272b355"),
+        (Some(SuspectPageHistoryCase::Empty), "7587252e5fa874481c20f873882618b4d2b42451b326b9ab63c5db6da9ffd06c"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (source, rows) =
+            test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
+        let archive = capture_selected(
+            source,
+            rows,
+            411 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let original = archive.verified_original().unwrap();
+        let roster = culprit_core::builtin_roster();
+        let owner = roster.require(&Engine::Mssql).unwrap();
+        let pipeline = culprit_checks::Pipeline::builtin();
+        let catalogs = catalogs::CatalogContext::default();
+        let policy = AnalysisPolicy {
+            analysis_key: "orders-retained-suspect-pages",
+            pipeline: &pipeline,
+            origin: AnalysisOrigin::RetainedInput,
+            catalogs: &catalogs,
+        };
+        let database = original.source().target.database().unwrap().clone();
+        let mut snapshot = snapshot(&original, database, None, false, &policy, Some(&roster));
+        if case.is_some() {
+            let raw = original.operational_read().unwrap();
+            let read = SuspectPageHistoryRead::from_source(
+                &raw.description,
+                &raw.observations.iter().collect::<Vec<_>>(),
+                raw.read_complete,
+            )
+            .unwrap();
+            let outcome =
+                snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SUSPECT_PAGES).unwrap();
+            outcome.state = read.source.state;
+            outcome.reason = None;
+            culprit_core::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
+        }
+        let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
+        culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let suspect_pages = report.operational.suspect_pages.as_ref().unwrap();
+        assert_eq!(suspect_pages.native_source.is_some(), case.is_some());
+        assert_eq!(suspect_pages.active_rows.as_deref(), (case == Some(SuspectPageHistoryCase::Empty)).then_some("0"));
+        assert_eq!(digest(&serde_json::to_vec(&report.operational).unwrap()), expected, "{case:?}");
     }
 }
 

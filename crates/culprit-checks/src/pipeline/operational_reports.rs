@@ -13,10 +13,27 @@ use super::{
     mysql::{explained_session_memory, galera, group_replication},
     replication, statement_work, wait_counters,
 };
-use culprit_core::{OperationalReports, Snapshot};
+use culprit_core::{EngineId, EngineOwners, OperationalReports, Snapshot};
 
-pub(super) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -> OperationalReports {
-    OperationalReports {
+fn compose<R: EngineOwners<EngineId> + Default>(engine: EngineId, explain: impl FnOnce() -> R) -> R {
+    if R::FIXED_OWNER.is_none_or(|owner| owner == engine) { explain() } else { R::default() }
+}
+
+pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
+    let engine = snapshot.server.engine;
+    macro_rules! reports {
+        ($($field:ident: $explain:expr),+ $(,)?) => {
+            OperationalReports {
+                $($field: compose(engine, || $explain)),+,
+                // These reports describe independently scoped recorded originals. The snapshot
+                // walk admits those owners before composition, separately from the scan root.
+                group_replication: group_replication::explain(snapshot),
+                galera: galera::explain(snapshot),
+            }
+        };
+    }
+
+    reports! {
         memory_failures: explained_memory_failures(snapshot),
         native_failures: explained_native_failures(snapshot),
         request_memory: explained_request_memory(snapshot),
@@ -39,8 +56,6 @@ pub(super) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -
         tempdb_metadata_memory: tempdb_metadata_memory::explain(snapshot),
         managed_instance_resources: managed_instance_resources::explain(snapshot),
         table_memory: table_memory::explain(snapshot),
-        group_replication: group_replication::explain(snapshot),
-        galera: galera::explain(snapshot),
         full_text_populations: full_text_populations::explain(snapshot),
         change_capture: change_capture::explain(snapshot),
         database_properties: database_properties::explain(snapshot),
@@ -60,5 +75,115 @@ pub(super) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -
         runtime_fragments: query_runtime_fragments::explain(snapshot),
         completed_spills: completed_spills::explain(snapshot),
         cleanup: cleanup::explain(snapshot),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{Engine, Roster, SourceOutcome, SourceState, builtin_roster, source_id, telemetry};
+
+    fn snapshot_with_placeholders(engine: Engine) -> Snapshot {
+        let mut snapshot = crate::waits::snapshot_with(engine);
+        snapshot.sources.extend(
+            [
+                telemetry::INSTANCE_RESOURCES_SOURCE,
+                source_id::PERFORMANCE_COUNTERS,
+                source_id::MEMORY_CLERKS,
+                telemetry::DATABASE_PROPERTIES_SOURCE,
+                source_id::SUSPECT_PAGES,
+            ]
+            .into_iter()
+            .map(|source| SourceOutcome {
+                source: source.into(),
+                state: SourceState::Unavailable,
+                reason: None,
+            }),
+        );
+        snapshot
+    }
+
+    #[test]
+    fn foreign_source_placeholders_do_not_compose_owned_reports() {
+        let full = builtin_roster();
+        let owner = full.require(&Engine::Postgres).unwrap();
+        let narrow = Roster::new([owner.id()]).unwrap();
+        let snapshot = snapshot_with_placeholders(Engine::Postgres);
+        for roster in [&full, &narrow] {
+            let owner = roster.require(&Engine::Postgres).unwrap();
+            let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
+            let reports = report.operational;
+            assert!(reports.instance_resources.is_none());
+            assert!(reports.performance_counters.is_empty());
+            assert!(reports.memory_clerks.is_none());
+            assert!(reports.database_properties.is_none());
+            assert!(reports.suspect_pages.is_none());
+        }
+    }
+
+    #[test]
+    fn independent_replication_originals_use_their_own_owner() {
+        use telemetry::RecordedOperationalRead;
+
+        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        culprit_core::facts::mysql::set_galera(
+            &mut snapshot,
+            vec![RecordedOperationalRead::Unavailable {
+                reason: culprit_core::message!("view.galera.sharing_withheld"),
+            }],
+        );
+        culprit_core::facts::mysql::set_group_replication(
+            &mut snapshot,
+            vec![RecordedOperationalRead::Unavailable {
+                reason: culprit_core::message!("view.group_replication.sharing_withheld"),
+            }],
+        );
+        let both = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+        let pipeline = super::super::Pipeline::builtin();
+        let report = pipeline.run_admitted(snapshot.clone(), &both, both.require(&Engine::Postgres).unwrap()).unwrap();
+        assert_eq!(report.galera.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
+        assert_eq!(report.group_replication.as_ref().unwrap()[0].sources[0].state, SourceState::Unavailable);
+
+        let narrow = Roster::new([Engine::Postgres]).unwrap();
+        let error = pipeline.run_admitted(snapshot, &narrow, narrow.require(&Engine::Postgres).unwrap()).unwrap_err();
+        let excluded = narrow.require(&Engine::Mysql).unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded).unwrap());
+    }
+
+    #[test]
+    fn owned_source_placeholders_keep_their_unavailable_reports_byte_for_byte() {
+        let full = builtin_roster();
+        let owner = full.require(&Engine::Mssql).unwrap();
+        let narrow = Roster::new([owner.id()]).unwrap();
+        let engine = owner.id();
+        let snapshot = snapshot_with_placeholders(engine);
+        let mut raw = snapshot.clone();
+        let unavailable = (
+            instance_resources::explain(&mut raw).unwrap(),
+            performance_counters::explain(&mut raw, engine),
+            memory_clerks::explain(&mut raw).unwrap(),
+            database_properties::explain(&mut raw).unwrap(),
+            suspect_pages::explain(&mut raw).unwrap(),
+        );
+        assert_eq!(unavailable.0.source_state, SourceState::Unavailable);
+        assert_eq!(unavailable.1.len(), 1);
+        assert_eq!(unavailable.1[0].source_state, Some(SourceState::Unavailable));
+        assert_eq!(unavailable.2.source_state, Some(SourceState::Unavailable));
+        assert_eq!(unavailable.3.source_state, Some(SourceState::Unavailable));
+        assert_eq!(unavailable.4.source_state, Some(SourceState::Unavailable));
+        let expected = serde_json::to_vec(&unavailable).unwrap();
+        for roster in [&full, &narrow] {
+            let owner = roster.require(&engine).unwrap();
+            let report = super::super::Pipeline::builtin().run_admitted(snapshot.clone(), roster, owner).unwrap();
+            let reports = report.operational;
+            let actual = (
+                reports.instance_resources.unwrap(),
+                reports.performance_counters,
+                reports.memory_clerks.unwrap(),
+                reports.database_properties.unwrap(),
+                reports.suspect_pages.unwrap(),
+            );
+            assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+        }
     }
 }

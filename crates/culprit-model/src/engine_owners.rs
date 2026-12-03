@@ -23,6 +23,9 @@ pub enum OwnerWalkError {
 pub type OwnerWalkResult<T = ()> = Result<T, OwnerWalkError>;
 
 pub trait EngineOwners<Id> {
+    /// The fixed owner declared by this type, if it has one independently of the value.
+    const FIXED_OWNER: Option<Id> = None;
+
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult;
 }
 
@@ -127,6 +130,8 @@ leaves!(
 macro_rules! transparent {
     ($($container:ty),+ $(,)?) => {$(
         impl<Id, T: EngineOwners<Id> + ?Sized> EngineOwners<Id> for $container {
+            const FIXED_OWNER: Option<Id> = T::FIXED_OWNER;
+
             fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult {
                 (**self).visit_engine_owners(visitor)
             }
@@ -149,6 +154,8 @@ impl<Id, T> EngineOwners<Id> for PhantomData<T> {
 }
 
 impl<Id, T: EngineOwners<Id>> EngineOwners<Id> for Option<T> {
+    const FIXED_OWNER: Option<Id> = T::FIXED_OWNER;
+
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult {
         if let Some(value) = self {
             value.visit_engine_owners(visitor)?;
@@ -182,6 +189,8 @@ impl<Id, T: EngineOwners<Id>, const N: usize> EngineOwners<Id> for [T; N] {
 }
 
 impl<Id, T: EngineOwners<Id>> EngineOwners<Id> for Vec<T> {
+    const FIXED_OWNER: Option<Id> = T::FIXED_OWNER;
+
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult {
         self.as_slice().visit_engine_owners(visitor)
     }

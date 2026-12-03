@@ -30,6 +30,7 @@ pub struct MemoryClerkEntry {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct MemoryClerkReport {
     /// A read interval is not a per-group timestamp or an allocation lifetime.
     pub context: Option<ObservationReadContext>,

@@ -25,6 +25,7 @@ pub struct InstanceResourceGroup {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct InstanceResourceReport {
     /// Two independently visible native node populations, never merged with scheduler or aggregate clocks.
     pub numa_nodes: Option<Box<NumaNodeReport>>,

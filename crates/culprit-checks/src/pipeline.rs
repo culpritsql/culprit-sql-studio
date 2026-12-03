@@ -359,7 +359,7 @@ impl Pipeline {
             provenance.pipeline.checks = check_ids();
         }
         let provenance = Some(provenance);
-        let operational = operational_reports::explain(&mut snapshot, engine.id());
+        let operational = operational_reports::explain(&mut snapshot);
         let mut findings = Vec::new();
         let mut locked = Vec::new();
         let mut assessments = Vec::new();
@@ -479,6 +479,9 @@ fn explained_native_failures(snapshot: &mut Snapshot) -> Option<culprit_core::Re
     let source_id = crate::views::native_failures::primary_source(captured)?.to_string();
     let source = snapshot.sources.iter().find(|source| source.source == source_id);
     let result = crate::native_failures::explain(captured, source);
+    if result.is_err() && captured.engine() != snapshot.server.engine {
+        return None;
+    }
     admit_explanation(snapshot, source_id, culprit_core::message!("view.native_failures.invalid_capture"), result)
 }
 
@@ -497,7 +500,7 @@ fn explained_request_memory(snapshot: &mut Snapshot) -> Option<culprit_core::Mem
         Err(culprit_core::Error::invalid(culprit_core::t!("view.request_memory.invalid_capture")))
     };
     let source_id = captured.source.clone();
-    admit_explanation(snapshot, source_id, culprit_core::message!("view.request_memory.invalid_capture"), result)
+    mssql::admit_explanation(snapshot, source_id, culprit_core::message!("view.request_memory.invalid_capture"), result)
 }
 
 pub(crate) fn admit_explanation<R>(

@@ -119,13 +119,18 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
 
     let validate = options.validate.map(|validate| quote!(#validate(self, __visitor)?;));
     let walk = quote!(#validate #walk);
+    let fixed_owner = options
+        .fixed
+        .map(|fixed| quote!(const FIXED_OWNER: ::core::option::Option<#id> = ::core::option::Option::Some(#fixed);));
     let owner = options
         .owner
         .map(|owner| quote!(#owner(self)))
-        .or_else(|| options.fixed.map(|fixed| quote!(::core::option::Option::Some(#fixed))));
+        .or_else(|| fixed_owner.as_ref().map(|_| quote!(<Self as #api::EngineOwners<#id>>::FIXED_OWNER)));
     let body = if let Some(owner) = owner { quote!(__visitor.in_owner(#owner, |__visitor| { #walk })) } else { walk };
     Ok(quote! {
         impl #impl_generics #api::EngineOwners<#id> for #name #type_generics #where_clause {
+            #fixed_owner
+
             fn visit_engine_owners(&self, __visitor: &mut #api::OwnerVisitor<'_, #id>) -> #api::OwnerWalkResult {
                 __visitor.descend(|__visitor| { #body })
             }

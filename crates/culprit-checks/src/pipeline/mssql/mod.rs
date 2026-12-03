@@ -1,6 +1,22 @@
 //! SQL Server and Azure SQL operational report preparation.
 
-pub(super) use super::{Snapshot, admit_explanation, recorded_operational};
+pub(super) use super::{Snapshot, recorded_operational};
+
+fn owns_snapshot(snapshot: &Snapshot) -> bool {
+    snapshot.server.engine == culprit_core::Engine::Mssql
+}
+
+pub(super) fn admit_explanation<R>(
+    snapshot: &mut Snapshot,
+    source: String,
+    message: culprit_core::i18n::Message,
+    result: culprit_core::Result<R>,
+) -> Option<R> {
+    if result.is_err() && !owns_snapshot(snapshot) {
+        return None;
+    }
+    super::admit_explanation(snapshot, source, message, result)
+}
 
 pub(crate) mod change_capture;
 pub(crate) mod cleanup;
