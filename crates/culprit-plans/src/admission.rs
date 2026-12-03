@@ -93,8 +93,16 @@ impl<'a> PlanRoster<'a> {
         text: &str,
         observe: impl FnMut(PlanReadStep, PlanPolicy),
     ) -> Result<Plan, PlanReadError> {
-        crate::decode_admitted_portable(text, crate::PortableInput::Wire, None, self, observe, |error| error)
-            .map(|(plan, _)| plan)
+        self.decode_preflighted(crate::PortablePlan::from_wire(text)?, observe)
+    }
+
+    /// Admit and decode one operand after the caller has checked its whole request's structure.
+    pub fn decode_preflighted(
+        &self,
+        envelope: crate::PortablePlan<'_>,
+        observe: impl FnMut(PlanReadStep, PlanPolicy),
+    ) -> Result<Plan, PlanReadError> {
+        crate::decode_preflighted_portable(envelope, None, self, observe, |error| error).map(|(plan, _)| plan)
     }
 
     pub fn new(roster: &'a Roster, installed: &'a [PlanFormat]) -> Self {
@@ -305,6 +313,40 @@ mod tests {
         {
             let error = parser.parse(&malformed, None, |step, _| panic!("unexpected {step:?}")).unwrap_err();
             assert!(matches!(error, PlanReadError::Invalid(_)));
+        }
+    }
+
+    #[test]
+    fn portable_members_refuse_identically_before_membership_and_codec() {
+        let full = culprit_core::builtin_roster();
+        let excluded = Roster::new([Engine::Sqlite]).unwrap();
+        let owner = full.require(&Engine::Postgres).unwrap();
+        let plan = crate::parse_plan(POSTGRES_PLAN).unwrap();
+        let wire = serde_json::to_string(&plan).unwrap();
+        let mut missing_id = serde_json::to_value(&plan).unwrap();
+        missing_id["root"].as_object_mut().unwrap().remove("id");
+        for (case, input) in [
+            ("node operator", wire.replace("\"op\":\"Seq Scan\"", "\"op\":17")),
+            ("required node id", missing_id.to_string()),
+            ("kind tag", wire.replace("\"kind\":\"estimated\"", "\"kind\":\"invalid\"")),
+            ("repeated member", wire.replace("\"id\":0", "\"id\":0,\"id\":1")),
+            ("root shape", wire.replace("\"root\":{", "\"root\":null,\"unused\":{")),
+        ] {
+            assert_ne!(input, wire, "{case}");
+            let expected = crate::parse_plan(&input).unwrap_err();
+            let expected = serde_json::to_value(expected).unwrap();
+            let mut wire_error = None;
+            for (roster, codecs) in [(&full, BUILTIN_PLAN_FORMATS), (&excluded, BUILTIN_PLAN_FORMATS), (&full, &[][..])]
+            {
+                let reader = PlanRoster::new(roster, codecs);
+                let error = reader.parse_retained(&input, owner, |step, _| panic!("entered {step:?}")).unwrap_err();
+                assert!(matches!(error, PlanReadError::Invalid(_)), "{case}: {error:?}");
+                assert_eq!(serde_json::to_value(error.into_error()).unwrap(), expected, "{case}");
+                let error = reader.decode_portable(&input, |step, _| panic!("entered {step:?}")).unwrap_err();
+                assert!(matches!(error, PlanReadError::Invalid(_)), "{case}: {error:?}");
+                let error = serde_json::to_value(error.into_error()).unwrap();
+                assert_eq!(wire_error.get_or_insert_with(|| error.clone()), &error, "{case}");
+            }
         }
     }
 

@@ -24,6 +24,8 @@ pub use mssql::events::{parse_xel_batch as parse_xel_events, parse_xml_batch as 
 pub mod clickhouse;
 pub mod export;
 mod ingress_shape;
+mod portable_shape;
+pub use portable_shape::PortablePlan;
 pub mod insights;
 pub mod mssql;
 pub mod mysql;
@@ -664,49 +666,6 @@ fn mysql_tree(text: &str) -> Result<Plan> {
     Ok(plan)
 }
 
-fn portable_plan_owner(value: &Value) -> Option<&str> {
-    let object = value.as_object()?;
-    let owner = object.get("engine")?.as_str()?;
-    if !object.get("root").is_some_and(Value::is_object)
-        || !object.get("total_cost").is_some_and(Value::is_number)
-        || object.get("kind").is_some_and(|kind| !kind.is_string())
-        || ["warnings", "index_hints"].iter().any(|field| object.get(*field).is_some_and(|v| !v.is_array()))
-        || ["props", "facts"].iter().any(|field| object.get(*field).is_some_and(|v| !v.is_object()))
-        || ["statement", "raw"]
-            .iter()
-            .any(|field| object.get(*field).is_some_and(|value| !(value.is_null() || value.is_string())))
-    {
-        return None;
-    }
-    Some(owner)
-}
-
-fn carries_showplan_native_facts(value: &Value) -> bool {
-    fn present(value: &Value, path: &str) -> bool {
-        value.pointer(path).is_some_and(|fact| !fact.is_null())
-    }
-
-    fn has_native_node_fact(node: &Value) -> bool {
-        // The untyped decoder already bounded JSON nesting.
-        present(node, "/runtime/page_server_io")
-            || present(node, "/facts/scan_completion")
-            || matches!(
-                node.pointer("/facts/relational_input/kind").and_then(Value::as_str),
-                Some("table-valued-parameter" | "local-table-variable")
-            )
-            || node
-                .get("children")
-                .and_then(Value::as_array)
-                .is_some_and(|children| children.iter().any(has_native_node_fact))
-    }
-
-    // These are the Showplan fields whose deserializers validate or discard native evidence.
-    // The full typed owner walk still checks the surviving facts and their containing records.
-    present(value, "/facts/current_type_schema")
-        || present(value, "/facts/memory_grant_feedback")
-        || value.get("root").is_some_and(has_native_node_fact)
-}
-
 fn require_codec_owner(plan: &Plan, policy: PlanPolicy) -> Result<()> {
     if plan.engine != policy.id() {
         return Err(source_engine_mismatch());
@@ -748,28 +707,26 @@ fn decode_admitted_portable(
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
     unreadable: impl Fn(Error) -> Error,
 ) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
-    if text.len() > MAX_PLAN_BYTES {
-        return Err(too_large(text.len()).into());
-    }
-    let envelope: Value = decode_saved_json(text, input, || {}).map_err(&unreadable)?;
-    let tag = portable_plan_owner(&envelope).ok_or_else(|| unreadable(input.error(message!("plans.parse.data"))))?;
-    input
-        .require_operator_depth(&envelope["root"], |node| {
-            node.get("children").and_then(Value::as_array).map_or(&[], Vec::as_slice)
-        })
-        .map_err(&unreadable)?;
+    let envelope = PortablePlan::read(text, input).map_err(&unreadable)?;
+    decode_preflighted_portable(envelope, expected, roster, &mut observe, unreadable)
+}
+
+fn decode_preflighted_portable(
+    envelope: PortablePlan<'_>,
+    expected: Option<Engine>,
+    roster: &PlanRoster<'_>,
+    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
+    unreadable: impl Fn(Error) -> Error,
+) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
+    let tag = envelope.tag();
     if expected.is_some_and(|id| tag != culprit_core::wire_name(&id)) {
         return Err(source_engine_mismatch().into());
     }
     let policy = roster.resolve_tag(tag)?;
     roster.require_parser(policy, PlanFormat::Culprit)?;
-    view::require_showplan_fact_owner(policy.id(), carries_showplan_native_facts(&envelope))?;
-    drop(envelope);
-    let plan = decode_saved_json(text, input, || observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
+    view::require_showplan_fact_owner(policy.id(), envelope.has_showplan_native_facts())?;
+    let plan = envelope.decode(|| observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
     require_codec_owner(&plan, policy)?;
-    if matches!(input, PortableInput::Text { .. }) && plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
-        return Err(unreadable(culprit_core::plan::too_deep()).into());
-    }
     roster.open(&plan)?;
     Ok((plan, policy))
 }
