@@ -215,3 +215,39 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
         Engine::Clickhouse => &super::clickhouse::ClickHouse,
     }
 }
+
+impl super::ResolvedEngine {
+    #[cfg(feature = "telemetry")]
+    pub fn commit_wait_stage(self, native_wait: &str) -> Option<crate::CommitPipelineStage> {
+        native_spec(self.id()).commit_wait_stage(native_wait)
+    }
+
+    pub fn requires_local_catalog_owner_without_incarnation(self) -> bool {
+        native_spec(self.id()).requires_local_catalog_owner_without_incarnation()
+    }
+
+    pub fn shares_cluster_catalog_across_nodes(self) -> bool {
+        native_spec(self.id()).shares_cluster_catalog_across_nodes()
+    }
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admitted_native_queries_keep_the_recorded_policy() {
+        let roster = super::super::builtin_roster();
+        for owner in roster.engines() {
+            let saved = native_spec(owner.id());
+            assert_eq!(
+                owner.requires_local_catalog_owner_without_incarnation(),
+                saved.requires_local_catalog_owner_without_incarnation()
+            );
+            assert_eq!(owner.shares_cluster_catalog_across_nodes(), saved.shares_cluster_catalog_across_nodes());
+            for wait in ["WRITELOG", "WALSync", "unknown"] {
+                assert_eq!(owner.commit_wait_stage(wait), saved.commit_wait_stage(wait));
+            }
+        }
+    }
+}
