@@ -31,7 +31,7 @@ impl Provider for FixtureProvider {
         Engine::Postgres
     }
     fn source_shutdown(&self) -> SourceShutdown {
-        if self.state.mode.load(Ordering::Acquire) == 2 {
+        if matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
@@ -50,7 +50,8 @@ impl Provider for FixtureProvider {
             self.state.entered.notify_one();
             std::future::pending::<()>().await;
         }
-        let failed = self.state.mode.load(Ordering::Acquire) > 0;
+        let mode = self.state.mode.load(Ordering::Acquire);
+        let failed = (1..=4).contains(&mode);
         metrics.finish(
             template.as_deref(),
             std::time::Duration::from_millis(1),
@@ -63,7 +64,16 @@ impl Provider for FixtureProvider {
             return Err(failure());
         }
         let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-        Ok(snapshot.server)
+        let mut server = snapshot.server;
+        if mode >= 5 {
+            server.engine = Engine::Mysql;
+            server.product = "Unowned server marker".into();
+        }
+        if mode == 7 {
+            let path = self.state.fail_finalization.lock().unwrap().take().unwrap();
+            std::fs::create_dir(path).unwrap();
+        }
+        Ok(server)
     }
     async fn snapshot(&self, name: &str, _: &SnapshotOptions) -> Result<Snapshot> {
         self.probe().await?;
@@ -140,6 +150,73 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     assert!(ws.connections().unwrap().is_empty());
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(project_probe_attempt(attempt).require_connected().is_ok());
+}
+
+#[tokio::test]
+async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes() {
+    let mut replies = Vec::new();
+    for roster in [Arc::new(culprit_core::builtin_roster()), Arc::new(Roster::new([Engine::Postgres]).unwrap())] {
+        for mode in [5, 6, 7] {
+            let home = tempfile::tempdir().unwrap();
+            let state = Arc::new(State::default());
+            state.mode.store(mode, Ordering::Release);
+            let mut ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
+            ws.roster = roster.clone();
+            if mode == 7 {
+                *state.fail_finalization.lock().unwrap() = Some(ws.collection_admission_path().join(".state.json.new"));
+            }
+            let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+            let operation = owner.operation().unwrap();
+            let result = ws.test_connection_in(&input(), operation).await;
+            let acquisition = result.as_ref().unwrap().acquisition().unwrap().clone();
+            let attempt = owner.finish_call(result);
+            let finalization = attempt.finalization().as_ref().err().cloned();
+            assert!(acquisition.original_failure.is_none(), "native receipt records actual original success");
+            assert_eq!(
+                serde_json::to_value(attempt.acquisition()).unwrap(),
+                serde_json::to_value(acquisition).unwrap()
+            );
+            let reply = project_probe_attempt_in(attempt, ws.roster());
+            let expected = culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source"));
+            let observed = reply.map(|reply| {
+                let wire = serde_json::to_string(&reply).unwrap();
+                let connect_error = reply.require_connected().err().map(|error| error.message.clone());
+                let (outcome, original) = match reply.outcome {
+                    ProbeOutcome::Failed { error } => ("failed", Some(error.message)),
+                    ProbeOutcome::NativeWorkUnconfirmed { original, .. } => ("unconfirmed", original_failure(original)),
+                    ProbeOutcome::FinalizationFailed { original, .. } => ("finalization", original_failure(original)),
+                    ProbeOutcome::Connected { .. } => ("connected", None),
+                };
+                (outcome, original, connect_error, wire.contains("Unowned server marker"))
+            });
+            let expected_outcome = match (mode, finalization.as_ref()) {
+                (6, _) => "unconfirmed",
+                (_, Some(_)) => "finalization",
+                _ => "failed",
+            };
+            replies.push((
+                observed.ok(),
+                (
+                    expected_outcome,
+                    Some(expected.message.clone()),
+                    Some(finalization.map_or(expected.message, |error| error.message)),
+                    false,
+                ),
+            ));
+            assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+            assert!(ws.connections().unwrap().is_empty());
+        }
+    }
+    for (actual, expected) in replies {
+        assert_eq!(actual, Some(expected));
+    }
+}
+
+fn original_failure(original: OriginalProbeResult) -> Option<String> {
+    match original {
+        OriginalProbeResult::Failed { error } => Some(error.message),
+        _ => None,
+    }
 }
 
 #[tokio::test]

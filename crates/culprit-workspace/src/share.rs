@@ -145,6 +145,7 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
+        // By name until query_plan_on takes a captured route and selected report.
         let (plan, policy) = self.execution_service().query_plan_at_in(name, query_id, plan_id, report_id).await?;
         let view = PlanView::open(&plan, policy)?;
         let title = match plan_id {

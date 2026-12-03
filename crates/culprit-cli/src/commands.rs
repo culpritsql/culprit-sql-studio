@@ -11,10 +11,9 @@ use crate::{
 };
 
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    let info = ws.connection(connection)?;
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let result = ws.probe_in(connection, observation.operation()?).await;
-    let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
+    let (info, call) = ws.probe_connection_in(connection, observation.operation()?).await?;
+    let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(Ok(call)), ws.roster())?;
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {

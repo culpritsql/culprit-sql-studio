@@ -327,7 +327,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             let server = attempt
                 .as_ref()
                 .and_then(|attempt| attempt.require_connected().ok())
-                .map(|server| ResolvedServer::open(server, ws.roster().require(&server.engine)?))
+                .map(|server| ResolvedServer::open(server, owner))
                 .transpose()?;
             out.connection_added(&info, owner, server, attempt.as_ref().map(|attempt| &attempt.acquisition), &warnings);
             if let Some(attempt) = &attempt {

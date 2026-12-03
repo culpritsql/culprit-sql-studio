@@ -4,6 +4,24 @@ use culprit_core::{
     ProviderAttempt, ProviderReadDisposition, Roster, ServerInfo,
 };
 
+/// Keep the native receipt and finalization while withholding a server that does not own this route.
+pub(crate) fn bind_probe_owner(
+    call: culprit_core::ProviderCall<ServerInfo>,
+    expected: Option<culprit_core::Engine>,
+    current: culprit_core::Result<()>,
+) -> culprit_core::ProviderCall<ServerInfo> {
+    let (original, finalization, acquisition) = call.into_parts();
+    let result = original.expect("a probe always records its native result");
+    let result = current.and(result).and_then(|server| {
+        if Some(server.engine) == expected {
+            Ok(server)
+        } else {
+            Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")))
+        }
+    });
+    culprit_core::ProviderCall::completed(result, finalization, acquisition)
+}
+
 pub fn explain_provider_acquisition(summary: &ProviderAcquisitionSummary) -> ProviderAcquisitionReport {
     culprit_checks::provider_acquisition::explain(summary)
 }

@@ -161,8 +161,8 @@ pub fn plan_discovered_inventory_in(
     options: &OnboardingOptions,
     roster: &Roster,
 ) -> Result<OnboardingPlan> {
-    require_complete_discovery(result)?;
     validate_onboarding_options(options)?;
+    require_complete_discovery(result)?;
     let candidates = candidates_from_discovery_with_roster(result, Some(roster))?;
     plan_inventory_in(&candidates, options, roster)
 }
@@ -721,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn scoped_inventory_checks_incomplete_discovery_then_options_before_resolving_rows() {
+    fn scoped_inventory_checks_options_before_incomplete_discovery_or_excluded_rows() {
         let discovery = sample_discovery();
         let incomplete = DiscoveryResult { has_more: true, ..sample_discovery() };
         for options in [
@@ -729,12 +729,9 @@ mod tests {
             OnboardingOptions { shard_prefix: "Bad prefix".into(), ..Default::default() },
         ] {
             for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
-                for (discovery, key) in [
-                    (&incomplete, t!("onboarding.discovery_incomplete")),
-                    (&discovery, t!("onboarding.invalid_options")),
-                ] {
+                for discovery in [&incomplete, &discovery] {
                     let actual = plan_discovered_inventory_in(discovery, &options, &roster).unwrap_err();
-                    assert_eq!(actual.message, key);
+                    assert_eq!(actual.message, t!("onboarding.invalid_options"));
                     assert!(actual.hint.is_none());
                 }
             }
