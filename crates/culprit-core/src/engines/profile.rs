@@ -1002,3 +1002,31 @@ pub(crate) fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[
     all.extend(args.iter().cloned());
     i18n::t(key, &all)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Engine;
+
+    #[test]
+    fn connection_option_tables_pin_every_accepted_key() {
+        for engine in Engine::ALL {
+            let expected: &[(&str, &str)] = match engine {
+                Engine::Clickhouse => &[
+                    ("culpritendpoints", "culprit_endpoints"),
+                    ("sslca", "sslrootcert"),
+                    ("sslmode", "sslmode"),
+                    ("sslrootcert", "sslrootcert"),
+                ],
+                Engine::Postgres => &[("culpritaggregatefreshness", "culprit_aggregate_freshness")],
+                Engine::Mssql | Engine::Mysql | Engine::Sqlite | Engine::Yugabyte => &[],
+            };
+            let profile = engine.spec();
+            let mut actual = profile.connection.connection_options.to_vec();
+            actual.sort_unstable();
+            assert_eq!(actual, expected, "{engine}: connection option table");
+            for &(key, target) in expected {
+                assert_eq!(profile.connection_option(key), Some(target), "{engine}: connection option {key}");
+            }
+        }
+    }
+}

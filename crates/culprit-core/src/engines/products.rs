@@ -191,6 +191,175 @@ mod tests {
     }
 
     #[test]
+    fn product_descriptors_pin_all_builtin_rows() {
+        for engine in Engine::ALL {
+            let expected: &[ProductDescriptor] = match engine {
+                Engine::Clickhouse => &[ProductDescriptor {
+                    id: "clickhouse",
+                    label: "ClickHouse",
+                    plan_format: "core.engines.clickhouse.plan_format",
+                    prefix: None,
+                    wait_history_override: None,
+                    index_visibility: None,
+                    allows_set_persist: false,
+                    sequence_advice: None,
+                    histogram: None,
+                    slow_log_table_lock_time_counts_run: false,
+                    has_userstat_index_counters: false,
+                }],
+                Engine::Mssql => &[ProductDescriptor {
+                    id: "mssql",
+                    label: "SQL Server",
+                    plan_format: "core.engines.mssql.plan_format",
+                    prefix: None,
+                    wait_history_override: None,
+                    index_visibility: None,
+                    allows_set_persist: false,
+                    sequence_advice: None,
+                    histogram: None,
+                    slow_log_table_lock_time_counts_run: false,
+                    has_userstat_index_counters: false,
+                }],
+                Engine::Mysql => &[
+                    ProductDescriptor {
+                        id: "mysql",
+                        label: "MySQL",
+                        plan_format: "core.engines.mysql.plan_format",
+                        prefix: None,
+                        wait_history_override: None,
+                        index_visibility: Some(IndexVisibility::Invisible),
+                        allows_set_persist: true,
+                        sequence_advice: Some(TextSpec {
+                            key: crate::catalog_key!("check.chatty_query.sequence.mysql"),
+                            args: &[],
+                        }),
+                        histogram: Some(HistogramStrategy::AnalyzeUpdateHistogram),
+                        slow_log_table_lock_time_counts_run: false,
+                        has_userstat_index_counters: false,
+                    },
+                    ProductDescriptor {
+                        id: "mariadb",
+                        label: "MariaDB",
+                        plan_format: "core.engines.mysql.mariadb_plan_format",
+                        prefix: Some("MariaDB"),
+                        wait_history_override: Some("ui.waits_panel.no_history.mariadb"),
+                        index_visibility: Some(IndexVisibility::Ignored),
+                        allows_set_persist: false,
+                        sequence_advice: Some(TextSpec {
+                            key: crate::catalog_key!("check.chatty_query.sequence.mariadb"),
+                            args: &[],
+                        }),
+                        histogram: Some(HistogramStrategy::AnalyzePersistent),
+                        slow_log_table_lock_time_counts_run: true,
+                        has_userstat_index_counters: true,
+                    },
+                ],
+                Engine::Postgres => &[
+                    ProductDescriptor {
+                        id: "postgres",
+                        label: "PostgreSQL",
+                        plan_format: "core.engines.postgres.plan_format",
+                        prefix: None,
+                        wait_history_override: None,
+                        index_visibility: None,
+                        allows_set_persist: false,
+                        sequence_advice: None,
+                        histogram: None,
+                        slow_log_table_lock_time_counts_run: false,
+                        has_userstat_index_counters: false,
+                    },
+                    ProductDescriptor {
+                        id: "timescale",
+                        label: "TimescaleDB",
+                        plan_format: "core.engines.postgres.timescale_plan_format",
+                        prefix: Some("TimescaleDB"),
+                        wait_history_override: None,
+                        index_visibility: None,
+                        allows_set_persist: false,
+                        sequence_advice: None,
+                        histogram: None,
+                        slow_log_table_lock_time_counts_run: false,
+                        has_userstat_index_counters: false,
+                    },
+                ],
+                Engine::Sqlite => &[ProductDescriptor {
+                    id: "sqlite",
+                    label: "SQLite",
+                    plan_format: "core.engines.sqlite.plan_format",
+                    prefix: None,
+                    wait_history_override: None,
+                    index_visibility: None,
+                    allows_set_persist: false,
+                    sequence_advice: None,
+                    histogram: None,
+                    slow_log_table_lock_time_counts_run: false,
+                    has_userstat_index_counters: false,
+                }],
+                Engine::Yugabyte => &[ProductDescriptor {
+                    id: "yugabyte",
+                    label: "YugabyteDB",
+                    plan_format: "core.engines.yugabyte.plan_format",
+                    prefix: None,
+                    wait_history_override: None,
+                    index_visibility: None,
+                    allows_set_persist: false,
+                    sequence_advice: None,
+                    histogram: None,
+                    slow_log_table_lock_time_counts_run: false,
+                    has_userstat_index_counters: false,
+                }],
+            };
+            let actual = engine.spec().products();
+            assert_eq!(actual.len(), expected.len(), "{engine}: product count");
+            for (&actual, expected) in actual.iter().zip(expected) {
+                assert_product_descriptor(engine, actual, expected);
+            }
+        }
+    }
+
+    fn assert_product_descriptor(engine: Engine, actual: ProductDescriptor, expected: &ProductDescriptor) {
+        let ProductDescriptor {
+            id,
+            label,
+            plan_format,
+            prefix,
+            wait_history_override,
+            index_visibility,
+            allows_set_persist,
+            sequence_advice,
+            histogram,
+            slow_log_table_lock_time_counts_run,
+            has_userstat_index_counters,
+        } = actual;
+        let product = format!("{engine}/{}", expected.id);
+        assert_eq!(id, expected.id, "{product}: id");
+        assert_eq!(label, expected.label, "{product}: label");
+        assert_eq!(plan_format, expected.plan_format, "{product}: plan_format");
+        assert_eq!(prefix, expected.prefix, "{product}: prefix");
+        assert_eq!(wait_history_override, expected.wait_history_override, "{product}: wait_history_override");
+        assert_eq!(index_visibility, expected.index_visibility, "{product}: index_visibility");
+        assert_eq!(allows_set_persist, expected.allows_set_persist, "{product}: allows_set_persist");
+        let text_fields = |text: TextSpec| {
+            let TextSpec { key, args } = text;
+            (key, args)
+        };
+        assert_eq!(
+            sequence_advice.map(text_fields),
+            expected.sequence_advice.map(text_fields),
+            "{product}: sequence_advice"
+        );
+        assert_eq!(histogram, expected.histogram, "{product}: histogram");
+        assert_eq!(
+            slow_log_table_lock_time_counts_run, expected.slow_log_table_lock_time_counts_run,
+            "{product}: slow_log_table_lock_time_counts_run"
+        );
+        assert_eq!(
+            has_userstat_index_counters, expected.has_userstat_index_counters,
+            "{product}: has_userstat_index_counters"
+        );
+    }
+
+    #[test]
     fn exported_facts_retain_the_core_product_rules() {
         for engine in Engine::ALL {
             let facts = engine.facts();

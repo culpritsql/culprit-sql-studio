@@ -57,6 +57,38 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
 }
 
 #[test]
+fn yugabyte_setting_advice_quotes_the_selected_database() {
+    let mut info = server(Engine::Yugabyte, "YugabyteDB", "2026.1", vec![]);
+    let profile = info.engine.spec();
+    for (database, expected) in [
+        ("archive", "ALTER DATABASE archive SET work_mem = '4MB';"),
+        ("quarterly-archive\"west", "ALTER DATABASE \"quarterly-archive\"\"west\" SET work_mem = '4MB';"),
+    ] {
+        info.database = database.into();
+        let change = profile.change_setting(profile.server_policy(&info), "work_mem", "4MB");
+        assert_eq!(change.sql.as_deref(), Some(expected), "YugabyteDB database {database:?}");
+    }
+}
+
+#[test]
+fn mysql_performance_schema_wait_report_names_mysql() {
+    crate::i18n::scope("en", || {
+        let info = server(Engine::Mysql, "MySQL 8.4", "8.4.2", vec![Capability::PerformanceSchema]);
+        let profile = info.engine.spec();
+        let server = profile.server_policy(&info);
+        for (uptime_hours, expected) in [
+            (None, "performance_schema totals since MySQL started"),
+            (Some(3.0), "performance_schema totals since MySQL started 3 hours ago"),
+        ] {
+            let period = WaitPolicyPeriod { server, workload_hours: Some(2.0), uptime_hours };
+            let (scope, source) = profile.wait_report_scope_and_source(period, true);
+            assert_eq!(scope, crate::WaitScope::SinceStartup);
+            assert_eq!(source, expected, "MySQL Performance Schema, uptime {uptime_hours:?}");
+        }
+    });
+}
+
+#[test]
 fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written() {
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
     let spec = pg.engine.spec();

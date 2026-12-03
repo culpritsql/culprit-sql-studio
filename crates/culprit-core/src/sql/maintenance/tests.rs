@@ -40,6 +40,41 @@ fn each_sql_grammar_classifies_only_its_own_current_maintenance_operations() {
 }
 
 #[test]
+fn create_index_if_not_exists_follows_each_engine_grammar() {
+    for (engine, allowed) in [
+        (Engine::Mssql, false),
+        (Engine::Mysql, true),
+        (Engine::Postgres, true),
+        (Engine::Sqlite, true),
+        (Engine::Yugabyte, true),
+    ] {
+        assert_create_index_variant(engine, "CREATE INDEX IF NOT EXISTS ix ON orders (id)", allowed);
+    }
+}
+
+#[test]
+fn create_index_on_only_follows_each_engine_grammar() {
+    for (engine, allowed) in [
+        (Engine::Mssql, false),
+        (Engine::Mysql, false),
+        (Engine::Postgres, true),
+        (Engine::Sqlite, false),
+        (Engine::Yugabyte, true),
+    ] {
+        assert_create_index_variant(engine, "CREATE INDEX ix ON ONLY orders (id)", allowed);
+    }
+}
+
+fn assert_create_index_variant(engine: Engine, sql: &str, allowed: bool) {
+    let result = crate::sql::maintenance_statement(sql, engine);
+    if allowed {
+        assert_eq!(result.map_err(|error| error.code), Ok(Some(MaintenanceKind::IndexCreate)), "{engine}: {sql}");
+    } else {
+        assert_eq!(result.map_err(|error| error.code), Err(crate::ErrorCode::InvalidInput), "{engine}: {sql}");
+    }
+}
+
+#[test]
 fn keywords_in_literals_names_comments_modules_and_unrelated_alterations_are_not_maintenance() {
     for engine in Engine::ALL {
         for sql in [
