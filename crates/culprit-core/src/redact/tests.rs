@@ -181,11 +181,62 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
     finding.summary = "Observed `SELECT 'sample'`".into();
     for engine in roster.engines() {
         snapshot.server.engine = engine.id();
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        query.plan.as_mut().unwrap().engine = engine.id();
+        query.plan_history.as_mut().unwrap().captured_plan.as_mut().unwrap().engine = engine.id();
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
         let saved = redact_finding(&finding, engine.id());
         assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&saved).unwrap());
     }
+}
+
+#[test]
+fn core_review_finding_masks_literals_under_each_possible_owner() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_value(report["snapshot"].clone()).unwrap();
+    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut plan = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
+    plan.statement = Some(sql.into());
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
+    finding.summary = format!("Observed `{sql}`");
+    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    finding.facts.plan_baseline = None;
+    query.plan = Some(plan);
+    query.plan_history = None;
+
+    let postgres = serde_json::to_string(&redact_finding(&finding, Engine::Postgres)).unwrap();
+    assert!(!postgres.contains("foreign-finding-marker"));
+    let saved = serde_json::to_string(&redact_finding(&finding, Engine::Mssql)).unwrap();
+    assert!(saved.contains("foreign-finding-marker"));
+    assert!(!saved.contains("snapshot-finding-marker"));
+
+    let roster = crate::builtin_roster();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let redacted = redact_finding_in(&finding, &checked).unwrap();
+    for text in [&redacted.summary, redacted.fix.as_ref().unwrap().sql.as_ref().unwrap()] {
+        assert!(!text.contains("foreign-finding-marker"), "{text}");
+        assert!(!text.contains("snapshot-finding-marker"), "{text}");
+    }
+
+    let bytes = serde_json::to_string(&redacted).unwrap();
+    assert!(!bytes.contains("foreign-finding-marker"));
+    assert!(!bytes.contains("snapshot-finding-marker"));
+
+    snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let planless = serde_json::to_string(&redact_finding_in(&finding, &checked).unwrap()).unwrap();
+    assert!(!planless.contains("foreign-finding-marker"));
+
+    snapshot.workload.as_mut().unwrap().queries.remove(0);
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let detached = serde_json::to_string(&redact_finding_in(&finding, &checked).unwrap()).unwrap();
+    assert!(!detached.contains("foreign-finding-marker"));
+    assert!(!detached.contains("snapshot-finding-marker"));
 }
 
 #[test]
@@ -206,7 +257,9 @@ fn scoped_finding_redaction_refuses_referenced_plans_excluded_by_the_roster() {
         if !include_retained {
             query.plan_history = None;
         }
-        let error = require_finding_evidence_owners(&finding, &snapshot, &roster).unwrap_err();
+        let before = serde_json::to_vec(&finding).unwrap();
+        let error = add_finding_evidence_grammars(&finding, &snapshot, &roster, &mut Vec::new()).unwrap_err();
+        assert_eq!(serde_json::to_vec(&finding).unwrap(), before);
         assert_eq!(serde_json::to_value(&error).unwrap(), expected);
         let bytes = serde_json::to_string(&error).unwrap();
         for marker in ["finding-sample", CURRENT_PLAN_SAMPLE, RETAINED_PLAN_SAMPLE] {

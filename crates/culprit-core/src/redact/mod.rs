@@ -860,32 +860,48 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
     redact_finding_for_grammar(finding, engine.grammar())
 }
 
-/// Redact a finding under its checked snapshot's policy. Admit each referenced plan under its own owner
-/// and refuse the entire finding if the roster excludes any referenced native evidence.
+/// Redact a finding under the snapshot's grammar and the grammar of each referenced plan.
+/// For a reference without a plan, apply every grammar in the roster.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
-    require_finding_evidence_owners(finding, snapshot.wire(), snapshot.roster())?;
-    Ok(redact_finding_for_grammar(finding, snapshot.engine().grammar()))
+    let mut grammars = vec![snapshot.engine().grammar()];
+    add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
+    Ok(redact_finding_with_grammars(finding, &grammars))
 }
 
 #[cfg(feature = "telemetry")]
-fn require_finding_evidence_owners(
+fn add_finding_evidence_grammars(
     finding: &Finding,
     snapshot: &Snapshot,
     roster: &crate::Roster,
+    grammars: &mut Vec<&'static GrammarProfile>,
 ) -> crate::Result<()> {
     if finding.facts.statement_grant.is_some() {
         roster.require(&crate::StatementGrantReference::ENGINE)?;
     }
-    for query in snapshot.queries() {
-        if finding.queries.iter().any(|reference| reference.id == query.id)
-            || finding.facts.plan_baseline.as_ref().is_some_and(|baseline| baseline.query == query.id)
+    let references: std::collections::BTreeSet<_> = finding
+        .queries
+        .iter()
+        .map(|reference| reference.id.as_str())
+        .chain(finding.facts.plan_baseline.iter().map(|baseline| baseline.query.as_str()))
+        .collect();
+    let mut unresolved = references.clone();
+    let mut add = |grammar: &'static GrammarProfile| {
+        if !grammars.iter().any(|existing| std::ptr::eq(*existing, grammar)) {
+            grammars.push(grammar);
+        }
+    };
+    for query in snapshot.queries().iter().filter(|query| references.contains(query.id.as_str())) {
+        for plan in
+            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
         {
-            for plan in
-                query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
-            {
-                roster.require(&plan.engine)?;
-            }
+            add(roster.require(&plan.engine)?.grammar());
+            unresolved.remove(query.id.as_str());
+        }
+    }
+    if !unresolved.is_empty() {
+        for engine in roster.engines() {
+            add(engine.grammar());
         }
     }
     Ok(())
@@ -893,7 +909,13 @@ fn require_finding_evidence_owners(
 
 #[cfg(feature = "telemetry")]
 pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
-    let prose = |t: &str| redact_prose_in_mode_for_grammar(t, grammar, false);
+    redact_finding_with_grammars(finding, &[grammar])
+}
+
+#[cfg(feature = "telemetry")]
+fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile]) -> Finding {
+    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar);
+    let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
     let mut f = finding.clone();
     // Original editor locations authorize edits only in the original private document.
     f.facts.statement = None;
@@ -912,9 +934,27 @@ pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarPro
     if let Some(fix) = &mut f.fix {
         fix.summary = prose(&fix.summary);
         fix.cost = fix.cost.as_deref().map(prose);
-        fix.sql = fix.sql.as_deref().map(|sql| redact_sql_for_grammar(sql, grammar));
+        fix.sql = fix.sql.as_deref().map(sql);
     }
     f
+}
+
+#[cfg(feature = "telemetry")]
+fn mask_finding_text(text: &str, grammars: &[&GrammarProfile], redact: fn(&str, &GrammarProfile) -> String) -> String {
+    let mut masked = None;
+    for grammar in grammars {
+        let candidate = redact(text, grammar);
+        if candidate == text {
+            continue;
+        }
+        // Every reader sees the original bytes. If two masks disagree, withhold the field
+        // so an earlier substitution cannot hide a literal from another reader.
+        if masked.as_ref().is_some_and(|previous| previous != &candidate) {
+            return "…".into();
+        }
+        masked = Some(candidate);
+    }
+    masked.unwrap_or_else(|| text.to_owned())
 }
 
 #[cfg(all(test, feature = "telemetry"))]
