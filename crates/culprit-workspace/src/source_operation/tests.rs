@@ -15,6 +15,7 @@ use std::sync::{
 #[derive(Default)]
 struct State {
     factories: AtomicUsize,
+    writes: AtomicUsize,
     enrichments: AtomicUsize,
     uncertain: AtomicBool,
     stop_snapshot: AtomicBool,
@@ -106,6 +107,10 @@ impl Provider for FixtureProvider {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(unused())
     }
+    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.writes.fetch_add(1, Ordering::Relaxed);
+        Err(unused())
+    }
 }
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
@@ -136,6 +141,44 @@ fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
         })
         .unwrap();
     workspace
+}
+
+#[tokio::test]
+async fn replacing_a_development_alias_while_waiting_to_write_refuses_the_changed_route() {
+    use std::{
+        future::{Future, poll_fn},
+        task::Poll,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let workspace = configured(home.path(), &state);
+    workspace.store.update("pilot", |row| row.environment = culprit_core::Environment::Development).unwrap();
+    let original = workspace.store.get("pilot").unwrap();
+    let occupied = workspace.source_gate.acquire().await.unwrap();
+    let write = workspace.run("pilot", "DELETE FROM orders", 1, false);
+    tokio::pin!(write);
+    poll_fn(|cx| match write.as_mut().poll(cx) {
+        Poll::Pending => Poll::Ready(()),
+        Poll::Ready(result) => panic!("the write should pass the development guard and wait for admission: {result:?}"),
+    })
+    .await;
+    workspace
+        .replace_connection(NewConnection {
+            name: "pilot".into(),
+            input: "postgres://reader@replacement.invalid/orders".into(),
+            auth: Some(AuthKind::None),
+            environment: culprit_core::Environment::Production,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_ne!(workspace.store.get("pilot").unwrap().id, original.id);
+    drop(occupied);
+    let error = write.await.unwrap_err();
+    let expected = culprit_core::SessionActionTarget::changed();
+    assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+    assert_eq!(state.factories.load(Ordering::Relaxed), 0);
+    assert_eq!(state.writes.load(Ordering::Relaxed), 0);
 }
 fn request() -> CollectionRequest {
     CollectionRequest {

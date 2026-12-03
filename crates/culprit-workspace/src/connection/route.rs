@@ -2,6 +2,7 @@
 use super::*;
 use serde::Serialize;
 
+#[derive(Clone)]
 pub(crate) struct SavedRoute {
     pub name: String,
     pub stored: StoredConnection,

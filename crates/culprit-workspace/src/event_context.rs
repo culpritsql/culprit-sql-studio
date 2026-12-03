@@ -27,7 +27,7 @@ impl Events<'_> {
     /// running totals answer from Culprit's saved scans, so periods snap to the scans nearest to what was asked.
     pub(crate) async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
         request.validate()?;
-        let stored = self.connections.store.get(name)?;
+        let route = self.connections.saved_route(name)?;
         let report_name = name.to_owned();
         let requested_population = request.workload_population.clone();
         let context = self
@@ -44,7 +44,7 @@ impl Events<'_> {
                 })
             })
             .await?;
-        let (info, engine) = self.connections.info_in(name, &stored, self.reports.roster)?;
+        let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let options = changes::options(request);
         let now = chrono::Utc::now().timestamp() as f64;
         // A log Culprit read is one period, and nothing counts between scans of it.
@@ -59,11 +59,12 @@ impl Events<'_> {
         let windowed = context.windowed.unwrap_or(engine.spec().evidence_presentation().workload_windowed_by_default);
         if windowed {
             let (baseline, recent) = changes::resolve(request, (context.since.unwrap_or(now - 86_400.0), now))?;
-            let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
+            let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
             let provider = observed.provider();
             let compared = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
-                if let Some(data) = self.connections.forget_rejected(
+                if let Some(data) = self.connections.forget_rejected_on(
                     name,
+                    Some(&route),
                     provider.period_stats(&baseline, &recent, request.workload_population.as_ref()).await,
                 )? {
                     if request
@@ -84,8 +85,11 @@ impl Events<'_> {
                     changes::describe_switches(&mut out, provider, 5).await;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
-                    let live = match self.connections.forget_rejected(name, provider.recorded_changes(&last_scan).await)
-                    {
+                    let live = match self.connections.forget_rejected_on(
+                        name,
+                        Some(&route),
+                        provider.recorded_changes(&last_scan).await,
+                    ) {
                         Ok(events) => events,
                         Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
                         Err(error) => {
