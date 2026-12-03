@@ -924,6 +924,37 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
 }
 
 #[tokio::test]
+async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+    let file = server.ws.paths().connections_file();
+    let healthy = std::fs::read_to_string(&file).unwrap();
+    let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
+    let empty = server.handle("contract", "list_connections", Default::default()).await;
+    std::fs::write(&file, duplicate).unwrap();
+    let refused = server.handle("contract", "list_connections", Default::default()).await;
+    let list_reply = (body(&empty), body(&refused));
+
+    std::fs::write(&file, healthy).unwrap();
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let healthy = std::fs::read_to_string(&file).unwrap();
+    let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
+    let report_dir = server.ws.connection_reports_dir("shop");
+    server.mark_probe = Some(std::sync::Arc::new(move |after_write| {
+        if !after_write {
+            std::fs::write(&file, &duplicate).unwrap();
+        }
+    }));
+    let args = json!({"connection":"shop","text":"deploy"}).as_object().unwrap().clone();
+    let mark = server.handle("contract", "mark", args).await;
+    assert_eq!(body(&mark)["error"], json!(hidden_connection("shop")));
+    assert!(culprit_workspace::marks::list(&report_dir).is_empty());
+    assert_eq!(list_reply.0, list_reply.1);
+}
+
+#[tokio::test]
 async fn round_three_mark_owner_settles_after_cancel_or_drop() {
     for committed in [false, true] {
         for drop_request in [false, true] {

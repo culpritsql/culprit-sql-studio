@@ -30,11 +30,17 @@ pub(crate) struct Reports<'a> {
 }
 
 impl Reports<'_> {
+    /// Legacy timeline resolver. Named report readers use `try_reports_dir`.
     pub(crate) fn reports_dir(&self, name: &str) -> std::path::PathBuf {
         match self.store.get_optional(name) {
             Ok(Some(stored)) => self.paths.reports_dir(&stored.id),
             _ => self.paths.reports_dir(name),
         }
+    }
+
+    pub(crate) fn try_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
+        let stored = self.store.get_optional(name)?;
+        Ok(self.paths.reports_dir(stored.as_ref().map_or(name, |row| row.id.as_str())))
     }
 
     pub(crate) async fn background<T: Send + 'static>(
@@ -79,7 +85,7 @@ impl Reports<'_> {
         window_minutes: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
-        self.latest_in(&self.reports_dir(name), window_minutes, population)
+        self.latest_in(&self.try_reports_dir(name)?, window_minutes, population)
     }
 
     pub(crate) fn latest_in(
@@ -135,7 +141,7 @@ impl Reports<'_> {
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
-        let dir = self.reports_dir(name);
+        let dir = self.try_reports_dir(name)?;
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
         let snapshot = reports::load_snapshot(&dir.join(format!("{}.json", summary.id)))?;
         resolve_snapshot(&snapshot, self.roster)?;
@@ -143,7 +149,7 @@ impl Reports<'_> {
     }
 
     pub(crate) fn report_history(&self, name: &str) -> Result<Vec<ReportSummary>> {
-        reports::list(&self.reports_dir(name))
+        reports::list(&self.try_reports_dir(name)?)
     }
 
     /// The digest of a scan: `report` (a report or snapshot file) or the connection's latest saved scan, compared with
@@ -160,19 +166,20 @@ impl Reports<'_> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
-        let saved_file = |name: &str, id: &str| self.reports_dir(name).join(format!("{id}.json"));
-        let history = match (name, report) {
-            (Some(name), None) => reports::list(&self.reports_dir(name))?
-                .into_iter()
-                .filter(|summary| summary.workload_population.is_none())
-                .collect(),
-            _ => Vec::new(),
-        };
+        let directory = name.filter(|_| report.is_none()).map(|name| self.try_reports_dir(name)).transpose()?;
+        let history: Vec<_> = directory
+            .as_deref()
+            .map(reports::list)
+            .transpose()?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|summary| summary.workload_population.is_none())
+            .collect();
         let current_path = match (report, name) {
             (Some(path), _) => path.to_path_buf(),
             (None, Some(name)) => {
                 let latest = history.first().ok_or_else(|| no_saved_report(name))?;
-                saved_file(name, &latest.id)
+                directory.as_ref().expect("selected saved directory").join(format!("{}.json", latest.id))
             }
             (None, None) => {
                 return Err(Error::invalid(t!("engine.reporting.digest_nothing"))
@@ -184,9 +191,11 @@ impl Reports<'_> {
         let previous_digest = since.map(read_digest).transpose()?.flatten();
         let previous_file = match (since, name, report) {
             (Some(path), _, _) if previous_digest.is_none() => Some(path.to_path_buf()),
-            (None, Some(name), None) => {
+            (None, Some(_), None) => {
                 let window = history.first().and_then(|r| r.window_minutes);
-                history.iter().skip(1).find(|r| r.window_minutes == window).map(|summary| saved_file(name, &summary.id))
+                history.iter().skip(1).find(|r| r.window_minutes == window).map(|summary| {
+                    directory.as_ref().expect("selected saved directory").join(format!("{}.json", summary.id))
+                })
             }
             _ => None,
         };
@@ -261,7 +270,7 @@ impl Reports<'_> {
     }
 
     pub(crate) fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
-        self.report_at_in(&self.reports_dir(name), name, report_id)
+        self.report_at_in(&self.try_reports_dir(name)?, name, report_id)
     }
 
     pub(crate) fn report_at_in(&self, directory: &std::path::Path, name: &str, report_id: &str) -> Result<Report> {

@@ -728,7 +728,7 @@ impl Workspace {
         select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let reports = self.report_service();
-        reports.select_from_latest(&reports.reports_dir(name), window_minutes, select)
+        reports.select_from_latest(&reports.try_reports_dir(name)?, window_minutes, select)
     }
 
     /// Recheck the exact saved report and select an item.
@@ -739,7 +739,7 @@ impl Workspace {
         select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let reports = self.report_service();
-        reports.select_from_report_at(&reports.reports_dir(name), name, report_id, select)
+        reports.select_from_report_at(&reports.try_reports_dir(name)?, name, report_id, select)
     }
 
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.

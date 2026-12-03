@@ -272,3 +272,32 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
     assert!(selected.get());
     assert_eq!(error.hint.as_deref(), Some("mysql"));
 }
+
+#[test]
+fn duplicate_saved_id_blocks_named_report_readers_and_history() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (_, report) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let row = "id = 'shop'\nengine = 'mssql'\nenvironment = 'local'\nhost = 'fixture.invalid'\n";
+    let good = format!("[connections.shop]\n{row}");
+    let cfg = paths.connections_file();
+    std::fs::create_dir_all(&paths.config).unwrap();
+    std::fs::write(&cfg, format!("{good}[connections.other]\n{row}")).unwrap();
+    let results = [
+        service.latest_report("shop", None).map(drop),
+        service.report_at("shop", &report.snapshot.id).map(drop),
+        service.report_history("shop").map(drop),
+    ];
+    assert!(
+        results
+            .into_iter()
+            .all(|result| result.is_err_and(|error| error.code == culprit_core::ErrorCode::InvalidInput))
+    );
+    std::fs::write(&cfg, good).unwrap();
+    assert!(service.latest_report("shop", None).unwrap().is_some());
+    assert!(service.report_at("shop", &report.snapshot.id).is_ok());
+    assert_eq!(service.report_history("shop").unwrap().len(), 1);
+}
