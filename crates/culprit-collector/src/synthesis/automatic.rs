@@ -20,6 +20,15 @@ pub struct SynthesisRegistration {
     pub analyzer: ComponentVersion,
     pub rules_version: String,
     pub context_policy: u32,
+    engines: SynthesisEngines,
+}
+
+/// Saved dispatch and a finite admitted roster are distinct replay policies.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum SynthesisEngines {
+    Saved,
+    Admitted { owners_sha256: String },
 }
 impl SynthesisRegistration {
     pub fn validate(&self) -> Result<()> {
@@ -28,6 +37,7 @@ impl SynthesisRegistration {
             || self.analyzer.revision.as_deref().is_some_and(|value| !label(value))
             || !label(&self.rules_version)
             || self.context_policy != SYNTHESIS_CONTEXT_POLICY_VERSION
+            || matches!(&self.engines, SynthesisEngines::Admitted { owners_sha256 } if !valid_digest(owners_sha256))
         {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
@@ -35,7 +45,7 @@ impl SynthesisRegistration {
     }
     pub fn key(&self) -> Result<String> {
         self.validate()?;
-        crate::synthesis::synthesis_metadata_key(&("automatic-synthesis-policy-v1", self))
+        crate::synthesis::synthesis_metadata_key(&("automatic-synthesis-policy-v2", self))
     }
     pub(crate) fn matches(&self, synthesizer: &dyn Synthesizer) -> bool {
         self.analyzer == synthesizer.analyzer() && self.rules_version == synthesizer.rules_version()
@@ -76,6 +86,13 @@ impl AutomaticSynthesis {
             analyzer: synthesizer.analyzer(),
             rules_version: synthesizer.rules_version().into(),
             context_policy: SYNTHESIS_CONTEXT_POLICY_VERSION,
+            engines: match &roster {
+                Some(roster) => {
+                    let ids = roster.engines().map(|engine| engine.id()).collect::<Vec<_>>();
+                    SynthesisEngines::Admitted { owners_sha256: crate::synthesis::synthesis_metadata_key(&ids)? }
+                }
+                None => SynthesisEngines::Saved,
+            },
         };
         registration.validate()?;
         Ok(Self { registration, synthesizer, budget, roster })

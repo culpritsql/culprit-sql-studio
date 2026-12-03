@@ -447,3 +447,263 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
         "shared counters are not an unrelated commit diagnosis's actor roster"
     );
 }
+
+#[tokio::test]
+async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let analyzer = Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None });
+    let budget = CompletedCaptureBudget::default();
+    let full = AutomaticSynthesis::new_in(analyzer.clone(), budget, Arc::new(culprit_core::builtin_roster())).unwrap();
+    let narrow = AutomaticSynthesis::new_in(
+        analyzer,
+        budget,
+        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+    )
+    .unwrap();
+    install(&mut outbox, &full).await;
+    let original_fixture = commit_pipeline_fixture(Case::Exact).originals.remove(0);
+    let manifest = captured_fixture(&mut outbox, original_fixture.source, original_fixture.records).await;
+    let expected = original(&root, &manifest);
+    let queued = counts(&outbox).await;
+    assert_eq!(queued, (1, 0, 0, 1));
+    assert!(matches!(
+        turn(&outbox, &narrow).await,
+        SynthesisTurn::Deferred { reason: SynthesisDeferral::PolicyMismatch }
+    ));
+    assert_ne!(narrow.registration().key().unwrap(), full.registration().key().unwrap());
+    assert_eq!(counts(&outbox).await, queued);
+    assert!(seen.lock().unwrap().is_empty());
+
+    drop(outbox);
+    let mut outbox = Outbox::open(&root).unwrap();
+    let owner = OperationGuard::new(budget.timeout).unwrap();
+    let error = outbox.register_automatic_synthesis(&narrow, owner.handle(), ()).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(counts(&outbox).await, queued);
+    install(&mut outbox, &full).await;
+    let SynthesisTurn::Committed { primary, queue_retired: true, .. } = turn(&outbox, &full).await else {
+        panic!("full worker should still own its original");
+    };
+    assert_eq!(primary, expected);
+    assert!(matches!(turn(&outbox, &full).await, SynthesisTurn::Idle));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn frozen_plan_checks_the_later_eof_before_disclosing_the_first_owner() {
+    let saved = corrupt_frozen_plan(None).await;
+    assert_eq!(saved, DeliveryProblem::Integrity.error().code);
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    assert_eq!(corrupt_frozen_plan(Some(Arc::new(roster))).await, saved);
+}
+
+async fn corrupt_frozen_plan(roster: Option<Arc<culprit_core::Roster>>) -> culprit_core::ErrorCode {
+    use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let budget = CompletedCaptureBudget { timeout: std::time::Duration::from_secs(60), ..Default::default() };
+    let analyzer = Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None });
+    let observer = match roster {
+        Some(roster) => AutomaticSynthesis::new_in(analyzer, budget, roster),
+        None => AutomaticSynthesis::new(analyzer, budget),
+    }
+    .unwrap();
+    install(&mut outbox, &observer).await;
+    let mut fixtures = commit_pipeline_fixture(Case::Exact).originals;
+    let first = fixtures.remove(0);
+    let primary = captured_fixture(&mut outbox, first.source, first.records).await;
+    let (source, rows) = test_support::query_cohort_evidence(QueryCohortCase::PlanVariation);
+    let excluded = captured_fixture(&mut outbox, source, rows).await;
+    let second = fixtures.remove(0);
+    let corrupt = captured_fixture(&mut outbox, second.source, second.records).await;
+    let references = vec![original(&root, &excluded), original(&root, &corrupt)];
+    let plan = serde_json::json!({
+        "context": references, "catalogs": [],
+        "points": [references[0].key().unwrap(), references[1].key().unwrap()], "issues": [],
+        "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
+    });
+    let primary_ref = original(&root, &primary);
+    let primary_id = primary_ref.capture.observation_id.clone();
+    outbox
+        .files
+        .run(move || {
+            move |files| {
+                assert_eq!(
+                    files
+                        .journal
+                        .conn
+                        .execute(
+                            "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
+                            rusqlite::params![plan.to_string(), primary_id],
+                        )
+                        .unwrap(),
+                    1
+                );
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    let file = corrupt.files.iter().find(|file| file.rows > 0).unwrap();
+    let path = root.join("captures").join(&corrupt.capture.observation_id).join(&file.file);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.pop().unwrap();
+    fs::write(&path, bytes).unwrap();
+
+    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+        panic!("corrupt replay must fail");
+    };
+    assert_eq!(primary, primary_ref);
+    // The first point has the wrong family. Its rejection must not hide the later EOF fault.
+    let status = outbox.status(10, None).await.unwrap();
+    assert!(
+        status
+            .entries
+            .iter()
+            .any(|entry| { entry.capture == corrupt.capture && entry.state == OutboxCaptureState::Quarantined })
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    code
+}
+
+#[tokio::test]
+async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_owner() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let budget = CompletedCaptureBudget::default();
+    let observer = AutomaticSynthesis::new_in(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+        budget,
+        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+    )
+    .unwrap();
+    install(&mut outbox, &observer).await;
+    let (source, rows) = culprit_evidence::analytical::test_support::activity_evidence_cases().remove(0);
+    let original_capture = captured_fixture(&mut outbox, source.clone(), rows).await;
+    let parent = original(&root, &original_capture);
+    let operation = OperationGuard::new(budget.timeout).unwrap();
+    let (mut absent, key) = outbox
+        .delivery()
+        .with_synthesis_inputs(selected(parent.clone(), vec![]), operation.handle(), (), |input| {
+            let capture = input.primary();
+            let TelemetryRecord::Activity(observation) = &capture.records()[0].record else {
+                panic!("expected activity")
+            };
+            Ok((capture.reference(0)?, observation.key.clone()))
+        })
+        .await
+        .unwrap();
+    absent.row_ordinal = 100;
+    assert!(absent.is_valid());
+    let episode = DiagnosticEpisode::start(
+        DiagnosticScope::from_source(&source).unwrap(),
+        DiagnosticSignal::Activity {
+            key,
+            condition: ActivityCondition::LongRunning,
+            policy: ActivityPolicy::default(),
+        },
+        source.observation.activity().unwrap().at.clone(),
+        absent,
+    )
+    .unwrap();
+    let at = "2020-01-01T12:01:00Z";
+    let revision = DiagnosticRevision::between(None, episode, at).unwrap().unwrap();
+    assert!(matches!(
+        turn(&outbox, &observer).await,
+        SynthesisTurn::Failed { code: culprit_core::ErrorCode::InvalidInput, .. }
+    ));
+
+    let step = digest(b"synthetic missing original row");
+    let request = CollectionRequest {
+        subject: CollectionSubject::Database,
+        selection: CollectionSelection::Diagnostics {
+            parent: parent.clone(),
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            step_id: step.clone(),
+        },
+        budget: CollectionBudget::default(),
+    };
+    let mut checkpoint = DiagnosticCheckpointPart {
+        id: String::new(),
+        controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+        target: source.target.clone(),
+        input: parent.clone(),
+        part: 0,
+        parts: 1,
+        episodes: vec![revision.episode.clone()],
+    };
+    checkpoint.id = checkpoint.expected_id().unwrap();
+    let source = CollectionDescription {
+        target: source.target,
+        partition: SourcePartition::Target,
+        source: DIAGNOSTICS_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            parent,
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            step_id: step.clone(),
+            analyzed_at: at.into(),
+            records: 1,
+            checkpoint_records: 1,
+            scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+        }),
+    };
+    let update = DiagnosticUpdate {
+        step_id: step.clone(),
+        analyzed_at: at.into(),
+        revisions: vec![revision.clone()],
+        historical_episodes: vec![],
+        checkpoint: DiagnosticCheckpoint {
+            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
+            target: checkpoint.target.clone(),
+            input: checkpoint.input.clone(),
+            episodes: checkpoint.episodes.clone(),
+        },
+    };
+    let update_digest = digest(
+        &serde_json::to_vec(&(&update.step_id, &update.checkpoint, &update.historical_episodes, vec![&revision.id]))
+            .unwrap(),
+    );
+    let controller = update.checkpoint.key().unwrap();
+    let input_id = update.checkpoint.input.capture.observation_id.clone();
+    let row = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        DIAGNOSTICS_SOURCE,
+        revision.id.clone(),
+        culprit_core::ObservationBody::DiagnosticRevision(Box::new(revision)),
+    ));
+    let capture = outbox
+        .files
+        .run(move || {
+            move |files| {
+                let reservation = files.reserve("fixture", &request)?;
+                let identity = reservation.entry.identity.clone();
+                // Simulate a retained diagnostic whose producer claimed an ordinal the original never had.
+            // Keep the journal and canonical body consistent so the synthesis reader owns the refusal.
+            files.journal.conn.execute(
+                "INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,expected_head,step_id,update_json,update_digest,result_json,archived) VALUES(?1,?2,?3,NULL,?4,?5,?6,NULL,0)",
+                rusqlite::params![identity.observation_id,input_id,controller,step,serde_json::to_string(&update).unwrap(),update_digest],
+            ).unwrap();
+            let mut writer = ObservationFiles::create(&reservation.directory, request, identity.clone(), None)?;
+                writer.describe(source)?;
+                writer.write_stream(0, &[row])?;
+                writer.write_stream(1, &[TelemetryRecord::DiagnosticCheckpoint(checkpoint)])?;
+                writer.confirm_source(SourceCompletion::Verified)?;
+                assert_eq!(writer.finish(0)?.status, CollectionStatus::Complete);
+                files.finish(reservation)?;
+                Ok(identity)
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outbox.verify(&capture.observation_id).await.unwrap().status, CollectionStatus::Complete);
+    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+        panic!("missing row must fail synthesis");
+    };
+    assert_eq!(primary.capture, capture);
+    assert_eq!(code, DeliveryProblem::Integrity.error().code);
+    assert!(seen.lock().unwrap().is_empty());
+}

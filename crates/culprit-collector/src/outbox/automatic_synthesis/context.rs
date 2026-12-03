@@ -152,7 +152,6 @@ impl Files {
         read: &mut CompletedCaptureRead,
         roster: Option<&Roster>,
     ) -> Result<(SynthesisInput, ContextPlan)> {
-        admit_original(&primary, roster)?;
         let mut selection = Selection {
             context: vec![],
             issues: vec![],
@@ -187,7 +186,6 @@ impl Files {
             }
             read.select_synthesis_reference(reference)?;
             let capture = self.synthesis_capture(read)?;
-            admit_original(&capture, roster)?;
             if capture.source().observation.collection() == TelemetryCollection::DerivedDiagnosis {
                 return Err(locate_error!(integrity()));
             }
@@ -205,11 +203,13 @@ impl Files {
             selection.context.push(capture);
         }
         validate_row_links(&primary, &selection.context, &pending)?;
+        admit_originals(std::iter::once(&primary).chain(&selection.context), read, roster)?;
         // Catalogs accompany native originals, never the local diagnostic capture's later synthesis clock.
         let anchors = std::iter::once(&primary)
             .chain(&selection.context)
             .filter(|capture| !matches!(capture.source().observation, SourceObservation::Diagnostics(_)))
             .collect::<Vec<_>>();
+        let exact_ancestry = selection.context.len();
         let mut hints = Vec::new();
         let mut unknown_scope = false;
         let mut point_hints = Vec::new();
@@ -271,7 +271,6 @@ impl Files {
             if !hint.matches(&capture) {
                 return Err(locate_error!(integrity()));
             }
-            admit_original(&capture, roster)?;
             match kind {
                 RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
                 RetainedContextKind::NativePoint => selection.points.push(capture.original().key()?),
@@ -295,6 +294,7 @@ impl Files {
             plan.recorded_at.clone(),
             plan.issues.clone(),
         )?;
+        admit_originals(input.context()[exact_ancestry..].iter(), read, roster)?;
         Ok((input, plan))
     }
 
@@ -306,13 +306,10 @@ impl Files {
         roster: Option<&Roster>,
     ) -> Result<SynthesisInput> {
         plan.validate()?;
-        admit_original(&primary, roster)?;
         let mut context = Vec::with_capacity(plan.context.len());
         for reference in &plan.context {
             read.select_synthesis_reference(reference.clone())?;
-            let capture = self.synthesis_capture(read)?;
-            admit_original(&capture, roster)?;
-            context.push(capture);
+            context.push(self.synthesis_capture(read)?);
         }
         let references = std::iter::once(&primary)
             .chain(&context)
@@ -329,9 +326,6 @@ impl Files {
             if !linked && !plan.catalogs.contains(&key) && !plan.points.contains(&key) {
                 return Err(locate_error!(integrity()));
             }
-            if plan.points.contains(&key) && !matches_point_anchor(capture, &primary, &context, roster)? {
-                return Err(locate_error!(integrity()));
-            }
             if plan.catalogs.contains(&key)
                 && !std::iter::once(&primary).chain(&context).any(|anchor| {
                     anchor.original() != capture.original()
@@ -342,8 +336,32 @@ impl Files {
                 return Err(locate_error!(integrity()));
             }
         }
-        SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())
+        let input =
+            SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())?;
+        admit_originals(input.captures(), read, roster)?;
+        for capture in input.context() {
+            if plan.points.contains(&capture.original().key()?)
+                && !matches_point_anchor(capture, input.primary(), input.context(), roster)?
+            {
+                return Err(locate_error!(integrity()));
+            }
+        }
+        Ok(input)
     }
+}
+
+fn admit_originals<'a>(
+    originals: impl Iterator<Item = &'a SynthesisCapture>,
+    read: &CompletedCaptureRead,
+    roster: Option<&Roster>,
+) -> Result<()> {
+    read.check()?;
+    if let Some(roster) = roster {
+        for original in originals {
+            roster.admit_value(original.source())?;
+        }
+    }
+    Ok(())
 }
 
 fn admit_original(capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<Option<ResolvedEngine>> {
