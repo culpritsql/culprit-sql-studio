@@ -318,6 +318,33 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
 }
 
 #[tokio::test]
+async fn memory_failures_qualifies_the_native_dataset_before_admission() {
+    let (source, rows) = test_support::native_failure_evidence_cases()
+        .into_iter()
+        .find(|(source, _)| source.target.engine() == Engine::Mssql)
+        .unwrap();
+    let wrong = ReadOnlyFixture::capture(source, rows).await;
+    let (source, rows) = test_support::memory_failure_evidence();
+    let matching = ReadOnlyFixture::capture(source, rows).await;
+    let restricted = || Roster::new([Engine::Sqlite]).unwrap();
+    for (fixture, roster, expected) in [
+        (&wrong, culprit_core::builtin_roster(), DeliveryProblem::UnsupportedSchema.error()),
+        (&wrong, restricted(), DeliveryProblem::UnsupportedSchema.error()),
+        (&matching, restricted(), restricted().require(&Engine::Mssql).unwrap_err()),
+    ] {
+        let scoped = service(fixture, roster);
+        let mut output = Vec::new();
+        let error = analyze(fixture, &scoped, "memory-failures", Format::Json, &mut output).await.unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+        assert!(output.is_empty());
+    }
+    let scoped = service(&matching, Roster::new([Engine::Mssql]).unwrap());
+    let mut output = Vec::new();
+    assert_eq!(analyze(&matching, &scoped, "memory-failures", Format::Json, &mut output).await.unwrap(), 0);
+    assert!(!output.is_empty());
+}
+
+#[tokio::test]
 async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_first() {
     let (parent, records) = test_support::replica_activity_evidence_cases().remove(0);
     let fixture =

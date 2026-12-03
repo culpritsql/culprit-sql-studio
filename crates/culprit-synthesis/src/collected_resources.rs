@@ -105,7 +105,7 @@ pub use statement_grants::statement_grants;
 pub use statement_work::{statement_work, statement_work_in};
 pub use task_space::{task_space, task_space_in};
 
-pub use mssql::memory_failures::{memory_failures, memory_failures_from_original};
+pub use mssql::memory_failures::{memory_failures, memory_failures_from_original, memory_failures_in};
 fn native_failures_target(
     source: &CollectionDescription,
 ) -> Result<(&StateSnapshotDescription, Option<SharedResourceIdentity>)> {
@@ -190,7 +190,9 @@ fn native_failures_from_original_impl(
     let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
     let engine = match roster {
         Some(roster) => {
-            roster.admit_value(&(source, &observations))?;
+            let rows = || original.records().iter().map(|record| record.row());
+            culprit_evidence::original_projection::validate_native_records(source, rows())?;
+            culprit_evidence::original_projection::admit_records_in(source, rows(), roster)?;
             roster.require(&source.target.engine())?.id()
         }
         None => source.target.engine(),

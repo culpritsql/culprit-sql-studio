@@ -208,6 +208,130 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
     }
 }
 
+#[tokio::test]
+async fn original_observation_checks_native_dataset_and_siblings_before_admission() {
+    use crate::checks_synthesis::explanations::original_observation_in;
+    let (cleanup, cleanup_rows) = test_support::cleanup_evidence(test_support::CleanupCase::LocalSnapshotProtector);
+    assert_eq!(cleanup.observation.snapshot().unwrap().dataset, SnapshotDataset::Cleanup);
+    let (_, memory_rows) = test_support::memory_failure_evidence();
+    let failures = test_support::native_failure_evidence_cases();
+    let (mysql, mysql_rows) = failures.iter().find(|(source, _)| source.target.engine() == Engine::Mysql).unwrap();
+    let (_, mssql_rows) = failures.iter().find(|(source, _)| source.target.engine() == Engine::Mssql).unwrap();
+    let full = culprit_core::builtin_roster();
+    let excluding = Roster::new([Engine::Sqlite]).unwrap();
+
+    for (seq, source, rows, foreign, replace_selected) in
+        [(401, &cleanup, &cleanup_rows, &memory_rows[0], true), (403, mysql, mysql_rows, &mssql_rows[0], false)]
+    {
+        let archive = |rows| {
+            capture_selected(source.clone(), rows, seq, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples])
+        };
+        let valid = archive(rows.clone()).await;
+        let valid = valid.verified_original().unwrap();
+        let selected = if replace_selected {
+            valid
+                .records()
+                .iter()
+                .position(|row| row.row().record.operational().unwrap().source == source_id::OPEN_TRANSACTIONS)
+                .unwrap()
+        } else {
+            0
+        };
+        original_observation_in(&valid, selected, &full).expect("a matching original can be presented");
+        assert_owner_refusal(
+            original_observation_in(&valid, selected, &excluding).err().unwrap(),
+            &excluding,
+            source.target.engine(),
+        );
+
+        let selected = &valid.records()[selected].row().record.operational().unwrap().key;
+        let mut malformed = rows.clone();
+        let position =
+            rows.iter().position(|row| (row.operational().unwrap().key == *selected) == replace_selected).unwrap();
+        let foreign = foreign.operational().unwrap();
+        let original_source = malformed[position].operational().unwrap().source.clone();
+        malformed[position] = TelemetryRecord::Operational(culprit_core::Observation::sample(
+            original_source,
+            foreign.key.clone(),
+            foreign.body.clone(),
+        ));
+        let capture = archive(malformed).await;
+        let original = capture.verified_original().unwrap();
+        let key = if replace_selected { &foreign.key } else { selected };
+        let selected =
+            original.records().iter().position(|row| row.row().record.operational().unwrap().key == *key).unwrap();
+        let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
+        for roster in [&full, &excluding, &Roster::new([source.target.engine()]).unwrap()] {
+            let error = original_observation_in(&original, selected, roster).err().expect("malformed original");
+            assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
+    use crate::collected_resources::{memory_failures_in, native_failures_in, request_memory_in};
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
+
+    let full = culprit_core::builtin_roster();
+    let excluding = Roster::new([Engine::Sqlite]).unwrap();
+    let (source, rows) = test_support::request_memory_evidence_cases()
+        .into_iter()
+        .find(|(source, rows)| {
+            rows.is_empty() && source.observation.snapshot().unwrap().sources[0].state == SourceState::Empty
+        })
+        .unwrap();
+    let archive = |source, rows| {
+        capture_selected(source, rows, 419, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples])
+    };
+    let empty = archive(source.clone(), rows).await;
+    let result = request_memory_in(&empty, &full).unwrap();
+    assert!(result.report.entries.is_empty());
+    assert_eq!(result.context.source, source);
+    assert_owner_refusal(request_memory_in(&empty, &excluding).unwrap_err(), &excluding, Engine::Mssql);
+
+    let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
+    let mut local = empty.verified_original().unwrap().operational_read().unwrap();
+    assert!(matches!(
+        crate::operational_reports::explain(kind, &local).unwrap(),
+        culprit_core::LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
+            if report.entries.is_empty()
+    ));
+    let CollectionTarget::Database(target) = &mut local.description.target else { panic!("database read") };
+    target.engine = Engine::Postgres;
+    if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
+        member.engine = Engine::Postgres;
+    }
+    let foreign = archive(local.description, vec![]).await;
+    let foreign = foreign.verified_original().unwrap().operational_read().unwrap();
+    assert_eq!(
+        crate::operational_reports::explain(kind, &foreign).unwrap_err().detail,
+        DeliveryProblem::Integrity.error().detail,
+    );
+
+    let (memory, _) = test_support::memory_failure_evidence();
+    let (failure, _) = test_support::native_failure_evidence_cases()
+        .into_iter()
+        .find(|(source, _)| source.target.engine() == Engine::Mssql)
+        .unwrap();
+    for (mut source, analyze) in
+        [(memory, memory_failures_in as fn(&EvidenceCapture, &Roster) -> _), (failure, native_failures_in)]
+    {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("native read") };
+        snapshot.records = 0;
+        snapshot.sources[0] = StateSourceCoverage::unavailable(
+            snapshot.sources[0].source.clone(),
+            culprit_core::ErrorCode::PermissionDenied,
+            None,
+        );
+        let empty = archive(source.clone(), vec![]).await;
+        let report = analyze(&empty, &full).unwrap();
+        assert!(report.report.entries.is_empty());
+        assert_eq!(report.context.source, source);
+        assert_owner_refusal(analyze(&empty, &excluding).unwrap_err(), &excluding, Engine::Mssql);
+    }
+}
+
 struct NeverPrepare;
 impl culprit_checks::Prepare for NeverPrepare {
     fn name(&self) -> &str {

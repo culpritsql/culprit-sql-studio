@@ -107,17 +107,29 @@ impl<'a> IncidentExplanations<'a> {
             for reference in report.references() {
                 resolve(self.originals, reference)?;
             }
-            if matches!(report, DiagnosticReport::Blocking { .. })
-                && let Some((original, position)) = resolve(self.originals, report.evidence())?
-            {
+            if let Some((original, position)) = resolve(self.originals, report.evidence())? {
                 if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
                     return Err(locate_error!(invalid()));
                 }
-                culprit_checks::focused_blocking::validate(
-                    original.source(),
-                    &blocking_rows(original),
-                    original.is_read_complete(),
-                )?;
+                match report {
+                    DiagnosticReport::Blocking { .. } => culprit_checks::focused_blocking::validate(
+                        original.source(),
+                        &blocking_rows(original),
+                        original.is_read_complete(),
+                    )?,
+                    DiagnosticReport::OriginalObservation { .. }
+                        if !matches!(
+                            episode.signal,
+                            DiagnosticSignal::OriginalObservation {
+                                condition: DiagnosticOriginalCondition::Provider { .. },
+                                ..
+                            }
+                        ) =>
+                    {
+                        qualify_original_observation(original, position)?
+                    }
+                    _ => {}
+                }
             }
         }
         resolve(self.originals, &episode.first)?;
@@ -406,21 +418,42 @@ pub fn original_observation_in(
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
+    qualify_original_observation(original, position)?;
+    let source = original.source();
+    let records = || original.records().iter().map(|row| row.row());
+    culprit_evidence::original_projection::admit_records_in(source, records(), roster)?;
+    original_observation_impl(original, position, RetainedAccess::resolve(Some(roster), source.target.engine())?)
+}
+
+fn qualify_original_observation(original: &dyn OriginalProjection, position: usize) -> Result<()> {
     let source = original.source();
     let records = original.records();
     let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
     if source.observation.events().is_some() && !matches!(record, TelemetryRecord::Deadlock(_)) {
         return Err(locate_error!(invalid()));
     }
-    if source.observation.snapshot().is_some_and(|header| match header.dataset {
-        SnapshotDataset::Cleanup | SnapshotDataset::NativeFailures => true,
-        SnapshotDataset::Mssql(dataset) => mssql::dataset_observer(dataset).is_some(),
-        _ => false,
-    }) && record.operational().and_then(|row| row.body.engine_fact()).is_none()
-    {
-        return Err(locate_error!(invalid()));
+    let fact = record.operational().and_then(|row| row.body.engine_fact());
+    if let Some(header) = source.observation.snapshot() {
+        let valid = match header.dataset {
+            SnapshotDataset::Cleanup => mssql::cleanup_point(record).is_some(),
+            SnapshotDataset::NativeFailures => records.iter().all(|row| {
+                row.row()
+                    .record
+                    .operational()
+                    .and_then(|point| point.body.engine_fact())
+                    .and_then(failure_context)
+                    .is_some()
+            }),
+            SnapshotDataset::Operational if is_clickhouse_operational_source(&source.source) => {
+                clickhouse::accepts_observation(source, record)
+            }
+            dataset => mssql::accepts_dataset_observation(dataset, fact),
+        };
+        if !valid {
+            return Err(locate_error!(invalid()));
+        }
     }
-    original_observation_impl(original, position, RetainedAccess::resolve(Some(roster), source.target.engine())?)
+    culprit_evidence::original_projection::validate_native_records(source, records.iter().map(|row| row.row()))
 }
 
 fn original_observation_impl(
@@ -517,13 +550,8 @@ fn deadlock_observation(
     Ok(explanation)
 }
 
-fn native_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
-        TelemetryRecord::Operational(point) => point,
-        _ => return Err(locate_error!(invalid())),
-    };
-    let Some(fact) = point.body.engine_fact() else { return Err(locate_error!(invalid())) };
-    let (row_position, candidate_sql, candidate_client) = match fact {
+fn failure_context(fact: &EngineFact) -> Option<(u32, DefinitionPayload, Option<ActivityClient>)> {
+    match fact {
         EngineFact::Mssql(fact) => mssql::failure_context(fact),
         EngineFact::Mysql(fact) => mysql::failure_context(fact),
         EngineFact::Postgres(fact) => postgres::failure_context(fact),
@@ -531,7 +559,16 @@ fn native_failure_observation(original: &dyn OriginalProjection, position: usize
         EngineFact::Sqlite(fact) => sqlite::failure_context(fact),
         EngineFact::Clickhouse(fact) => clickhouse::failure_context(fact),
     }
-    .ok_or_else(|| locate_error!(invalid()))?;
+}
+
+fn native_failure_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let (row_position, candidate_sql, candidate_client) = original
+        .records()
+        .get(position)
+        .and_then(|row| row.row().record.operational())
+        .and_then(|point| point.body.engine_fact())
+        .and_then(failure_context)
+        .ok_or_else(|| locate_error!(invalid()))?;
     let report = crate::collected_resources::native_failures_from_original(original)?;
     let Some(entry) = report.entries.iter().find(|entry| entry.position == row_position) else {
         return Ok(Explanation::default());

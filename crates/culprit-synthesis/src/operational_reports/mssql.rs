@@ -38,6 +38,13 @@ pub(super) fn task_space(read: &CapturedOperationalRead) -> Result<LocalSnapshot
 
 pub(super) fn request_memory(read: &CapturedOperationalRead) -> Result<LocalSnapshotReport> {
     let context = RequestMemorySnapshot::acquisition_context(&read.description)?;
+    let owner = read.description.target.engine();
+    if context.target.engine() != owner {
+        return Err(locate_error!(invalid()));
+    }
+    // The dataset declares its owner even when this acquisition returned no grants.
+    OwnerVisitor::walk(&read.description.observation.collection(), &mut |engine| *engine == owner)
+        .map_err(|_| locate_error!(invalid()))?;
     let (coverage, rows) = single_source(read)?;
     let observations = rows
         .iter()

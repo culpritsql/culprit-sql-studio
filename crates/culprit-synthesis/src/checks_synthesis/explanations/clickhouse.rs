@@ -54,6 +54,10 @@ fn observation(record: &TelemetryRecord) -> Option<&ClickHouseObservation> {
     Some(point)
 }
 
+pub(super) fn accepts_observation(source: &CollectionDescription, record: &TelemetryRecord) -> bool {
+    observation(record).is_some_and(|point| point.fits_source(source) && point.is_valid())
+}
+
 fn context_label(point: &ClickHouseObservation, context: &ClickHouseObservation) -> Option<String> {
     if let Some(summary) = point.resource_context(context) {
         return Some(summary);

@@ -24,17 +24,38 @@ fn memory_failures_target(
 /// Positions identify captured rows, never incidents across observations. Native offset-free event time remains
 /// distinct from UTC capture and delivery clocks.
 pub fn memory_failures(capture: &EvidenceCapture) -> Result<CollectedRetainedFailureAnalysis> {
+    memory_failures_with(capture, None)
+}
+
+pub fn memory_failures_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_core::Roster,
+) -> Result<CollectedRetainedFailureAnalysis> {
+    memory_failures_with(capture, Some(roster))
+}
+
+fn memory_failures_with(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_core::Roster>,
+) -> Result<CollectedRetainedFailureAnalysis> {
     if !capture.families().contains(&EvidenceFamily::OperationalSamples) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     memory_failures_target(capture.source())?;
     let original = capture.verified_original()?;
-    let report = memory_failures_from_original(&original)?;
+    let report = memory_failures_from_original_with(&original, roster)?;
     Ok(CollectedRetainedFailureAnalysis { context: crate::collected_context::from_capture(capture), report })
 }
 
 pub fn memory_failures_from_original(
     original: &dyn culprit_evidence::original_projection::OriginalProjection,
+) -> Result<culprit_core::RetainedFailureReport> {
+    memory_failures_from_original_with(original, None)
+}
+
+fn memory_failures_from_original_with(
+    original: &dyn culprit_evidence::original_projection::OriginalProjection,
+    roster: Option<&culprit_core::Roster>,
 ) -> Result<culprit_core::RetainedFailureReport> {
     let source = original.source();
     let (native, resource) = memory_failures_target(source)?;
@@ -68,6 +89,13 @@ pub fn memory_failures_from_original(
     }
     observations.sort_by_key(|observation| observation.position);
     let source_outcome = read_outcome(coverage, observations.len(), original.is_read_complete())?;
+    if let Some(roster) = roster {
+        culprit_evidence::original_projection::admit_records_in(
+            source,
+            original.records().iter().map(|record| record.row()),
+            roster,
+        )?;
+    }
     let mut report = culprit_checks::memory_failures::explain(
         &MemoryFailureSnapshot {
             source: coverage.source.clone(),

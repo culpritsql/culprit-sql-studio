@@ -328,8 +328,8 @@ pub(super) fn task_space_observation(original: &dyn OriginalProjection, position
     Ok(explanation)
 }
 
-pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
-    let point = match &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record {
+pub(super) fn cleanup_point(record: &TelemetryRecord) -> Option<&culprit_core::Observation> {
+    match record {
         TelemetryRecord::Operational(point)
             if matches!(
                 point.body,
@@ -338,10 +338,18 @@ pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: u
                 ))
             ) =>
         {
-            point
+            Some(point)
         }
-        _ => return Err(locate_error!(invalid())),
-    };
+        _ => None,
+    }
+}
+
+pub(super) fn cleanup_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    let point = original
+        .records()
+        .get(position)
+        .and_then(|row| cleanup_point(&row.row().record))
+        .ok_or_else(|| locate_error!(invalid()))?;
     let report = crate::collected_resources::cleanup::from_original(original)?;
     let Some(entry) = report
         .entries
@@ -456,17 +464,54 @@ pub(super) fn dataset_observation(
     position: usize,
 ) -> Result<Explanation> {
     match dataset_observer(dataset) {
-        Some(observe) => observe(original, position),
+        Some(observer) => (observer.explain)(original, position),
         None => Ok(Explanation::default()),
     }
 }
 
-type DatasetObserver = fn(&dyn OriginalProjection, usize) -> Result<Explanation>;
+struct DatasetObserver {
+    accepts: fn(&culprit_core::facts::MssqlFact) -> bool,
+    explain: fn(&dyn OriginalProjection, usize) -> Result<Explanation>,
+}
 
-pub(super) fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
+pub(super) fn accepts_dataset_observation(dataset: SnapshotDataset, fact: Option<&EngineFact>) -> bool {
+    let SnapshotDataset::Mssql(dataset) = dataset else { return true };
+    dataset_observer(dataset)
+        .is_none_or(|observer| matches!(fact, Some(EngineFact::Mssql(fact)) if (observer.accepts)(fact)))
+}
+
+fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
     match dataset {
-        MssqlDataset::TaskSpace => Some(task_space_observation),
-        MssqlDataset::MemoryFailures => Some(memory_failure_observation),
+        MssqlDataset::TaskSpace => Some(DatasetObserver {
+            accepts: |value| matches!(value, culprit_core::facts::MssqlFact::TaskSpace(_)),
+            explain: task_space_observation,
+        }),
+        MssqlDataset::MemoryFailures => Some(DatasetObserver {
+            accepts: |value| matches!(value, culprit_core::facts::MssqlFact::MssqlOutOfMemory(_)),
+            explain: memory_failure_observation,
+        }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod dataset_tests {
+    use super::*;
+    use culprit_evidence::analytical::test_support;
+
+    #[test]
+    fn a_native_dataset_requires_its_own_observation_before_interpretation() {
+        let (_, task) = test_support::task_space_evidence_cases().remove(0);
+        let (_, memory) = test_support::memory_failure_evidence();
+        let task = task[0].operational().unwrap().body.engine_fact();
+        let memory = memory[0].operational().unwrap().body.engine_fact();
+        let task_dataset = SnapshotDataset::Mssql(MssqlDataset::TaskSpace);
+        let memory_dataset = SnapshotDataset::Mssql(MssqlDataset::MemoryFailures);
+        assert!(accepts_dataset_observation(task_dataset, task));
+        assert!(accepts_dataset_observation(memory_dataset, memory));
+        assert!(!accepts_dataset_observation(task_dataset, memory));
+        assert!(!accepts_dataset_observation(memory_dataset, task));
+        assert!(!accepts_dataset_observation(task_dataset, None));
+        assert!(accepts_dataset_observation(SnapshotDataset::Settings, None));
     }
 }

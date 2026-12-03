@@ -404,6 +404,7 @@ fn present_captures(
             | Analysis::IncidentHistory
             | Analysis::Queries
             | Analysis::Blocking
+            | Analysis::MemoryFailures
             | Analysis::NativeFailures
             | Analysis::RequestMemory
             | Analysis::SessionMemory
@@ -443,7 +444,7 @@ fn present_captures(
             output.emit(&analysis, || observations::queries(&analysis))?;
         }
         Some(Analysis::MemoryFailures) => {
-            let analysis = culprit_workspace::collected_resources::memory_failures(&capture)?;
+            let analysis = culprit_workspace::collected_resources::memory_failures_in(&capture, service.roster())?;
             output.emit(&analysis, || observations::retained(&analysis.report))?;
         }
         Some(Analysis::Blocking) => {
