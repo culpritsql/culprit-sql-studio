@@ -230,7 +230,7 @@ fn stored_connection_from_onboarded(conn: &OnboardedConnection) -> StoredConnect
         user: conn.user.clone(),
         auth: conn.auth,
         password_env,
-        password_saved: Some(false),
+        password_account: None,
         options: conn.options.clone(),
         ssh: None,
         agent: None,

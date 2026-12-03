@@ -86,7 +86,7 @@ fn prepare_discovered_in(
         user: resolved.user,
         auth: resolved.auth,
         password_env: None,
-        password_saved: (resolved.auth == AuthKind::Password).then_some(false),
+        password_account: None,
         options: resolved.options,
         ssh: None,
         agent: None,

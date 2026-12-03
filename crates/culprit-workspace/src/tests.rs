@@ -21,14 +21,15 @@ fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     ws.add_connection(draft).unwrap();
     assert!(ws.connection("shop").unwrap().has_secret);
     let shop_id = ws.connection_id("shop").unwrap();
+    let account = ws.store.get("shop").unwrap().password_account.unwrap();
     assert!(shop_id.starts_with("conn-"));
     assert!(
-        ws.secrets.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
+        ws.secrets.get(&account).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
         "credential did not match the fixture"
     );
     assert!(
         ws.secrets.get("shop").unwrap().is_none(),
-        "keychain entries are keyed by immutable ID, not editable alias"
+        "keychain entries use the committed account, independently of the alias"
     );
     let file = std::fs::read_to_string(home.join("connections.toml")).unwrap();
     assert!(!file.contains("s3cret") && !file.contains("embedded-password"));
@@ -36,11 +37,11 @@ fn passwords_live_in_the_workspace_secret_store_not_the_keychain_or_the_file() {
     ws.rename_connection("shop", "shop-main").unwrap();
     assert_eq!(ws.connection_id("shop-main").unwrap(), shop_id, "renaming preserves the immutable connection ID");
     assert!(
-        ws.secrets.get(&shop_id).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
+        ws.secrets.get(&account).unwrap().as_ref().map(Secret::expose_secret) == Some("s3cret"),
         "credential did not match the fixture"
     );
     ws.remove_connection("shop-main").unwrap().report_retirement.unwrap();
-    assert!(ws.secrets.get(&shop_id).unwrap().is_none());
+    assert!(ws.secrets.get(&account).unwrap().is_none());
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -78,7 +79,7 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
         ..Default::default()
     })
     .unwrap();
-    // A password left behind under either the alias or the ID must never be sent while password_saved == Some(false).
+    // A password left behind under either the alias or the ID must never be sent without a committed password account.
     let shop_id = ws.connection_id("shop").unwrap();
     ws.secrets.set("shop", &"old-server-password".into()).unwrap();
     ws.secrets.set(&shop_id, &"old-id-password".into()).unwrap();

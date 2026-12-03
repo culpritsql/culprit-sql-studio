@@ -27,7 +27,7 @@ struct RouteMetadata<'a> {
     user: Option<&'a str>,
     auth: AuthKind,
     password_reference: Option<&'a str>,
-    password_saved: Option<bool>,
+    password_account: Option<&'a str>,
     options: &'a std::collections::BTreeMap<String, String>,
     ssh: Option<&'a culprit_core::SshConfig>,
 }
@@ -43,11 +43,11 @@ pub(crate) fn revision(stored: &StoredConnection) -> Result<String> {
         user: stored.user.as_deref(),
         auth: stored.auth,
         password_reference: stored.password_env.as_deref(),
-        password_saved: stored.password_saved,
+        password_account: stored.password_account.as_deref(),
         options: &stored.options,
         ssh: stored.ssh.as_ref(),
     };
-    serde_json::to_vec(&("saved-source-route-v1", metadata))
+    serde_json::to_vec(&("saved-source-route-v2", metadata))
         .map(|bytes| culprit_core::telemetry::digest(&bytes))
         .map_err(|_| culprit_core::telemetry::CollectionStop::InvalidPage.error())
 }
@@ -67,7 +67,7 @@ mod tests {
             user: Some("reader".into()),
             auth: AuthKind::Entra,
             password_env: None,
-            password_saved: Some(false),
+            password_account: None,
             options: [("sslmode".into(), "verify-full".into())].into(),
             ssh: Some(culprit_core::SshConfig {
                 destination: "reader@bastion.invalid".into(),
@@ -95,7 +95,7 @@ mod tests {
                 5 => changed.user = Some("another-reader".into()),
                 6 => changed.auth = AuthKind::Password,
                 7 => changed.password_env = Some("UNRESOLVED_CREDENTIAL_REFERENCE".into()),
-                8 => changed.password_saved = Some(true),
+                8 => changed.password_account = Some("fixture-password-account".into()),
                 9 => {
                     changed.options.insert("sslmode".into(), "require".into());
                 }

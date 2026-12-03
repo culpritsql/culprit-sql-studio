@@ -102,15 +102,7 @@ fn private_options() -> fs::OpenOptions {
 /// across two inodes. Readers need no lock because publication is atomic.
 pub fn lock(path: &Path) -> io::Result<fs::File> {
     use std::time::{Duration, Instant};
-    if let Some(parent) = path.parent() {
-        create_dir(parent)?;
-    }
-    let mut name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
-        .to_os_string();
-    name.push(".lock");
-    let file = private_options().read(true).write(true).create(true).truncate(false).open(path.with_file_name(name))?;
+    let file = open_lock(path)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match file.try_lock() {
@@ -124,6 +116,27 @@ pub fn lock(path: &Path) -> io::Result<fs::File> {
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
     }
+}
+
+pub fn try_lock(path: &Path) -> io::Result<Option<fs::File>> {
+    let file = open_lock(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    if let Some(parent) = path.parent() {
+        create_dir(parent)?;
+    }
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other(culprit_core::t!("engine.private_fs.no_file_name")))?
+        .to_os_string();
+    name.push(".lock");
+    private_options().read(true).write(true).create(true).truncate(false).open(path.with_file_name(name))
 }
 
 #[cfg(test)]

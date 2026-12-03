@@ -1,4 +1,4 @@
-//! Where secrets live: connection passwords (account = connection name) and the Microsoft Entra ID refresh token from
+//! Where secrets live: connection passwords (account = the committed password reference) and the Microsoft Entra ID refresh token from
 //! device-code sign-in (account = `entra-refresh:<tenant>:<client>`). The OS keychain in normal use; memory for tests,
 //! embedders that keep state out of the global config, and `CULPRIT_KEYCHAIN=off`.
 

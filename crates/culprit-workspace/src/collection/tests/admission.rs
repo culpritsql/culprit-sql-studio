@@ -296,12 +296,19 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
     let workspace = configured(directory.path(), &state);
+    let account = workspace.store.stage_password_account().unwrap();
+    workspace
+        .store
+        .try_update("pilot", |saved| {
+            saved.password_account = Some(account);
+            Ok(())
+        })
+        .unwrap();
     for auth in [AuthKind::Password, AuthKind::Entra, AuthKind::AwsIam, AuthKind::None] {
         workspace
             .store
             .update("pilot", |saved| {
                 saved.auth = auth;
-                saved.password_saved = Some(true);
                 saved.ssh = Some(SshConfig {
                     destination: "invalid ssh destination with spaces".into(),
                     port: Some(0),

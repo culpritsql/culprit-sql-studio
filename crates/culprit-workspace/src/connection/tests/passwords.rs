@@ -55,6 +55,7 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
+    let old_account = ws.store.get("shop").unwrap().password_account.unwrap();
     let reports = ws.paths.reports_dir(&old_id);
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::write(reports.join("latest.json"), "saved report").unwrap();
@@ -64,12 +65,12 @@ fn refused_password_deletion_warns_without_blocking_removal_or_reusing_the_secre
     let removal = ws.remove_connection("shop-renamed").unwrap();
     removal.report_retirement.unwrap();
     let warning = removal.warning.unwrap();
-    assert!(warning.contains(&old_id));
+    assert!(warning.contains(&old_account));
     assert!(warning.contains(crate::secrets::KEYCHAIN_SERVICE));
     assert!(!warning.contains("example-password"));
     assert_eq!(ws.connection("shop-renamed").unwrap_err().code, ErrorCode::NotFound);
     assert!(
-        keychain.get(&old_id).unwrap().as_ref().map(Secret::expose_secret) == Some("example-password"),
+        keychain.get(&old_account).unwrap().as_ref().map(Secret::expose_secret) == Some("example-password"),
         "credential did not match the fixture"
     );
     assert!(!reports.exists());
@@ -95,11 +96,12 @@ fn replacement_warns_about_the_previous_accounts_password() {
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let old_id = ws.connection_id("shop").unwrap();
+    let old_account = ws.store.get("shop").unwrap().password_account.unwrap();
 
     keychain.refuse.store(true, Ordering::SeqCst);
     let (connection, warning) = ws.replace_connection(connection("shop", false)).unwrap();
     let warning = warning.unwrap();
-    assert!(warning.contains(&old_id));
+    assert!(warning.contains(&old_account));
     assert!(!warning.contains("example-password"));
     assert!(!connection.has_secret);
     assert_ne!(ws.connection_id("shop").unwrap(), old_id);
@@ -123,8 +125,9 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
         })
         .unwrap();
         let saved = ws.store.get("shop").unwrap();
-        assert_eq!((saved.auth, saved.password_saved), (AuthKind::Entra, Some(true)));
-        assert!(keychain.get(&saved.id).unwrap().is_some());
+        assert_eq!(saved.auth, AuthKind::Entra);
+        let account = saved.password_account.unwrap();
+        assert!(keychain.get(&account).unwrap().is_some());
         keychain.refuse.store(true, Ordering::SeqCst);
 
         let warning = if replacing {
@@ -133,7 +136,7 @@ fn explicit_saved_password_is_cleaned_up_for_non_password_auth() {
             ws.remove_connection("shop").unwrap().warning
         };
         let warning = warning.expect("cleanup must attempt to delete the saved password");
-        assert!(warning.contains(&saved.id));
+        assert!(warning.contains(&account));
         assert!(!warning.contains("example-password"));
     }
 }
@@ -149,6 +152,7 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     );
     ws.add_connection(connection("shop", true)).unwrap();
     let id = ws.connection_id("shop").unwrap();
+    let account = ws.store.get("shop").unwrap().password_account.unwrap();
     let reports = ws.paths.reports_dir(&id);
     std::fs::create_dir_all(&reports).unwrap();
     std::fs::write(ws.paths.removed_reports_dir(), "obstruct retirement").unwrap();
@@ -162,7 +166,7 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     assert_eq!(retirement.code, ErrorCode::Internal);
     assert!(retirement.hint.is_none());
     let warning = removal.warning.expect("cleanup warning must arrive as a value");
-    assert!(warning.contains(&id));
+    assert!(warning.contains(&account));
     assert!(!warning.contains("example-password"));
 }
 
@@ -191,7 +195,7 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
         engine: Engine::Mysql,
         host: "replacement.example.test".into(),
         options: Default::default(),
-        password_saved: Some(false),
+        password_account: None,
         password_env: Some("FIXTURE_REPLACEMENT_PASSWORD".into()),
         ..original.clone()
     };
@@ -208,14 +212,14 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, replacement_id);
     assert_eq!(saved.engine, Engine::Mysql);
-    assert_eq!(saved.password_saved, Some(false));
+    assert!(saved.password_account.is_none());
     assert_eq!(saved.password_env.as_deref(), Some("FIXTURE_REPLACEMENT_PASSWORD"));
     assert_eq!(secrets.get(&replacement_id).unwrap().unwrap().expose_secret(), "fixture-replacement-password");
-    assert!(secrets.get(&original.id).unwrap().is_none());
+    assert!(secrets.get(original.password_account.as_deref().unwrap()).unwrap().is_none());
 }
 
 #[test]
-fn password_edit_restores_the_prior_secret_when_the_same_routes_revision_changes() {
+fn password_edit_preserves_the_prior_secret_when_the_same_routes_revision_changes() {
     let (_home, workspace, secrets) = password_fixture();
     let original = workspace.store.get("orders").unwrap();
     let store = store::Store::new(workspace.paths());
@@ -228,7 +232,12 @@ fn password_edit_restores_the_prior_secret_when_the_same_routes_revision_changes
     let saved = workspace.store.get("orders").unwrap();
     assert_eq!(saved.id, original.id);
     assert_eq!(saved.environment, Environment::Production);
-    assert_eq!(saved.password_saved, original.password_saved);
+    assert_eq!(saved.password_account, original.password_account);
     assert_eq!(saved.password_env, original.password_env);
-    assert_eq!(secrets.get(&original.id).unwrap().unwrap().expose_secret(), "fixture-old-password");
+    assert_eq!(
+        secrets.get(original.password_account.as_deref().unwrap()).unwrap().unwrap().expose_secret(),
+        "fixture-old-password"
+    );
 }
+
+mod crash_tests;

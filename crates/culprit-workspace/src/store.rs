@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::private_fs;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct StoredConnection {
-    /// Immutable internal identifier used for report directories and keychain entries so alias renames and
-    /// replacements never leak reports or credentials across databases.
+    /// Immutable connection identity used for report directories and saved-route checks.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub engine: Engine,
@@ -30,9 +30,9 @@ pub struct StoredConnection {
     /// Read the password from this environment variable instead of the OS keychain (CI, agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_env: Option<String>,
-    /// Whether a password was stored in the keychain; `None` for connections saved before Culprit tracked it.
+    /// The one committed keychain account. Each password write stages a fresh account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub password_saved: Option<bool>,
+    pub password_account: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +73,9 @@ impl StoredConnection {
 struct ConnectionsFile {
     #[serde(default)]
     connections: BTreeMap<String, StoredConnection>,
+    /// Register accounts before writing a secret. Accounts without a committed row can be collected after a crash.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    password_accounts: BTreeSet<String>,
 }
 
 pub struct Paths {
@@ -217,12 +220,15 @@ impl Store {
                 validate_name(&conn.id)?;
             }
         }
-        self.require_unique_ids(&parsed)?;
+        self.validate_bindings(&parsed)?;
+        for account in &parsed.password_accounts {
+            validate_name(account)?;
+        }
         Ok(parsed)
     }
 
     fn save(&self, file: &ConnectionsFile) -> Result<()> {
-        self.require_unique_ids(file)?;
+        self.validate_bindings(file)?;
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
@@ -230,12 +236,17 @@ impl Store {
         private_fs::write_atomic(&self.file, text.as_bytes()).map_err(|e| io_error(&self.file, e))
     }
 
-    fn require_unique_ids(&self, file: &ConnectionsFile) -> Result<()> {
+    fn validate_bindings(&self, file: &ConnectionsFile) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut report_keys = BTreeSet::new();
+        let mut accounts = BTreeSet::new();
         for (alias, row) in &file.connections {
             let id = if row.id.is_empty() { Cow::Owned(safe_file_name(alias)) } else { Cow::Borrowed(row.id.as_str()) };
-            if !report_keys.insert(report_key(&id)) || !ids.insert(id) {
+            let valid_account = row
+                .password_account
+                .as_ref()
+                .is_none_or(|account| file.password_accounts.contains(account) && accounts.insert(account));
+            if !report_keys.insert(report_key(&id)) || !ids.insert(id) || !valid_account {
                 return Err(self.disputed_id());
             }
         }
@@ -277,6 +288,14 @@ impl Store {
             validate_name(&connection.id)?;
         }
         let mut file = self.load()?;
+        if connection.password_account.as_ref().is_some_and(|account| {
+            !file
+                .connections
+                .get(name)
+                .is_some_and(|old| old.id == connection.id && old.password_account.as_ref() == Some(account))
+        }) {
+            return Err(culprit_core::SessionActionTarget::changed());
+        }
         file.connections.insert(name.to_string(), connection);
         self.save(&file)
     }
@@ -332,7 +351,12 @@ impl Store {
 
     pub fn update(&self, name: &str, edit: impl FnOnce(&mut StoredConnection)) -> Result<()> {
         self.try_update(name, |stored| {
+            let account = stored.password_account.clone();
+            let id = stored.id.clone();
             edit(stored);
+            if stored.password_account.is_some() && (stored.password_account != account || stored.id != id) {
+                return Err(culprit_core::SessionActionTarget::changed());
+            }
             Ok(())
         })
     }
@@ -349,20 +373,45 @@ impl Store {
         Ok(result)
     }
 
-    /// Serialize keychain edits and their rollback without blocking independent route replacements.
+    /// Serialize keychain staging and cleanup independently of the connection metadata's writer lock.
     pub(crate) fn lock_password_edits(&self) -> Result<std::fs::File> {
         let path = self.file.with_extension("password-edits");
-        private_fs::lock(&path).map_err(|e| io_error(&path, e))
+        private_fs::lock(&path).map_err(|error| io_error(&path, error))
     }
 
-    pub(crate) fn with_password_account_owner(
-        &self,
-        account: &str,
-        action: impl FnOnce(bool) -> Result<()>,
-    ) -> Result<()> {
-        let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
+    pub(crate) fn try_lock_password_edits(&self) -> Result<Option<std::fs::File>> {
+        let path = self.file.with_extension("password-edits");
+        private_fs::try_lock(&path).map_err(|error| io_error(&path, error))
+    }
+
+    pub(crate) fn stage_password_account(&self) -> Result<String> {
+        let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
+        let mut file = self.load()?;
+        let account = format!("password-{}", new_connection_id());
+        if !file.password_accounts.insert(account.clone()) {
+            return Err(culprit_core::SessionActionTarget::changed());
+        }
+        self.save(&file)?;
+        Ok(account)
+    }
+
+    pub(crate) fn unclaimed_password_accounts(&self) -> Result<Vec<String>> {
         let file = self.load()?;
-        action(file.connections.values().any(|row| row.id == account))
+        let claimed =
+            file.connections.values().filter_map(|row| row.password_account.as_ref()).collect::<BTreeSet<_>>();
+        Ok(file.password_accounts.iter().filter(|account| !claimed.contains(account)).cloned().collect())
+    }
+
+    pub(crate) fn finish_password_cleanup(&self, account: &str) -> Result<()> {
+        let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
+        let mut file = self.load()?;
+        if file.connections.values().any(|row| row.password_account.as_deref() == Some(account)) {
+            return Err(culprit_core::SessionActionTarget::changed());
+        }
+        if file.password_accounts.remove(account) {
+            self.save(&file)?;
+        }
+        Ok(())
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {
@@ -515,6 +564,24 @@ mod identity_tests {
 mod concurrent_tests {
     use super::*;
     use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn public_metadata_writes_cannot_publish_a_staged_account() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("connections.toml");
+        let store = Store { file };
+        let row: StoredConnection =
+            toml::from_str("engine='postgres'\nhost='fixture.invalid'\nenvironment='local'\n").unwrap();
+        store.put("orders", row).unwrap();
+        let account = store.stage_password_account().unwrap();
+        let original = store.get("orders").unwrap();
+        let mut altered = original.clone();
+        altered.password_account = Some(account.clone());
+        assert!(store.put("orders", altered).is_err());
+        assert!(store.update("orders", |row| row.password_account = Some(account.clone())).is_err());
+        assert!(store.get("orders").unwrap().password_account.is_none());
+        assert_eq!(store.unclaimed_password_accounts().unwrap(), [account]);
+    }
 
     #[test]
     fn independent_stores_do_not_lose_concurrent_updates() {

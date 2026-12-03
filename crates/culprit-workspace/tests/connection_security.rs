@@ -238,17 +238,18 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
             environment: Environment::Staging,
             security: Some(ConnectionSecurity { mode, ..Default::default() }),
         };
+        let store = Store::new(ws.paths());
+        let original_account = store.get("saved").unwrap().password_account;
         let updated = ws.set_connection_settings("saved", &settings).unwrap();
         assert_eq!(updated.environment, Environment::Staging);
         assert_eq!(
             (updated.host, updated.port, updated.database, updated.user, updated.auth, updated.ssh),
             (original.host, original.port, original.database, original.user, original.auth, original.ssh)
         );
-        let saved_id = ws.connection_id("saved").unwrap();
-        assert_eq!(
-            secrets.get(&saved_id).unwrap().as_ref().map(Secret::expose_secret),
-            engine.has_server().then_some("test-secret")
-        );
+        let saved_account = store.get("saved").unwrap().password_account;
+        assert_eq!(saved_account, original_account);
+        let password = saved_account.as_deref().and_then(|account| secrets.get(account).unwrap());
+        assert!(password.as_ref().map(Secret::expose_secret) == engine.has_server().then_some("test-secret"));
         assert_eq!(std::fs::read_to_string(reports.join("retained")).unwrap(), "saved history");
         assert_eq!(
             ws.connection("saved").unwrap().security.map(|info| info.settings),

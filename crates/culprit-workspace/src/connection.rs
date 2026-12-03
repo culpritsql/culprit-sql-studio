@@ -348,7 +348,7 @@ impl Connections<'_> {
             user: stored.user.clone(),
             auth: stored.auth,
             has_secret: stored.auth == AuthKind::Password
-                && (stored.password_env.is_some() || stored.password_saved.unwrap_or(true)),
+                && (stored.password_env.is_some() || stored.password_account.is_some()),
             display,
             last_report: reports::latest_summary(&self.paths.reports_dir(&stored.id), None),
             agent_access: stored.agent.unwrap_or_default(),
@@ -523,10 +523,8 @@ impl Connections<'_> {
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
         let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
         let id = store::new_connection_id();
-        if let Some(password) = password {
-            self.secrets.set(&id, password)?;
-        }
-        let password_saved = Some(password.is_some());
+        let password_edit = password.map(|_| self.store.lock_password_edits()).transpose()?;
+        let password_account = password.map(|password| self.stage_password(password)).transpose()?;
         let stored = StoredConnection {
             id: id.clone(),
             engine,
@@ -537,7 +535,7 @@ impl Connections<'_> {
             user: spec.user,
             auth: spec.auth,
             password_env,
-            password_saved,
+            password_account: password_account.clone(),
             options: spec.options,
             ssh: spec.ssh,
             agent: None,
@@ -547,13 +545,19 @@ impl Connections<'_> {
         let replaced = match self.store.insert_or_replace(&new.name, stored, replace) {
             Ok(previous) => previous,
             Err(err) => {
-                let warning = password.and_then(|_| self.delete_password(&id));
+                let warning =
+                    password_account.as_deref().and_then(|account| self.clean_unclaimed_passwords(Some(account)));
                 return Err(with_password_cleanup_warning(err, warning.as_deref()));
             }
         };
-        let mut warning = None;
+        let replaced_account = replaced.as_ref().and_then(|row| row.password_account.as_deref());
+        let warning = if password_edit.is_some() {
+            self.clean_unclaimed_passwords(replaced_account)
+        } else {
+            replaced_account.and_then(|account| self.try_clean_passwords(Some(account)))
+        };
+        drop(password_edit);
         if let Some(old) = replaced {
-            warning = self.delete_saved_password(&old);
             self.retire_reports_for_id(&new.name, &old.id)
                 .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         }
@@ -603,26 +607,22 @@ impl Connections<'_> {
         if self.route_revision(name)? != revision {
             return Err(culprit_core::SessionActionTarget::changed());
         }
-        let account = &stored.id;
-        self.secrets.forget(account);
-        let previous = self.secrets.get(account)?;
-        self.secrets.set(account, password)?;
+        let account = self.stage_password(password)?;
         let updated = self.store.try_update(name, |current| {
-            if current.id != *account || self.revision_for(name, current)? != revision {
+            if current.id != stored.id || self.revision_for(name, current)? != revision {
                 return Err(culprit_core::SessionActionTarget::changed());
             }
-            current.password_saved = Some(true);
+            current.password_account = Some(account.clone());
             current.password_env = None;
             Ok(current.clone())
         });
         let updated = match updated {
-            Ok(updated) => updated,
+            Ok(updated) => {
+                self.clean_unclaimed_passwords(None);
+                updated
+            }
             Err(error) => {
-                let cleanup = self.store.with_password_account_owner(account, |owned| match (owned, previous) {
-                    (true, Some(previous)) => self.secrets.set(account, &previous),
-                    _ => self.secrets.delete(account),
-                });
-                let warning = cleanup.err().map(|_| Self::password_cleanup_warning(account));
+                let warning = self.clean_unclaimed_passwords(Some(&account));
                 return Err(with_password_cleanup_warning(error, warning.as_deref()));
             }
         };
@@ -637,18 +637,42 @@ impl Connections<'_> {
     pub(crate) fn remove_connection(&self, name: &str) -> Result<ConnectionRemoval> {
         let stored = self.store.remove(name)?;
         self.evict_cached_provider(name);
-        let warning = self.delete_saved_password(&stored);
+        let warning = stored.password_account.as_deref().and_then(|account| self.try_clean_passwords(Some(account)));
         let report_retirement = self.retire_reports_for_id(name, &stored.id);
         Ok(ConnectionRemoval { warning, report_retirement })
     }
 
-    fn delete_saved_password(&self, stored: &StoredConnection) -> Option<String> {
-        let saved = stored.password_saved.unwrap_or(stored.auth == AuthKind::Password && stored.password_env.is_none());
-        if saved { self.delete_password(&stored.id) } else { None }
+    /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock.
+    fn stage_password(&self, password: &Secret) -> Result<String> {
+        let account = self.store.stage_password_account()?;
+        if let Err(error) = self.secrets.set(&account, password) {
+            let warning = self.clean_unclaimed_passwords(Some(&account));
+            return Err(with_password_cleanup_warning(error, warning.as_deref()));
+        }
+        Ok(account)
     }
 
-    fn delete_password(&self, account: &str) -> Option<String> {
-        self.secrets.delete(account).err().map(|_| Self::password_cleanup_warning(account))
+    fn try_clean_passwords(&self, report_account: Option<&str>) -> Option<String> {
+        let Ok(Some(_password_edit)) = self.store.try_lock_password_edits() else {
+            return report_account.map(Self::password_cleanup_warning);
+        };
+        self.clean_unclaimed_passwords(report_account)
+    }
+
+    /// The edit lock prevents an in-flight account from being collected. Store reads and writes release the metadata
+    /// lock before keychain I/O, so a keychain adapter can wait or perform an independent metadata edit.
+    fn clean_unclaimed_passwords(&self, report_account: Option<&str>) -> Option<String> {
+        let Ok(accounts) = self.store.unclaimed_password_accounts() else {
+            return report_account.map(Self::password_cleanup_warning);
+        };
+        let mut warning = None;
+        for account in accounts {
+            let deleted = self.secrets.delete(&account).and_then(|()| self.store.finish_password_cleanup(&account));
+            if deleted.is_err() && report_account == Some(account.as_str()) {
+                warning = Some(Self::password_cleanup_warning(&account));
+            }
+        }
+        warning
     }
 
     fn password_cleanup_warning(account: &str) -> String {
@@ -1262,9 +1286,10 @@ impl Connections<'_> {
     /// attempt reads the keychain again.
     pub(crate) fn forget_rejected<T>(&self, name: &str, result: Result<T>) -> Result<T> {
         if matches!(&result, Err(e) if e.code == ErrorCode::AuthFailed) {
-            match self.store.get_optional(name) {
-                Ok(Some(stored)) => self.secrets.forget(&stored.id),
-                _ => self.secrets.forget(name),
+            if let Ok(Some(stored)) = self.store.get_optional(name)
+                && let Some(account) = stored.password_account.as_deref()
+            {
+                self.secrets.forget(account);
             }
             self.evict_cached_provider(name);
         }
@@ -1274,7 +1299,9 @@ impl Connections<'_> {
     pub(crate) fn forget_rejected_on<T>(&self, name: &str, route: Option<&SavedRoute>, result: Result<T>) -> Result<T> {
         let Some(route) = route else { return self.forget_rejected(name, result) };
         if matches!(&result, Err(error) if error.code == ErrorCode::AuthFailed) {
-            self.secrets.forget(&route.stored.id);
+            if let Some(account) = route.stored.password_account.as_deref() {
+                self.secrets.forget(account);
+            }
             if let Ok(mut pool) = self.provider_pool.lock()
                 && pool.get(name).is_some_and(|entry| entry.route_revision == route.revision)
             {
@@ -1329,6 +1356,7 @@ impl Connections<'_> {
         spec: &mut ConnectionSpec,
         engine: Option<ResolvedEngine>,
     ) -> Result<()> {
+        self.try_clean_passwords(None);
         match (spec.auth, stored.password_env.as_deref()) {
             (AuthKind::Entra | AuthKind::AwsIam, _) => self.resolve_token_in(Some(name), spec, engine).await?,
             (AuthKind::Password, Some(var)) => {
@@ -1338,10 +1366,11 @@ impl Connections<'_> {
                 })?;
                 spec.password = Some(value.into());
             }
-            // Saved without a password (imported, discovered, or added before one was set): a keychain entry under its
-            // name would be another connection's, left by one removed before, and must never reach this server.
-            (AuthKind::Password, None) if stored.password_saved == Some(false) => {}
-            (AuthKind::Password, None) => spec.password = self.secrets.get(&stored.id)?,
+            (AuthKind::Password, None) => {
+                if let Some(account) = stored.password_account.as_deref() {
+                    spec.password = self.secrets.get(account)?;
+                }
+            }
             (AuthKind::None, _) => {}
         }
         Ok(())
@@ -2166,7 +2195,10 @@ mod tests {
         let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
         let error = connection.forget_rejected_on("eus-db", Some(&admitted), refusal).unwrap_err();
         assert_eq!(error.code, ErrorCode::AuthFailed);
-        assert_eq!(secrets.forgotten.lock().unwrap().as_slice(), [admitted.stored.id]);
+        assert_eq!(
+            secrets.forgotten.lock().unwrap().as_slice(),
+            [admitted.stored.password_account.as_deref().unwrap()]
+        );
         assert!(Arc::ptr_eq(&replacement, &connection.cached_provider("eus-db").await.unwrap()));
     }
 }

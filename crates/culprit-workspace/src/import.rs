@@ -953,7 +953,7 @@ fn to_stored_in(
         user: c.user.clone().filter(|u| !u.is_empty()),
         auth,
         password_env: None,
-        password_saved: (auth == AuthKind::Password).then_some(false),
+        password_account: None,
         options: tls::application_intent(&c.options),
         ssh: None,
         agent: None,
@@ -1269,7 +1269,7 @@ mod tests {
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
         let (stored, _) = prepare(&ci).unwrap();
         assert!(!stored.options.contains_key("password") && !stored.options.contains_key("sslrootcert"));
-        assert_eq!((stored.auth, stored.password_saved), (AuthKind::Password, Some(false)));
+        assert_eq!((stored.auth, stored.password_account), (AuthKind::Password, None));
         ci.alias = "bad name".into();
         assert!(to_stored(&ci).is_err());
     }
