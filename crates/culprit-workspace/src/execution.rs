@@ -347,7 +347,7 @@ impl Execution<'_> {
                 Some(&route),
                 provider.query_progress(session, with_plan).await,
             )?;
-            crate::progress_presentation::present_in(progress, engine, self.reports.roster)
+            crate::progress_presentation::present_in(progress, session, engine, self.reports.roster)
         })
         .await;
         observed.finish(result).await

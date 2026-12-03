@@ -5,7 +5,7 @@ use crate::{
     ConnectionInfo, EventLog, EventsRequest, changes, cloud, connection::Connections, history, marks,
     reporting::Reports, reports, trends,
 };
-use culprit_core::{Error, ErrorCode, ResolvedEngine, Result, t};
+use culprit_core::{EngineAccess, Error, ErrorCode, OwnerVisitor, ResolvedEngine, Result, t};
 
 pub(crate) struct Events<'a> {
     pub connections: Connections<'a>,
@@ -87,7 +87,7 @@ impl Events<'_> {
                     let live = match self.connections.forget_rejected_on(
                         name,
                         Some(&route),
-                        provider.recorded_changes(&last_scan).await,
+                        provider.recorded_changes_in(&last_scan, EngineAccess::admitted(engine)).await,
                     ) {
                         Ok(events) => events,
                         Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
@@ -153,6 +153,7 @@ impl Events<'_> {
         live: Vec<culprit_core::ChangeEvent>,
         engine: ResolvedEngine,
     ) -> Result<()> {
+        require_job_event_owners(&live, EngineAccess::admitted(engine))?;
         let (Some(start), Some(end)) =
             (culprit_core::changes::epoch(&out.baseline.start), culprit_core::changes::epoch(&out.recent.end))
         else {
@@ -252,5 +253,84 @@ impl Events<'_> {
             request.refresh,
         )
         .await
+    }
+}
+
+fn require_job_event_owners(events: &[culprit_core::ChangeEvent], owner: EngineAccess) -> Result<()> {
+    OwnerVisitor::walk(events, &mut |id| *id == owner.id()).map_err(|_| Error::invalid(t!("collection.invalid_source")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::changes::{CompareOptions, Period, PeriodData};
+    use culprit_core::{
+        ChangeEvent, Engine, EventKind, EventSource, JobAcquisitionReference, JobExecutionEvent, JobExecutionIdentity,
+        JobExecutionReference, JobExecutionStatus, telemetry::digest,
+    };
+
+    #[tokio::test]
+    async fn a_foreign_native_job_event_is_refused_before_correlation() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let info = workspace
+            .add_connection_in(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.invalid/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let engine = workspace.roster().require(&Engine::Postgres).unwrap();
+        let times = ["2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z", "2026-01-01T10:02:00Z", "2026-01-01T10:03:00Z"];
+        let data = PeriodData {
+            baseline: Period { start: times[0].into(), end: times[1].into() },
+            recent: Period { start: times[1].into(), end: times[3].into() },
+            ..Default::default()
+        };
+        let mut output = culprit_core::changes::compare_in(&info.name, engine, data, &CompareOptions::default());
+        let job = |native| {
+            let reference = JobExecutionReference {
+                acquisition: JobAcquisitionReference {
+                    target_id: digest(b"fixture target"),
+                    member_id: None,
+                    process_generation: None,
+                    namespace: digest(b"fixture namespace"),
+                    observed_from: times[0].into(),
+                    observed_until: times[3].into(),
+                },
+                source: "fixture-jobs".into(),
+                observation_key: digest(b"fixture job"),
+                native,
+            };
+            let mut event = ChangeEvent::new(
+                EventKind::JobExecution,
+                EventSource::Database,
+                &reference.key().unwrap(),
+                times[1],
+                "Fixture job",
+            );
+            event.until = Some(times[2].into());
+            event.job_execution = Some(JobExecutionEvent { reference, status: JobExecutionStatus::InProgress });
+            assert!(event.job_execution_is_valid());
+            event
+        };
+        let foreign = job(JobExecutionIdentity::MssqlAgentActive {
+            job_id: "orders".into(),
+            agent_session_id: "1".into(),
+            started_without_offset: "2026-01-01T10:01:00".into(),
+        });
+        let events = workspace.event_service();
+        let error = events.add_context(&info, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("collection.invalid_source"));
+        assert!(output.events.is_empty());
+
+        let own = job(JobExecutionIdentity::TimescaleHistory {
+            job_id: "orders".into(),
+            run_id: "1".into(),
+            started_at: times[1].into(),
+        });
+        events.add_context(&info, &mut output, Some(false), vec![own.clone()], engine).await.unwrap();
+        assert_eq!(output.events, vec![own]);
     }
 }

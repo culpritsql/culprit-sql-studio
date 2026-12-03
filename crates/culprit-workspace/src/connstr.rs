@@ -585,6 +585,33 @@ pub(crate) fn describe_in(spec: &ConnectionSpec, file: bool) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "clickhouse")]
+    #[test]
+    fn ado_clickhouse_pick_retains_and_validates_endpoint_labels() {
+        let roster = Roster::new([Engine::Clickhouse]).unwrap();
+        let parse = |labels| {
+            parse_as_in(
+                &format!("Server=db.example.test;Database=orders;CulpritEndpoints={labels}"),
+                Some(Engine::Clickhouse),
+                &roster,
+            )
+            .unwrap()
+            .0
+        };
+        let open = |spec| {
+            culprit_clickhouse_provider::ClickHouseProvider::new(spec, culprit_core::ProviderReadContext::unobserved())
+        };
+        let valid = parse("site-a");
+        assert_eq!(valid.host, "db.example.test");
+        assert_eq!(valid.option("culprit_endpoints"), Some("site-a"));
+        assert!(open(&valid).is_ok());
+        let invalid = parse("site-a,");
+        assert_eq!(invalid.option("culprit_endpoints"), Some("site-a,"));
+        let error = open(&invalid).err().unwrap();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("provider.clickhouse.endpoint_labels"));
+    }
+
     #[test]
     fn scoped_options_use_the_final_engine_after_structural_validation() {
         let roster = Roster::new([Engine::Postgres, Engine::Yugabyte]).unwrap();

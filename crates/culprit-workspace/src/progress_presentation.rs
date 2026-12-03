@@ -54,22 +54,28 @@ pub(super) fn qualify_live_in(
 fn present(progress: QueryProgress) -> Result<QueryProgress> {
     let roster = culprit_core::builtin_roster();
     let engine = roster.require(&progress.engine)?;
-    present_in(progress, engine, &roster)
+    let session = progress.session.clone();
+    present_in(progress, &session, engine, &roster)
 }
 
 pub(super) fn present_in(
     mut progress: QueryProgress,
+    session: &str,
     engine: ResolvedEngine,
     roster: &Roster,
 ) -> Result<QueryProgress> {
     let owner = EngineAccess::admitted(engine);
     owner.require_owner(progress.engine)?;
+    if progress.session != session {
+        return Err(invalid());
+    }
     if let Some(point) = progress.session_context.as_deref() {
         owner.require_owner(point.context.target.engine())?;
     }
     if let Some(captured) = progress.current_work.as_deref() {
         owner.require_owner(captured.context.target.engine())?;
     }
+    validate_session_point(&progress)?;
     let plan_policy =
         progress.plan.as_ref().and_then(|plan| roster.resolve(&plan.engine).ok()).map(ResolvedEngine::plan_policy);
     if plan_policy.is_none() {
@@ -77,7 +83,6 @@ pub(super) fn present_in(
     }
     progress.current_work_report = None;
     progress.page_server_reads_report = None;
-    validate_session_point(&progress)?;
     if progress.session_context.is_some() {
         progress.request_key = None;
     }

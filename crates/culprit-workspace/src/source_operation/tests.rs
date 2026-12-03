@@ -225,6 +225,50 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
 }
 
 #[tokio::test]
+async fn progress_validates_the_original_shape_and_the_requested_session() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let full = configured(home.path(), &state);
+    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let at = "2026-01-01T00:00:01Z";
+    let mut reply = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    reply.running = Some(true);
+    reply.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+        source: "fixture-sessions".into(),
+        context: culprit_core::telemetry::NativeReadContext {
+            target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None)
+                .into(),
+            partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: at.into(),
+            database_writable: None,
+        },
+        observed_at: at.into(),
+        session: "42".into(),
+        database: "demo".into(),
+    }));
+    assert!(reply.session_context.as_ref().unwrap().is_valid());
+    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    plan.engine = Engine::Mysql;
+    reply.plan = Some(plan);
+    *state.progress.lock().unwrap() = Some(reply.clone());
+    for workspace in [&full, &narrow] {
+        let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    }
+
+    reply.session_context = None;
+    *state.progress.lock().unwrap() = Some(reply);
+    assert!(narrow.query_progress("pilot", "42", true).await.unwrap().plan.is_none());
+
+    *state.progress.lock().unwrap() = Some(culprit_core::QueryProgress::unobserved("43", Engine::Postgres, at.into()));
+    let error = full.query_progress("pilot", "42", false).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+}
+
+#[tokio::test]
 async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
