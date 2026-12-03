@@ -80,10 +80,20 @@ pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile) -> String 
 }
 
 pub fn redact_prose_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
+    redact_prose_spans(text, grammar, ansi_quotes, false)
+}
+
+/// Keep existing code-span masking. An unmarked literal makes the whole label unfit to share.
+#[cfg(feature = "telemetry")]
+pub(super) fn redact_finding_label_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    redact_prose_spans(text, grammar, false, true)
+}
+
+fn redact_prose_spans(text: &str, grammar: &GrammarProfile, ansi_quotes: bool, withhold_outer_literal: bool) -> String {
     let dq = double_quote_for(grammar, ansi_quotes);
     // Values first, wherever they are: a value can hold a backtick, which would end its code span early and leave the
     // values after it looking like prose.
-    mask_prose_values(text, grammar, dq)
+    mask_prose_values(text, grammar, dq, withhold_outer_literal)
         .split('`')
         .enumerate()
         .map(
@@ -98,7 +108,12 @@ pub fn redact_prose_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, an
 /// String literals and GUIDs anywhere in prose become placeholders. A quote right after a letter or digit is an
 /// apostrophe (isn't, the plan's), unless that letter stands alone as a string prefix (`N'…'`, `E'…'`, `X'…'`,
 /// `B'…'`). A literal that never closes hides the rest of the text: better a sentence lost than a value leaked.
-fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQuote) -> String {
+fn mask_prose_values(
+    text: &str,
+    grammar: &GrammarProfile,
+    double_quote: DoubleQuote,
+    withhold_outer_literal: bool,
+) -> String {
     let bytes = text.as_bytes();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
@@ -121,6 +136,9 @@ fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQ
             None
         };
         if let Some(len) = opaque_len {
+            if withhold_outer_literal && !in_code_span {
+                return "…".into();
+            }
             out.push('…');
             i += len;
             continue;
@@ -154,7 +172,10 @@ fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQ
             i += raw.len();
             continue;
         }
-        if in_code_span && double_quote == DoubleQuote::String && ch == '"' {
+        if (in_code_span || withhold_outer_literal) && double_quote == DoubleQuote::String && ch == '"' {
+            if !in_code_span {
+                return "…".into();
+            }
             let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, true);
             out.push_str("\"?\"");
             if !closed {
@@ -179,6 +200,9 @@ fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQ
             let prev2 = prev.and_then(|p| text[..i - p.len_utf8()].chars().next_back());
             let prefix = prev.is_some_and(|p| matches!(p.to_ascii_uppercase(), 'N' | 'E' | 'X' | 'B')) && !word(prev2);
             if !word(prev) || prefix {
+                if withhold_outer_literal && !in_code_span {
+                    return "…".into();
+                }
                 let is_e_quote = prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E')) && prefix;
                 let backslashes = grammar.default_string_backslash_escapes || is_e_quote;
                 let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'\'', backslashes, is_e_quote, true);
@@ -193,6 +217,9 @@ fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQ
         if ch == '$'
             && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
         {
+            if withhold_outer_literal && !in_code_span {
+                return "…".into();
+            }
             out.push_str("'?'");
             if !closed {
                 return out;

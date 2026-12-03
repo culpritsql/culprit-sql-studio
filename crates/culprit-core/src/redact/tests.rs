@@ -1234,8 +1234,8 @@ fn f70_finding_labels_mask_literals_from_both_owners() {
     for marker in ["metric-label-marker", "foreign-label-marker", "impact-label-marker"] {
         assert!(!output.contains(marker), "{marker}");
     }
-    assert!(redacted.metrics.iter().all(|metric| metric.label == "Metric `SELECT '?'` after capture"));
-    assert_eq!(redacted.impact.label, "Impact `SELECT '?'` after capture");
+    assert!(redacted.metrics.iter().all(|metric| metric.label == "…"));
+    assert_eq!(redacted.impact.label, "…");
 }
 
 #[test]
@@ -1330,4 +1330,67 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
         crate::ResolvedSnapshot::resolve(&snapshot, &restricted),
         Err(crate::engines::EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres"
     ));
+}
+
+#[test]
+fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
+    let (mut snapshot, mut original) = finding_with_current_plan();
+    let name = "orders 'quoted-display'";
+    let table = &mut snapshot.tables[0];
+    table.name = name.into();
+    let catalog_ref = crate::CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() };
+    original.subject = crate::Subject { kind: crate::SubjectKind::Table, name: name.into() };
+    original.facts.catalog_refs = vec![catalog_ref];
+    original.facts.table = Some(name.into());
+    original.facts.histogram_columns = vec!["column 'arbitrary-display'".into()];
+    original.facts.index_keys = vec!["column 'arbitrary-display'".into()];
+    let catalog = &snapshot.tables[0];
+    for roster in [crate::Roster::new([Engine::Mssql]).unwrap(), crate::builtin_roster()] {
+        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let corroborated = redact_finding_in(&original, &checked).unwrap();
+        assert_eq!(corroborated.subject.name, name);
+        assert_eq!(corroborated.facts.table.as_deref(), Some(name));
+        assert_eq!(corroborated.facts.histogram_columns, ["…"]);
+        assert_eq!(corroborated.facts.index_keys, ["…"]);
+        assert_eq!(corroborated.id, original.id);
+        assert_eq!(corroborated.facts.catalog_refs, original.facts.catalog_refs);
+        assert_eq!(snapshot.table(&catalog.schema, &original.subject.name).unwrap().name, name);
+
+        let mut plugin = original.clone();
+        plugin.queries.clear();
+        plugin.subject.name = r#"Columns at "display-marker-a" and 'display-marker-b'"#.into();
+        plugin.facts.table = Some(plugin.subject.name.clone());
+        let detached = redact_finding_in(&plugin, &checked).unwrap();
+        assert_eq!(detached.subject.name, "…");
+        assert_eq!(detached.facts.table.as_deref(), Some("…"));
+        assert_eq!(detached.facts.catalog_refs, original.facts.catalog_refs);
+        assert!(!serde_json::to_string(&detached).unwrap().contains("display-marker"));
+    }
+
+    let no_snapshot =
+        redact_finding_for_grammar(&original, crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
+    assert_eq!(no_snapshot.subject.name, "…");
+    assert_eq!(no_snapshot.facts.catalog_refs, original.facts.catalog_refs);
+}
+
+#[test]
+fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    let query =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
+    query.plan = Some(plan);
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    finding.metrics = vec![
+        crate::Metric::new(r#"Rows matching SELECT "metric-label-canary""#, 1.0, crate::Unit::Rows),
+        crate::Metric::new("Size", 7.0, crate::Unit::Bytes),
+    ];
+    finding.impact.label = r#"Rows matching SELECT "impact-label-canary""#.into();
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.metrics[0].label, "…");
+    assert_eq!(shared.impact.label, "…");
+    assert_eq!(shared.metrics[1], finding.metrics[1]);
+    assert!(!serde_json::to_string(&shared).unwrap().contains("label-canary"));
 }

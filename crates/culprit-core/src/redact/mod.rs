@@ -15,6 +15,8 @@ pub(crate) mod clickhouse;
 #[cfg(feature = "telemetry")]
 mod connection_outcomes;
 #[cfg(feature = "telemetry")]
+mod finding_names;
+#[cfg(feature = "telemetry")]
 mod instance_resources;
 pub(crate) mod mssql;
 #[cfg(feature = "telemetry")]
@@ -860,13 +862,14 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
     redact_finding_for_grammar(finding, engine.grammar())
 }
 
-/// Redact a finding under the snapshot's grammar and the grammar of each referenced plan.
-/// If any query, plan id, or pinned step is unresolved, apply every grammar in the roster.
+/// Build a detached sharing projection under the admitted snapshot and evidence grammars.
+/// If provenance is unresolved, apply every grammar in the roster. Display names can survive a
+/// literal-looking spelling when the admitted catalog corroborates them. Use the original for joins.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
-    Ok(redact_finding_with_grammars(finding, &grammars))
+    Ok(redact_finding_with_grammars(finding, &grammars, Some(snapshot.wire())))
 }
 
 #[cfg(feature = "telemetry")]
@@ -890,9 +893,11 @@ fn add_finding_evidence_grammars(
 
     // Bare plan IDs in these facts have no query identity of their own. A baseline query
     // supplies context and cannot establish which query an explicit plan belongs to.
-    let primary_query = finding.queries.first().map(|query| query.id.as_str()).filter(|id| {
-        finding.queries.iter().all(|query| query.id == *id)
-    });
+    let primary_query = finding
+        .queries
+        .first()
+        .map(|query| query.id.as_str())
+        .filter(|id| finding.queries.iter().all(|query| query.id == *id));
     let mut missing: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
     missing.extend(finding.facts.plan_baseline.as_ref().map(|baseline| baseline.query.as_str()));
     let unreferenced = missing.is_empty();
@@ -946,13 +951,22 @@ fn add_finding_evidence_grammars(
 
 #[cfg(feature = "telemetry")]
 pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
-    redact_finding_with_grammars(finding, &[grammar])
+    redact_finding_with_grammars(finding, &[grammar], None)
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile]) -> Finding {
+fn redact_finding_with_grammars(
+    finding: &Finding,
+    grammars: &[&GrammarProfile],
+    snapshot: Option<&Snapshot>,
+) -> Finding {
     let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
+    let redact_label = |text: &mut String| {
+        if grammars.iter().any(|grammar| sql::redact_finding_label_for_grammar(text, grammar) != *text) {
+            *text = "…".into();
+        }
+    };
     let mut f = finding.clone();
     // Original editor locations authorize edits only in the original private document.
     f.facts.statement = None;
@@ -962,9 +976,9 @@ fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile])
     f.summary = prose(&f.summary);
     f.caveats = f.caveats.iter().map(|c| prose(c)).collect();
     f.verify = f.verify.iter().map(|v| prose(v)).collect();
-    f.impact.label = prose(&f.impact.label);
+    redact_label(&mut f.impact.label);
     for m in &mut f.metrics {
-        m.label = prose(&m.label);
+        redact_label(&mut m.label);
         m.text = m.text.as_deref().map(prose);
     }
     for q in &mut f.queries {
@@ -975,6 +989,7 @@ fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile])
         fix.cost = fix.cost.as_deref().map(prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
     }
+    finding_names::redact_display_names(&mut f, snapshot, grammars);
     f
 }
 
