@@ -89,9 +89,16 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     q.rows = Some(rows * q.executions);
     q.plan = Some(plan.clone());
     let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-    let (remedy, _) =
-        heavy_remedy(snapshot, None, Some((PlanInput::Saved(&plan), scan)), None, &q, statement_kind(&q.text), false);
-    remedy.fix(snapshot, &q)
+    let (remedy, _) = heavy_remedy(
+        snapshot,
+        (None, None),
+        Some((PlanInput::Saved(&plan), scan)),
+        None,
+        &q,
+        statement_kind(&q.text),
+        false,
+    );
+    remedy.fix(snapshot, &q, snapshot.server.engine.spec(), None, q.plan.as_ref())
 }
 
 fn scan_fix(rows: f64) -> String {
@@ -372,7 +379,7 @@ fn an_or_across_tables_is_told_from_one_within_a_table() {
 #[test]
 fn a_pools_statements_get_the_pools_own_lever() {
     // PostgreSQL's DISCARD ALL is the pool's reset: its setting, not transactions or pings.
-    let discard = session_fix(Engine::Postgres, "DISCARD ALL");
+    let discard = session_fix(Engine::Postgres.spec(), "DISCARD ALL");
     assert!(
         discard.contains("do not identify its caller or pooling mode") && discard.contains("Keep resets"),
         "{discard}"
@@ -381,17 +388,17 @@ fn a_pools_statements_get_the_pools_own_lever() {
     assert!(discard.contains("Npgsql") && discard.contains("PgBouncer") && discard.contains("benchmark"), "{discard}");
     for engine in [Engine::Postgres, Engine::Yugabyte] {
         for reset in ["DISCARD ALL", "RESET ALL", "/* pooled */ DISCARD ALL"] {
-            let advice = session_fix(engine, reset);
+            let advice = session_fix(engine.spec(), reset);
             assert!(advice.contains("Keep resets") && advice.contains("do not identify its caller"), "{advice}");
             assert!(!advice.contains("sp_reset_connection"), "{advice}");
         }
     }
     // sp_reset_connection is SQL Server's.
-    let set = session_fix(Engine::Mssql, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    let set = session_fix(Engine::Mssql.spec(), "SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     assert!(set.contains("sp_reset_connection"), "{set}");
-    let commit = session_fix(Engine::Postgres, "COMMIT");
+    let commit = session_fix(Engine::Postgres.spec(), "COMMIT");
     assert!(commit.contains("transaction of its own") && !commit.contains("sp_reset_connection"), "{commit}");
-    let ping = session_fix(Engine::Mysql, "/* ping */ SELECT 1");
+    let ping = session_fix(Engine::Mysql.spec(), "/* ping */ SELECT 1");
     assert!(ping.contains("still alive"), "{ping}");
 }
 
@@ -403,17 +410,20 @@ fn write_row_labels_use_the_declared_counter_meaning() {
         (Engine::Mssql, Some("Rows per run")),
         (Engine::Mysql, None),
     ] {
-        let label = |kind| rows_labels(engine, kind).map(|(per_run, _)| per_run);
+        let label = |kind| rows_labels(engine.spec(), kind).map(|(per_run, _)| per_run);
         assert_eq!(label(StatementKind::Write).as_deref(), expected);
         assert_eq!(label(StatementKind::Read).as_deref(), Some("Rows returned per run"));
     }
     // All runs' rows are the engine's own words in every language, not a run's with English's "per run" cut off.
-    let totals = |engine| rows_labels(engine, StatementKind::Write).map(|(_, total)| total);
+    let totals = |engine: Engine| rows_labels(engine.spec(), StatementKind::Write).map(|(_, total)| total);
     assert_eq!(totals(Engine::Postgres).as_deref(), Some("Rows changed"));
     assert_eq!(totals(Engine::Mssql).as_deref(), Some("Rows"));
     culprit_core::i18n::scope("de", || {
         assert_eq!(totals(Engine::Postgres).as_deref(), Some("Geänderte Zeilen"));
-        assert_ne!(totals(Engine::Mssql), rows_labels(Engine::Mssql, StatementKind::Write).map(|(per_run, _)| per_run));
+        assert_ne!(
+            totals(Engine::Mssql),
+            rows_labels(Engine::Mssql.spec(), StatementKind::Write).map(|(per_run, _)| per_run)
+        );
     });
 }
 
@@ -730,7 +740,10 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
             query.plan = None;
         });
         let query = snapshot.queries().iter().find(|query| query.id == UPDATE_ID).unwrap();
-        assert!(idle_time(&snapshot, query).is_none(), "neither SQL shape nor read counts measure waiting");
+        assert!(
+            idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+            "neither SQL shape nor read counts measure waiting"
+        );
         assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
     }
     let snapshot = mysql_with(MYSQL_LOOKUP, |query| {
@@ -744,7 +757,10 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
         query.plan = None;
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
-    assert!(idle_time(&snapshot, query).is_none(), "a native zero lock timer does not prove other waiting");
+    assert!(
+        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+        "a native zero lock timer does not prove other waiting"
+    );
     assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
 }
 
@@ -760,7 +776,10 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
     query.waits.clear();
     query.logical_reads = Some(5.0 * query.executions);
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-    assert!(matches!(idle_time(&snapshot, query).map(|idle| idle.kind()), Some(IdleKind::Unknown)));
+    assert!(matches!(
+        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).map(|idle| idle.kind()),
+        Some(IdleKind::Unknown)
+    ));
 
     let snapshot = mysql_with(MYSQL_LOOKUP, |query| {
         query.mean_time_ms = 2000.0;
@@ -769,7 +788,10 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
         query.spread = Some(culprit_core::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
-    assert!(matches!(idle_time(&snapshot, query).map(|idle| idle.kind()), Some(IdleKind::Locks)));
+    assert!(matches!(
+        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).map(|idle| idle.kind()),
+        Some(IdleKind::Locks)
+    ));
 }
 
 #[test]
@@ -781,9 +803,10 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         query.cpu_time_ms = None;
         query.spread = Some(culprit_core::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let scalar = idle_time(&snapshot, query).expect("an embedding source supplied an explicit native lock timer");
+        let scalar = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
+            .expect("an embedding source supplied an explicit native lock timer");
         assert_eq!(scalar.kind(), IdleKind::Locks);
-        let evidence = scalar.evidence(&snapshot, query);
+        let evidence = scalar.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
         assert!(evidence.contains(&format::duration(query.spread.as_ref().unwrap().lock_ms.unwrap())), "{evidence}");
         assert!(!evidence.contains('%'), "a scalar timer does not qualify an elapsed share: {evidence}");
         assert_eq!(scalar.verify(), Expect::RecordedWait);
@@ -791,7 +814,10 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let query = query_mut(&mut snapshot, "10");
         query.spread = None;
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        assert!(idle_time(&snapshot, query).is_none(), "worker wait totals cannot become a scalar lock timer");
+        assert!(
+            idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+            "worker wait totals cannot become a scalar lock timer"
+        );
         let material = dominant_wait(query).unwrap().sentence(&snapshot, query);
         assert!(
             material.contains("Native.ParallelLock") && material.contains(&format::duration(query.waits[0].wait_ms))
@@ -800,14 +826,16 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let query = query_mut(&mut snapshot, "10");
         query.cpu_time_ms = Some(query.total_time_ms * 0.02);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let recorded = idle_time(&snapshot, query).unwrap();
+        let recorded = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).unwrap();
         assert_eq!(recorded.verify(), Expect::RecordedWait, "the vector remains recorded wait evidence");
 
         let query = query_mut(&mut snapshot, "10");
         query.waits.clear();
         query.logical_reads = Some(query.executions);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let evidence = idle_time(&snapshot, query).unwrap().evidence(&snapshot, query);
+        let evidence = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
+            .unwrap()
+            .evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
         let verify = verify_line(&snapshot, query, Expect::Measure);
         match engine.spec().statement_metrics().reads {
             ReadUnit::RowsRead => {
@@ -841,11 +869,12 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
             complete: false,
         });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let idle = idle_time(&snapshot, query).expect("partial recorded waits remain positive evidence");
+        let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
+            .expect("partial recorded waits remain positive evidence");
         assert_eq!(idle.kind(), IdleKind::Locks);
         assert_eq!(idle.verify(), Expect::RecordedWait);
         let title = idle.title_tail(snapshot.server.engine);
-        let evidence = idle.evidence(&snapshot, query);
+        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
         for text in [&title, &evidence] {
             assert!(text.contains(&format::duration(wait_ms)), "the native total must not be clipped: {text}");
             assert!(text.contains("Native.SchemaLock"), "{text}");
@@ -904,11 +933,12 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
             let query = workload.queries.iter_mut().find(|query| query.id == "10").unwrap();
             query.waits[0].wait_type = None;
             let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-            let idle = idle_time(&snapshot, query).expect("the declared native Network wait remains positive evidence");
+            let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
+                .expect("the declared native Network wait remains positive evidence");
             assert_eq!(idle.kind(), IdleKind::Client);
             let title = idle.title_tail(engine);
             assert!(title.contains(&expected) && !title.contains("Network"), "{title}");
-            let evidence = idle.evidence(&snapshot, query);
+            let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
             assert!(evidence.contains(&expected), "{evidence}");
             assert!(!evidence.contains("Query Store"), "{evidence}");
             assert!(!evidence.contains("Network"), "portable English category must not leak: {evidence}");
@@ -924,8 +954,8 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
     culprit_core::i18n::scope("de", || {
         let snapshot = query_store_wait("Network", "Native.ClientWait_17", 0.8);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let idle = idle_time(&snapshot, query).unwrap();
-        let evidence = idle.evidence(&snapshot, query);
+        let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).unwrap();
+        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
         let title = idle.title_tail(snapshot.server.engine);
         let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query);
         assert!(evidence.contains("Native.ClientWait_17"), "{evidence}");
@@ -1519,9 +1549,16 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         q.rows = Some(2.0 * q.executions);
         q.plan = Some(plan.clone());
         let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-        let (remedy, _) =
-            heavy_remedy(&s, None, Some((PlanInput::Saved(&plan), scan)), None, &q, statement_kind(&q.text), false);
-        remedy.fix(&s, &q)
+        let (remedy, _) = heavy_remedy(
+            &s,
+            (None, None),
+            Some((PlanInput::Saved(&plan), scan)),
+            None,
+            &q,
+            statement_kind(&q.text),
+            false,
+        );
+        remedy.fix(&s, &q, s.server.engine.spec(), None, q.plan.as_ref())
     };
     out.push(("scan/narrowed-by-a-condition", fix(narrowed(Some("((a.owner_id)::text = $1)")))));
     out.push(("scan/narrowed-unseen", fix(narrowed(None))));
@@ -1545,11 +1582,11 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     // What a cheap write's runs cost, with no rows counted: its log alone.
     let s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2)", None);
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
-    out.push(("write-cost/log-only", format!("summary: {}", write_cost(&s, q))));
+    out.push(("write-cost/log-only", format!("summary: {}", write_cost(&s, q, s.server.engine.spec()))));
     let mut s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2)", None);
     query_mut(&mut s, INSERT_ID).costs = None;
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
-    out.push(("write-cost/nothing-counted", format!("summary: {}", write_cost(&s, q))));
+    out.push(("write-cost/nothing-counted", format!("summary: {}", write_cost(&s, q, s.server.engine.spec()))));
     // The pool's statements.
     for (name, engine, text) in [
         ("session/transaction", Engine::Postgres, "BEGIN"),
@@ -1558,14 +1595,23 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         ("session/engine", Engine::Mssql, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"),
         ("session/reset", Engine::Postgres, "DISCARD ALL"),
     ] {
-        out.push((name, format!("fix: {}", session_fix(engine, text))));
+        out.push((name, format!("fix: {}", session_fix(engine.spec(), text))));
     }
     // What to measure first, on an engine that keeps the last actual plan and on one that doesn't.
     for (name, engine) in [("measure/sql-server", Engine::Mssql), ("measure/postgres", Engine::Postgres)] {
         let mut s = lookups_for_nothing();
         s.server.engine = engine;
         let q = s.queries().iter().find(|q| q.id == "7").expect("query").clone();
-        out.push((name, fix(Remedy::Measure { schema: "shop".into(), table: "customers".into() }.fix(&s, &q))));
+        out.push((
+            name,
+            fix(Remedy::Measure { schema: "shop".into(), table: "customers".into() }.fix(
+                &s,
+                &q,
+                s.server.engine.spec(),
+                None,
+                q.plan.as_ref(),
+            )),
+        ));
     }
     // Each thing a later scan shows: windowed (Query Store, a slow log) and on running totals, in pages and in rows
     // examined.
@@ -1598,7 +1644,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     query_mut(&mut s, "6097083398544187049").text = "COMMIT".into();
     let q = s.queries().iter().find(|q| q.id == "6097083398544187049").expect("query");
     out.push(("verify/session-statement", verify_line(&s, q, Expect::Session)));
-    let info = heavy_query_info();
+    let info = <dyn culprit_core::Check>::info(&HeavyQueryCheck);
     out.push(("info", format!("title: {}\ndescription: {}", info.title, info.description)));
     out
 }

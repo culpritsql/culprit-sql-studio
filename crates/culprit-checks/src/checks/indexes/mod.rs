@@ -6,7 +6,9 @@ pub(crate) use culprit_core::{
 
 mod duplicate_index;
 mod filtered_scan;
+#[cfg(test)]
 pub(crate) use crate::checks::mssql::parent::permits_table_index_advice;
+pub(crate) use crate::checks::mssql::parent::permits_table_index_advice_in;
 pub(crate) mod notes;
 #[cfg(test)]
 mod tests;
@@ -42,13 +44,21 @@ pub(crate) use culprit_core::engines::ExistingIndexAdvice as Widening;
 /// `include` when it can. Used by the missing-index finding, the index advisor and the filtered-scan finding; a plan
 /// insight that wants an index to cover a lookup can use it too.
 pub(crate) fn widen_index(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Widening {
+    widen_index_in(snapshot, snapshot.server.engine, existing, include)
+}
+
+pub(crate) fn widen_index_in(snapshot: &Snapshot, id: Engine, existing: &IndexStat, include: &[String]) -> Widening {
     let change = culprit_core::engines::ExistingIndexChange::new(&snapshot.server, existing, include);
-    culprit_core::native_spec(snapshot.server.engine).modify_existing_index(&change)
+    culprit_core::native_spec(id).modify_existing_index(&change)
 }
 
 /// [`widen_index`] as a fix: the statement, or, where none is safe, the sentence that says why and no SQL.
 pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[String]) -> Fix {
-    match widen_index(snapshot, existing, include) {
+    widen_fix_in(snapshot, snapshot.server.engine, existing, include)
+}
+
+pub(crate) fn widen_fix_in(snapshot: &Snapshot, id: Engine, existing: &IndexStat, include: &[String]) -> Fix {
+    match widen_index_in(snapshot, id, existing, include) {
         Widening::Applicable(fix) => fix,
         Widening::Refused(why) => Fix { summary: why, sql: None, cost: None },
     }
@@ -77,6 +87,30 @@ pub(crate) fn new_index_fix(
     statements: &[&QueryStat],
     summary: String,
 ) -> Fix {
+    new_index_fix_with(snapshot, (schema, table), keys, include, statements, summary, None)
+}
+
+pub(crate) fn new_index_fix_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    target: (&str, &str),
+    keys: &[String],
+    include: &[String],
+    statements: &[&QueryStat],
+    summary: String,
+) -> Fix {
+    new_index_fix_with(snapshot, target, keys, include, statements, summary, Some(access))
+}
+
+fn new_index_fix_with(
+    snapshot: &Snapshot,
+    (schema, table): (&str, &str),
+    keys: &[String],
+    include: &[String],
+    statements: &[&QueryStat],
+    summary: String,
+    access: Option<culprit_core::EngineAccess>,
+) -> Fix {
     if table_gone(snapshot, table, statements) {
         return Fix {
             summary: culprit_core::t!("common.new_index.table_gone", table = format!("{schema}.{table}")),
@@ -84,8 +118,11 @@ pub(crate) fn new_index_fix(
             cost: None,
         };
     }
-    let mut cost = write_cost(snapshot, schema, table);
-    if snapshot.server.engine.spec().requires_docdb_sharding_for_index_catalog() {
+    let (mut cost, profile) = match access {
+        Some(access) => (write_cost_in(snapshot, access, schema, table), access.profile()),
+        None => (write_cost(snapshot, schema, table), snapshot.server.engine.spec()),
+    };
+    if profile.requires_docdb_sharding_for_index_catalog() {
         let native = culprit_core::t!("common.new_index.ysql_cost");
         cost = Some(match cost {
             Some(cost) => [cost, native].join(" "),
@@ -104,6 +141,35 @@ pub(crate) fn write_cost(snapshot: &Snapshot, schema: &str, table: &str) -> Opti
 /// [`write_cost`], with the index named as the fix names it: "this index" beside SQL that creates it, "any index you
 /// add" for a fix that only says to add one.
 pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> Option<String> {
+    write_cost_of_with(snapshot, schema, table, index, || since_phrase(snapshot))
+}
+
+pub(crate) fn write_cost_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    schema: &str,
+    table: &str,
+) -> Option<String> {
+    write_cost_of_in(snapshot, access, schema, table, &t!("common.write_cost.this_index"))
+}
+
+pub(crate) fn write_cost_of_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    schema: &str,
+    table: &str,
+    index: &str,
+) -> Option<String> {
+    write_cost_of_with(snapshot, schema, table, index, || since_phrase_in(snapshot, access))
+}
+
+fn write_cost_of_with(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    index: &str,
+    since_phrase: impl FnOnce() -> String,
+) -> Option<String> {
     let (writes, days) = measured_writes(snapshot, schema, table)?;
     // Counters that may have been reset since the server started (performance_schema's, with its statements) cover a
     // span nobody knows: no length is said, and no absence claimed before a week of the statements' own counting.
@@ -112,7 +178,7 @@ pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, inde
     // have been reset, a week of the digests'): a weekly job has had its chance to run.
     let name = format!("{schema}.{table}");
     if writes <= 0.0 && watched_long_enough(snapshot) {
-        return Some(t!("common.write_cost.none", table = name, since = since_phrase(snapshot), index = index));
+        return Some(t!("common.write_cost.none", table = name, since = since_phrase(), index = index));
     }
     if writes <= 0.0 && reset {
         return Some(t!("common.write_cost.none_maybe_reset", table = name, index = index));

@@ -12,7 +12,7 @@ mod parameterized;
 
 pub(crate) use candidates::{
     Candidate, LargeIncludes, SCAN_ROWS, asking_queries, candidate_fix, drop_large_includes, fits_index_filter,
-    large_includes, merge_candidates, readable_filter, too_small_to_index, writes_per_day,
+    large_includes_in, merge_candidates, merge_candidates_in, readable_filter, too_small_to_index, writes_per_day,
 };
 #[cfg(test)]
 #[cfg(test)]
@@ -92,7 +92,7 @@ enum Shape<'s> {
 
 fn missing_indexes(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexRequest<'_>> {
     let queries = snapshot.queries();
-    merge_candidates(snapshot).into_iter().map(|c| decide(snapshot, access, queries, c)).collect()
+    merge_candidates_in(snapshot, access.id()).into_iter().map(|c| decide(snapshot, access, queries, c)).collect()
 }
 
 fn decide<'s>(
@@ -171,7 +171,7 @@ fn decide<'s>(
         Shape::Stopped { writes: measured_writes(snapshot, &c.schema, &c.table).filter(|(writes, _)| *writes > 0.0) }
     } else {
         // Columns to include matter only for an index worth creating.
-        let large = large_includes(snapshot, &c.schema, &c.table, &mut c.include);
+        let large = large_includes_in(snapshot, access.id(), &c.schema, &c.table, &mut c.include);
         let wide = (c.include.len() > MAX_INCLUDE).then_some(c.include.len());
         if wide.is_some() {
             c.include.clear();

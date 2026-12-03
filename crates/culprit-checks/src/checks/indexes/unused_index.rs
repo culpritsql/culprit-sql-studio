@@ -17,7 +17,7 @@ pub fn unused_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     UnusedIndexCheck: unused_index_info, select = roster,
-    decide = unused_index_cases, policy = admitted,
+    decide = unused_index_cases, policy = plans,
     render = unused_index_finding,
     case<'s> = UnusedIndex<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
@@ -39,6 +39,7 @@ pub enum UnusedIndex<'s> {
 
 /// The indexes of one table that no query read ([`unused_indexes`]), and what they cost.
 pub struct UnreadIndexes<'s> {
+    access: culprit_core::EngineAccess,
     schema: &'s str,
     table: &'s str,
     indexes: Vec<&'s IndexStat>,
@@ -62,6 +63,7 @@ pub struct UnreadIndexes<'s> {
 
 /// A PostgreSQL index left invalid by an unfinished concurrent build, that nothing else accounts for.
 pub struct InvalidIndex<'s> {
+    access: culprit_core::EngineAccess,
     index: &'s IndexStat,
     size: f64,
     /// The table's writes since the counters started.
@@ -73,8 +75,12 @@ pub struct InvalidIndex<'s> {
     confidence: Confidence,
 }
 
-fn unused_index_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<UnusedIndex<'_>> {
-    let engine = snapshot.server.engine;
+fn unused_index_cases<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<UnusedIndex<'s>> {
+    let profile = access.profile();
     // What the counters have surely watched: on performance_schema counters that may have been reset, the digests' days.
     let days = crate::support::watched_days(snapshot);
     let mut by_table: Vec<(&str, &str, Vec<&IndexStat>)> = Vec::new();
@@ -89,7 +95,7 @@ fn unused_index_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
         .map(|(schema, table, indexes)| {
             let size: f64 = indexes.iter().filter_map(|i| i.size_bytes).sum();
             let writes = table_writes(snapshot, schema, table, &indexes);
-            let index_counted = engine.spec().counts_per_index_writes() && indexes.iter().any(|i| i.writes.is_some());
+            let index_counted = profile.counts_per_index_writes() && indexes.iter().any(|i| i.writes.is_some());
             // An index that may be younger than the counters has gone unread only since it may have been created.
             let youngest = indexes
                 .iter()
@@ -108,6 +114,7 @@ fn unused_index_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
             let foreign_keys =
                 indexes.iter().filter_map(|i| backs_foreign_key(snapshot, i).map(|fk| (*i, fk))).collect();
             UnusedIndex::Unread(UnreadIndexes {
+                access,
                 schema,
                 table,
                 size,
@@ -126,7 +133,11 @@ fn unused_index_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
                 indexes,
             })
         })
-        .chain(invalid_postgres_indexes(snapshot, &covered(snapshot, access)).into_iter().map(UnusedIndex::Invalid))
+        .chain(
+            invalid_postgres_indexes(snapshot, &covered(snapshot, access), access, plans)
+                .into_iter()
+                .map(UnusedIndex::Invalid),
+        )
         .collect()
 }
 
@@ -148,7 +159,7 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
             date = format::friendly_date(created, &snapshot.taken_at),
             n = n
         ),
-        None => since_phrase(snapshot),
+        None => since_phrase_in(snapshot, u.access),
     };
     let mut f = finding("unused-index", &table_name, Category::Indexes, subject(SubjectKind::Table, &table_name));
     f.facts
@@ -227,9 +238,14 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
     if let Some(d) = u.days {
         f.metrics.push(Metric::said(culprit_core::key!("common.metric.counting_for"), d, Unit::Days));
     }
-    let sql = u.indexes.iter().map(|i| crate::index_health::hide_index_sql(snapshot, i)).collect::<Vec<_>>().join("\n");
+    let sql = u
+        .indexes
+        .iter()
+        .map(|i| crate::index_health::hide_index_sql_in(snapshot, i, u.access))
+        .collect::<Vec<_>>()
+        .join("\n");
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    let profile = snapshot.server.engine.spec();
+    let profile = u.access.profile();
     f.fix = Some(Fix {
         summary: profile.unused_index_advice(profile.server_policy(&snapshot.server), kind),
         sql: Some(sql),
@@ -259,14 +275,19 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
 /// Orphaned PostgreSQL `INVALID` indexes left behind by an unfinished `CREATE INDEX CONCURRENTLY` or
 /// `REINDEX CONCURRENTLY` that neither duplicate an active index (`redundant_indexes`) nor serve a scan that
 /// recommends rebuilding them (`disabled_leading_index`).
-fn invalid_postgres_indexes<'s>(snapshot: &'s Snapshot, redundant: &[(&str, &str, &str)]) -> Vec<InvalidIndex<'s>> {
-    let profile = snapshot.server.engine.spec();
+fn invalid_postgres_indexes<'s>(
+    snapshot: &'s Snapshot,
+    redundant: &[(&str, &str, &str)],
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<InvalidIndex<'s>> {
+    let profile = access.profile();
     if profile.inactive_index_state(profile.server_policy(&snapshot.server)) != culprit_core::IndexState::Invalid
         || !watched_long_enough(snapshot)
     {
         return Vec::new();
     }
-    let scans = scan_groups(snapshot);
+    let scans = scan_groups_in(snapshot, access, Some(plans));
     let rebuilt_by_scan = |i: &IndexStat| {
         scans.iter().any(|g| {
             disabled_leading_index(snapshot, g).is_some_and(|d| {
@@ -299,6 +320,7 @@ fn invalid_postgres_indexes<'s>(snapshot: &'s Snapshot, redundant: &[(&str, &str
                 Severity::Low
             };
             InvalidIndex {
+                access,
                 index: i,
                 size,
                 writes,
@@ -359,7 +381,12 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
     }
     f.fix = Some(Fix {
         summary: t!("check.unused_index.fix.invalid", table = &table_name),
-        sql: Some(drop_index_for_snapshot(snapshot, &i.schema, &i.table, &i.name)),
+        sql: Some(
+            v.access
+                .profile()
+                .table_dialect(snapshot.table(&i.schema, &i.table).and_then(|t| t.kind.as_deref()))
+                .drop_index(&i.schema, &i.table, &i.name),
+        ),
         cost: (v.size > 0.0).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
     f.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];

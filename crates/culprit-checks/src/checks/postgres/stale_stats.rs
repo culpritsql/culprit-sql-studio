@@ -1,8 +1,8 @@
 use crate::checks::maintenance::{DEAD_MARGIN, Stale, autovacuum_trigger, stale_stats};
 use culprit_core::{Engine, Snapshot};
 
-pub(crate) fn stale_tables(snapshot: &Snapshot) -> Vec<Stale> {
-    if snapshot.server.engine != Engine::Postgres {
+pub(crate) fn stale_tables(snapshot: &Snapshot, engine: Engine) -> Vec<Stale> {
+    if engine != Engine::Postgres {
         return Vec::new();
     }
     snapshot

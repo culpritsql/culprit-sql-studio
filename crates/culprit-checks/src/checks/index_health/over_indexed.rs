@@ -53,8 +53,15 @@ impl IndexWrites {
 /// [`measured_writes`] without the updates that maintain no index: PostgreSQL's HOT updates change no indexed column
 /// and stay on their page, so they write no index entry at all.
 pub(crate) fn index_writes(snapshot: &Snapshot, t: &culprit_core::TableStat) -> Option<IndexWrites> {
+    index_writes_for(snapshot, t, snapshot.server.engine.spec().index_write_accounting())
+}
+
+fn index_writes_for(
+    snapshot: &Snapshot,
+    t: &culprit_core::TableStat,
+    accounting: IndexWriteAccounting,
+) -> Option<IndexWrites> {
     let (total, days) = measured_writes(snapshot, &t.schema, &t.name)?;
-    let accounting = snapshot.server.engine.spec().index_write_accounting();
     let hot = if accounting == IndexWriteAccounting::NonHotRows {
         t.storage.as_ref().and_then(|s| s.hot_updates).unwrap_or(0.0).min(t.updates.unwrap_or(0.0))
     } else {
@@ -69,6 +76,7 @@ pub(crate) fn index_writes(snapshot: &Snapshot, t: &culprit_core::TableStat) -> 
 
 /// A write-heavy table with many secondary indexes, and what its finding concludes.
 pub struct OverIndexed<'s> {
+    access: culprit_core::EngineAccess,
     table: &'s culprit_core::TableStat,
     /// Its secondary indexes that writes maintain.
     secondary: usize,
@@ -100,14 +108,15 @@ fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
         if secondary.len() < MANY_INDEXES {
             continue;
         }
-        let Some(w) = index_writes(snapshot, t) else { continue };
+        let profile = engine.profile();
+        let accounting = profile.index_write_accounting();
+        let Some(w) = index_writes_for(snapshot, t, accounting) else { continue };
         // Judged per day; said per day only over 20 hours of counters.
         let writes = w.total / w.days;
         if writes < MANY_WRITES_A_DAY {
             continue;
         }
         let measured = counters_measure_a_day(snapshot, w.days);
-        let profile = snapshot.server.engine.spec();
         let idle: Vec<&IndexStat> = secondary
             .iter()
             .copied()
@@ -125,11 +134,12 @@ fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
             .collect();
         let severity = if idle.is_empty() { Severity::Low } else { Severity::Medium };
         out.push(OverIndexed {
+            access: engine,
             table: t,
             secondary: secondary.len(),
             writes: w,
             measured,
-            upkeep: snapshot.server.engine.spec().index_write_accounting(),
+            upkeep: accounting,
             severity,
             score: base_score(severity) + (writes.log10() - 4.0).max(0.0) * 3.0,
             confidence: if idle.is_empty() { Confidence::Low } else { Confidence::Medium },
@@ -225,7 +235,7 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
             t!("check.over_indexed.fix.hide")
         },
         sql: (!o.idle.is_empty())
-            .then(|| o.idle.iter().map(|i| hide_index_sql(snapshot, i)).collect::<Vec<_>>().join("\n")),
+            .then(|| o.idle.iter().map(|i| hide_index_sql_in(snapshot, i, o.access)).collect::<Vec<_>>().join("\n")),
         cost: None,
     });
     f.verify = vec![t!("check.over_indexed.verify", table = &t.name)];

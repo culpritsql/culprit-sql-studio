@@ -1,5 +1,6 @@
 use super::*;
 use crate::support::tests::sample;
+use culprit_core::Engine;
 use culprit_core::{
     DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
     RuntimeQuantile, Spread,

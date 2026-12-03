@@ -82,12 +82,14 @@ pub(super) fn create_index_advice<'s>(
     snapshot: &'s Snapshot,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> Option<CreateIndex<'s>> {
     if ix.columns.is_empty() {
         return None;
     }
     // The optimizer asks for the same index: the missing-index finding says Azure recommends it too.
-    if merge_candidates(snapshot).iter().any(|c| {
+    if crate::indexes::merge_candidates_in(snapshot, access.id()).iter().any(|c| {
         c.schema.eq_ignore_ascii_case(&ix.schema)
             && c.table.eq_ignore_ascii_case(&ix.table)
             && lower_set(&c.keys()) == lower_set(&ix.columns)
@@ -96,12 +98,13 @@ pub(super) fn create_index_advice<'s>(
     }
     // The statements behind it, where the scan captured them: those that compare every key with a value. One heavy
     // enough, and measured reading pages for nothing, is evidence of its own that the index would pay.
-    let filtering = statements_filtering_on(snapshot, ix);
+    let filtering = statements_filtering_on(snapshot, ix, access, plans);
     let rows = snapshot.table(&ix.schema, &ix.table).and_then(|t| t.rows);
     // Large values stay out of INCLUDE, as in the optimizer's requests: copying them into an index costs more than the
     // lookups back to the table it spares.
     let mut include = ix.include.clone();
-    let large_note = crate::indexes::drop_large_includes(snapshot, &ix.schema, &ix.table, &mut include);
+    let large_note = crate::indexes::large_includes_in(snapshot, access.id(), &ix.schema, &ix.table, &mut include)
+        .map(|large| large.note(&ix.schema, &ix.table));
     let large: Vec<String> = ix.include.iter().filter(|c| !include.contains(c)).cloned().collect();
     // An index that leads with the keys may hold the included columns too: then the recommendation predates it (a
     // migration added it since), and it expires on its own; the clustered index holds every column. One that lacks
@@ -123,7 +126,7 @@ pub(super) fn create_index_advice<'s>(
     // Nor is one whose plan reads the table through another index while one that leads with keys it compares with a
     // value is there: what it reads comes from the plan's choice (the heavy-query finding's to fix), so it is no
     // evidence for creating this one.
-    let picked = heavy.as_ref().and_then(|h| picked_elsewhere(snapshot, ix, h));
+    let picked = heavy.as_ref().and_then(|h| picked_elsewhere(snapshot, ix, h, plans));
     let heavy = heavy.filter(|_| picked.is_none());
     // Azure's score weighs what it expects the index to save against its upkeep: a low one is its own word that the
     // index is hardly worth having, unless a heavy statement the scan measured on exactly these keys says otherwise.
@@ -158,7 +161,11 @@ pub(super) fn create_index_advice<'s>(
         (None, None) => Advice::Create(leading_with_some(snapshot, ix).map(|(index, keys)| {
             // The heavy statement's plan says which index it reads the table through: the engine's own choice.
             let instead = heavy.as_ref().and_then(|h| {
-                let used = indexes_read_through(h.query, &ix.schema, &ix.table);
+                let used = indexes_read_through(
+                    crate::queries::check_query_plan(h.query, Some(plans)).map(|p| p.wire()),
+                    &ix.schema,
+                    &ix.table,
+                );
                 (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
                     .then_some((h.query.id.as_str(), used))
             });
@@ -458,16 +465,24 @@ const NOTHING_READS: f64 = 100.0;
 
 /// The statements the scan captured that compare every key of a recommended index with a value (`tenant_id = @p0 AND
 /// is_deleted = 0`): those the index would find rows for by its keys. Not monitoring or session statements.
-fn statements_filtering_on<'a>(snapshot: &'a Snapshot, ix: &RecommendedIndex) -> Vec<&'a QueryStat> {
+fn statements_filtering_on<'a>(
+    snapshot: &'a Snapshot,
+    ix: &RecommendedIndex,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<&'a QueryStat> {
     if unpartitioned_workload(snapshot).is_none() {
         return Vec::new();
     }
     let value = |v: &str| (v.len() > 1 && v.starts_with('@')) || crate::indexes::is_literal(v) || v.starts_with("n'");
-    let mut found: Vec<&QueryStat> = queries_touching(snapshot, &ix.schema, &ix.table)
-        .into_iter()
-        .filter(|q| !is_monitoring_query(q) && !culprit_core::sql::is_session_statement(&q.text))
-        .filter(|q| ix.columns.iter().all(|c| crate::indexes::compared_to(&q.text, &ix.table, c, value)))
-        .collect();
+    let mut found: Vec<&QueryStat> =
+        crate::queries::check_queries_touching(snapshot, &ix.schema, &ix.table, access.grammar(), Some(plans))
+            .filter(|(q, plan)| {
+                !crate::queries::check_monitoring_query(q, *plan) && !culprit_core::sql::is_session_statement(&q.text)
+            })
+            .map(|(q, _)| q)
+            .filter(|q| ix.columns.iter().all(|c| crate::indexes::compared_to(&q.text, &ix.table, c, value)))
+            .collect();
     found.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     found
 }
@@ -519,8 +534,10 @@ fn picked_elsewhere<'a>(
     snapshot: &'a Snapshot,
     ix: &RecommendedIndex,
     h: &HeavyReader<'a>,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> Option<PickedElsewhere<'a>> {
-    let seek = first_seek(h.query, &ix.schema, &ix.table)?;
+    let plan = crate::queries::check_query_plan(h.query, Some(plans))?.wire();
+    let seek = first_seek(plan, &ix.schema, &ix.table)?;
     let used = seek.index.as_deref()?.trim_matches(['[', ']', '"']).to_string();
     let estimate = seek.est_rows_total();
     if estimate * culprit_core::MISESTIMATE_FACTOR > h.pages {
@@ -560,10 +577,8 @@ fn rows_expected(rows: f64) -> String {
 }
 
 /// The first step of a statement's captured plan on a table, when it seeks an index.
-fn first_seek<'a>(q: &'a QueryStat, schema: &str, table: &str) -> Option<&'a culprit_core::PlanNode> {
-    q.plan
-        .as_ref()?
-        .nodes()
+fn first_seek<'a>(plan: &'a culprit_core::Plan, schema: &str, table: &str) -> Option<&'a culprit_core::PlanNode> {
+    plan.nodes()
         .into_iter()
         .find(|n| {
             n.object
@@ -577,9 +592,9 @@ fn first_seek<'a>(q: &'a QueryStat, schema: &str, table: &str) -> Option<&'a cul
 
 /// The indexes a statement's captured plan seeks or scans on a table, in plan order (not the lookups back to it): how
 /// the optimizer chose to read it. Empty without a plan.
-fn indexes_read_through(q: &QueryStat, schema: &str, table: &str) -> Vec<String> {
+fn indexes_read_through(plan: Option<&culprit_core::Plan>, schema: &str, table: &str) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
-    for n in q.plan.as_ref().map(|p| p.nodes()).unwrap_or_default() {
+    for n in plan.into_iter().flat_map(|plan| plan.nodes()) {
         let on_table = n
             .object
             .as_deref()
@@ -637,7 +652,9 @@ pub(super) fn drop_index_advice<'s>(
             && i.table.eq_ignore_ascii_case(&ix.table)
             && i.name.eq_ignore_ascii_case(name)
     })?;
-    if is_unused(snapshot, existing) || redundant_indexes(snapshot).iter().any(|(a, _)| std::ptr::eq(*a, existing)) {
+    if is_unused(snapshot, existing)
+        || crate::indexes::redundant_indexes_in(snapshot, access).iter().any(|(a, _)| std::ptr::eq(*a, existing))
+    {
         return None;
     }
     Some(DropIndex {

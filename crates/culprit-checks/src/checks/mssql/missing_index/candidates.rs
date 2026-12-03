@@ -77,10 +77,14 @@ impl Candidate {
 }
 
 pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
+    merge_candidates_in(snapshot, snapshot.server.engine)
+}
+
+pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: Engine) -> Vec<Candidate> {
     let mut all: Vec<Candidate> = snapshot
         .missing_indexes
         .iter()
-        .filter(|m| permits_table_index_advice(snapshot, &m.schema, &m.table))
+        .filter(|m| permits_table_index_advice_in(snapshot, engine, &m.schema, &m.table))
         .filter(|m| m.seeks + m.scans >= 10.0 && m.avg_impact_pct >= 10.0)
         .map(Candidate::from)
         .collect();
@@ -740,14 +744,15 @@ impl LargeIncludes {
 /// SQL Server INCLUDE columns that hold large objects: (max) strings and binaries, text, ntext, image, xml, json. Including
 /// one copies the column's data into the index (most of a table whose rows are documents), so the suggestions keep the
 /// keys and let the few rows found go back to the table for it. Takes them out of `include`, and says which.
-pub(crate) fn large_includes(
+pub(crate) fn large_includes_in(
     snapshot: &Snapshot,
+    engine: Engine,
     schema: &str,
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<LargeIncludes> {
     // Only SQL Server suggests INCLUDE columns, and in PostgreSQL `text` is the everyday string type.
-    if snapshot.server.engine != Engine::Mssql {
+    if engine != Engine::Mssql {
         return None;
     }
     let is_large = |name: &str| {
@@ -785,7 +790,7 @@ pub(crate) fn drop_large_includes(
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<String> {
-    large_includes(snapshot, schema, table, include).map(|l| l.note(schema, table))
+    large_includes_in(snapshot, snapshot.server.engine, schema, table, include).map(|l| l.note(schema, table))
 }
 
 /// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the

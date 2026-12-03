@@ -77,10 +77,9 @@ impl Idle {
     /// One or two sentences: what shows it. Its evidence rests on figures the source keeps only in its totals (reads a
     /// run, its run time, its waits): where the summary leads with Culprit's scans, it says what they are over
     /// ([`crate::support::totals_basis`]).
-    pub(super) fn evidence(&self, snapshot: &Snapshot, q: &QueryStat) -> String {
+    pub(super) fn evidence(&self, snapshot: &Snapshot, q: &QueryStat, read_unit: ReadUnit) -> String {
         let engine = snapshot.server.engine;
         let run = format::duration(q.mean_time_ms);
-        let read_unit = engine.spec().statement_metrics().reads;
         let reads = q
             .reads_per_execution()
             .map(|r| {
@@ -305,12 +304,12 @@ pub(super) fn dominant_wait(q: &QueryStat) -> Option<DominantWait<'_>> {
 
 /// Where a statement's time goes when it isn't work (`idle_time`), for the views that word a finding by it (the brief).
 pub(crate) fn idle_kind(snapshot: &Snapshot, q: &QueryStat) -> Option<IdleKind> {
-    idle_time(snapshot, q).map(|i| i.kind())
+    idle_time(snapshot, q, snapshot.server.engine.spec().statement_metrics().reads).map(|i| i.kind())
 }
 
 /// When a statement's time isn't work: it sleeps, waits for a lock, or does too little reading and computing to fill
 /// its run time. Uses the engine's own account (Query Store waits, MySQL lock time) where there is one.
-pub(in crate::checks::queries) fn idle_time(snapshot: &Snapshot, q: &QueryStat) -> Option<Idle> {
+pub(in crate::checks::queries) fn idle_time(snapshot: &Snapshot, q: &QueryStat, read_unit: ReadUnit) -> Option<Idle> {
     let text = squeeze(&q.text);
     let named = |list: &[(&str, &'static str)]| -> Option<&'static str> {
         list.iter()
@@ -330,8 +329,7 @@ pub(in crate::checks::queries) fn idle_time(snapshot: &Snapshot, q: &QueryStat) 
     {
         return None;
     }
-    let engine = snapshot.server.engine;
-    let read_cost = match engine.spec().statement_metrics().reads {
+    let read_cost = match read_unit {
         ReadUnit::RowsRead => ROW_READ_MS,
         ReadUnit::RowsExamined => ROW_READ_MS,
         ReadUnit::Pages => PAGE_READ_MS,

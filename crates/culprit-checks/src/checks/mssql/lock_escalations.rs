@@ -2,6 +2,7 @@
 
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
+use crate::queries::{check_monitoring_query, check_queries_touching, check_query_plan};
 use culprit_core::Actionability;
 use culprit_core::signals::EscalationBaseline;
 
@@ -26,7 +27,7 @@ pub fn lock_escalations_info() -> CheckInfo {
 
 check!(
     LockEscalationsCheck: lock_escalations_info,
-    decide = escalated_tables, policy = admitted,
+    decide = escalated_tables, policy = plans,
     render = lock_escalations_finding,
     case<'s> = EscalatedTable<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::INDEX_CONTENTION)],
@@ -103,11 +104,17 @@ pub enum KeepsLocks {
 /// committed a read gives each row lock up as it moves on, but a plan that prefetches its key lookups on the table
 /// (the Nested Loops' `WithUnorderedPrefetch` or `WithOrderedPrefetch`) keeps them, as a locking hint does. Under
 /// READ_COMMITTED_SNAPSHOT a read under read committed takes no row locks, so only the hint is left.
-fn keeps_row_locks(q: &QueryStat, schema: &str, table: &str, rcsi: bool) -> Option<KeepsLocks> {
+fn keeps_row_locks(
+    q: &QueryStat,
+    plan: Option<&culprit_core::Plan>,
+    schema: &str,
+    table: &str,
+    rcsi: bool,
+) -> Option<KeepsLocks> {
     if ["holdlock", "updlock", "xlock", "repeatableread", "serializable"].iter().any(|h| mentions_word(&q.text, h)) {
         return Some(KeepsLocks::Hint);
     }
-    let plan = q.plan.as_ref().filter(|_| !rcsi)?;
+    let plan = plan.filter(|_| !rcsi)?;
     let looks_up = plan.nodes().iter().any(|n| {
         n.kind == culprit_core::NodeKind::Lookup && n.object.as_deref().is_some_and(|o| names_table(o, schema, table))
     });
@@ -172,7 +179,11 @@ fn rows_per_run(q: &QueryStat) -> Option<f64> {
     q.rows.map(|r| per_run(r, q.executions))
 }
 
-fn escalated_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<EscalatedTable<'_>> {
+fn escalated_tables<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<EscalatedTable<'s>> {
     let mut by_table: BTreeMap<(String, String), TableEscalations> = BTreeMap::new();
     for i in &snapshot.indexes {
         let Some(c) = i.contention.as_ref() else { continue };
@@ -235,8 +246,15 @@ fn escalated_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<EscalatedT
             // SQL Server doesn't record which statement escalated: the writes to the table that change the most rows
             // per run are the likely ones. Writes to it, not statements that only read it (an INSERT elsewhere that
             // checks it in an EXISTS takes no locks on it to escalate).
+            let writes_table = |q: &QueryStat, schema: &str, table: &str| {
+                if q.plan.is_some() && check_query_plan(q, Some(plans)).is_none() {
+                    return write_target_in(&q.text, access.grammar())
+                        .is_some_and(|target| names_table(&target, schema, table));
+                }
+                crate::support::writes_table(q, access.id(), schema, table)
+            };
             let mut writes: Vec<&QueryStat> =
-                app_queries_in(snapshot, access).filter(|q| writes_table(q, Engine::Mssql, &schema, &table)).collect();
+                app_queries_in(snapshot, access).filter(|q| writes_table(q, &schema, &table)).collect();
             writes.sort_by(|a, b| {
                 rows_per_run(b)
                     .unwrap_or(0.0)
@@ -247,10 +265,9 @@ fn escalated_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<EscalatedT
             // With no write to it in the query history, a read can be the one: its reads that return the most rows a
             // run, those known to keep their row locks first.
             let mut reads: Vec<(&QueryStat, Option<KeepsLocks>)> = if writes.is_empty() && !historical {
-                queries_touching_in(snapshot, &schema, &table, access.grammar())
-                    .into_iter()
-                    .filter(|q| !is_monitoring_query(q) && is_read(q))
-                    .map(|q| (q, keeps_row_locks(q, &schema, &table, rcsi)))
+                check_queries_touching(snapshot, &schema, &table, access.grammar(), Some(plans))
+                    .filter(|(q, plan)| !check_monitoring_query(q, *plan) && is_read(q))
+                    .map(|(q, plan)| (q, keeps_row_locks(q, plan.map(|p| p.wire()), &schema, &table, rcsi)))
                     .collect()
             } else {
                 Vec::new()
@@ -271,7 +288,7 @@ fn escalated_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<EscalatedT
                     })
                     .map(|fk| {
                         let mut parent_writes: Vec<&QueryStat> = app_queries_in(snapshot, access)
-                            .filter(|q| writes_table(q, Engine::Mssql, &fk.ref_schema, &fk.ref_table))
+                            .filter(|q| writes_table(q, &fk.ref_schema, &fk.ref_table))
                             .collect();
                         parent_writes.sort_by(|a, b| {
                             rows_per_run(b)

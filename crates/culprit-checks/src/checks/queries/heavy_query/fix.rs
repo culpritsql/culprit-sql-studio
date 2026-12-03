@@ -92,7 +92,7 @@ pub(super) enum KindAdvice {
 /// ([`verify_line`]).
 pub(super) fn heavy_remedy<'a>(
     snapshot: &Snapshot,
-    engine: Option<culprit_core::EngineAccess>,
+    (engine, plans): (Option<culprit_core::EngineAccess>, Option<culprit_core::CheckPlans<'_>>),
     hot: Option<(PlanInput<'a>, &'a PlanNode)>,
     per_day_runs: Option<f64>,
     q: &QueryStat,
@@ -105,7 +105,7 @@ pub(super) fn heavy_remedy<'a>(
     }
     if let Some((input, node)) = hot {
         let plan = input.wire();
-        if let Some(step) = scan_step(snapshot, engine, plan, node, q, kind) {
+        if let Some(step) = scan_step(snapshot, engine, plans, plan, node, q, kind) {
             return (Remedy::ScanStep(step), Shows::CheaperRuns);
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
@@ -134,19 +134,20 @@ pub(super) fn heavy_remedy<'a>(
         let finds_nothing = finds_nothing_mostly(q, kind);
         return (Remedy::StorageWait { cheap_plan, finds_nothing }, Shows::CheaperRuns);
     }
+    let plan = check_query_plan(q, plans).map(|p| p.wire());
     // How often it runs is the cost on the same condition the summary says so: runs measured cheap. Only a statement
     // with no plan to judge its runs by is judged by its count alone.
     if cheap_plan {
-        return (fewer_runs(snapshot, q, kind, true), Shows::FewerRuns);
+        return (fewer_runs(snapshot, q, kind, engine, plan, true), Shows::FewerRuns);
     }
-    if q.plan.as_ref().is_none_or(|p| !p.weighed())
+    if plan.is_none_or(|p| !p.weighed())
         && per_day_runs.is_some_and(|r| r >= 100_000.0)
         && snapshot.workload.as_ref().map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)) < 5.0
     {
-        return (fewer_runs(snapshot, q, kind, false), Shows::FewerRuns);
+        return (fewer_runs(snapshot, q, kind, engine, plan, false), Shows::FewerRuns);
     }
     let remedy = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q) {
+        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, engine) {
             Some(advice) => Remedy::Counter(advice),
             None => Remedy::PerKind(KindAdvice::Write),
         },
@@ -161,12 +162,19 @@ pub(super) fn heavy_remedy<'a>(
 
 impl Remedy<'_> {
     /// The fix, in words, and SQL where the remedy quotes some.
-    pub(super) fn fix(&self, snapshot: &Snapshot, q: &QueryStat) -> Fix {
+    pub(super) fn fix(
+        &self,
+        snapshot: &Snapshot,
+        q: &QueryStat,
+        profile: &culprit_core::Profile,
+        access: Option<culprit_core::EngineAccess>,
+        plan: Option<&Plan>,
+    ) -> Fix {
         match self {
             Remedy::Idle(kind) => kind.fix(snapshot, q),
-            Remedy::Measure { schema, table } => measure_fix(snapshot, schema, table),
+            Remedy::Measure { schema, table } => measure_fix(profile, schema, table),
             Remedy::ScanStep(step) => step.fix(snapshot),
-            Remedy::Session => advice(session_fix(snapshot.server.engine, &q.text)),
+            Remedy::Session => advice(session_fix(profile, &q.text)),
             Remedy::KeyLookups(i) => Fix { summary: i.fix.clone(), sql: i.fix_sql.clone(), cost: None },
             Remedy::BigSort(part) => {
                 let part = match part {
@@ -177,9 +185,11 @@ impl Remedy<'_> {
                 advice(t!("check.heavy_query.fix.big_sort", part = part))
             }
             Remedy::StorageWait { cheap_plan, finds_nothing } => {
-                advice(storage_fix(snapshot, q, *cheap_plan, *finds_nothing))
+                advice(storage_fix(snapshot, q, *cheap_plan, *finds_nothing, profile, plan))
             }
-            Remedy::FewerRuns { cheap_plan, lever } => advice(fewer_runs_fix(snapshot, q, *cheap_plan, lever)),
+            Remedy::FewerRuns { cheap_plan, lever } => {
+                advice(fewer_runs_fix(snapshot, q, *cheap_plan, lever, profile, access, plan))
+            }
             Remedy::Counter(advice_text) => advice(advice_text.clone()),
             Remedy::PerKind(kind) => advice(match kind {
                 KindAdvice::Write => t!("check.heavy_query.fix.kind.write"),
@@ -230,6 +240,7 @@ pub(super) enum ScanStep<'a> {
 pub(super) fn scan_step<'a>(
     snapshot: &Snapshot,
     engine: Option<culprit_core::EngineAccess>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
     plan: &'a Plan,
     node: &'a PlanNode,
     q: &QueryStat,
@@ -241,7 +252,8 @@ pub(super) fn scan_step<'a>(
     let table = node.object.as_deref();
     // An index only where the filtered-scan check would suggest one: enough rows, a filter that keeps few by an
     // estimate that isn't a guess, columns an index can seek on, and no index already leading with them.
-    let index_pays = scan_groups(snapshot)
+    let index_pays = engine
+        .map_or_else(|| scan_groups(snapshot), |access| scan_groups_in(snapshot, access, plans))
         .iter()
         .any(|g| g.queries.iter().any(|(scanned, id)| scanned.id == q.id && *id == node.id));
     match node.kept_share() {
@@ -292,11 +304,18 @@ impl ScanStep<'_> {
 /// stale the moment one is written. A write has to happen, so its levers are skipping it where it changes nothing,
 /// more rows per statement, and an index no read uses ([`write_lever`]); or, for one that hands out numbers,
 /// chatty-query's.
-fn fewer_runs<'a>(snapshot: &Snapshot, q: &QueryStat, kind: StatementKind, cheap_plan: bool) -> Remedy<'a> {
+fn fewer_runs<'a>(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    kind: StatementKind,
+    engine: Option<culprit_core::EngineAccess>,
+    plan: Option<&Plan>,
+    cheap_plan: bool,
+) -> Remedy<'a> {
     let lever = match kind {
-        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q) {
+        StatementKind::Write => match super::super::chatty_query::counter_advice(snapshot, q, engine) {
             Some(advice) => return Remedy::Counter(advice),
-            None => RunsLever::Write(write_lever(snapshot, q)),
+            None => RunsLever::Write(write_lever(snapshot, q, engine, plan)),
         },
         _ if finds_nothing_mostly(q, kind) => RunsLever::FindsNothing,
         _ => RunsLever::Cache,
@@ -305,7 +324,15 @@ fn fewer_runs<'a>(snapshot: &Snapshot, q: &QueryStat, kind: StatementKind, cheap
 }
 
 /// [`fewer_runs`] in words, opened by what shows the cost is how often it runs: a plan measured cheap, or the count.
-fn fewer_runs_fix(snapshot: &Snapshot, q: &QueryStat, cheap_plan: bool, lever: &RunsLever) -> String {
+fn fewer_runs_fix(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    cheap_plan: bool,
+    lever: &RunsLever,
+    profile: &culprit_core::Profile,
+    access: Option<culprit_core::EngineAccess>,
+    plan: Option<&Plan>,
+) -> String {
     let opening = || {
         if cheap_plan {
             t!("check.heavy_query.fix.fewer_runs.cheap_plan")
@@ -314,8 +341,8 @@ fn fewer_runs_fix(snapshot: &Snapshot, q: &QueryStat, cheap_plan: bool, lever: &
         }
     };
     match lever {
-        RunsLever::Write(lever) => write_fix(snapshot, q, cheap_plan, lever),
-        RunsLever::FindsNothing => [opening(), finds_nothing(snapshot, q)].join(" "),
+        RunsLever::Write(lever) => write_fix(snapshot, q, cheap_plan, lever, profile, access),
+        RunsLever::FindsNothing => [opening(), finds_nothing(snapshot, plan)].join(" "),
         RunsLever::Cache => [opening(), t!("check.heavy_query.fix.fewer_runs.cache")].join(" "),
     }
 }
@@ -401,7 +428,7 @@ fn runs_changing_nothing(q: &QueryStat) -> Option<(f64, bool)> {
 /// (and how many runs change none), and the log it writes where the engine counts it. "Each run inserts 0.25 rows on
 /// average (75% of its runs insert nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.7 KB
 /// and 2.7 full-page images (…) for each row it inserts."
-pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat) -> String {
+pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat, profile: &culprit_core::Profile) -> String {
     // A statement that stopped running is told in the past.
     let tense = if crate::all_stopped(snapshot, &[q]) { "past" } else { "present" };
     let verb = WriteVerb::of(q).select();
@@ -411,7 +438,7 @@ pub(super) fn write_cost(snapshot: &Snapshot, q: &QueryStat) -> String {
         t!("check.heavy_query.write_cost.write_itself", tense = tense)
     };
     let rows = q.rows_handled_per_execution();
-    let log_kind = snapshot.server.engine.spec().statement_metrics().log;
+    let log_kind = profile.statement_metrics().log;
     let postgres = log_kind == culprit_core::WriteLog::Wal;
     let costs = q.costs.as_ref();
     let log = costs.and_then(|c| c.log_bytes).filter(|b| *b > 0.0 && q.executions > 0.0);
@@ -521,11 +548,19 @@ fn rows_a_run_shown(rows: f64) -> f64 {
 /// already there), skipping them; otherwise more rows per statement, in one transaction unless another transaction can
 /// insert the same key (holding it longer makes that one wait longer); and dropping an index only where the table has
 /// one no read uses.
-fn write_lever(snapshot: &Snapshot, q: &QueryStat) -> WriteLever {
+fn write_lever(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    access: Option<culprit_core::EngineAccess>,
+    plan: Option<&Plan>,
+) -> WriteLever {
     let verb = WriteVerb::of(q);
-    let table = write_targets(q, snapshot.server.engine)
-        .into_iter()
-        .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
+    let grammar = || access.map_or_else(|| snapshot.server.engine.grammar(), culprit_core::EngineAccess::grammar);
+    let targets = match plan {
+        Some(_) => crate::support::write_targets_with(q, grammar),
+        None => write_target_in(&q.text, grammar()).into_iter().collect(),
+    };
+    let table = targets.into_iter().find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
     let how = match (upsert(q), runs_changing_nothing(q)) {
         // A get-or-create rewrites the row it finds on every run that finds one: the levers are not sending it when
         // the application has the row, and not rewriting it when it is there.
@@ -554,8 +589,14 @@ fn write_lever(snapshot: &Snapshot, q: &QueryStat) -> WriteLever {
 
 /// [`write_lever`] in words. That its plan has nothing to make faster only where a plan measured its runs cheap
 /// (`cheap`); a statement judged by its count alone has none.
-fn write_fix(snapshot: &Snapshot, q: &QueryStat, cheap: bool, lever: &WriteLever) -> String {
-    let engine = snapshot.server.engine;
+fn write_fix(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    cheap: bool,
+    lever: &WriteLever,
+    profile: &culprit_core::Profile,
+    access: Option<culprit_core::EngineAccess>,
+) -> String {
     let verb = WriteVerb::of(q);
     // A statement that stopped running is told in the past.
     let tense = if crate::all_stopped(snapshot, &[q]) { "past" } else { "present" };
@@ -598,9 +639,9 @@ fn write_fix(snapshot: &Snapshot, q: &QueryStat, cheap: bool, lever: &WriteLever
         WriteHow::Batch { one_transaction } => {
             // In the engine's terms; an UPDATE or a DELETE by its keys, anything else by its rows.
             let how = match verb {
-                WriteVerb::Update => many_keys(engine, "UPDATE"),
-                WriteVerb::Delete => many_keys(engine, "DELETE"),
-                _ => bulk_insert(engine),
+                WriteVerb::Update => many_keys(profile, "UPDATE"),
+                WriteVerb::Delete => many_keys(profile, "DELETE"),
+                _ => bulk_insert(profile),
             };
             t!(
                 "check.heavy_query.fix.write.batch",
@@ -616,7 +657,7 @@ fn write_fix(snapshot: &Snapshot, q: &QueryStat, cheap: bool, lever: &WriteLever
             "check.heavy_query.fix.write.unused_indexes",
             count = lever.unused.len(),
             indexes = format::list(&lever.unused),
-            since = since_phrase(snapshot)
+            since = access.map_or_else(|| since_phrase(snapshot), |access| since_phrase_in(snapshot, access))
         ));
     }
     fix.join(" ")
@@ -625,9 +666,9 @@ fn write_fix(snapshot: &Snapshot, q: &QueryStat, cheap: bool, lever: &WriteLever
 /// What to do about a read whose runs mostly find nothing. Caching its answer isn't one: "not there" stops being true
 /// the moment the row is written. Where its plan seeks a unique index, that index is named: it is the one an insert
 /// handling the duplicate-key error relies on, and it exists already.
-fn finds_nothing(snapshot: &Snapshot, q: &QueryStat) -> String {
+fn finds_nothing(snapshot: &Snapshot, plan: Option<&Plan>) -> String {
     // The unique index its plan seeks: its name, its table, and the rows it holds where it is filtered.
-    let unique = q.plan.as_ref().and_then(|plan| {
+    let unique = plan.and_then(|plan| {
         plan.nodes().into_iter().filter(|n| n.kind == NodeKind::Seek).find_map(|n| {
             let (schema, table) = crate::indexes::split_object(n.object.as_deref()?)?;
             let name = n.index.as_deref()?.trim_matches(['[', ']', '"', '`']);
@@ -656,12 +697,19 @@ fn finds_nothing_mostly(q: &QueryStat, kind: StatementKind) -> bool {
 
 /// The fix for a read whose runs spend most of their time waiting for storage. Waiting alone cannot distinguish
 /// cache pressure, cold pages or storage latency; preserve that uncertainty before suggesting more memory.
-fn storage_fix(snapshot: &Snapshot, q: &QueryStat, cheap_plan: bool, finds_nothing_mostly: bool) -> String {
+fn storage_fix(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    cheap_plan: bool,
+    finds_nothing_mostly: bool,
+    profile: &culprit_core::Profile,
+    plan: Option<&Plan>,
+) -> String {
     let mut fix = match q.reads_per_execution().map(|r| r.round().max(1.0)) {
         Some(n) => {
             let reads = format::count(n);
             // What the engine counts a statement's reads in: rows examined (MySQL) or pages.
-            let mut opening = vec![match snapshot.server.engine.spec().statement_metrics().reads {
+            let mut opening = vec![match profile.statement_metrics().reads {
                 ReadUnit::RowsRead => t!("check.heavy_query.fix.storage.reads_rows_read", n = n, reads = reads),
                 ReadUnit::RowsExamined => t!("check.heavy_query.fix.storage.reads_rows_examined", n = n, reads = reads),
                 ReadUnit::Pages => t!("check.heavy_query.fix.storage.reads_pages", n = n, reads = reads),
@@ -676,7 +724,7 @@ fn storage_fix(snapshot: &Snapshot, q: &QueryStat, cheap_plan: bool, finds_nothi
     };
     fix.push(t!("check.heavy_query.fix.storage.compare"));
     if finds_nothing_mostly {
-        fix.push(finds_nothing(snapshot, q));
+        fix.push(finds_nothing(snapshot, plan));
     } else if cheap_plan {
         fix.push(t!("check.heavy_query.fix.storage.fewer_runs"));
     }
@@ -787,8 +835,8 @@ impl ResidualRead<'_> {
 
 /// What to measure before changing anything for lookups whose row counts only an actual plan can establish: those
 /// counts, and the IO on `schema.table` in the same run.
-fn measure_fix(snapshot: &Snapshot, schema: &str, table: &str) -> Fix {
-    let capture = if snapshot.server.engine.spec().abilities().last_actual_plan {
+fn measure_fix(profile: &culprit_core::Profile, schema: &str, table: &str) -> Fix {
+    let capture = if profile.abilities().last_actual_plan {
         t!("check.heavy_query.fix.measure.retained_plan")
     } else {
         t!("check.heavy_query.fix.measure.capture_plan")
@@ -798,14 +846,14 @@ fn measure_fix(snapshot: &Snapshot, schema: &str, table: &str) -> Fix {
 
 /// What to change for a statement the driver or the connection pool sends ([`culprit_core::sql::is_session_statement`]):
 /// the pool's or the driver's settings, never the application's code, and each kind of statement has its own.
-pub(super) fn session_fix(engine: Engine, text: &str) -> String {
+pub(super) fn session_fix(profile: &culprit_core::Profile, text: &str) -> String {
     let command = first_keyword(text);
     match command.as_str() {
         "begin" | "start" | "commit" | "rollback" | "end" | "savepoint" | "release" => {
             t!("check.heavy_query.fix.session.transaction")
         }
         "select" => t!("check.heavy_query.fix.session.ping"),
-        _ => engine.spec().session_advice(&command).unwrap_or_else(|| t!("check.heavy_query.fix.session.settings")),
+        _ => profile.session_advice(&command).unwrap_or_else(|| t!("check.heavy_query.fix.session.settings")),
     }
 }
 

@@ -17,7 +17,7 @@ pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     UnindexedFkCheck: unindexed_fk_info, select = roster,
-    decide = unindexed_fk_cases, policy = admitted,
+    decide = unindexed_fk_cases, policy = plans,
     render = unindexed_fk_finding,
     case<'s> = UnindexedFk<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
@@ -41,17 +41,22 @@ pub enum UnindexedFk<'s> {
     UuidText(UuidText<'s>),
 }
 
-fn unindexed_fk_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UnindexedFk<'_>> {
+fn unindexed_fk_cases<'s>(
+    snapshot: &'s Snapshot,
+    engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<UnindexedFk<'s>> {
     let unindexed = unindexed_foreign_keys_with(snapshot, |fk| {
         crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none()
     });
     let mut out: Vec<UnindexedFk> = unindexed
         .iter()
         .filter_map(|(fk, rows)| {
-            rows.filter(|r| *r >= FK_OWN_FINDING_ROWS).map(|r| UnindexedFk::Key(unindexed_key(snapshot, fk, r, engine)))
+            rows.filter(|r| *r >= FK_OWN_FINDING_ROWS)
+                .map(|r| UnindexedFk::Key(unindexed_key(snapshot, fk, r, engine, plans)))
         })
         .collect();
-    out.extend(unindexed_fk_pattern(snapshot, &unindexed).map(UnindexedFk::Pattern));
+    out.extend(unindexed_fk_pattern(snapshot, &unindexed, engine).map(UnindexedFk::Pattern));
     out.extend(fk_type_mismatches(snapshot, engine).into_iter().map(UnindexedFk::TypeMismatch));
     out.extend(uuid_text_indexed_columns(snapshot, engine).into_iter().map(UnindexedFk::UuidText));
     out
@@ -148,7 +153,17 @@ pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item =
 /// compares the key with a value: it reads every row that index finds and checks the key on each (`customer_id = ? AND
 /// status = ?` searching an index on status).
 pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, columns: &[String]) -> bool {
-    let Some(plan) = &q.plan else { return false };
+    plan_reads_whole_for(snapshot, q, q.plan.as_ref(), table, columns)
+}
+
+fn plan_reads_whole_for(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    plan: Option<&culprit_core::Plan>,
+    table: &str,
+    columns: &[String],
+) -> bool {
+    let Some(plan) = plan else { return false };
     let leaf = |name: &str| {
         name.rsplit('.')
             .next()
@@ -646,24 +661,25 @@ fn unindexed_key<'s>(
     fk: &'s ForeignKey,
     rows: f64,
     engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> UnindexedKey<'s> {
     // Queries that go through the key, still running: a plain insert into the child only validates the key against the
     // parent's primary key, which needs no index here.
-    let touching: Vec<&QueryStat> =
-        through_foreign_key(snapshot, fk).into_iter().filter(|q| !crate::query_is_history(snapshot, q)).collect();
+    let touching: Vec<&QueryStat> = through_foreign_key_in(snapshot, fk, engine, plans)
+        .into_iter()
+        .filter(|q| !crate::query_is_history(snapshot, q))
+        .collect();
     let quiet_parent = parent_quiet(snapshot, fk);
     // SQLite checks foreign keys only on connections that turn PRAGMA foreign_keys on, which Culprit can't see.
-    let sqlite = snapshot.server.engine.spec().foreign_keys_opt_in_per_connection();
+    let profile = engine.profile();
+    let sqlite = profile.foreign_keys_opt_in_per_connection();
     // Severity needs an amount, not the table's size alone: the parent's deletes, each a full read of this table, as a
     // rate over an hour or more of counters (or, below, the time of the statements the plans show slowed).
     let parent_deletes = snapshot.table(&fk.ref_schema, &fk.ref_table).and_then(|t| t.deletes).filter(|d| *d > 0.0);
     let deletes_a_day = parent_deletes.and_then(|d| counter_rate_per_day(snapshot, d));
     let measured = deletes_a_day.is_some_and(|d| d >= FK_MEDIUM_PARENT_DELETES_A_DAY);
     let cascading = matches!(fk.delete_rule.as_deref(), Some("CASCADE" | "SET NULL" | "SET DEFAULT"));
-    let parent_cold = snapshot
-        .server
-        .engine
-        .spec()
+    let parent_cold = profile
         .tracks_heap_hot_updates()
         .then(|| {
             let pt = snapshot.table(&fk.ref_schema, &fk.ref_table)?;
@@ -687,8 +703,14 @@ fn unindexed_key<'s>(
     // The statements the missing index slows are this finding's (refine folds their heavy-query findings into it), so
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
-    let slowed: Vec<&QueryStat> =
-        touching.iter().copied().filter(|q| plan_reads_whole(snapshot, q, &fk.table, &fk.columns)).collect();
+    let slowed: Vec<&QueryStat> = touching
+        .iter()
+        .copied()
+        .filter(|q| {
+            let plan = crate::queries::check_query_plan(q, Some(plans)).map(|p| p.wire());
+            plan_reads_whole_for(snapshot, q, plan, &fk.table, &fk.columns)
+        })
+        .collect();
     let impact = query_impact(snapshot, &slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = score_for_share(impact.share).max(score);
@@ -822,12 +844,12 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
     f.fix = Some(Fix {
         summary: t!("check.unindexed_fk.fix", n = fk.columns.len(), child = &child),
         sql: create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]),
-        cost: write_cost(snapshot, &fk.schema, &fk.table),
+        cost: write_cost_in(snapshot, k.engine, &fk.schema, &fk.table),
     });
     f.facts.advice.disappears_after_rescan = true;
     f.facts.advice.running_totals_explained =
         !k.slowed.is_empty() && crate::queries::running_totals(snapshot).is_some();
-    f.verify = fk_verify(snapshot, fk, &k.slowed);
+    f.verify = fk_verify(snapshot, fk, &k.slowed, k.engine.profile());
     if let Some(i) = k.filtered_index {
         f.caveats.push(filtered_caveat(i, &parent));
     }
@@ -840,10 +862,32 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
 /// side of a hash join, a filter on another column) or never reads it at all. A plan that reads the child by the key
 /// without an index ([`plan_reads_whole`]) is one it serves; a statement with no captured plan may be, and stays.
 pub(crate) fn through_foreign_key<'a>(snapshot: &'a Snapshot, fk: &culprit_core::ForeignKey) -> Vec<&'a QueryStat> {
-    queries_touching(snapshot, &fk.schema, &fk.table)
-        .into_iter()
-        .filter(|q| crate::advisor::uses_foreign_key(snapshot.server.engine, &q.text, fk))
-        .filter(|q| q.plan.is_none() || plan_reads_whole(snapshot, q, &fk.table, &fk.columns))
+    let id = snapshot.server.engine;
+    through_foreign_key_for(snapshot, fk, id, id.grammar(), None)
+}
+
+fn through_foreign_key_in<'a>(
+    snapshot: &'a Snapshot,
+    fk: &ForeignKey,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<&'a QueryStat> {
+    through_foreign_key_for(snapshot, fk, access.id(), access.grammar(), Some(plans))
+}
+
+fn through_foreign_key_for<'a>(
+    snapshot: &'a Snapshot,
+    fk: &ForeignKey,
+    id: Engine,
+    grammar: &culprit_core::dialect::GrammarProfile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<&'a QueryStat> {
+    crate::queries::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
+        .filter(|(q, _)| crate::advisor::uses_foreign_key(id, &q.text, fk))
+        .filter(|(q, plan)| {
+            plan.is_none() || plan_reads_whole_for(snapshot, q, plan.map(|p| p.wire()), &fk.table, &fk.columns)
+        })
+        .map(|(q, _)| q)
         .collect()
 }
 
@@ -852,12 +896,16 @@ pub(crate) fn through_foreign_key<'a>(snapshot: &'a Snapshot, fk: &culprit_core:
 /// it; the next scan's catalog has the key indexed, so the finding is gone (a parent delete then finds the child's
 /// rows through it, which no scan shows by itself); and those statements' time a run drops, between two scans on a
 /// source of running totals ([`crate::queries::what_changed_between_scans`]).
-pub(crate) fn fk_verify(snapshot: &Snapshot, fk: &ForeignKey, slowed: &[&QueryStat]) -> Vec<String> {
+fn fk_verify(
+    snapshot: &Snapshot,
+    fk: &ForeignKey,
+    slowed: &[&QueryStat],
+    profile: &culprit_core::Profile,
+) -> Vec<String> {
     let child = format!("{}.{}", fk.schema, fk.table);
     let parent = format!("{}.{}", fk.ref_schema, fk.ref_table);
-    let engine = snapshot.server.engine;
     let name = index_name(&fk.table, &fk.columns);
-    let name = if engine.spec().preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
+    let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
     let n = slowed.len();
     let mut out = Vec::new();
     if let Some(first) = slowed.first() {
@@ -868,7 +916,7 @@ pub(crate) fn fk_verify(snapshot: &Snapshot, fk: &ForeignKey, slowed: &[&QuerySt
             child = &child,
             index = &name,
             // SQLite's EXPLAIN QUERY PLAN says it in its own words (after the table's name or its alias).
-            sqlite = if engine.spec().plan_omits_filter_predicates() { "yes" } else { "no" }
+            sqlite = if profile.plan_omits_filter_predicates() { "yes" } else { "no" }
         ));
     }
     out.push(t!("check.unindexed_fk.verify.rescan", parent = &parent, child = &child));
@@ -938,6 +986,7 @@ fn filtered_caveat(i: &IndexStat, parent: &str) -> String {
 
 /// Many foreign keys unindexed, mostly on tables too small for a finding of their own.
 pub struct UnindexedPattern<'s> {
+    access: culprit_core::EngineAccess,
     /// The keys the database checks, and those no index serves.
     total: usize,
     unindexed: usize,
@@ -956,6 +1005,7 @@ pub struct UnindexedPattern<'s> {
 fn unindexed_fk_pattern<'s>(
     snapshot: &'s Snapshot,
     unindexed: &[(&'s ForeignKey, Option<f64>)],
+    access: culprit_core::EngineAccess,
 ) -> Option<UnindexedPattern<'s>> {
     let total = enforced_foreign_keys(snapshot).count();
     let small: Vec<(&ForeignKey, f64)> =
@@ -964,6 +1014,7 @@ fn unindexed_fk_pattern<'s>(
         return None;
     }
     Some(UnindexedPattern {
+        access,
         total,
         unindexed: unindexed.len(),
         small,
@@ -1047,7 +1098,7 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     f.impact.score = base_score(f.severity) + (p.small.len() as f64).log2().min(4.0);
     f.impact.set_label(t!("check.unindexed_fk.impact.pattern", unindexed = &unindexed, total = &total));
     f.confidence = Confidence::High;
-    if snapshot.server.engine.spec().foreign_keys_opt_in_per_connection() {
+    if p.access.profile().foreign_keys_opt_in_per_connection() {
         f.caveats.push(t!("check.unindexed_fk.caveat.sqlite_keys"));
     }
     f.metrics.push(Metric::said(
@@ -1068,9 +1119,7 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
         ));
     }
     let mut fix = vec![t!("check.unindexed_fk.fix.pattern")];
-    if snapshot.server.engine.spec().online_index_ddl()
-        == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently
-    {
+    if p.access.profile().online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently {
         fix.push(t!("check.unindexed_fk.fix.pattern_postgres"));
     }
     let scripts: Vec<String> = p
@@ -1086,4 +1135,82 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     f.verify = vec![t!("check.unindexed_fk.verify.pattern")];
     f.caveats.push(t!("check.unindexed_fk.caveat.pattern_never_deleted"));
     f
+}
+
+#[cfg(test)]
+mod admitted_policy_tests {
+    use super::*;
+    use culprit_core::{EngineAccess, builtin_roster};
+
+    fn access(engine: Engine) -> EngineAccess {
+        EngineAccess::admitted(builtin_roster().require(&engine).unwrap())
+    }
+
+    #[test]
+    fn large_key_checks_connection_and_hot_update_policy_from_admission() {
+        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let fk = snapshot.foreign_keys.iter().find(|fk| fk.ref_table == "orders").unwrap().clone();
+        let parent = snapshot.tables.iter_mut().find(|table| table.name == "orders").unwrap();
+        parent.updates = Some(100_000.0);
+        parent.storage = Some(culprit_core::TableStorage { hot_updates: Some(5_000.0), ..Default::default() });
+        let roster = builtin_roster();
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+        let postgres = unindexed_key(&snapshot, &fk, 100_000.0, access(Engine::Postgres), plans);
+        let sqlite = unindexed_key(&snapshot, &fk, 100_000.0, access(Engine::Sqlite), plans);
+        assert_eq!(postgres.parent_cold, Some((95_000.0, 0.05)));
+        assert_eq!(sqlite.parent_cold, None);
+        assert!(!postgres.sqlite);
+        assert!(sqlite.sqlite);
+    }
+
+    #[test]
+    fn large_key_query_lookup_uses_the_admitted_grammar() {
+        let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let mut fk = crate::waits::snapshot_with(Engine::Postgres).foreign_keys.remove(0);
+        fk.table = "orders".into();
+        fk.columns = vec!["customer_id".into()];
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        query.text = "SELECT * FROM “orders” WHERE customer_id = 1".into();
+        query.plan = None;
+        snapshot.workload.as_mut().unwrap().queries.truncate(1);
+        let roster = builtin_roster();
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+        assert_eq!(through_foreign_key_in(&snapshot, &fk, access(Engine::Mssql), plans).len(), 1);
+        assert!(through_foreign_key_in(&snapshot, &fk, access(Engine::Clickhouse), plans).is_empty());
+    }
+
+    #[test]
+    fn large_key_verification_uses_the_admitted_index_name_and_explain_style() {
+        let snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let mut fk = crate::waits::snapshot_with(Engine::Postgres).foreign_keys.remove(0);
+        fk.table = "Orders".into();
+        fk.columns = vec!["CustomerId".into()];
+        let slowed = [&snapshot.queries()[0]];
+        let (mssql, sqlite) = culprit_core::i18n::scope("en", || {
+            (
+                fk_verify(&snapshot, &fk, &slowed, access(Engine::Mssql).profile()),
+                fk_verify(&snapshot, &fk, &slowed, access(Engine::Sqlite).profile()),
+            )
+        });
+        assert!(mssql[0].contains("IX_Orders_CustomerId"), "{}", mssql[0]);
+        assert!(!mssql[0].contains("USING INDEX"));
+        assert!(sqlite[0].contains("USING INDEX ix_orders_customerid"), "{}", sqlite[0]);
+    }
+
+    #[test]
+    fn small_key_pattern_uses_the_admitted_caveat_and_online_build_advice() {
+        let snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let small: Vec<_> = snapshot.foreign_keys.iter().map(|fk| (fk, Some(100.0))).collect();
+        let (postgres, sqlite) = culprit_core::i18n::scope("en", || {
+            let finding =
+                |engine| pattern_finding(&snapshot, unindexed_fk_pattern(&snapshot, &small, access(engine)).unwrap());
+            (finding(Engine::Postgres), finding(Engine::Sqlite))
+        });
+        let caveat = t!("check.unindexed_fk.caveat.sqlite_keys");
+        assert!(!postgres.caveats.contains(&caveat));
+        assert!(sqlite.caveats.contains(&caveat));
+        let online = t!("check.unindexed_fk.fix.pattern_postgres");
+        assert!(postgres.fix.unwrap().summary.contains(&online));
+        assert!(!sqlite.fix.unwrap().summary.contains(&online));
+    }
 }

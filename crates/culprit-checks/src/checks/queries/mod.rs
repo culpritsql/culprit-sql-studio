@@ -2,12 +2,63 @@
 //! the worse, statements that got slower, runs that swing with their values, and spills to temporary files. What several of them share (how a slow log's time is named, the
 //! statement's shape) is here; each check is a file of its own.
 
-pub(crate) use crate::indexes::scan_groups;
+pub(crate) use crate::indexes::{scan_groups, scan_groups_in};
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, NodeKind, Plan, PlanNode,
     PlanVariant, PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
+
+use culprit_core::{CheckPlans, dialect::GrammarProfile};
+use culprit_plans::insights::PlanInput;
+
+/// An excluded plan is treated as absent. A preparation step can replace a plan after pipeline admission,
+/// and a caller of a public check can pass a snapshot that never went through the pipeline.
+pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'a>> {
+    crate::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
+}
+
+pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>) -> bool {
+    match plan {
+        Some(PlanInput::Saved(_)) => is_monitoring_query(q),
+        Some(plan) => is_monitoring_query_in(q, plan),
+        None => is_monitoring_text(&q.text),
+    }
+}
+
+/// Like the saved table relation lookup, with excluded plans following its text branch.
+pub(crate) fn check_queries_touching<'a, 'g, 'p>(
+    snapshot: &'a Snapshot,
+    schema: &str,
+    table: &str,
+    grammar: &'g GrammarProfile,
+    plans: Option<CheckPlans<'p>>,
+) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
+    let schema_table = format!("{schema}.{table}").to_ascii_lowercase();
+    let table = table.to_ascii_lowercase();
+    snapshot.queries().iter().filter_map(move |q| {
+        let plan = check_query_plan(q, plans);
+        let touches = match plan {
+            Some(plan) => plan.wire().nodes().iter().any(|node| {
+                node.object.as_deref().is_some_and(|object| {
+                    let object = object.to_ascii_lowercase().replace(['[', ']', '"'], "");
+                    object == schema_table || object.ends_with(&format!(".{schema_table}")) || object == table
+                })
+            }),
+            None => {
+                if !mentions_word(&q.text, &table) {
+                    return None;
+                }
+                let opaque = culprit_core::sql::opaque_identifier_spans(&q.text, grammar).ok()?;
+                opaque.is_empty()
+                    || culprit_core::sql::tables_in_for_grammar(&q.text, grammar)
+                        .iter()
+                        .any(|name| name == &schema_table || name == &table)
+            }
+        };
+        touches.then_some((q, plan))
+    })
+}
 
 mod chatty_query;
 mod heavy_query;
@@ -98,13 +149,13 @@ pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric>
 
 /// How one statement changes many rows by their keys (`verb` is the SQL keyword, UPDATE or DELETE), in the engine's
 /// terms.
-pub(crate) fn many_keys(engine: Engine, verb: &str) -> String {
-    engine.spec().many_keys_phrase(verb)
+pub(crate) fn many_keys(profile: &culprit_core::Profile, verb: &str) -> String {
+    profile.many_keys_phrase(verb)
 }
 
 /// How one statement writes many rows, in the engine's terms.
-pub(crate) fn bulk_insert(engine: Engine) -> String {
-    engine.spec().bulk_insert_phrase()
+pub(crate) fn bulk_insert(profile: &culprit_core::Profile) -> String {
+    profile.bulk_insert_phrase()
 }
 
 /// The columns an INSERT's column list names, unquoted: `INSERT INTO t (a, "b") VALUES …` is `a, b`. `None` without

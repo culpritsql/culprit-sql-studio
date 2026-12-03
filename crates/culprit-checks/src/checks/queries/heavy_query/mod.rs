@@ -9,6 +9,7 @@ mod tests;
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{engines::ReadUnit, key, t};
+#[cfg(test)]
 use culprit_plans::insights::PlanInput;
 use fix::*;
 pub(super) use idle::idle_time;
@@ -17,19 +18,19 @@ pub(crate) use idle::{IdleKind, idle_kind};
 use rewrite::{Narrowing, narrowed_later_fix, narrowing_above};
 pub(crate) use rewrite::{late_filter_rewrite, late_filter_rewrite_in};
 
-pub fn heavy_query_info() -> CheckInfo {
+pub fn heavy_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "heavy-query".into(),
         title: t!("check.heavy_query.info.title"),
         category: Category::Queries,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.heavy_query.info.description"),
     }
 }
 
 check!(
-    HeavyQueryCheck: heavy_query_info,
+    HeavyQueryCheck: heavy_query_info, select = roster,
     decide = heavy_queries, policy = plans,
     render = heavy_query_case,
     case<'s> = HeavyQuery<'s>,
@@ -65,10 +66,7 @@ fn heavy_queries<'a>(
         .queries
         .iter()
         .filter(|q| {
-            let monitoring = match query_plan_input(q, Some(plans)) {
-                Some(plan) => is_monitoring_query_in(q, plan),
-                None => is_monitoring_text(&q.text),
-            };
+            let monitoring = check_monitoring_query(q, check_query_plan(q, Some(plans)));
             !monitoring && heavy_share(snapshot, q) >= HEAVY_SHARE
         })
         .collect();
@@ -92,7 +90,9 @@ const HEAVY_QUERIES: usize = 6;
 /// What a heavy statement's finding concludes ([`decide`]), before a word of it is written ([`render`]): what explains
 /// its time, how it is graded, the advice the evidence permits, what a later scan shows of it, and the step it is about.
 pub struct HeavyCase<'a> {
-    read_unit: ReadUnit,
+    access: Option<culprit_core::EngineAccess>,
+    profile: &'static culprit_core::Profile,
+    plan: Option<&'a Plan>,
     /// Weighed, rated and graded on what Culprit's scans measured of it where they did (`query_impact`), the same
     /// figures the title, the summary and every list of statements state.
     impact: QueryImpact,
@@ -210,10 +210,6 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
     decide_in(snapshot, q, None, None)
 }
 
-fn query_plan_input<'a>(q: &'a QueryStat, plans: Option<culprit_core::CheckPlans<'_>>) -> Option<PlanInput<'a>> {
-    crate::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
-}
-
 fn decide_in<'a>(
     snapshot: &'a Snapshot,
     q: &'a QueryStat,
@@ -225,7 +221,8 @@ fn decide_in<'a>(
     // Runs a day at the pace it ran: over Culprit's scans where they measured it, a burst's own total, never
     // extrapolated to a day.
     let per_day_runs = scans.map(|s| s.per_day(s.runs)).or_else(|| rate_per_day_of(snapshot, &[q], q.executions));
-    let kind = kind_of(q);
+    let input = check_query_plan(q, plans);
+    let kind = kind_of_with_plan(q, input.map(|plan| plan.wire()));
     // Rows returned measure waste only for a read that returns what it finds: an aggregate returns one row per group
     // whatever it reads, and a write returns none.
     let reads_per_row = match (q.reads_per_execution(), q.rows_per_execution()) {
@@ -240,15 +237,15 @@ fn decide_in<'a>(
         }
         _ => None,
     };
-    let idle = idle_time(snapshot, q);
-    let input = query_plan_input(q, plans);
+    let profile = engine.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile);
+    let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
     let cheap_plan = input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
-        .and_then(|(reads, returns)| residual_read(q.plan.as_ref()?, reads, returns));
+        .and_then(|(reads, returns)| residual_read(input?.wire(), reads, returns));
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
     let whole_scan = q
         .plan
@@ -283,9 +280,8 @@ fn decide_in<'a>(
                     lookups.check.id,
                     Remedy::Measure { schema: lookups.schema.clone(), table: lookups.table.clone() },
                 )),
-                (None, Some((plan, node))) => {
-                    scan_step(snapshot, engine, plan, node, q, kind).map(|step| (node.id, Remedy::ScanStep(step)))
-                }
+                (None, Some((plan, node))) => scan_step(snapshot, engine, plans, plan, node, q, kind)
+                    .map(|step| (node.id, Remedy::ScanStep(step))),
                 _ => None,
             };
             let (remedy, lever) = match step {
@@ -293,7 +289,7 @@ fn decide_in<'a>(
                     plan_node = Some(node);
                     (remedy, Shows::CheaperRuns)
                 }
-                None => heavy_remedy(snapshot, engine, hot, per_day_runs, q, kind, cheap_plan),
+                None => heavy_remedy(snapshot, (engine, plans), hot, per_day_runs, q, kind, cheap_plan),
             };
             let expect = match (&lookups, &wait) {
                 (Some(_), _) => Expect::Measure,
@@ -306,7 +302,7 @@ fn decide_in<'a>(
                 _ if culprit_core::sql::is_session_statement(&q.text) => Expect::Session,
                 // A fix that cuts runs leaves what one run reads as it was (or more, once the cheap runs are skipped
                 // or a batch carries more rows): what moves is how often it runs, and its time with it.
-                _ if super::chatty_query::counter_advice(snapshot, q).is_some() => Expect::Counter,
+                _ if super::chatty_query::counter_advice(snapshot, q, engine).is_some() => Expect::Counter,
                 _ if lever == Shows::FewerRuns => Expect::FewerRuns,
                 _ => Expect::CheaperRuns,
             };
@@ -340,10 +336,9 @@ fn decide_in<'a>(
         },
     };
     HeavyCase {
-        read_unit: engine
-            .map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile)
-            .statement_metrics()
-            .reads,
+        access: engine,
+        profile,
+        plan: input.map(|p| p.wire()),
         impact,
         severity,
         ranked_low,
@@ -356,7 +351,7 @@ fn decide_in<'a>(
         title,
         lead,
         wait,
-        triggers: (kind == StatementKind::Write).then(|| target_table_triggers(snapshot, q)).flatten(),
+        triggers: (kind == StatementKind::Write).then(|| target_table_triggers(snapshot, q, profile)).flatten(),
         statistics_maintenance,
         remedy,
         verify,
@@ -409,7 +404,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
     f.confidence = case.confidence;
     f.actionability = case.actionability;
     let share = format::percent(case.impact.share);
-    let read_unit = case.read_unit;
+    let read_unit = case.profile.statement_metrics().reads;
     let rows_examined = matches!(read_unit, ReadUnit::RowsExamined | ReadUnit::RowsRead);
     // A statement that stopped running is told in the past: it took its share until it stopped, whatever it spent the
     // time on.
@@ -521,7 +516,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         }),
     }];
     match &case.lead {
-        Lead::Idle(idle) => summary.push(idle.evidence(snapshot, q)),
+        Lead::Idle(idle) => summary.push(idle.evidence(snapshot, q, read_unit)),
         Lead::Step { plan, node, share } => {
             // Rows-examined measurements describe what the step reads when it is the plan's only table.
             let examined = q.reads_per_execution().filter(|_| rows_examined);
@@ -535,7 +530,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
             });
         }
         Lead::Lookups(lookups) => summary.push(lookups.evidence()),
-        Lead::CheapWrite => summary.push(write_cost(snapshot, q)),
+        Lead::CheapWrite => summary.push(write_cost(snapshot, q, case.profile)),
         Lead::CheapPlan { storage_reads: Some(reads) } => {
             let n = reads.round().max(1.0);
             let reads = format::count(n);
@@ -626,7 +621,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         };
         f.metrics.push(Metric::new(label, r, unit));
     }
-    if let (Some(r), Some(labels)) = (q.rows_per_execution(), rows_labels(snapshot.server.engine, case.kind)) {
+    if let (Some(r), Some(labels)) = (q.rows_per_execution(), rows_labels(case.profile, case.kind)) {
         let mut metric = rows_metric(labels, r, q.executions);
         if let Some(basis) = &basis {
             metric.label = over(metric.label, basis);
@@ -648,9 +643,9 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
     }
     f.facts.advice.running_totals_explained =
         matches!(case.verify, Verify::Scan(_)) && running_totals(snapshot).is_some();
-    f.fix = Some(case.remedy.fix(snapshot, q));
+    f.fix = Some(case.remedy.fix(snapshot, q, case.profile, case.access, case.plan));
     f.verify = vec![match &case.verify {
-        Verify::Scan(expect) => verify_line_for(snapshot, q, *expect, case.read_unit),
+        Verify::Scan(expect) => verify_line_for(snapshot, q, *expect, read_unit),
         Verify::Quoted(line) => line.clone(),
         Verify::StatisticsRefreshes => t!("check.heavy_query.verify.statistics_refreshes"),
     }];
@@ -855,8 +850,12 @@ pub(crate) fn statement_kind(text: &str) -> StatementKind {
 /// [`statement_kind`] for a statement, with what its plan says: a PostgreSQL plan that locks the rows it returns
 /// (LockRows) is a locking read whatever the text shows of it.
 pub(crate) fn kind_of(q: &QueryStat) -> StatementKind {
+    kind_of_with_plan(q, q.plan.as_ref())
+}
+
+fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> StatementKind {
     let kind = statement_kind(&q.text);
-    let locks_rows = q.plan.as_ref().is_some_and(|p| p.nodes().iter().any(|n| n.op.eq_ignore_ascii_case("LockRows")));
+    let locks_rows = plan.is_some_and(|p| p.nodes().iter().any(|n| n.op.eq_ignore_ascii_case("LockRows")));
     if matches!(kind, StatementKind::Read | StatementKind::Aggregate) && locks_rows {
         StatementKind::Locking
     } else {
@@ -897,10 +896,10 @@ pub(super) fn calls(squeezed: &str, function: &str) -> bool {
 
 /// What a statement's rows are called, a run and in all: "Rows returned per run" and "Rows returned", or what the
 /// engine's row count means for a write. MySQL counts no rows sent for a write.
-pub(super) fn rows_labels(engine: Engine, kind: StatementKind) -> Option<(String, String)> {
+pub(super) fn rows_labels(profile: &culprit_core::Profile, kind: StatementKind) -> Option<(String, String)> {
     if kind == StatementKind::Write {
         // What the engine's row count means for a write: a run's ("Rows changed per run") and all runs' ("Rows changed").
-        let rows = engine.spec().statement_metrics().write_rows?;
+        let rows = profile.statement_metrics().write_rows?;
         Some((culprit_core::i18n::t(rows.per_run_key(), &[]), culprit_core::i18n::t(rows.total_key(), &[])))
     } else {
         Some((t!("common.metric.rows_returned_per_run"), t!("common.metric.rows_returned")))
@@ -920,7 +919,11 @@ pub(super) fn advice(summary: String) -> Fix {
 
 /// Active triggers on a write statement's target table that fire for the statement's DML event (`INSERT`, `UPDATE`,
 /// `DELETE`, `MERGE`/`REPLACE`).
-fn target_table_triggers<'a>(snapshot: &'a Snapshot, q: &QueryStat) -> Option<(&'a str, TriggerEvent, Vec<String>)> {
+fn target_table_triggers<'a>(
+    snapshot: &'a Snapshot,
+    q: &QueryStat,
+    profile: &culprit_core::Profile,
+) -> Option<(&'a str, TriggerEvent, Vec<String>)> {
     let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v)?;
     let (wanted, event): (&[char], TriggerEvent) = match verb {
         "insert" => (&['I'], TriggerEvent::Insert),
@@ -929,7 +932,7 @@ fn target_table_triggers<'a>(snapshot: &'a Snapshot, q: &QueryStat) -> Option<(&
         "merge" | "replace" => (&['I', 'U', 'D'], TriggerEvent::Write),
         _ => return None,
     };
-    let target = culprit_core::sql::tables_in(&q.text, snapshot.server.engine).into_iter().next()?;
+    let target = culprit_core::sql::tables_in_for_grammar(&q.text, profile.grammar()).into_iter().next()?;
     let leaf = target.rsplit('.').next().unwrap_or(&target);
     let table = snapshot.tables.iter().find(|t| t.name.eq_ignore_ascii_case(leaf))?;
     let storage = table.storage.as_ref()?;

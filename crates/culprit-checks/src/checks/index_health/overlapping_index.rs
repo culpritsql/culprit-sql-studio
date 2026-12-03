@@ -178,7 +178,7 @@ fn overlapping_index_finding(snapshot: &Snapshot, o: OverlappingIndex<'_>) -> Fi
     f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), o.size, Unit::Bytes));
     f.fix = Some(Fix {
         summary: t!("check.overlapping_index.fix", index = &a.name, wider = &b.name),
-        sql: Some(hide_index_sql(snapshot, a)),
+        sql: Some(hide_index_sql_in(snapshot, a, o.engine)),
         cost: Some(t!("check.overlapping_index.fix_cost", size = format::bytes(o.size))),
     });
     f.verify = vec![t!(

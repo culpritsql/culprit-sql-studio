@@ -28,7 +28,7 @@ pub fn tuning_advice_info() -> CheckInfo {
 
 check!(
     TuningAdviceCheck: tuning_advice_info,
-    decide = tuning_cases, policy = admitted,
+    decide = tuning_cases, policy = plans,
     render = tuning_finding,
     case<'s> = TuningCase<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::TUNING)],
@@ -112,7 +112,11 @@ pub(super) fn waiting_plan_fix(r: &TuningRecommendation) -> bool {
     waiting(r) && r.query_id.is_some() && r.recommended_plan_id.is_some()
 }
 
-fn tuning_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<TuningCase<'_>> {
+fn tuning_cases<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<TuningCase<'s>> {
     let Some(tuning) = &snapshot.tuning else { return Vec::new() };
     let mut out = Vec::new();
     let workload = plan_workload(snapshot);
@@ -120,7 +124,7 @@ fn tuning_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<TuningCase<'_>
     for r in tuning.recommendations.iter().filter(|r| waiting(r)) {
         let Some(index) = &r.index else { continue };
         if r.kind.eq_ignore_ascii_case("CreateIndex") {
-            out.extend(create_index_advice(snapshot, r, index).map(TuningFinding::CreateIndex));
+            out.extend(create_index_advice(snapshot, r, index, access, plans).map(TuningFinding::CreateIndex));
         } else if r.kind.eq_ignore_ascii_case("DropIndex") {
             out.extend(drop_index_advice(snapshot, access, r, index).map(TuningFinding::DropIndex));
         }

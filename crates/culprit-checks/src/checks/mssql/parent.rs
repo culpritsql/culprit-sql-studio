@@ -1,8 +1,13 @@
 //! Current table-only candidates cannot borrow an indexed view or an unknown catalog subject.
 use crate::checks::indexes::*;
 
+#[cfg(test)]
 pub(crate) fn permits_table_index_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
-    if snapshot.server.engine != Engine::Mssql {
+    permits_table_index_advice_in(snapshot, snapshot.server.engine, schema, name)
+}
+
+pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: Engine, schema: &str, name: &str) -> bool {
+    if engine != Engine::Mssql {
         return true;
     }
     if snapshot.sources.iter().any(|source| {

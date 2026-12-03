@@ -9,19 +9,19 @@ use culprit_core::{Actionability, StatementTemporaryWork, t};
 // Context selection only: this does not assign any part of the query's time to temporary work.
 const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
-pub fn temp_spill_info() -> CheckInfo {
+pub fn temp_spill_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "temp-spill".into(),
         title: t!("check.temp_spill.info.title"),
         category: Category::Queries,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.temp_spill.info.description"),
     }
 }
 
 check!(
-    TempSpillCheck: temp_spill_info,
+    TempSpillCheck: temp_spill_info, select = roster,
     decide = temporary_work_in, policy = admitted,
     render = render,
     case<'s> = TemporaryWork<'s>,

@@ -7,7 +7,14 @@ use super::*;
 fn many_rows_in_one_statement_are_said_in_each_engines_terms() {
     let said: Vec<String> = Engine::ALL
         .iter()
-        .map(|&e| format!("{e}: {} | {} | {}", many_keys(e, "UPDATE"), many_keys(e, "DELETE"), bulk_insert(e)))
+        .map(|&e| {
+            format!(
+                "{e}: {} | {} | {}",
+                many_keys(e.spec(), "UPDATE"),
+                many_keys(e.spec(), "DELETE"),
+                bulk_insert(e.spec())
+            )
+        })
         .collect();
     assert_eq!(
         said,

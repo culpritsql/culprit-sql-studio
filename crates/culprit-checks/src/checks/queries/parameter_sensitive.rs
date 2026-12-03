@@ -4,7 +4,7 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use crate::queries::apply_impact;
 use crate::support::*;
 use culprit_core::{
-    Actionability, Category, CheckInfo, Confidence, Engine, Finding, FindingRuntimeVariation, Fix, Metric, PlanVariant,
+    Actionability, Category, CheckInfo, Confidence, Finding, FindingRuntimeVariation, Fix, Metric, PlanVariant,
     QueryStat, RuntimeDistribution, RuntimeQuantile, Snapshot, SubjectKind, Unit, format, t,
 };
 use std::collections::BTreeSet;
@@ -20,18 +20,18 @@ const MIN_TAIL_MS: f64 = 200.0;
 const MAX_FINDINGS: usize = 6;
 pub(crate) const MIN_TAIL_RUNS: f64 = 3.0;
 
-pub fn parameter_sensitive_info() -> CheckInfo {
+pub fn parameter_sensitive_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "parameter-sensitive".into(),
         title: t!("check.parameter_sensitive.info.title"),
         category: Category::Queries,
-        engines: Engine::ALL.to_vec(),
+        engines: engines.where_supported(|_| true),
         requires: vec![],
         description: t!("check.parameter_sensitive.info.description"),
     }
 }
 check!(
-    ParameterSensitiveCheck: parameter_sensitive_info,
+    ParameterSensitiveCheck: parameter_sensitive_info, select = roster,
     decide = parameter_sensitive_cases_in, policy = admitted,
     render = parameter_sensitive_finding,
     case<'s> = ParameterSensitive<'s>,

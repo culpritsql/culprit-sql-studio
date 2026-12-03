@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
+use crate::queries::{check_monitoring_query, check_queries_touching};
 use culprit_core::t;
+use culprit_plans::insights::PlanInput;
 
 pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -17,7 +19,7 @@ pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     ScanHeavyCheck: scan_heavy_info, select = roster,
-    decide = scan_heavy_tables,
+    decide = scan_heavy_tables, policy = plans,
     render = scan_heavy_finding,
     case<'s> = ScanHeavy<'s>,
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::Scans)],
@@ -46,26 +48,23 @@ fn reads_every_row(q: &QueryStat) -> bool {
 /// of it (SELECT, UPDATE, DELETE, MERGE) and name it. A statement that seeks the table through an index, or only
 /// inserts into it, isn't behind its full reads, so its time isn't theirs. The check sets apart those with no WHERE
 /// ([`reads_every_row`]), which read every row on purpose, and lists the rest; the index advisor lists what it lists.
-fn reading_in_full<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec<&'a QueryStat> {
+fn reading_in_full(q: &QueryStat, plan: Option<PlanInput<'_>>, schema: &str, table: &str) -> bool {
     let qualified = format!("{schema}.{table}").to_ascii_lowercase();
     let names_table = |object: &str| {
         let o = object.to_ascii_lowercase().replace(['[', ']', '"', '`'], "");
         o == qualified || o.ends_with(&format!(".{qualified}")) || o == table.to_ascii_lowercase()
     };
-    queries_touching(snapshot, schema, table)
-        .into_iter()
-        .filter(|q| !is_monitoring_query(q))
-        .filter(|q| match &q.plan {
-            Some(plan) => plan
-                .nodes()
-                .iter()
-                .any(|n| n.kind == culprit_core::NodeKind::Scan && n.object.as_deref().is_some_and(names_table)),
-            None => {
-                let verb = q.text.trim_start_matches(|c: char| c.is_whitespace() || c == '(').to_ascii_lowercase();
-                ["select", "with", "update", "delete", "merge"].iter().any(|v| verb.starts_with(v))
-            }
-        })
-        .collect()
+    match plan {
+        Some(plan) => plan
+            .wire()
+            .nodes()
+            .iter()
+            .any(|n| n.kind == culprit_core::NodeKind::Scan && n.object.as_deref().is_some_and(names_table)),
+        None => {
+            let verb = q.text.trim_start_matches(|c: char| c.is_whitespace() || c == '(').to_ascii_lowercase();
+            ["select", "with", "update", "delete", "merge"].iter().any(|v| verb.starts_with(v))
+        }
+    }
 }
 
 /// What a statement's runs say about reading a table of `table_rows` rows in full, where the engine counts the rows
@@ -73,17 +72,15 @@ fn reading_in_full<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec
 /// (`Some(false)`); half of it or more a run, from a statement that names no other table, it reads it in full
 /// (`Some(true)`). `None` where the counts can't say: another engine, no count, a join (its rows examined are every
 /// table's), or anything in between.
-fn examined_reads_whole(snapshot: &Snapshot, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    if snapshot.server.engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
-        || table_rows <= 0.0
-    {
+fn examined_reads_whole(access: culprit_core::EngineAccess, q: &QueryStat, table_rows: f64) -> Option<bool> {
+    if access.profile().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined || table_rows <= 0.0 {
         return None;
     }
     let examined = q.reads_per_execution()?;
     if examined < table_rows * 0.1 {
         return Some(false);
     }
-    let one_table = culprit_core::sql::tables_in(&q.text, snapshot.server.engine).len() == 1;
+    let one_table = culprit_core::sql::tables_in_for_grammar(&q.text, access.grammar()).len() == 1;
     (examined >= table_rows * 0.5 && one_table).then_some(true)
 }
 
@@ -108,6 +105,7 @@ fn on_purpose(whole: &[&QueryStat]) -> Option<String> {
 
 /// A large table read in full over and over, and what its finding concludes.
 pub struct ScanHeavy<'s> {
+    access: culprit_core::EngineAccess,
     table: &'s culprit_core::TableStat,
     /// Full reads, and rows read without an index, since the counters started, over these days.
     full_reads: f64,
@@ -148,8 +146,12 @@ enum Shown {
     Both,
 }
 
-fn scan_heavy_tables(snapshot: &Snapshot) -> Vec<ScanHeavy<'_>> {
-    let planned: Vec<(String, String)> = scan_groups(snapshot)
+fn scan_heavy_tables<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<ScanHeavy<'s>> {
+    let planned: Vec<(String, String)> = scan_groups_in(snapshot, access, Some(plans))
         .into_iter()
         .map(|g| (g.schema.to_ascii_lowercase(), g.table.to_ascii_lowercase()))
         .collect();
@@ -168,20 +170,26 @@ fn scan_heavy_tables(snapshot: &Snapshot) -> Vec<ScanHeavy<'_>> {
         if planned.contains(&(t.schema.to_ascii_lowercase(), t.name.to_ascii_lowercase())) {
             continue;
         }
-        let touching: Vec<&QueryStat> =
-            queries_touching(snapshot, &t.schema, &t.name).into_iter().filter(|q| !is_monitoring_query(q)).collect();
-        let (whole, scanning): (Vec<&QueryStat>, Vec<&QueryStat>) =
-            reading_in_full(snapshot, &t.schema, &t.name).into_iter().partition(|q| reads_every_row(q));
+        let touching: Vec<_> = check_queries_touching(snapshot, &t.schema, &t.name, access.grammar(), Some(plans))
+            .filter(|(q, plan)| !check_monitoring_query(q, *plan))
+            .collect();
+        let (whole, scanning): (Vec<_>, Vec<_>) = touching
+            .iter()
+            .copied()
+            .filter(|(q, plan)| reading_in_full(q, *plan, &t.schema, &t.name))
+            .partition(|(q, _)| reads_every_row(q));
         // A plan that scans it shows the full read, and so do the rows a statement examined on MySQL when they are about
         // the whole table. A statement without either may as well seek it (most reads by key do): listed to explain,
         // but its time isn't counted as the scans' cost; and one whose rows examined are a sliver of the table reaches
         // them through an index, so it isn't listed at all.
         let table_rows = t.rows.unwrap_or(0.0);
-        let (by_plan, rest): (Vec<&QueryStat>, Vec<&QueryStat>) = scanning.iter().partition(|q| q.plan.is_some());
+        let (by_plan, rest): (Vec<_>, Vec<_>) = scanning.iter().copied().partition(|(_, plan)| plan.is_some());
+        let by_plan: Vec<_> = by_plan.into_iter().map(|(q, _)| q).collect();
         let (by_rows, unplanned): (Vec<&QueryStat>, Vec<&QueryStat>) = rest
             .into_iter()
-            .filter(|q| examined_reads_whole(snapshot, q, table_rows) != Some(false))
-            .partition(|q| examined_reads_whole(snapshot, q, table_rows) == Some(true));
+            .map(|(q, _)| q)
+            .filter(|q| examined_reads_whole(access, q, table_rows) != Some(false))
+            .partition(|q| examined_reads_whole(access, q, table_rows) == Some(true));
         let proven: Vec<&QueryStat> = by_plan.iter().chain(&by_rows).copied().collect();
         // How the proven ones show it: their plans, the rows they examine, or both.
         let shown = (!proven.is_empty()).then(|| match (by_plan.is_empty(), by_rows.as_slice()) {
@@ -194,7 +202,7 @@ fn scan_heavy_tables(snapshot: &Snapshot) -> Vec<ScanHeavy<'_>> {
         // Statements with no WHERE are behind full reads too, but on purpose. When the query history has nothing else
         // that reads it in full and their plans read it whole as often as it was read in full, the reads are theirs, and
         // no index on a filter has anything to remove.
-        let whole_runs: f64 = whole.iter().filter(|q| q.plan.is_some()).map(|q| q.executions).sum();
+        let whole_runs: f64 = whole.iter().filter(|(_, plan)| plan.is_some()).map(|(q, _)| q.executions).sum();
         if scanning.is_empty() && !whole.is_empty() && whole_runs >= scans_total {
             continue;
         }
@@ -209,6 +217,7 @@ fn scan_heavy_tables(snapshot: &Snapshot) -> Vec<ScanHeavy<'_>> {
             None => Severity::Low,
         };
         out.push(ScanHeavy {
+            access,
             table: t,
             full_reads: scans_total,
             rows_read: read_total,
@@ -219,7 +228,7 @@ fn scan_heavy_tables(snapshot: &Snapshot) -> Vec<ScanHeavy<'_>> {
             shown,
             proven,
             unplanned,
-            whole,
+            whole: whole.into_iter().map(|(q, _)| q).collect(),
             named: !touching.is_empty(),
             impact,
             severity,
@@ -262,7 +271,7 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
             table = &table_name,
             rows = format::count(t.rows.unwrap_or(0.0)),
             how_many = &how_often,
-            since = since_phrase(snapshot),
+            since = since_phrase_in(snapshot, s.access),
             rows_read = format::count(rows_read)
         )
     } else {
@@ -344,7 +353,7 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
     if let Some(rows) = t.rows {
         f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows_in_table"), rows, Unit::Rows));
     }
-    let generic = if snapshot.server.engine.spec().plans_may_be_generic() { "yes" } else { "no" };
+    let generic = if s.access.profile().plans_may_be_generic() { "yes" } else { "no" };
     let explain = if f.queries.is_empty() {
         t!("check.scan_heavy.fix.unlisted", generic = generic)
     } else {
@@ -360,7 +369,13 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
         .join(" "),
         sql: None,
         // No SQL creates an index here: the cost line names the one the reader would add.
-        cost: crate::indexes::write_cost_of(snapshot, &t.schema, &t.name, &t!("check.scan_heavy.fix_cost_index")),
+        cost: crate::indexes::write_cost_of_in(
+            snapshot,
+            s.access,
+            &t.schema,
+            &t.name,
+            &t!("check.scan_heavy.fix_cost_index"),
+        ),
     });
     // The counters keep totals since they started, so a day moves a rate over weeks by a hair: what shows the
     // change is what they grow by between two scans.
@@ -385,4 +400,43 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
     }
     f.caveats.push(t!("check.scan_heavy.caveat.counters"));
     f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{CheckEngines, Engine, EngineAccess, NodeKind, Roster};
+
+    #[test]
+    fn a_direct_admitted_check_treats_an_excluded_plan_as_absent() {
+        let mut snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
+        snapshot.tables.retain(|table| table.name == "orders");
+        let table = &mut snapshot.tables[0];
+        table.seq_scans = Some(1_000.0);
+        table.rows = Some(100_000.0);
+        table.seq_rows_read = Some(100_000_000.0);
+        let mut query = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
+        query.id = "orders-read".into();
+        query.text = "SELECT * FROM public.orders JOIN pg_class ON true WHERE customer_id = $1".into();
+        let plan = query.plan.as_mut().unwrap();
+        plan.engine = Engine::Yugabyte;
+        plan.root.kind = NodeKind::Scan;
+        plan.root.object = Some("public.orders".into());
+        plan.root.children.clear();
+        // Using the excluded engine's policy would classify this query as monitoring.
+        assert!(is_monitoring_query(&query));
+        snapshot.workload.as_mut().unwrap().queries = vec![query];
+
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let access = EngineAccess::admitted(roster.require(&Engine::Postgres).unwrap());
+        let plans = CheckEngines::Admitted(&roster).plans();
+        let with_excluded_plan = ScanHeavyCheck.run_in(&snapshot, access, plans);
+        assert_eq!(with_excluded_plan.len(), 1);
+        assert_eq!(with_excluded_plan[0].queries[0].id, "orders-read");
+
+        snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+        let without_plan = ScanHeavyCheck.run_in(&snapshot, access, plans);
+        assert_eq!(serde_json::to_value(with_excluded_plan).unwrap(), serde_json::to_value(without_plan).unwrap(),);
+    }
 }

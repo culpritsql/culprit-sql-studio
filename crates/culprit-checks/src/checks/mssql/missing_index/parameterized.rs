@@ -1,7 +1,7 @@
 //! Filtered-index parameter mismatch detection (`ParameterizedFilter`): when an existing filtered index would serve an
 //! optimizer request if its queries wrote the filter's literal instead of passing a parameter.
 
-use super::candidates::{LargeIncludes, index_filter_equalities, large_includes};
+use super::candidates::{LargeIncludes, index_filter_equalities, large_includes_in};
 use super::*;
 
 /// An existing filtered index that would serve a request if its queries wrote the filter as the index does. SQL Server
@@ -152,7 +152,7 @@ pub(super) fn literal_filter<'s>(
     miss: ParameterizedFilter<'s>,
 ) -> LiteralFilter<'s> {
     let mut include = c.include.clone();
-    let large = large_includes(snapshot, &c.schema, &c.table, &mut include);
+    let large = large_includes_in(snapshot, access.id(), &c.schema, &c.table, &mut include);
     if include.len() > MAX_INCLUDE {
         include.clear();
     }
@@ -260,7 +260,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
         _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
-    let cost = if partial && sql.is_some() { write_cost(snapshot, &c.schema, &c.table) } else { None };
+    let cost = if partial && sql.is_some() { write_cost_in(snapshot, l.access, &c.schema, &c.table) } else { None };
     f.fix = Some(Fix { summary, sql, cost });
     f.verify = vec![if partial {
         t!("check.missing_index.verify.literal_partial", index = &index.name)

@@ -18,7 +18,7 @@ pub fn query_family_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     QueryFamilyCheck: query_family_info, select = roster,
-    decide = query_family_cases,
+    decide = query_family_cases, policy = admitted,
     render = query_family_finding,
     case<'s> = FamilyCase<'s>,
     evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)],
@@ -34,6 +34,7 @@ pub enum FamilyCase<'s> {
 
 /// A statement family, and what its copies differ in.
 pub struct Copies<'s> {
+    access: culprit_core::EngineAccess,
     family: &'s culprit_core::QueryFamily,
     differ: Differ,
     /// What the copies differ in is inferred from the one text Culprit has.
@@ -62,8 +63,8 @@ pub struct SingleUsePlans<'s> {
     severity: Severity,
 }
 
-fn query_family_cases(snapshot: &Snapshot) -> Vec<FamilyCase<'_>> {
-    let Some(grouping) = snapshot.server.engine.spec().query_family_grouping() else { return Vec::new() };
+fn query_family_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<FamilyCase<'_>> {
+    let Some(grouping) = access.profile().query_family_grouping() else { return Vec::new() };
     let mut out = Vec::new();
     let threshold = match grouping {
         QueryFamilyGrouping::CachedStatements => 20.0,
@@ -73,7 +74,7 @@ fn query_family_cases(snapshot: &Snapshot) -> Vec<FamilyCase<'_>> {
     for family in snapshot.query_families.iter().filter(|f| f.variants >= threshold) {
         // What the copies differ in decides the fix; copies whose text is the same are split by something no
         // parameterization changes (the role that ran them, the schema a name resolved in, the module they're in).
-        let Some(split) = family_split(snapshot, family) else { continue };
+        let Some(split) = family_split(snapshot, family, grouping) else { continue };
         let inferred =
             matches!(&split, FamilySplit::Unknown) || matches!(&split, FamilySplit::Declarations(e) if e.len() < 2);
         let differ = match split {
@@ -87,6 +88,7 @@ fn query_family_cases(snapshot: &Snapshot) -> Vec<FamilyCase<'_>> {
         // Thousands of copies cost compiles and plan cache whatever their time; a share needs an amount behind it.
         let timed = share >= 0.1 && severity_for_time(snapshot, family.total_time_ms, share) >= Severity::Medium;
         out.push(FamilyCase::Copies(Copies {
+            access,
             family,
             differ,
             inferred,
@@ -119,8 +121,7 @@ fn query_family_finding(snapshot: &Snapshot, case: FamilyCase<'_>) -> Finding {
 }
 
 fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
-    let Copies { family, differ, inferred, share, severity } = copies;
-    let engine = snapshot.server.engine;
+    let Copies { access, family, differ, inferred, share, severity } = copies;
     let mut f = finding(
         "query-family",
         &family.key.chars().take(40).collect::<String>(),
@@ -224,7 +225,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
             },
             sql: Some(format!(
                 "-- Prefer fixing the app. As a database-wide fallback:\nALTER DATABASE {} SET PARAMETERIZATION FORCED;",
-                quote(engine, &snapshot.server.database)
+                access.profile().dialect().quote(&snapshot.server.database)
             )),
             cost: Some(t!("check.query_family.fix_cost.literals")),
         },
@@ -244,7 +245,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
     }
     // pg_stat_statements keeps an entry for each copy until it is evicted or reset: a deploy stops new ones, and
     // the old ones stay counted.
-    f.verify = vec![if engine.retains_statement_family_entries() {
+    f.verify = vec![if access.profile().retains_statement_family_entries() {
         t!("check.query_family.verify.entries_kept", count = &variants)
     } else {
         t!("check.query_family.verify.shrinks")
@@ -319,7 +320,11 @@ pub(super) enum FamilySplit {
 /// None when the copies are the same text: the split is by who ran them (PostgreSQL keeps an entry per role), the
 /// schema a name resolved in, the module they belong to or the connection's settings, which no change to how values
 /// are sent fixes.
-pub(super) fn family_split(snapshot: &Snapshot, family: &culprit_core::QueryFamily) -> Option<FamilySplit> {
+fn family_split(
+    snapshot: &Snapshot,
+    family: &culprit_core::QueryFamily,
+    grouping: QueryFamilyGrouping,
+) -> Option<FamilySplit> {
     let members: Vec<&QueryStat> = snapshot
         .workload
         .as_ref()
@@ -339,7 +344,7 @@ pub(super) fn family_split(snapshot: &Snapshot, family: &culprit_core::QueryFami
         return (declarations.len() >= 2)
             .then(|| FamilySplit::Declarations(declarations.into_iter().take(2).collect()));
     }
-    match snapshot.server.engine.spec().query_family_grouping()? {
+    match grouping {
         QueryFamilyGrouping::CachedStatements => match split_declaration(&family.sample) {
             // Parameters the application named (`@p0`, `@P1`, `@id`) and no literal left in the text: the copies can't
             // differ in values, so the declarations are what differs.
@@ -471,6 +476,7 @@ mod tests {
         {
             let snapshot = crate::waits::snapshot_with(engine);
             let case = Copies {
+                access: crate::test_engine_access(&snapshot),
                 family: &family,
                 differ: Differ::ValueLists,
                 inferred: false,

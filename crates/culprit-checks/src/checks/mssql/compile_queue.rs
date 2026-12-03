@@ -24,7 +24,7 @@ pub fn compile_queue_info() -> CheckInfo {
 
 check!(
     CompileQueueCheck: compile_queue_info,
-    decide = compilation_queues,
+    decide = compilation_queues, policy = plans,
     render = compilation_queue_finding,
     case<'s> = CompilationQueue<'s>,
     evidence = &[Evidence::Pressure {
@@ -43,7 +43,11 @@ struct RecentCompiler<'s> {
     compiled_at: &'s str,
 }
 
-fn compilation_queues(snapshot: &Snapshot) -> Vec<CompilationQueue<'_>> {
+fn compilation_queues<'s>(
+    snapshot: &'s Snapshot,
+    _access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<CompilationQueue<'s>> {
     let Some(signal) = pressure(snapshot).and_then(|pressure| pressure.signal(signal_id::COMPILATION_WAITING)) else {
         return vec![];
     };
@@ -54,10 +58,10 @@ fn compilation_queues(snapshot: &Snapshot) -> Vec<CompilationQueue<'_>> {
     {
         return vec![];
     }
-    vec![CompilationQueue { waiting: signal.value, candidates: recent_compilers(snapshot) }]
+    vec![CompilationQueue { waiting: signal.value, candidates: recent_compilers(snapshot, plans) }]
 }
 
-fn recent_compilers(snapshot: &Snapshot) -> Vec<RecentCompiler<'_>> {
+fn recent_compilers<'s>(snapshot: &'s Snapshot, plans: culprit_core::CheckPlans<'_>) -> Vec<RecentCompiler<'s>> {
     let Some(compilation::CapturedCompilations { read, source, cases }) =
         compilation::CapturedCompilations::from_snapshot(snapshot)
     else {
@@ -73,7 +77,7 @@ fn recent_compilers(snapshot: &Snapshot) -> Vec<RecentCompiler<'_>> {
         .into_iter()
         .filter_map(|case| {
             let query = compilation::workload_query(snapshot, read, case.native)?;
-            if is_monitoring_query(query)
+            if crate::queries::check_monitoring_query(query, crate::queries::check_query_plan(query, Some(plans)))
                 || case.native.compilations.parse::<u64>().ok()? == 0
                 || case.native.seconds_since_first_compile < 0
                 || ObservationBounds::new(&case.native.first_compile_at().ok()?, &case.native.last_compile_at).is_none()

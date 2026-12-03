@@ -32,7 +32,7 @@ pub(crate) fn index_notes(
             note(Severity::Medium, disabled(i), None);
         } else if i.reads == Some(0.0) && !i.is_primary_key && !is_partition_copy(i) {
             let wider = covered.iter().any(|(a, _)| std::ptr::eq(*a, i));
-            if let Some((tone, text, finding)) = unread(snapshot, i, &unused, &since, wider) {
+            if let Some((tone, text, finding)) = unread(snapshot, i, &unused, &since, wider, engine) {
                 note(tone, text, finding.and_then(finding_id));
             }
         }
@@ -72,6 +72,7 @@ fn unread(
     unused: &[&IndexStat],
     since: &str,
     wider: bool,
+    access: culprit_core::EngineAccess,
 ) -> Option<(Severity, String, Option<String>)> {
     if !index_usage_covers_all_read_members(snapshot) {
         return Some((Severity::Low, t!("view.index_notes.incomplete_read_members"), None));
@@ -91,7 +92,7 @@ fn unread(
         return Some((Severity::High, text, Some(format!("unused-index:{}.{}", i.schema, i.table))));
     }
     if let Some(fk) = fk {
-        let text = if snapshot.server.engine.spec().foreign_key_requires_backing_index() {
+        let text = if access.profile().foreign_key_requires_backing_index() {
             t!("view.index_notes.foreign_key_innodb", since = since, key = &fk.name)
         } else {
             t!(

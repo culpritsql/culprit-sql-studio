@@ -7,7 +7,7 @@ use culprit_core::{
 };
 
 use crate::indexes::{
-    backs_foreign_key, is_unused, measured_writes, redundant_indexes, same_keys, scan_groups, too_new,
+    backs_foreign_key, is_unused, measured_writes, redundant_indexes, same_keys, scan_groups_in, too_new,
 };
 use culprit_core::Check;
 
@@ -27,12 +27,19 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&OverlappingIndexCheck, &OverIndexedC
 /// Reversible first step: SQL Server disables, MySQL makes invisible, MariaDB ignores (10.6+), Postgres can only drop
 /// (keep the definition). An index that is already disabled, hidden or invalid is ready to drop.
 pub(crate) fn hide_index_sql(snapshot: &Snapshot, i: &IndexStat) -> String {
-    let server = &snapshot.server;
-    let profile = server.engine.spec();
-    if i.is_disabled {
-        return drop_index_for_snapshot(snapshot, &i.schema, &i.table, &i.name);
+    hide_index_sql_for(snapshot, i, snapshot.server.engine.spec())
+}
+
+pub(crate) fn hide_index_sql_in(snapshot: &Snapshot, i: &IndexStat, access: culprit_core::EngineAccess) -> String {
+    hide_index_sql_for(snapshot, i, access.profile())
+}
+
+fn hide_index_sql_for(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_core::Profile) -> String {
+    if !i.is_disabled
+        && let Some(sql) = profile.hide_index(profile.server_policy(&snapshot.server), &i.schema, &i.table, &i.name)
+    {
+        return sql;
     }
-    profile
-        .hide_index(profile.server_policy(server), &i.schema, &i.table, &i.name)
-        .unwrap_or_else(|| drop_index_for_snapshot(snapshot, &i.schema, &i.table, &i.name))
+    let kind = snapshot.table(&i.schema, &i.table).and_then(|t| t.kind.as_deref());
+    profile.table_dialect(kind).drop_index(&i.schema, &i.table, &i.name)
 }

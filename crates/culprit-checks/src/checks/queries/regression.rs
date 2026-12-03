@@ -32,9 +32,9 @@ pub fn regression_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     RegressionCheck: regression_info, select = roster,
-    decide = regressions,
+    decide = regressions_in, policy = admitted,
     render = regression_finding,
-    case<'s> = Regression<'s>,
+    case<'s> = (culprit_core::EngineAccess, Regression<'s>),
     evidence = &[Evidence::Query(QueryMeasure::Timeline)],
 );
 
@@ -120,7 +120,14 @@ pub struct Regression<'s> {
 }
 
 /// The six statements that got slower by the most, of those whose step is a real part of the workload.
-fn regressions(snapshot: &Snapshot) -> Vec<Regression<'_>> {
+fn regressions_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Vec<(culprit_core::EngineAccess, Regression<'_>)> {
+    regressions(snapshot, app_queries_in(snapshot, access)).into_iter().map(|case| (access, case)).collect()
+}
+
+fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s QueryStat>) -> Vec<Regression<'s>> {
     let Some(workload) = &snapshot.workload else { return Vec::new() };
     let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
     // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
@@ -128,7 +135,7 @@ fn regressions(snapshot: &Snapshot) -> Vec<Regression<'_>> {
     if matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::ClickHouseLog) {
         return Vec::new();
     }
-    let mut cases: Vec<Regression> = app_queries(snapshot)
+    let mut cases: Vec<Regression> = queries
         .filter_map(|q| {
             // Only the buckets that account for the statement (`Timeline::statement_bucket`): never one the source
             // can't account for in full, nor one where it ran more than the whole database did.
@@ -204,7 +211,10 @@ fn regression_of<'s>(
     })
 }
 
-fn regression_finding(snapshot: &Snapshot, regression: Regression<'_>) -> Finding {
+fn regression_finding(
+    snapshot: &Snapshot,
+    (access, regression): (culprit_core::EngineAccess, Regression<'_>),
+) -> Finding {
     let Regression { query: q, shift: s, since, after_hours, .. } = &regression;
     let (q, since, after_hours) = (*q, *since, *after_hours);
     let when = when_phrase(since);
@@ -266,18 +276,15 @@ fn regression_finding(snapshot: &Snapshot, regression: Regression<'_>) -> Findin
         f.facts.plan_change =
             Some(culprit_core::FindingPlanChange { from: change.old.id.clone(), to: change.new.id.clone() });
     }
-    f.fix = Some(match &regression.plan {
-        Some(change) if snapshot.server.engine.spec().force_plan_sql(&q.id, &change.old.id).is_some() => {
+    let force_sql = regression.plan.as_ref().and_then(|change| access.profile().force_plan_sql(&q.id, &change.old.id));
+    f.fix = Some(match (&regression.plan, force_sql) {
+        (Some(change), Some(sql)) => {
             let mut fix = vec![t!("check.regression.fix.force", plan = &change.old.id)];
             fix.extend(crate::tuning::hand_forcing_note(snapshot));
-            Fix {
-                summary: fix.join(" "),
-                sql: snapshot.server.engine.spec().force_plan_sql(&q.id, &change.old.id),
-                cost: None,
-            }
+            Fix { summary: fix.join(" "), sql: Some(sql), cost: None }
         }
-        Some(_) => Fix { summary: t!("check.regression.fix.compare_plans"), sql: None, cost: None },
-        None => Fix { summary: t!("check.regression.fix.find_change", when = when), sql: None, cost: None },
+        (Some(_), None) => Fix { summary: t!("check.regression.fix.compare_plans"), sql: None, cost: None },
+        (None, _) => Fix { summary: t!("check.regression.fix.find_change", when = when), sql: None, cost: None },
     });
     f.verify = vec![t!("check.regression.verify", before = before)];
     if regression.timeline.source == TimelineSource::Scans {
@@ -340,7 +347,7 @@ fn step_sentence(snapshot: &Snapshot, regression: &Regression<'_>, told_elsewher
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
 pub(crate) fn regression_timeline(snapshot: &Snapshot, query: &str) -> Option<String> {
-    let regression = regressions(snapshot).into_iter().find(|r| r.query.id == query)?;
+    let regression = regressions(snapshot, app_queries(snapshot)).into_iter().find(|r| r.query.id == query)?;
     Some(step_sentence(snapshot, &regression, true))
 }
 

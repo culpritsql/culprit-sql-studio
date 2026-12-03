@@ -18,7 +18,7 @@ pub fn chatty_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     ChattyQueryCheck: chatty_query_info, select = roster,
-    decide = chatty_queries,
+    decide = chatty_queries, policy = plans,
     render = chatty_query_finding,
     case<'s> = ChattyQuery<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Work)],
@@ -30,6 +30,7 @@ pub(super) const MEDIUM_ROUND_TRIPS_A_DAY: f64 = MEDIUM_MS_A_DAY;
 
 /// A tiny statement sent so often that its round trips are the cost, and what its counters establish.
 pub struct ChattyQuery<'s> {
+    access: culprit_core::EngineAccess,
     query: &'s QueryStat,
     impact: QueryImpact,
     /// Its share of the statements' runs, over Culprit's scans where they measured it.
@@ -63,7 +64,11 @@ enum Shape {
     Read,
 }
 
-fn chatty_queries(snapshot: &Snapshot) -> Vec<ChattyQuery<'_>> {
+fn chatty_queries<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<ChattyQuery<'s>> {
     let Some(workload) = &snapshot.workload else {
         return Vec::new();
     };
@@ -75,7 +80,10 @@ fn chatty_queries(snapshot: &Snapshot) -> Vec<ChattyQuery<'_>> {
         .iter()
         // BEGIN and COMMIT around every transaction, a pool's SELECT 1, a SET per checkout: frequent and tiny by
         // nature, and no loop in the application sends them.
-        .filter(|q| !is_monitoring_query(q) && !culprit_core::sql::is_session_statement(&q.text))
+        .filter(|q| {
+            !check_monitoring_query(q, check_query_plan(q, Some(plans)))
+                && !culprit_core::sql::is_session_statement(&q.text)
+        })
         .filter(|q| {
             // Its share of the runs and its average as every surface states them: over Culprit's scans where they
             // measured it.
@@ -95,7 +103,7 @@ fn chatty_queries(snapshot: &Snapshot) -> Vec<ChattyQuery<'_>> {
             let shape = if rows < 0.5 {
                 Shape::FindsNothing { writes: q.writes_rows() }
             } else if q.writes_rows() {
-                Shape::Write(WriteKind::of(&q.text, snapshot.server.engine))
+                Shape::Write(WriteKind::of(&q.text, access.id(), Some(access)))
             } else {
                 Shape::Read
             };
@@ -107,6 +115,7 @@ fn chatty_queries(snapshot: &Snapshot) -> Vec<ChattyQuery<'_>> {
             // database time; a burst's are its own total, never extrapolated to a day.
             let medium = exec_share >= 0.25 && at_least_per_day_of(snapshot, q, q.executions, MEDIUM_ROUND_TRIPS_A_DAY);
             ChattyQuery {
+                access,
                 query: q,
                 exec_share,
                 per_day_runs: workload.runs_per_day_of(q),
@@ -203,7 +212,7 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
         None => t!("check.chatty_query.verify.ran_then", runs = &runs, between = between),
     };
     let rows = chatty.rows;
-    let engine = snapshot.server.engine;
+    let profile = chatty.access.profile();
     let (title, summary, fix, verify, caveat) = match &chatty.shape {
         Shape::FindsNothing { writes } => (
             t!("check.chatty_query.title.finds_nothing", query = &query, tense = tense, runs = &runs),
@@ -240,7 +249,7 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
                         },
                     ]
                     .join(" "),
-                    counter_fix(snapshot, *isolated),
+                    counter_fix(snapshot, *isolated, profile),
                     fewer_runs(t!("check.chatty_query.between.counter")),
                     t!("check.chatty_query.caveat.counter"),
                 ),
@@ -250,7 +259,7 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
                         t!("check.chatty_query.summary.update", share = &share),
                     ]
                     .join(" "),
-                    t!("check.chatty_query.fix.update", keys = many_keys(engine, "UPDATE")),
+                    t!("check.chatty_query.fix.update", keys = many_keys(profile, "UPDATE")),
                     fewer_runs(t!("check.chatty_query.between.fewer")),
                     t!("check.chatty_query.caveat.update"),
                 ),
@@ -260,7 +269,7 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
                         t!("check.chatty_query.summary.delete", share = &share),
                     ]
                     .join(" "),
-                    t!("check.chatty_query.fix.delete", keys = many_keys(engine, "DELETE")),
+                    t!("check.chatty_query.fix.delete", keys = many_keys(profile, "DELETE")),
                     fewer_runs(t!("check.chatty_query.between.fewer")),
                     t!("check.chatty_query.caveat.delete"),
                 ),
@@ -270,7 +279,7 @@ fn chatty_query_finding(snapshot: &Snapshot, chatty: ChattyQuery<'_>) -> Finding
                         t!("check.chatty_query.summary.insert", share = &share),
                     ]
                     .join(" "),
-                    t!("check.chatty_query.fix.insert", bulk = bulk_insert(engine)),
+                    t!("check.chatty_query.fix.insert", bulk = bulk_insert(profile)),
                     fewer_runs(t!("check.chatty_query.between.fewer")),
                     t!("check.chatty_query.caveat.insert"),
                 ),
@@ -393,10 +402,13 @@ enum WriteKind {
 }
 
 impl WriteKind {
-    fn of(text: &str, engine: Engine) -> WriteKind {
+    fn of(text: &str, engine: Engine, access: Option<culprit_core::EngineAccess>) -> WriteKind {
         let main = main_statement(text);
         match first_verb(main).map(|(_, verb)| verb) {
-            Some("update") => match (counter_column(main), write_target(text, engine)) {
+            Some("update") => match (
+                counter_column(main),
+                access.map_or_else(|| write_target(text, engine), |access| write_target_in(text, access.grammar())),
+            ) {
                 (Some(column), Some(table)) => {
                     let table = table.rsplit('.').next().unwrap_or(&table).to_string();
                     WriteKind::Counter {
@@ -478,18 +490,25 @@ fn render_locks(snapshot: &Snapshot, locks: RecordedLocks, total_ms: f64) -> Str
 
 /// Let the database hand out the numbers: each engine's sequence, without a row to lock; or the number assigned in the
 /// INSERT that uses it.
-pub(super) fn counter_advice(snapshot: &Snapshot, q: &QueryStat) -> Option<String> {
-    match WriteKind::of(&q.text, snapshot.server.engine) {
-        WriteKind::Counter { isolated, .. } => Some(counter_fix(snapshot, isolated)),
+pub(super) fn counter_advice(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    access: Option<culprit_core::EngineAccess>,
+) -> Option<String> {
+    let (id, profile) = access.map_or_else(
+        || (snapshot.server.engine, snapshot.server.engine.spec()),
+        |access| (access.id(), access.profile()),
+    );
+    match WriteKind::of(&q.text, id, access) {
+        WriteKind::Counter { isolated, .. } => Some(counter_fix(snapshot, isolated, profile)),
         _ => None,
     }
 }
 
-fn counter_fix(snapshot: &Snapshot, isolated: bool) -> String {
+fn counter_fix(snapshot: &Snapshot, isolated: bool, profile: &culprit_core::Profile) -> String {
     if !isolated {
         return t!("check.chatty_query.fix.counter_compound");
     }
-    let profile = snapshot.server.engine.spec();
     match profile.sequence_allocation_advice(profile.server_policy(&snapshot.server)) {
         culprit_core::engines::SequenceAllocationAdvice::BatchInserts(batch) => batch,
         culprit_core::engines::SequenceAllocationAdvice::CounterSequence(sequence) => {

@@ -17,7 +17,7 @@ pub fn filtered_scan_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo 
 
 check!(
     FilteredScanCheck: filtered_scan_info, select = roster,
-    decide = filtered_scans,
+    decide = filtered_scans, policy = plans,
     render = filtered_scan_finding,
     case<'s> = FilteredScan<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Query(crate::evidence::QueryMeasure::Plans)],
@@ -54,9 +54,28 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// Full scans of large tables that keep only rows matching a filter no index leads with, grouped by table and keys.
 pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
+    let id = snapshot.server.engine;
+    scan_groups_for(snapshot, id, id.spec(), app_queries(snapshot), None)
+}
+
+pub(crate) fn scan_groups_in<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<ScanGroup<'s>> {
+    scan_groups_for(snapshot, access.id(), access.profile(), app_queries_in(snapshot, access), plans)
+}
+
+fn scan_groups_for<'s>(
+    snapshot: &'s Snapshot,
+    id: Engine,
+    profile: &culprit_core::Profile,
+    queries: impl Iterator<Item = &'s QueryStat>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<ScanGroup<'s>> {
     let mut groups: Vec<ScanGroup> = Vec::new();
-    for q in app_queries(snapshot) {
-        let Some(plan) = &q.plan else { continue };
+    for q in queries {
+        let Some(plan) = crate::queries::check_query_plan(q, plans).map(|p| p.wire()) else { continue };
         if query_impact(snapshot, &[q]).is_none_or(|i| i.share < 0.005) {
             continue;
         }
@@ -81,7 +100,7 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
                 continue;
             }
             let Some((schema, table)) = split_object(object) else { continue };
-            if !permits_table_index_advice(snapshot, &schema, &table) {
+            if !permits_table_index_advice_in(snapshot, id, &schema, &table) {
                 continue;
             }
             let rows = scan_rows(snapshot, node, &schema, &table)
@@ -90,7 +109,7 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
             // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
             // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
             let guessed = node.facts().selectivity_guess.is_some()
-                || (snapshot.server.engine.spec().statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
+                || (profile.statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
                     && node.facts().estimated_filtered_percent.is_some_and(|f| {
                         culprit_plans::insights::mysql_guessed_filtered(
                             f,
@@ -116,7 +135,7 @@ pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
             let keeps_few = if node.kind == culprit_core::NodeKind::Seek {
                 estimate_keeps_few
             } else {
-                measured_keeps_few(snapshot, q, rows).unwrap_or(estimate_keeps_few)
+                measured_keeps_few(id, profile, q, rows).unwrap_or(estimate_keeps_few)
             };
             if rows < 10_000.0 || !keeps_few {
                 continue;
@@ -203,11 +222,10 @@ pub(crate) fn scan_rows(snapshot: &Snapshot, node: &culprit_core::PlanNode, sche
 /// only when the statement returns every row it keeps (see [`returns_every_kept_row`]): `SELECT COUNT(*) … WHERE
 /// created_at > ?` returns one row however many the filter keeps, so there the plan's own estimate decides.
 /// `None` where the runs can't say: another engine, or a statement whose rows returned don't measure its filter.
-pub(super) fn measured_keeps_few(snapshot: &Snapshot, q: &QueryStat, table_rows: f64) -> Option<bool> {
-    let engine = snapshot.server.engine;
-    if engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
+fn measured_keeps_few(engine: Engine, profile: &culprit_core::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
+    if profile.statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
         || q.executions <= 0.0
-        || !returns_every_kept_row(&q.text, engine)
+        || !returns_every_kept_row(&q.text, profile.grammar())
     {
         return None;
     }
@@ -252,7 +270,7 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineA
         }
         let Some((schema, table)) = scan.object.as_deref().and_then(split_object) else { continue };
         let Some(rows) = scan_rows(snapshot, scan, &schema, &table) else { continue };
-        if measured_keeps_few(snapshot, q, rows).is_none() {
+        if measured_keeps_few(engine.id(), engine.profile(), q, rows).is_none() {
             continue;
         }
         let (Some(examined), Some(returned)) = (q.reads_per_execution(), q.rows_per_execution()) else { continue };
@@ -278,7 +296,7 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineA
 /// table, without aggregates, GROUP BY, DISTINCT, TOP or FETCH, HAVING, a set operation or a subquery. Any of those
 /// returns fewer rows than the filter keeps, and a join can return fewer or more. A LIMIT prevents the statement's
 /// returned-row totals from measuring its filter ([`measured_keeps_few`]).
-pub(super) fn returns_every_kept_row(text: &str, engine: Engine) -> bool {
+fn returns_every_kept_row(text: &str, grammar: &culprit_core::dialect::GrammarProfile) -> bool {
     const AGGREGATES: [&str; 14] = [
         "COUNT",
         "SUM",
@@ -311,7 +329,7 @@ pub(super) fn returns_every_kept_row(text: &str, engine: Engine) -> bool {
             matches!(*w, "GROUP" | "DISTINCT" | "TOP" | "FETCH" | "HAVING" | "UNION" | "INTERSECT" | "EXCEPT" | "JOIN")
         })
         && !AGGREGATES.iter().any(|a| calls(a))
-        && culprit_core::sql::tables_in(text, engine).len() == 1
+        && culprit_core::sql::tables_in_for_grammar(text, grammar).len() == 1
 }
 
 /// An index on a scan's first key that a statement in the workload created and the catalog doesn't hold now.
@@ -422,6 +440,7 @@ pub(crate) fn leading_index<'a>(
 
 /// A full scan of a large table that keeps few rows by a filter no index leads with, and what its finding concludes.
 pub struct FilteredScan<'s> {
+    access: culprit_core::EngineAccess,
     group: ScanGroup<'s>,
     impact: QueryImpact,
     severity: Severity,
@@ -441,11 +460,15 @@ pub struct FilteredScan<'s> {
     large: Option<LargeIncludes>,
 }
 
-fn filtered_scans(snapshot: &Snapshot) -> Vec<FilteredScan<'_>> {
-    scan_groups(snapshot).into_iter().map(|g| decide(snapshot, g)).collect()
+fn filtered_scans<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<FilteredScan<'s>> {
+    scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|g| decide(snapshot, g, access)).collect()
 }
 
-fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>) -> FilteredScan<'s> {
+fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>, access: culprit_core::EngineAccess) -> FilteredScan<'s> {
     let queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
     let impact = query_impact(snapshot, &queries).expect("queries have workload");
     // Graded on the scan's part of each statement, by its share of the plan's cost: a 12K-row lookup table scanned by
@@ -492,8 +515,9 @@ fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>) -> FilteredScan<'s> {
             }
         }
     }
-    let large = large_includes(snapshot, &g.schema, &g.table, &mut include);
+    let large = large_includes_in(snapshot, access.id(), &g.schema, &g.table, &mut include);
     FilteredScan {
+        access,
         group: g,
         impact,
         severity,
@@ -599,11 +623,11 @@ fn filtered_scan_finding(snapshot: &Snapshot, s: FilteredScan<'_>) -> Finding {
         f.caveats.push(large.note(&g.schema, &g.table));
     }
     f.fix = Some(match s.disabled {
-        Some(i) => widen_fix(snapshot, i, &s.include),
-        None => new_index_fix(
+        Some(i) => widen_fix_in(snapshot, s.access.id(), i, &s.include),
+        None => new_index_fix_in(
             snapshot,
-            &g.schema,
-            &g.table,
+            s.access,
+            (&g.schema, &g.table),
             &g.keys,
             &s.include,
             &queries,

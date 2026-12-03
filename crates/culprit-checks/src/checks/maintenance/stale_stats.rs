@@ -17,7 +17,7 @@ pub fn stale_stats_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     StaleStatsCheck: stale_stats_info, select = roster,
-    decide = stale_tables,
+    decide = stale_tables, policy = plans,
     render = stale_stats_finding,
     case<'s> = StaleTable<'s>,
     evidence = &[Evidence::Statistics],
@@ -60,6 +60,7 @@ pub(crate) fn new_stale(
 
 /// A table whose statistics are far behind its data, and what the scan establishes about it.
 pub struct StaleTable<'s> {
+    access: culprit_core::EngineAccess,
     stale: Stale,
     /// Changes for each of its rows.
     ratio: f64,
@@ -77,14 +78,16 @@ pub struct StaleTable<'s> {
 /// current catalog statistics and later compilations of the same query. It does not prove current use or harm.
 fn saved_plans_referencing<'a>(
     snapshot: &'a Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
     schema: &str,
     table: &str,
     names: &[String],
 ) -> Vec<&'a QueryStat> {
-    app_queries(snapshot)
+    app_queries_in(snapshot, access)
         .filter(|q| crate::query_stopped(snapshot, q).is_none())
         .filter(|q| {
-            let Some(plan) = q.plan.as_ref() else { return false };
+            let Some(plan) = crate::queries::check_query_plan(q, Some(plans)).map(|p| p.wire()) else { return false };
             !only_unique_lookups(snapshot, plan, schema, table)
                 && plan_statistics(plan).into_iter().any(|s| {
                     s.schema.eq_ignore_ascii_case(schema)
@@ -95,27 +98,34 @@ fn saved_plans_referencing<'a>(
         .collect()
 }
 
-fn stale_tables(snapshot: &Snapshot) -> Vec<StaleTable<'_>> {
+fn stale_tables<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<StaleTable<'s>> {
     let mut stale = Vec::new();
-    stale.extend(crate::checks::mssql::stale_stats::stale_tables(snapshot));
-    stale.extend(crate::checks::postgres::stale_stats::stale_tables(snapshot));
+    stale.extend(crate::checks::mssql::stale_stats::stale_tables(snapshot, access.id()));
+    stale.extend(crate::checks::postgres::stale_stats::stale_tables(snapshot, access.id()));
     stale.sort_by(|a, b| (b.modifications / b.rows.max(1.0)).total_cmp(&(a.modifications / a.rows.max(1.0))));
     stale
         .into_iter()
         .take(8)
         .map(|s| {
             let ratio = s.modifications / s.rows.max(1.0);
-            let auto_update = crate::checks::mssql::stale_stats::auto_update_enabled(snapshot);
-            let in_use =
-                if auto_update { saved_plans_referencing(snapshot, &s.schema, &s.table, &s.names) } else { Vec::new() };
-            let hot = !auto_update && heavy_reads(snapshot, &s.schema, &s.table);
+            let auto_update = crate::checks::mssql::stale_stats::auto_update_enabled(snapshot, access.id());
+            let in_use = if auto_update {
+                saved_plans_referencing(snapshot, access, plans, &s.schema, &s.table, &s.names)
+            } else {
+                Vec::new()
+            };
+            let hot = !auto_update && heavy_reads(snapshot, access, plans, &s.schema, &s.table);
             let severity = if hot && ratio >= 0.5 { Severity::Medium } else { Severity::Low };
-            StaleTable { stale: s, ratio, auto_update, in_use, hot, severity }
+            StaleTable { access, stale: s, ratio, auto_update, in_use, hot, severity }
         })
         .collect()
 }
 
-fn stale_stats_finding(snapshot: &Snapshot, case: StaleTable<'_>) -> Finding {
+fn stale_stats_finding(_snapshot: &Snapshot, case: StaleTable<'_>) -> Finding {
     let s = &case.stale;
     let table_name = format!("{}.{}", s.schema, s.table);
     let mut f = finding("stale-stats", &table_name, Category::Maintenance, subject(SubjectKind::Table, &table_name));
@@ -181,12 +191,12 @@ fn stale_stats_finding(snapshot: &Snapshot, case: StaleTable<'_>) -> Finding {
         f.metrics
             .push(Metric::said_text(culprit_core::key!("check.stale_stats.metric.statistics"), format::list(&s.names)));
     }
-    let engine = snapshot.server.engine;
-    let target = qualified(engine, &s.schema, &s.table);
+    let profile = case.access.profile();
+    let target = profile.dialect().qualified(&[&s.schema, &s.table]);
     f.fix = Some(if case.auto_update {
         Fix { summary: t!("check.stale_stats.fix.auto_update"), sql: None, cost: None }
     } else {
-        engine.spec().refresh_statistics(&target)
+        profile.refresh_statistics(&target)
     });
     f.verify = vec![if case.auto_update {
         t!("check.stale_stats.verify.auto_update")
@@ -265,9 +275,15 @@ fn only_unique_lookups(snapshot: &Snapshot, plan: &culprit_core::Plan, schema: &
 
 /// Whether statements that read `schema.table`, not the monitoring tools' and each a material share of database time
 /// ([`crate::queries::MIN_SHARE`]), are in the workload.
-fn heavy_reads(snapshot: &Snapshot, schema: &str, table: &str) -> bool {
-    queries_touching(snapshot, schema, table).into_iter().any(|q| {
-        !is_monitoring_query(q)
+fn heavy_reads(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+    schema: &str,
+    table: &str,
+) -> bool {
+    crate::queries::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(|(q, plan)| {
+        !crate::queries::check_monitoring_query(q, plan)
             && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
             && query_impact(snapshot, &[q]).is_some_and(|i| {
                 i.share >= crate::queries::MIN_SHARE && amount_severity_of(snapshot, &[q], i.share) >= Severity::Medium

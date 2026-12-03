@@ -26,7 +26,11 @@ fn wait(class: WaitClass, ms: f64) -> WaitStat {
 }
 
 fn case(snapshot: &Snapshot) -> ChattyQuery<'_> {
-    let mut cases = chatty_queries(snapshot);
+    let mut cases = chatty_queries(
+        snapshot,
+        crate::test_engine_access(snapshot),
+        culprit_core::CheckEngines::Admitted(&culprit_core::builtin_roster()).plans(),
+    );
     assert_eq!(cases.len(), 1);
     cases.pop().unwrap()
 }
