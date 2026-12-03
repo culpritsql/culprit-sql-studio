@@ -1,6 +1,6 @@
 //! A compact projection of separately timed catalog context. SQL bodies and original evidence tokens stay outside.
 use culprit_core::{
-    Plan,
+    engines::PlanView,
     telemetry::{MssqlCurrentTableType, MssqlCurrentTypeIndex, MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
 use serde_json::{Value, json};
@@ -10,9 +10,9 @@ const MAX_COLUMNS: usize = 16;
 const MAX_INDEXES: usize = 4;
 const MAX_INDEX_COLUMNS: usize = 8;
 
-pub(super) fn value(plan: &Plan) -> Option<Value> {
-    let words = culprit_workspace::plan_type_schema(plan)?;
-    let schema = plan.facts().current_type_schema.as_deref()?;
+pub(super) fn value(view: PlanView<'_>) -> Option<Value> {
+    let words = culprit_plans::view::plan_type_schema_in(view)?;
+    let schema = view.wire().facts().current_type_schema.as_deref()?;
     let available = schema.status == MssqlCurrentTypeSchemaStatus::Available;
     Some(json!({
         "title": words.title,

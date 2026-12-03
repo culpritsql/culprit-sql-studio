@@ -246,7 +246,14 @@ fn load_or_empty_snapshot(
     path: Option<&Path>,
     engine: culprit_core::Engine,
     db: &str,
+    format: Format,
 ) -> Result<culprit_core::Snapshot> {
+    if matches!(format, Format::Sarif) {
+        if let Some(path) = path {
+            culprit_workspace::reports::validate_analysis_file(path)?;
+        }
+        return Err(Error::invalid(t!("cli.no_sarif")));
+    }
     if let Some(p) = path {
         return Ok(ws.analyze_file(p)?.snapshot);
     }
@@ -371,7 +378,8 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
     }
 
     let alias = selected.connection_alias.as_deref().unwrap_or(&selected.database_name);
-    let snapshot = load_or_empty_snapshot(ws, args.report.as_deref(), selected.engine, &selected.database_name)?;
+    let snapshot =
+        load_or_empty_snapshot(ws, args.report.as_deref(), selected.engine, &selected.database_name, out.format())?;
     let triage = evaluate_triage_brief(TriageEvaluationInput {
         alias,
         database_name: &selected.database_name,
@@ -404,6 +412,24 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn triage_format_precedes_resolution_of_the_selected_engine() {
+        use culprit_core::{Engine, Roster};
+        use std::sync::Arc;
+
+        let ws = Workspace::open_in(
+            std::env::temp_dir().join("culprit-triage-format"),
+            Arc::new(Roster::new([Engine::Sqlite]).unwrap()),
+        );
+        let refused = load_or_empty_snapshot(&ws, None, Engine::Postgres, "shop", Format::Sarif).unwrap_err();
+        assert_eq!(refused.message, t!("cli.no_sarif"));
+        assert!(refused.hint.is_none());
+        let unavailable = ws.paths().data.join("missing.json");
+        let error =
+            load_or_empty_snapshot(&ws, Some(&unavailable), Engine::Postgres, "shop", Format::Sarif).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
+    }
 
     #[test]
     fn triage_brief_extracts_sqlcommenter_locations_and_blocks_unsafe_offline_ddl() {

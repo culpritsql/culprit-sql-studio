@@ -262,17 +262,12 @@ impl ArchiveWebApp {
                         }
                         respond_result(
                             culprit_core::i18n::scope_async(lang, async {
-                                let report = self.fleet.fleet(&envelope.request, cancellation).await?;
-                                for engine in report
-                                    .request
-                                    .filter
-                                    .engine
-                                    .into_iter()
-                                    .chain(report.rows.iter().map(|row| row.engine))
-                                    .chain(report.collector_targets.iter().flatten().map(|target| target.engine))
-                                {
+                                envelope.request.validate()?;
+                                if let Some(engine) = envelope.request.filter.engine {
                                     self.roster.require(&engine)?;
                                 }
+                                let report = self.fleet.fleet(&envelope.request, cancellation).await?;
+                                self.roster.admit_value(&report)?;
                                 Ok(report)
                             })
                             .await,
@@ -662,6 +657,8 @@ async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use culprit_core::{
         IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseFleetReport, WarehouseFleetSummary,
         WarehouseWindowReport, collected_analysis::CollectedEvidenceMetrics,
@@ -683,7 +680,11 @@ mod tests {
         }
     }
 
-    struct StubReader;
+    #[derive(Default)]
+    struct StubReader {
+        collector_target: Option<culprit_core::WarehouseCollectorTarget>,
+        fleet_reads: AtomicUsize,
+    }
 
     impl WarehouseIncidentReader for StubReader {
         fn resources<'a>(
@@ -732,6 +733,7 @@ mod tests {
             request: &'a WarehouseFleetRequest,
             _: &'a CollectionCancellation,
         ) -> WarehouseFleetTask<'a> {
+            self.fleet_reads.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 request.validate()?;
                 Ok(WarehouseFleetReport {
@@ -744,7 +746,7 @@ mod tests {
                     candidate_rows: 0,
                     archive_work: zero_metrics(),
                     qualifications: vec![],
-                    collector_targets: None,
+                    collector_targets: self.collector_target.clone().map(|target| vec![target]),
                 })
             })
         }
@@ -785,7 +787,7 @@ mod tests {
 
     fn test_app(options: ArchiveWebOptions) -> ArchiveWebApp {
         options.validate().unwrap();
-        let reader = Arc::new(StubReader);
+        let reader = Arc::new(StubReader::default());
         ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, Arc::new(culprit_core::builtin_roster()))
     }
 
@@ -892,7 +894,7 @@ mod tests {
     #[tokio::test]
     async fn plan_import_refuses_an_excluded_engine_before_its_native_codec() {
         use culprit_core::{Engine, Roster};
-        let reader = Arc::new(StubReader);
+        let reader = Arc::new(StubReader::default());
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
         let expected = culprit_core::i18n::scope("en", || roster.require(&Engine::Postgres).unwrap_err());
         let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
@@ -969,7 +971,7 @@ mod tests {
     async fn plan_compare_and_export_refuse_an_excluded_reply_owner() {
         use culprit_core::{Engine, Roster};
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-        let reader = Arc::new(StubReader);
+        let reader = Arc::new(StubReader::default());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
         let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let admitted = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
@@ -1107,23 +1109,109 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_fleet_refuses_an_excluded_engine_in_the_reply() {
+    async fn archive_fleet_refuses_an_excluded_filter_after_validation_before_calling_the_reader() {
         use culprit_core::{Engine, Roster};
-        let reader = Arc::new(StubReader);
+        let reader = Arc::new(StubReader::default());
         let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
         let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
         request.filter.engine = Some(Engine::Postgres);
-        let body = serde_json::to_vec(&serde_json::json!({"connection":test_connection().reference,"request":request}))
-            .unwrap();
+        let malformed = WarehouseFleetRequest { page_rows: 0, ..request.clone() };
+        let invalid = malformed.validate().unwrap_err();
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
-        let response = app
-            .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &Default::default())
-            .await;
-        assert_eq!(response.status, 400);
-        let error: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
-        assert_eq!(error["message"], "Can't tell which database engine this is");
+        for (request, status, message, hint) in [
+            (malformed, 500, invalid.message.as_str(), invalid.hint.as_deref()),
+            (request, 400, "Can't tell which database engine this is", Some("postgres")),
+        ] {
+            let body =
+                serde_json::to_vec(&serde_json::json!({"connection":test_connection().reference,"request":request}))
+                    .unwrap();
+            let response = app
+                .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &Default::default())
+                .await;
+            assert_eq!(response.status, status);
+            let error: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert_eq!(error["message"], message);
+            assert_eq!(error["hint"].as_str(), hint);
+        }
+        assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn archive_fleet_refuses_an_excluded_collector_target_in_a_nonempty_reply() {
+        use culprit_core::{Engine, Roster, WarehouseCollectorTarget, telemetry::CollectorConnectionOutcome};
+
+        let reader = Arc::new(StubReader {
+            collector_target: Some(WarehouseCollectorTarget {
+                connection_id: "collection".into(),
+                connection_name: "shop".into(),
+                engine: Engine::Postgres,
+                connection_outcome: CollectorConnectionOutcome::Success,
+                original_status: None,
+                original_stop: None,
+                started_at: "2026-04-01T11:59:00Z".into(),
+                finished_at: "2026-04-01T12:00:00Z".into(),
+                elapsed_ms: None,
+                source_queries: None,
+            }),
+            ..Default::default()
+        });
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let request = fleet_request_body();
+        for (engine, status) in [(Engine::Postgres, 200), (Engine::Sqlite, 400)] {
+            let roster = Arc::new(Roster::new([engine]).unwrap());
+            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+            let reply = app
+                .dispatch(
+                    LOOPBACK.parse().unwrap(),
+                    "POST",
+                    "/api/archive/fleet",
+                    &headers,
+                    &request,
+                    &Default::default(),
+                )
+                .await;
+            assert_eq!(reply.status, status);
+            let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+            if status == 200 {
+                assert_eq!(body["collector_targets"][0]["engine"], "postgres");
+            } else {
+                assert_eq!(body["hint"], "postgres");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn archive_export_diff_rejects_bad_format_before_an_excluded_second_plan() {
+        use culprit_core::{Engine, Roster};
+        let reader = Arc::new(StubReader::default());
+        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let pg = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let mut sqlite = pg.clone();
+        sqlite.engine = Engine::Sqlite;
+        let mut request = serde_json::json!({
+            "a":sqlite,"b":pg,"nameA":"before","nameB":"after","format":"bad-format","options":{}
+        });
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let peer = LOOPBACK.parse().unwrap();
+        let cancellation = CollectionCancellation::default();
+        let path = "/api/plans/export-diff";
+        let bad_format = serde_json::to_vec(&request).unwrap();
+        let full = test_app(test_options());
+        let expected = full.dispatch(peer, "POST", path, &headers, &bad_format, &cancellation).await;
+        let restricted = app.dispatch(peer, "POST", path, &headers, &bad_format, &cancellation).await;
+        assert_eq!(expected.status, 400);
+        assert_eq!((restricted.status, restricted.body), (expected.status, expected.body));
+
+        request["format"] = serde_json::json!("markdown");
+        let valid_format = serde_json::to_vec(&request).unwrap();
+        let excluded = app.dispatch(peer, "POST", path, &headers, &valid_format, &cancellation).await;
+        assert_eq!(excluded.status, 400);
+        let error: serde_json::Value = serde_json::from_slice(&excluded.body).unwrap();
         assert_eq!(error["hint"], "postgres");
     }
 

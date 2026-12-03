@@ -1,9 +1,14 @@
 use super::*;
-use culprit_core::{Report, telemetry::MssqlCurrentTypeSchema};
+use culprit_core::{Plan, Report, telemetry::MssqlCurrentTypeSchema};
 
 fn plan() -> Plan {
     let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.report.json")).unwrap();
     report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap()
+}
+
+fn project(plan: &Plan) -> Option<Value> {
+    let roster = culprit_core::builtin_roster();
+    value(PlanView::resolve(plan, &roster).unwrap())
 }
 
 fn schema() -> MssqlCurrentTypeSchema {
@@ -67,7 +72,7 @@ fn compact_columns_are_bounded_and_truncation_does_not_become_complete_metadata(
     assert!(schema.is_valid());
     let mut plan = plan();
     plan.facts_mut().current_type_schema = Some(Box::new(schema));
-    let output = value(&plan).unwrap();
+    let output = project(&plan).unwrap();
     assert_eq!(output["types"][0]["columns"].as_array().unwrap().len(), MAX_COLUMNS);
     assert_eq!(output["types"][0]["column_count"], MAX_COLUMNS + 1);
     assert_eq!(output["types"][0]["columns_truncated"], true);
@@ -77,16 +82,16 @@ fn compact_columns_are_bounded_and_truncation_does_not_become_complete_metadata(
 #[test]
 fn unavailable_and_invalid_context_cannot_reveal_partial_catalog_data() {
     let mut plan = plan();
-    assert!(value(&plan).is_none());
+    assert!(project(&plan).is_none());
     plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
         "2026-11-19T12:00:00Z".into(),
         MssqlCurrentTypeSchemaStatus::Restricted,
     )));
-    let output = value(&plan).unwrap();
+    let output = project(&plan).unwrap();
     assert_eq!(output["status"], "restricted");
     assert_eq!(output["types"], json!([]));
     let mut invalid = schema();
     invalid.status = MssqlCurrentTypeSchemaStatus::Restricted;
     plan.facts_mut().current_type_schema = Some(Box::new(invalid));
-    assert!(value(&plan).is_none());
+    assert!(project(&plan).is_none());
 }

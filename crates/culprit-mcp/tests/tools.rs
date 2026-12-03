@@ -146,6 +146,48 @@ async fn call(server: &CulpritMcp, tool: &str, args: Value) -> (bool, Value) {
     (result.is_error == Some(true), serde_json::from_str(&text).expect("JSON body"))
 }
 
+#[tokio::test]
+async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let full = fixture("excluded-collected-selection");
+    let mut report = full.ws.latest_report("replay-demo", None).unwrap().unwrap();
+    let evidence = report.evidence.as_mut().unwrap();
+    let mut collected = evidence.input.clone();
+    collected.workload.as_mut().unwrap().queries[0].plan =
+        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    evidence.collected = Some(collected);
+    reports::save(&full.ws.connection_reports_dir("replay-demo"), &report).unwrap();
+
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
+    let restricted = Workspace::open_in(&full.dir, roster).with_provider(
+        Engine::Postgres,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _| {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(culprit_core::Error::internal("excluded provider ran"))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let restricted = CulpritMcp::new(Arc::new(restricted), Options::default());
+    let full = server(&full, Options::default());
+    for (tool, input) in [
+        ("finding", json!({"connection":"replay-demo","id":"missing-finding"})),
+        ("query", json!({"connection":"replay-demo","query_id":"missing-query"})),
+    ] {
+        let expected = call(&full, tool, input.clone()).await;
+        assert!(expected.0);
+        assert_eq!(expected.1["error"]["code"], "not_found");
+        assert_eq!(call(&restricted, tool, input).await, expected, "{tool}");
+    }
+    assert_eq!(opened.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn tool_calls_leave_stack_space_for_structured_database_data() {
     let f = fixture("inline-state");

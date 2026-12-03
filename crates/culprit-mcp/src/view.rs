@@ -247,21 +247,16 @@ fn query_sql<'a>(text: &'a str, grammar: &culprit_core::dialect::GrammarProfile,
 
 #[cfg(test)]
 pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
-    query_with(report, id, access, || Ok(report.snapshot.server.engine.grammar()))
+    query_with(report, id, access, None, || Ok(report.snapshot.server.engine.grammar()))
 }
 
 pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
-    query_with(report, id, access, || {
+    query_with(report, id, access, Some(roster), || {
         Ok(culprit_workspace::resolve_report(report, roster)?.snapshot().engine().grammar())
     })
 }
 
-fn query_with(
-    report: &Report,
-    id: &str,
-    access: AgentAccess,
-    grammar: impl FnOnce() -> Result<&'static culprit_core::dialect::GrammarProfile>,
-) -> Result<Value> {
+pub(super) fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
     let w = report
         .snapshot
         .workload
@@ -271,6 +266,17 @@ fn query_with(
         Error::not_found(culprit_core::t!("mcp.error.no_query", id = id))
             .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
     })?;
+    Ok((w, q))
+}
+
+fn query_with(
+    report: &Report,
+    id: &str,
+    access: AgentAccess,
+    roster: Option<&culprit_core::Roster>,
+    grammar: impl FnOnce() -> Result<&'static culprit_core::dialect::GrammarProfile>,
+) -> Result<Value> {
+    let (w, q) = select_query(report, id)?;
     let mut row = query_row(w, q);
     let grammar = grammar()?;
     row["text"] = json!(clip(&query_sql(&q.text, grammar, access), TEXT_FULL));
@@ -301,7 +307,15 @@ fn query_with(
             }))
             .collect::<Vec<_>>()
     );
-    row["captured_plan"] = json!(q.plan.as_ref().map(plan_summary));
+    let summary = q
+        .plan
+        .as_ref()
+        .map(|plan| {
+            let view = roster.map(|roster| PlanView::resolve(plan, roster)).transpose()?;
+            Ok::<_, Error>(plan_summary_with(plan, view))
+        })
+        .transpose()?;
+    row["captured_plan"] = json!(summary);
     row["findings"] = json!(
         report
             .findings
@@ -313,8 +327,13 @@ fn query_with(
     Ok(json!({ "scan": scan_header(report), "query": row }))
 }
 
+#[cfg(test)]
 fn plan_summary(plan: &Plan) -> Value {
-    let hot = culprit_plans::view::hottest_step(plan);
+    plan_summary_with(plan, None)
+}
+
+fn plan_summary_with(plan: &Plan, view: Option<PlanView<'_>>) -> Value {
+    let hot = view.map_or_else(|| culprit_plans::view::hottest_step(plan), culprit_plans::view::hottest_step_in);
     json!({
         "kind": plan.kind,
         "hottest": hot.map(|(node, _)| node_label(node)),
@@ -377,7 +396,7 @@ pub fn plan_insights_in(view: PlanView<'_>) -> Value {
             "severity": i.severity,
             // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": culprit_plans::insights::stated_share(plan, i).map(|s| round(s, 3)),
+            "impact": insights::stated_share_in(PlanInput::Resolved(view), i).map(|s| round(s, 3)),
             "operators": i.nodes,
             "title": i.title,
             "detail": i.detail,
@@ -484,7 +503,7 @@ fn plan_value(view: PlanView<'_>) -> Value {
         "total_cost": round(plan.total_cost, 4),
         "operators": plan.nodes().len(),
         "virtual_indexes": (!plan.facts().virtual_indexes.is_empty()).then(|| plan.facts().virtual_indexes.join(", ")),
-        "current_type_schema": type_schema::value(plan),
+        "current_type_schema": type_schema::value(view),
         "warnings": warnings(plan),
         "index_hints": plan.index_hints.iter().map(|h| json!({
             "table": h.table,

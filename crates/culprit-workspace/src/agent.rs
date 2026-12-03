@@ -323,6 +323,22 @@ impl AgentRead<'_> {
         }
     }
 
+    /// Select from the same saved report directory regardless of later alias updates.
+    pub fn select_from_report<T>(
+        &self,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+        select: impl FnOnce(&Report) -> Result<T>,
+    ) -> Result<Option<(Report, T)>> {
+        let route = self.admission.route();
+        let directory = self.workspace.paths.reports_dir(&route.stored.id);
+        let reports = self.workspace.report_service();
+        match report_id {
+            Some(id) => reports.select_from_report_at(&directory, &route.name, id, select).map(Some),
+            None => reports.select_from_latest(&directory, window_minutes, select),
+        }
+    }
+
     /// Compile on the same saved connection that supplied the admitted agent access.
     #[doc(hidden)]
     pub async fn explain_admitted(

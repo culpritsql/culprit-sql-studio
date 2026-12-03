@@ -74,8 +74,10 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        let report = self.latest_report(name, None)?.ok_or_else(|| not_scanned(name))?;
-        finding_export(&report, self.roster(), name, id, format, options)
+        let (report, index) = self
+            .select_from_latest(name, None, |report| finding_index(report, name, id))?
+            .ok_or_else(|| not_scanned(name))?;
+        finding_export(&report, self.roster(), index, format, options)
     }
 
     /// Export from the exact report displayed by a client. Stable finding IDs do not select a population or window.
@@ -87,8 +89,8 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        let report = self.report_service().report_at(name, report_id)?;
-        finding_export(&report, self.roster(), name, id, format, options)
+        let (report, index) = self.select_from_report_at(name, report_id, |report| finding_index(report, name, id))?;
+        finding_export(&report, self.roster(), index, format, options)
     }
 
     /// Every finding of the latest scan.
@@ -186,18 +188,21 @@ impl Workspace {
     }
 }
 
+fn finding_index(report: &culprit_core::Report, name: &str, id: &str) -> Result<usize> {
+    report.findings.iter().position(|finding| finding.id == id).ok_or_else(|| {
+        Error::not_found(t!("engine.share.no_finding", id = id, name = name))
+            .with_hint(t!("engine.share.no_finding_hint", name = name))
+    })
+}
+
 fn finding_export(
     report: &culprit_core::Report,
     roster: &culprit_core::Roster,
-    name: &str,
-    id: &str,
+    index: usize,
     format: ExportFormat,
     options: &ExportOptions,
 ) -> Result<ExportFile> {
-    let finding = report.findings.iter().find(|finding| finding.id == id).ok_or_else(|| {
-        Error::not_found(t!("engine.share.no_finding", id = id, name = name))
-            .with_hint(t!("engine.share.no_finding_hint", name = name))
-    })?;
+    let finding = &report.findings[index];
     let report = crate::resolve_report(report, roster)?;
     let stem = export::file_stem(&finding.title);
     Ok(match format {

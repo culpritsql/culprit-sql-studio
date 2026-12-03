@@ -119,7 +119,7 @@ fn finding_body(
                         predicate = predicate
                     ),
                 };
-                let why = culprit_plans::export::finding_no_share_reason(&plan, node, Some(q))
+                let why = super::finding_no_share_reason(view, &plan, node, q)
                     .map(|w| format!(" {}", escape(&w.replace('`', ""))))
                     .unwrap_or_default();
                 let _ = write!(out, r#"<p class="note" style="margin-top:8px">{said}{why}</p>"#);

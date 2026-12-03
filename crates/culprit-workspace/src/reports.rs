@@ -763,6 +763,11 @@ pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input>
     Ok(crate::analysis::Input::from(snapshot))
 }
 
+/// Check that a snapshot or report file can be read and decoded, without replay or engine policy.
+pub fn validate_analysis_file(path: &Path) -> Result<()> {
+    load_analysis_input(path).map(drop)
+}
+
 pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(Vec::new());

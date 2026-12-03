@@ -9,7 +9,9 @@ use culprit_plans::PlanDiff;
 pub use culprit_plans::export::{file_stem, format_plan_tree, native_extension, plan_native, shares_note};
 pub(crate) use culprit_plans::export::{node_label, rows_phrase};
 pub use html::{finding_html, finding_html_in, report_html, report_html_in};
+#[cfg(test)]
 pub(crate) use markdown::finding_detail_shared;
+pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{
     finding_detail, finding_markdown, finding_markdown_in, report_markdown, report_markdown_in, verification_markdown,
 };
@@ -22,7 +24,11 @@ pub(crate) fn shared_report(report: &Report) -> Report {
 pub(crate) fn shareable(report: &Report, shared: &Report, finding: &Finding) -> Finding {
     let engine = report.snapshot.server.engine;
     let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
-    let mut redacted = culprit_core::redact::redact_finding(rechecked.unwrap_or(finding), engine);
+    let redacted = culprit_core::redact::redact_finding(rechecked.unwrap_or(finding), engine);
+    keep_rechecked_fix(redacted, rechecked)
+}
+
+fn keep_rechecked_fix(mut redacted: Finding, rechecked: Option<&Finding>) -> Finding {
     // Rechecked fixes were generated from already redacted evidence. Keep their safe SQL constants and syntax;
     // masking them again would turn executable settings and diagnostic scripts into placeholder SQL.
     // A plugin finding the recheck cannot reproduce retains the full fallback redaction, including its fix SQL.
@@ -92,6 +98,23 @@ impl<'a> ReportExport<'a> {
     fn label(&self) -> &'static str {
         self.snapshot.map_or_else(|| self.report.snapshot.server.name(), |snapshot| snapshot.server().name())
     }
+}
+
+fn finding_no_share_reason(
+    view: Option<PlanView<'_>>,
+    plan: &Plan,
+    node: &culprit_core::PlanNode,
+    query: &culprit_core::QueryStat,
+) -> Option<String> {
+    view.map_or_else(
+        || culprit_plans::export::finding_no_share_reason(plan, node, Some(query)),
+        |view| {
+            use culprit_plans::insights::{PlanInput, PlanRunContext};
+            let input = PlanInput::Resolved(view);
+            let runs = PlanRunContext::for_input(input, query);
+            culprit_plans::export::finding_no_share_reason_in(input, node, Some(&runs))
+        },
+    )
 }
 
 fn environment_id(environment: Environment) -> String {

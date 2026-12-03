@@ -1,6 +1,6 @@
-use culprit_core::{LiveState, Plan, PlanNode, ResultSet, Severity, format, t};
+use culprit_core::{LiveState, PlanNode, ResultSet, Severity, format, t};
 use culprit_plans::insights::{self, PlanInput};
-use culprit_plans::view::{StepShare, hottest_step};
+use culprit_plans::view::{StepShare, hottest_step_in};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -93,7 +93,7 @@ impl Out {
         let total_time = own.as_ref().map(|t| t.values().sum::<f64>()).filter(|t| *t > 0.0);
         let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
         self.plan_node(input, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
-        if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step(plan) {
+        if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step_in(view) {
             println!(
                 "{}",
                 self.paint(
@@ -109,12 +109,12 @@ impl Out {
         }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
-            && let Some(note) = culprit_workspace::export::shares_note(plan, None)
+            && let Some(note) = culprit_plans::export::shares_note_in(input, None)
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
-        self.plan_insights(&found, plan);
-        if let Some(schema) = culprit_workspace::plan_type_schema(plan) {
+        self.plan_insights(&found, input);
+        if let Some(schema) = culprit_plans::view::plan_type_schema_in(view) {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);
             for limitation in schema.limitations {
@@ -124,7 +124,7 @@ impl Out {
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
-    fn plan_insights(&self, found: &culprit_plans::insights::PlanInsights, plan: &Plan) {
+    fn plan_insights(&self, found: &culprit_plans::insights::PlanInsights, input: PlanInput<'_>) {
         println!();
         if found.items.is_empty() {
             println!("{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
@@ -140,7 +140,7 @@ impl Out {
             let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
-            let share = match culprit_plans::insights::stated_share(plan, i) {
+            let share = match insights::stated_share_in(input, i) {
                 Some(share) => format!("{} · ", t!("cli.plan.share_of_work", share = format::percent(share))),
                 None => String::new(),
             };

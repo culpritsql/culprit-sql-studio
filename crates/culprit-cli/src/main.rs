@@ -669,16 +669,27 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
 }
 
 pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
-    if let Some(path) = path {
+    if let Some(path) = selected_report_file(ws, connection, path.map(PathBuf::as_path)) {
         return ws.analyze_file(path);
     }
-    if connection.to_ascii_lowercase().ends_with(".json") && ws.connection(connection).is_err() {
-        return ws.analyze_file(std::path::Path::new(connection));
-    }
-    ws.latest_report(connection, None)?.ok_or_else(|| {
-        Error::not_found(t!("engine.no_saved_report", name = connection))
-            .with_hint(t!("engine.scan_first", name = connection))
+    ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection))
+}
+
+pub(crate) fn selected_report_file<'a>(
+    ws: &Workspace,
+    connection: &'a str,
+    path: Option<&'a std::path::Path>,
+) -> Option<&'a std::path::Path> {
+    path.or_else(|| {
+        let saved = culprit_workspace::store::Store::new(ws.paths());
+        (connection.to_ascii_lowercase().ends_with(".json") && saved.get(connection).is_err())
+            .then(|| std::path::Path::new(connection))
     })
+}
+
+pub(crate) fn no_saved_report(connection: &str) -> Error {
+    Error::not_found(t!("engine.no_saved_report", name = connection))
+        .with_hint(t!("engine.scan_first", name = connection))
 }
 
 /// `arg` names a saved report file rather than a connection.

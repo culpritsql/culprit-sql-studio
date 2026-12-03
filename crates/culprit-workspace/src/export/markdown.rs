@@ -13,17 +13,35 @@ pub(crate) fn metric_text(m: &Metric) -> String {
 /// redacted, as data for the consumer to lay out.
 pub fn finding_detail(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
     let shared = super::shared_report(report);
-    detail(report, super::shareable(report, &shared, finding))
+    detail_saved(report, super::shareable(report, &shared, finding))
 }
 
-/// Digest assembly already holds a report checked from redacted input; do not repeat analysis per finding.
+#[cfg(test)]
 pub(crate) fn finding_detail_shared(report: &Report, finding: &Finding) -> culprit_core::DigestDetail {
-    detail(report, super::shareable(report, report, finding))
+    detail_saved(report, super::shareable(report, report, finding))
 }
 
-fn detail(report: &Report, f: Finding) -> culprit_core::DigestDetail {
+fn detail_saved(report: &Report, finding: Finding) -> culprit_core::DigestDetail {
+    detail(report, finding, None).expect("legacy export has no admission")
+}
+
+/// The digest already holds the rechecked finding from redacted input.
+pub(crate) fn finding_detail_shared_in(
+    report: &Report,
+    finding: &Finding,
+    snapshot: &culprit_core::ResolvedSnapshot<'_>,
+) -> culprit_core::Result<culprit_core::DigestDetail> {
+    let redacted = culprit_core::redact::redact_finding_in(finding, snapshot)?;
+    detail(report, super::keep_rechecked_fix(redacted, Some(finding)), Some(snapshot))
+}
+
+fn detail(
+    report: &Report,
+    f: Finding,
+    snapshot: Option<&culprit_core::ResolvedSnapshot<'_>>,
+) -> culprit_core::Result<culprit_core::DigestDetail> {
     let s = &report.snapshot;
-    let engine = s.server.engine;
+    let grammar = snapshot.map_or_else(|| s.server.engine.grammar(), |snapshot| snapshot.engine().grammar());
     let queries = s
         .workload
         .as_ref()
@@ -33,38 +51,19 @@ fn detail(report: &Report, f: Finding) -> culprit_core::DigestDetail {
                 .filter_map(|r| w.query(&r.id).map(|q| (r, q)))
                 .take(2)
                 .map(|(r, q)| {
-                    let plan = q.plan.as_ref().and_then(|plan| {
-                        let plan = culprit_plans::redact_plan(plan);
-                        // The step the finding names, else its plan's working step where the finding is about one.
-                        let node = culprit_checks::finding_step(&f, r, &plan)?;
-                        // A plan without costs (SQLite) names the step, and no share or estimate it doesn't have; a
-                        // share only where the plan can state one.
-                        let mut line = match (plan.weighed(), culprit_checks::finding_step_share(&plan, node)) {
-                            (true, Some(s)) => format!(
-                                "{}: {} of the plan's cost, {}",
-                                node_label(node),
-                                format::percent(s),
-                                rows_phrase(node)
-                            ),
-                            (true, None) => format!("{}: {}", node_label(node), rows_phrase(node)),
-                            (false, _) => node_label(node),
-                        };
-                        if let Some(p) = node.predicate.as_deref().or(node.seek_predicate.as_deref()) {
-                            let _ = write!(line, ", on `{}`", format::predicate(p));
-                        }
-                        Some(line)
-                    });
-                    culprit_core::DigestQuery {
+                    let plan = q.plan.as_ref().map(|plan| detail_plan(snapshot, &f, r, plan)).transpose()?.flatten();
+                    Ok(culprit_core::DigestQuery {
                         stats: stats_line(w, q),
-                        sql: culprit_core::redact::redact_sql(q.text.trim(), engine),
+                        sql: culprit_core::redact::redact_sql_for_grammar(q.text.trim(), grammar),
                         plan,
                         note: r.note.clone(),
-                    }
+                    })
                 })
-                .collect()
+                .collect::<culprit_core::Result<Vec<_>>>()
         })
+        .transpose()?
         .unwrap_or_default();
-    culprit_core::DigestDetail {
+    Ok(culprit_core::DigestDetail {
         confidence: format!("{:?}", f.confidence).to_lowercase(),
         summary: f.summary,
         metrics: f
@@ -77,7 +76,40 @@ fn detail(report: &Report, f: Finding) -> culprit_core::DigestDetail {
         fix: f.fix,
         verify: f.verify,
         caveats: f.caveats,
+    })
+}
+
+fn detail_plan(
+    snapshot: Option<&culprit_core::ResolvedSnapshot<'_>>,
+    finding: &Finding,
+    reference: &culprit_core::QueryRef,
+    plan: &culprit_core::Plan,
+) -> culprit_core::Result<Option<String>> {
+    use culprit_core::engines::PlanView;
+
+    let view = snapshot.map(|snapshot| PlanView::resolve(plan, snapshot.roster())).transpose()?;
+    let plan = view.map_or_else(|| culprit_plans::redact_plan(plan), culprit_plans::redact_plan_in);
+    let view = view.map(|view| PlanView::open(&plan, view.policy())).transpose()?;
+    let node = view.map_or_else(
+        || culprit_checks::finding_step(finding, reference, &plan),
+        |view| culprit_checks::finding_step_in(finding, reference, view),
+    );
+    let Some(node) = node else { return Ok(None) };
+    let share = view.map_or_else(
+        || culprit_checks::finding_step_share(&plan, node),
+        |view| culprit_checks::finding_step_share_in(view, node),
+    );
+    let mut line = match (plan.weighed(), share) {
+        (true, Some(share)) => {
+            format!("{}: {} of the plan's cost, {}", node_label(node), format::percent(share), rows_phrase(node))
+        }
+        (true, None) => format!("{}: {}", node_label(node), rows_phrase(node)),
+        (false, _) => node_label(node),
+    };
+    if let Some(predicate) = node.predicate.as_deref().or(node.seek_predicate.as_deref()) {
+        let _ = write!(line, ", on `{}`", format::predicate(predicate));
     }
+    Ok(Some(line))
 }
 
 /// One finding as a PR section: what's happening, the evidence, the query and its plan, the fix and how to verify it.
@@ -170,7 +202,7 @@ fn finding_section(
                     ),
                 };
                 // Where the plan can't state the step's share, why.
-                if let Some(why) = culprit_plans::export::finding_no_share_reason(&plan, node, Some(q)) {
+                if let Some(why) = super::finding_no_share_reason(view, &plan, node, q) {
                     let _ = write!(line, " {}", text(&why.replace('`', "")));
                 }
                 let _ = writeln!(out, "{line}\n");

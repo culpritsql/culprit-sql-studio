@@ -73,6 +73,25 @@ fn malformed_current_digest_input_wins_over_a_missing_baseline() {
 }
 
 #[test]
+fn explicit_baseline_decode_wins_over_the_excluded_digest_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(Roster::new([]).unwrap());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let missing = home.path().join("missing.json");
+    let malformed = home.path().join("bad.json");
+    std::fs::write(&malformed, "{").unwrap();
+
+    for since in [&missing, &malformed] {
+        let expected = read_digest(since).unwrap_err();
+        let actual = service.digest(None, Some(&path), Some(since), 5, 5).unwrap_err();
+        assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
+    }
+}
+
+#[test]
 fn scoped_detached_views_keep_their_full_roster_output() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
@@ -159,4 +178,58 @@ fn digest_preserves_single_report_redacted_output() {
     let legacy = with_details(&legacy_report, culprit_checks::digest(&legacy_report, None, 5, 5));
     let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
     assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&legacy).unwrap());
+}
+
+#[test]
+fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (prior_path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let (path, _) = save(&paths, "2026-11-01T11:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let load = |path: &Path| {
+        let mut input = reports::load_analysis_input(path).unwrap();
+        reports::rebase_on_scans(path.parent().unwrap(), &mut input.snapshot);
+        input
+    };
+    let prior = analysis::shared(load(&prior_path), &[]);
+    let top = 100;
+    let top_queries = 5;
+
+    let mut input = load(&path);
+    let redacted = culprit_core::redact::redact_snapshot(&input.snapshot);
+    input.snapshot.escalations_before = prior
+        .snapshot
+        .report_comparison(&redacted)
+        .allows_comparison()
+        .then(|| culprit_core::EscalationBaseline::from_scan(&prior.snapshot, &redacted))
+        .flatten();
+    if input.snapshot.evictions_before.is_none() {
+        input.snapshot.evictions_before =
+            culprit_core::CountBaseline::from_setting(&prior.snapshot, &redacted, trends::EVICTIONS_SETTING);
+    }
+    let report = analysis::shared(input, &[]);
+    let legacy = with_details(&report, culprit_checks::digest(&report, Some(&prior), top, top_queries));
+    let actual = service.digest(None, Some(&path), Some(&prior_path), top, top_queries).unwrap();
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&legacy).unwrap());
+    assert!(
+        actual
+            .top
+            .iter()
+            .filter_map(|item| item.detail.as_ref())
+            .flat_map(|detail| &detail.queries)
+            .any(|query| query.plan.is_some())
+    );
+
+    let prior_digest_path = home.path().join("previous-digest.json");
+    let prior_digest = culprit_checks::digest(&prior, None, top, top_queries);
+    std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
+    let mut input = load(&path);
+    input.snapshot.escalations_before = None;
+    let report = analysis::shared(input, &[]);
+    let legacy = with_details(&report, culprit_checks::digest_since(&report, &prior_digest, top, top_queries));
+    let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&legacy).unwrap());
 }

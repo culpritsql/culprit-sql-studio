@@ -976,13 +976,26 @@ impl CulpritMcp {
             "finding" => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 self.allowed(&a.connection)?;
-                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
-                let finding = report.findings.iter().find(|f| f.id == a.id).ok_or_else(|| {
-                    Error::not_found(culprit_core::t!("mcp.error.no_finding", id = &a.id, connection = &a.connection))
+                let select = |report: &Report| {
+                    report.findings.iter().position(|f| f.id == a.id).ok_or_else(|| {
+                        Error::not_found(culprit_core::t!(
+                            "mcp.error.no_finding",
+                            id = &a.id,
+                            connection = &a.connection
+                        ))
                         .with_hint(culprit_core::t!("mcp.error.no_finding_hint"))
-                })?;
+                    })
+                };
+                let (mut report, index) = match a.report_id.as_deref() {
+                    Some(id) => self.ws.select_from_report_at(&a.connection, id, select)?,
+                    None => self
+                        .ws
+                        .select_from_latest(&a.connection, window, select)?
+                        .ok_or_else(|| not_scanned(&a.connection))?,
+                };
+                self.refresh_report_environment(&a.connection, &mut report);
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
-                Ok(view::finding_in(&admitted, finding)?)
+                Ok(view::finding_in(&admitted, &report.findings[index])?)
             }
             "top_queries" => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
@@ -993,9 +1006,11 @@ impl CulpritMcp {
             "query" => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
                 let source = self.start_agent_read(&a.connection)?;
-                let result = source.report(window, a.report_id.as_deref());
+                let result = source.select_from_report(window, a.report_id.as_deref(), |report| {
+                    view::select_query(report, &a.query_id).map(drop)
+                });
                 let current = self.publication_connection(&source, &a.connection)?;
-                let mut report = result?.ok_or_else(|| not_scanned(&a.connection))?;
+                let (mut report, ()) = result?.ok_or_else(|| not_scanned(&a.connection))?;
                 report.snapshot.environment = current.environment;
                 Ok(view::query_in(&report, &a.query_id, current.agent_access, self.roster())?)
             }
@@ -1152,11 +1167,15 @@ impl CulpritMcp {
             Some(id) => self.ws.report_at(name, id)?,
             None => self.ws.latest_report(name, window_minutes)?.ok_or_else(|| not_scanned(name))?,
         };
+        self.refresh_report_environment(name, &mut report);
+        Ok(report)
+    }
+
+    fn refresh_report_environment(&self, name: &str, report: &mut Report) {
         // The environment is the connection's now, not when it was scanned: it decides what agents may do.
         if let Ok(info) = self.ws.connection(name) {
             report.snapshot.environment = info.environment;
         }
-        Ok(report)
     }
 
     async fn run_query(

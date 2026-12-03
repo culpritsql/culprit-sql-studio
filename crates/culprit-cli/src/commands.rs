@@ -71,13 +71,18 @@ pub(super) fn show(
     report: Option<PathBuf>,
     out: &Out,
 ) -> Result<u8> {
-    let report = load(ws, &connection, report.as_ref())?;
-    let f = report.findings.iter().find(|f| f.id == finding).ok_or_else(|| {
-        Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
-            .with_hint(t!("cli.list_findings", connection = &connection))
-    })?;
+    let select = |report: &culprit_core::Report| {
+        report.findings.iter().position(|f| f.id == finding).ok_or_else(|| {
+            Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
+                .with_hint(t!("cli.list_findings", connection = &connection))
+        })
+    };
+    let (report, index) = match crate::selected_report_file(ws, &connection, report.as_deref()) {
+        Some(path) => ws.select_from_file(path, select)?,
+        None => ws.select_from_latest(&connection, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
+    };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.show_in(&admitted, f)?;
+    out.show_in(&admitted, &report.findings[index])?;
     Ok(0)
 }
 

@@ -80,6 +80,47 @@ impl Reports<'_> {
         self.analyze_file(&directory.join(format!("{}.json", summary.id))).map(Some)
     }
 
+    pub(crate) fn select_from_latest<T>(
+        &self,
+        directory: &std::path::Path,
+        window_minutes: Option<u32>,
+        select: impl FnOnce(&Report) -> Result<T>,
+    ) -> Result<Option<(Report, T)>> {
+        let Some(summary) = reports::latest_selected_summary(directory, window_minutes, None)? else {
+            return Ok(None);
+        };
+        self.select_from_file(&directory.join(format!("{}.json", summary.id)), select).map(Some)
+    }
+
+    pub(crate) fn select_from_file<T>(
+        &self,
+        path: &std::path::Path,
+        select: impl FnOnce(&Report) -> Result<T>,
+    ) -> Result<(Report, T)> {
+        let (mut input, engine) = load_rebased_input(path, self.roster)?;
+        // The collected copy is carried as evidence. Only the replay input can affect selection.
+        let collected = input.collected.take();
+        let mut report = analysis::admitted(input, self.checks, self.roster, engine)?;
+        let selected = select(&report)?;
+        if let Some(evidence) = &mut report.evidence {
+            if let Some(collected) = &collected {
+                self.roster.admit_value(collected)?;
+            }
+            evidence.collected = collected;
+        }
+        Ok((report, selected))
+    }
+
+    pub(crate) fn select_from_report_at<T>(
+        &self,
+        directory: &std::path::Path,
+        name: &str,
+        report_id: &str,
+        select: impl FnOnce(&Report) -> Result<T>,
+    ) -> Result<(Report, T)> {
+        self.select_from_file(&report_path_at(directory, name, report_id)?, select)
+    }
+
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
         let dir = self.reports_dir(name);
@@ -107,11 +148,7 @@ impl Reports<'_> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
         let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
-        let load = |name: &str, id: &str| {
-            let dir = self.reports_dir(name);
-            load_rebased_input(&dir.join(format!("{id}.json")), self.roster)
-        };
-        let load_file = |path: &std::path::Path| load_rebased_input(path, self.roster);
+        let saved_file = |name: &str, id: &str| self.reports_dir(name).join(format!("{id}.json"));
         let history = match (name, report) {
             (Some(name), None) => reports::list(&self.reports_dir(name))?
                 .into_iter()
@@ -119,44 +156,46 @@ impl Reports<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        let (mut current, current_engine) = match (report, name) {
-            (Some(path), _) => load_file(path)?,
+        let current_path = match (report, name) {
+            (Some(path), _) => path.to_path_buf(),
             (None, Some(name)) => {
                 let latest = history.first().ok_or_else(|| no_saved_report(name))?;
-                load(name, &latest.id)?
+                saved_file(name, &latest.id)
             }
             (None, None) => {
                 return Err(Error::invalid(t!("engine.reporting.digest_nothing"))
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
-        let (engine, plans) = scope(current_engine, self.roster);
-        // Explicit comparisons replace any implicit saved-scan baseline.
-        let unbased = current.snapshot.escalations_before.is_none();
-        // A previous digest is the baseline a scheduled job keeps: it holds finding ids and titles, no statement text.
-        if let Some(path) = since
-            && let Some(previous) = read_digest(path)?
-        {
-            // A digest has table totals but no per-index native owner/reset proof. It cannot establish recent
-            // escalations, and an explicit digest must not silently borrow an unrelated saved-scan baseline.
-            current.snapshot.escalations_before = None;
-            let current = recheck((current, current_engine))?;
-            let digest = culprit_checks::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
-            return Ok(with_details(&current, digest));
-        }
-        // The scan before, over the same window: a 7-day scan next to a 24-hour one would show findings coming and
-        // going that only the window explains.
-        let previous = match (since, name, report) {
-            (Some(path), _, _) => Some(recheck(load_file(path)?)?),
+        let current = reports::load_analysis_input(&current_path)?;
+        // Decode the selected baseline before resolving either report. A scheduled job may keep a digest as its baseline.
+        let previous_digest = since.map(read_digest).transpose()?.flatten();
+        let previous_file = match (since, name, report) {
+            (Some(path), _, _) if previous_digest.is_none() => Some(path.to_path_buf()),
             (None, Some(name), None) => {
                 let window = history.first().and_then(|r| r.window_minutes);
-                match history.iter().skip(1).find(|r| r.window_minutes == window) {
-                    Some(summary) => Some(recheck(load(name, &summary.id)?)?),
-                    None => None,
-                }
+                history.iter().skip(1).find(|r| r.window_minutes == window).map(|summary| saved_file(name, &summary.id))
             }
             _ => None,
         };
+        let previous_input = previous_file.as_deref().map(reports::load_analysis_input).transpose()?;
+
+        let (mut current, current_engine) = rebase_input(&current_path, current, self.roster)?;
+        let (engine, plans) = scope(current_engine, self.roster);
+        let unbased = current.snapshot.escalations_before.is_none();
+        if let Some(previous) = previous_digest {
+            self.roster.admit_value(&previous)?;
+            // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
+            current.snapshot.escalations_before = None;
+            let current = recheck((current, current_engine))?;
+            let digest = culprit_checks::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
+            return with_details_in(&current, digest, self.roster, current_engine);
+        }
+        let previous = previous_file
+            .as_deref()
+            .zip(previous_input)
+            .map(|(path, input)| recheck(rebase_input(path, input, self.roster)?))
+            .transpose()?;
         if let Some(previous) = &previous {
             // `previous` has been through the redaction: its location only equals this scan's redacted one.
             let snapshot = ResolvedSnapshot::open(&current.snapshot, self.roster, current_engine)?;
@@ -176,7 +215,7 @@ impl Reports<'_> {
         }
         let current = recheck((current, current_engine))?;
         let digest = culprit_checks::digest_in(&current, previous.as_ref(), top, top_queries, engine, plans)?;
-        Ok(with_details(&current, digest))
+        with_details_in(&current, digest, self.roster, current_engine)
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
@@ -214,10 +253,7 @@ impl Reports<'_> {
     }
 
     pub(crate) fn report_at_in(&self, directory: &std::path::Path, name: &str, report_id: &str) -> Result<Report> {
-        if !reports::report_ids(directory).iter().any(|id| id == report_id) {
-            return Err(Error::not_found(t!("engine.reporting.no_report_id", id = report_id, name = name)));
-        }
-        self.analyze_file(&directory.join(format!("{report_id}.json")))
+        self.analyze_file(&report_path_at(directory, name, report_id)?)
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
@@ -276,11 +312,25 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
     analysis::admitted(input, checks, roster, engine)
 }
 
+fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> Result<std::path::PathBuf> {
+    if !reports::report_ids(directory).iter().any(|id| id == report_id) {
+        return Err(Error::not_found(t!("engine.reporting.no_report_id", id = report_id, name = name)));
+    }
+    Ok(directory.join(format!("{report_id}.json")))
+}
+
 fn load_rebased_input(
     path: &std::path::Path,
     roster: &Roster,
 ) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
-    let mut input = reports::load_analysis_input(path)?;
+    rebase_input(path, reports::load_analysis_input(path)?, roster)
+}
+
+fn rebase_input(
+    path: &std::path::Path,
+    mut input: analysis::Input,
+    roster: &Roster,
+) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
     let engine = roster.require(&input.snapshot.server.engine)?;
     if let Some(dir) = path.parent() {
         reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
@@ -324,6 +374,25 @@ pub(crate) fn no_saved_report(name: &str) -> Error {
 
 /// Each top finding in full, for a consumer that posts the details (a thread per finding). `report` is checked from a
 /// redacted snapshot (see [`Reports::digest`]).
+fn with_details_in(
+    report: &Report,
+    mut digest: culprit_core::Digest,
+    roster: &Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> Result<culprit_core::Digest> {
+    let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, engine)?;
+    for item in &mut digest.top {
+        item.detail = report
+            .findings
+            .iter()
+            .find(|f| f.id == item.id)
+            .map(|finding| export::finding_detail_shared_in(report, finding, &snapshot))
+            .transpose()?;
+    }
+    Ok(digest)
+}
+
+#[cfg(test)]
 fn with_details(report: &Report, mut digest: culprit_core::Digest) -> culprit_core::Digest {
     for item in &mut digest.top {
         item.detail =
