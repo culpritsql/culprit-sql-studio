@@ -1142,6 +1142,57 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
 }
 
 #[test]
+fn lint_declines_opaque_table_names() {
+    let mut snapshot = lint_target_snapshot("sample", "“a//b”");
+    snapshot.server.engine = Engine::Clickhouse;
+    let mut table = snapshot.tables[0].clone();
+    table.name = "a//b".into();
+    snapshot.tables.push(table.clone());
+    table.schema = "“sample”".into();
+    snapshot.tables.push(table);
+
+    let opaque = ["TRUNCATE TABLE “a//b”", "TRUNCATE TABLE sample.“a//b”", r#"TRUNCATE TABLE “sample”."a//b""#];
+    let subjects = opaque.map(|sql| lint_sql(&snapshot, sql).into_iter().map(|f| f.subject.name).collect::<Vec<_>>());
+    assert_eq!(subjects, [Vec::<String>::new(), vec![], vec![]]);
+
+    let ascii = r#"TRUNCATE TABLE sample."a//b""#;
+    let script = format!("{}; {ascii}", opaque[0]);
+    let findings = lint_sql(&snapshot, &script);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].subject.name, "sample.a//b");
+    assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, ascii);
+    assert_eq!(apply_sql_fixes(&snapshot, &script), (script, 0));
+}
+
+#[test]
+fn lint_workload_matching_ignores_opaque_names() {
+    let mut snapshot = lint_target_snapshot("sample", "records");
+    snapshot.server.engine = Engine::Clickhouse;
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    queries.truncate(1);
+    queries[0].plan = None;
+    queries[0].last_seen = None;
+    queries[0].text = "SELECT “a//b”.shadow, ordinary FROM records".into();
+
+    let script = r#"ALTER TABLE records DROP COLUMN "“a//b”"; ALTER TABLE records DROP COLUMN shadow; ALTER TABLE records DROP COLUMN ordinary"#;
+    let targets: Vec<_> = lint_sql(&snapshot, script).into_iter().map(|f| f.id).collect();
+    assert_eq!(targets, ["sql-lint:workload-break:sample.records.ordinary"]);
+
+    let mut table = snapshot.tables[0].clone();
+    table.name = "“a//b”".into();
+    snapshot.tables.push(table);
+    snapshot.workload.as_mut().unwrap().queries[0].text = "SELECT * FROM “a//b”".into();
+    assert!(lint_sql(&snapshot, r#"DROP TABLE "“a//b”""#).is_empty());
+    for sql in ["INSERT INTO sample.“a//b” VALUES (1)", "INSERT INTO sample . “a//b” VALUES (1)"] {
+        assert_eq!(crate::support::write_target(sql, Engine::Clickhouse), None, "{sql}");
+    }
+    assert_eq!(
+        crate::support::write_target("INSERT INTO sample.records SELECT “a//b” FROM other", Engine::Clickhouse),
+        Some("sample.records".into()),
+    );
+}
+
+#[test]
 fn native_quote_forms_do_not_truncate_diagnostic_spans() {
     for (engine, sql) in [
         (Engine::Clickhouse, "SELECT 1 AS “a//b”, 2; SELECT 3"),

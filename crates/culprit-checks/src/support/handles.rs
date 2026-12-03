@@ -1,7 +1,9 @@
 use culprit_core::i18n::LabelPosition;
+use culprit_core::sql::{opaque_identifier_spans, tables_in};
 use culprit_core::{Engine, QueryStat, Snapshot, t};
 
-/// Queries that touch a table: by plan objects when a plan exists, otherwise by a whole-word match in the text.
+/// Queries that touch a table: by plan objects when a plan exists, otherwise by statement text.
+/// With an opaque name, only a relation the lexer can identify supplies evidence.
 pub fn queries_touching<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec<&'a QueryStat> {
     let qualified = format!("{schema}.{table}").to_ascii_lowercase();
     let table_lower = table.to_ascii_lowercase();
@@ -15,7 +17,15 @@ pub fn queries_touching<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -
                     o == qualified || o.ends_with(&format!(".{qualified}")) || o == table_lower
                 })
             }),
-            None => mentions_word(&q.text, &table_lower),
+            None => {
+                let engine = snapshot.server.engine;
+                if !mentions_word(&q.text, &table_lower) {
+                    return false;
+                }
+                let Ok(opaque) = opaque_identifier_spans(&q.text, engine.grammar()) else { return false };
+                opaque.is_empty()
+                    || tables_in(&q.text, engine).iter().any(|name| name == &qualified || name == &table_lower)
+            }
         })
         .collect()
 }
@@ -84,6 +94,9 @@ pub fn write_target(text: &str, engine: Engine) -> Option<String> {
             }
             _ => break,
         }
+    }
+    if opaque_identifier_spans(rest, engine.grammar()).ok()?.first().is_some_and(|span| span.start == 0) {
+        return None;
     }
     let token: String = rest
         .chars()

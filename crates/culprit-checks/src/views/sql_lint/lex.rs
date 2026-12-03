@@ -2,7 +2,9 @@
 //! built on [`culprit_core::sql`] lexical primitives.
 
 use culprit_core::dialect::{DashCommentRule, GrammarProfile};
-use culprit_core::sql::{block_comment_end, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end};
+use culprit_core::sql::{
+    block_comment_end, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, opaque_identifier_spans,
+};
 
 use super::unquote_ident;
 
@@ -10,17 +12,20 @@ pub(super) fn compact_sql(stmt: &str) -> String {
     stmt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn contains_identifier(sql_text: &str, ident: &str) -> bool {
+pub(super) fn contains_identifier(sql_text: &str, ident: &str, grammar: &GrammarProfile) -> bool {
     let lower_sql = sql_text.to_ascii_lowercase();
     let lower_ident = ident.to_ascii_lowercase();
-    if lower_ident.is_empty() {
+    if lower_ident.is_empty() || !lower_sql.contains(&lower_ident) {
         return false;
     }
-    lower_sql.match_indices(&lower_ident).any(|(at, _)| {
+    let Ok(opaque) = opaque_identifier_spans(sql_text, grammar) else { return false };
+    lower_sql.match_indices(&lower_ident).any(|(at, matched)| {
         let is_word = |ch: Option<char>| ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
         let before = lower_sql[..at].chars().last();
         let after = lower_sql[at + lower_ident.len()..].chars().next();
-        !is_word(before) && !is_word(after)
+        !is_word(before)
+            && !is_word(after)
+            && !opaque.iter().any(|span| at < span.end && at + matched.len() > span.start)
     })
 }
 
@@ -194,7 +199,12 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
     out
 }
 
-pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
+pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
+    // Diagnostic tokens lose their identifier kind. Skip statements with an unresolved name
+    // before that spelling can become a catalog match or cross-statement evidence.
+    if !opaque_identifier_spans(stmt, grammar).ok()?.is_empty() {
+        return None;
+    }
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut close_delim: Option<char> = None;
@@ -265,7 +275,7 @@ pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
     if !current.is_empty() {
         tokens.push(current);
     }
-    tokens
+    Some(tokens)
 }
 
 pub(super) fn parse_paren_list(tokens: &[String], start: usize) -> Option<(Vec<String>, usize)> {

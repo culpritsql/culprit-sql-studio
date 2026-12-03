@@ -28,8 +28,8 @@ pub use inspect::{
 pub(crate) use lexer::{DoubleQuote, invisible, strip_outer_parens};
 pub use lexer::{
     LexError, balanced_parens, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier,
-    dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, identifier_parts, line_end, quoted_end,
-    skip_quoted_bytes, split_top_level_and, unquote_identifier,
+    dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, identifier_parts, line_end,
+    opaque_identifier_spans, quoted_end, skip_quoted_bytes, split_top_level_and, unquote_identifier,
 };
 #[cfg(feature = "telemetry")]
 pub use maintenance::maintenance_statement;

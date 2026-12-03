@@ -144,7 +144,7 @@ fn lint_single_statement(
     in_transaction: &mut bool,
     findings: &mut Vec<Finding>,
 ) {
-    let tokens = tokenize(stmt, snapshot.server.engine.grammar());
+    let Some(tokens) = tokenize(stmt, snapshot.server.engine.grammar()) else { return };
     if tokens.is_empty() {
         return;
     }

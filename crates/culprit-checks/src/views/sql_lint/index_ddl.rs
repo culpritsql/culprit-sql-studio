@@ -247,7 +247,7 @@ pub(super) fn check_workload_references(
         .filter(|q| {
             !crate::support::is_monitoring_query(q)
                 && !crate::query_is_history(snapshot, q)
-                && column.is_none_or(|col| contains_identifier(&q.text, col))
+                && column.is_none_or(|col| contains_identifier(&q.text, col, snapshot.server.engine.grammar()))
         })
         .collect();
     if active.is_empty() {
@@ -623,7 +623,7 @@ pub(super) fn collect_script_indexes(
 ) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt, grammar);
+        let Some(tokens) = tokenize(stmt, grammar) else { continue };
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         match upper.first().map(String::as_str) {
             Some("CREATE") => {

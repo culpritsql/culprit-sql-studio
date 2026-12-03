@@ -1430,6 +1430,16 @@ fn continued_escape_strings_keep_the_escape_mode() {
 }
 
 #[test]
+fn escape_strings_do_not_continue_across_spaces_or_block_comments() {
+    for engine in [Engine::Postgres, Engine::Yugabyte] {
+        for gap in [" ", " /* note */\n", "\n/* note */ "] {
+            let sql = format!("SELECT E'a'{gap}'b', 2");
+            assert_eq!(super::lexer::literal_fragments(&sql, engine), Some(vec!["E'a'", "'b'"]), "{engine:?}: {sql:?}");
+        }
+    }
+}
+
+#[test]
 fn comment_boundaries_match_the_conformance_table() {
     fn spans(sql: &str, engine: Engine, expected: &[&str]) {
         assert_eq!(

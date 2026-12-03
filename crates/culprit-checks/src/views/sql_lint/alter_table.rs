@@ -23,7 +23,7 @@ pub(super) fn collect_validated_constraint_tables(
 ) -> Vec<String> {
     let mut fk_constraints = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt, grammar);
+        let Some(tokens) = tokenize(stmt, grammar) else { continue };
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         for (clause_tokens, clause_upper) in split_top_level_commas(&tokens, &upper) {
             if clause_upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]) {
@@ -37,7 +37,7 @@ pub(super) fn collect_validated_constraint_tables(
     }
     let mut tables = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt, grammar);
+        let Some(tokens) = tokenize(stmt, grammar) else { continue };
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         if upper.first().map(String::as_str) == Some("ALTER")
             && upper.get(1).map(String::as_str) == Some("TABLE")

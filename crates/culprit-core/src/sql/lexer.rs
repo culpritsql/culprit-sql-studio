@@ -2,6 +2,8 @@
 //! static predicate matching, and plan predicate inspection.
 
 pub(crate) use crate::dialect::{DoubleQuote, SqlToken as Token};
+use std::ops::Range;
+
 use crate::{
     Engine,
     dialect::{Backslash, GrammarProfile, SqlMode as Mode},
@@ -80,6 +82,42 @@ fn scan_readings<'a>(text: &'a str, grammar: &GrammarProfile) -> std::result::Re
     }
     if out.is_empty() { Err(LexError::UnclosedQuote) } else { Ok(out) }
 }
+/// Byte ranges of whole qualified names containing an identifier that was not decoded.
+pub fn opaque_identifier_spans(text: &str, grammar: &GrammarProfile) -> Result<Vec<Range<usize>>, LexError> {
+    if grammar.unicode_quotes.is_none() {
+        return Ok(Vec::new());
+    }
+    let component = |token| {
+        let (raw, delimiter, opaque) = match token {
+            Token::Word(raw) => (raw, 0, false),
+            Token::Quoted(raw, _) => (raw, 1, false),
+            Token::OpaqueIdentifier(raw) => (raw, 0, true),
+            _ => return None,
+        };
+        let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+        Some((start - delimiter..start + raw.len() + delimiter, opaque))
+    };
+    let mut spans = Vec::new();
+    for reading in readings_for_grammar(text, grammar)? {
+        let mut tokens = reading.into_iter().peekable();
+        while let Some(token) = tokens.next() {
+            let Some((mut span, mut opaque)) = component(token) else { continue };
+            while tokens.next_if(|token| *token == Token::Punct('.')).is_some() {
+                let Some((next, next_opaque)) = tokens.peek().copied().and_then(component) else { break };
+                tokens.next();
+                span.end = next.end;
+                opaque |= next_opaque;
+            }
+            if opaque {
+                spans.push(span);
+            }
+        }
+    }
+    spans.sort_unstable_by_key(|span| (span.start, span.end));
+    spans.dedup();
+    Ok(spans)
+}
+
 /// Actual block comments, excluding strings and quoted identifiers. Ambiguous server modes return None.
 pub fn block_comments(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
     let readings = scan_readings(text, engine.grammar())?;
