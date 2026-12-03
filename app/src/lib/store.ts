@@ -5,7 +5,7 @@ import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Report } from "../gen/Report";
 import type { RuntimePopulationCatalog } from "../gen/RuntimePopulationCatalog";
 import type { SavedQuery } from "../gen/SavedQuery";
-import { api, type ApiError } from "./api";
+import { api, errorMessage, type ApiError } from "./api";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
@@ -21,6 +21,7 @@ export type View = "dashboard" | "overview" | "queries" | "live" | "schema" | "e
 
 export type State = {
   connections: ConnectionInfo[];
+  connectionListFailure: ApiError | null;
   active: string | null;
   view: View;
   report: ReportState;
@@ -125,6 +126,7 @@ function loadDismissed(): Record<string, true> {
 
 let state: State = {
   connections: [],
+  connectionListFailure: null,
   active: null,
   view: "connections",
   report: { status: "none" },
@@ -283,6 +285,7 @@ export async function loadConnections(onRefreshFailure?: (error: unknown) => voi
   try {
     refreshed = await (await api()).connections();
   } catch (error) {
+    if (owns()) setState({ connectionListFailure: errorMessage(error) });
     if (!onRefreshFailure) throw error;
     if (owns()) onRefreshFailure(error);
     return getState().connections;
@@ -292,7 +295,7 @@ export async function loadConnections(onRefreshFailure?: (error: unknown) => voi
     const warned = warnedConnections.get(row.name);
     return warned && sameConnectionTarget(warned, row) ? { ...row, save_warning: warned.save_warning } : row;
   });
-  if (owns()) setState({ connections });
+  if (owns()) setState({ connections, connectionListFailure: null });
   return connections;
 }
 

@@ -236,11 +236,7 @@ impl Store {
         for (alias, row) in &file.connections {
             let id = if row.id.is_empty() { Cow::Owned(safe_file_name(alias)) } else { Cow::Borrowed(row.id.as_str()) };
             if !report_keys.insert(report_key(&id)) || !ids.insert(id) {
-                return Err(Error::invalid(culprit_core::t!(
-                    "engine.store.file_invalid",
-                    file = self.file.display().to_string(),
-                    why = std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
-                )));
+                return Err(self.disputed_id());
             }
         }
         Ok(())
@@ -249,6 +245,15 @@ impl Store {
     /// Validate the complete store without selecting a connection.
     pub fn check_integrity(&self) -> Result<()> {
         self.load().map(drop)
+    }
+
+    fn disputed_id(&self) -> Error {
+        Error::invalid(culprit_core::t!(
+            "engine.store.file_invalid",
+            file = self.file.display().to_string(),
+            why = std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
+        ))
+        .with_hint(culprit_core::message!("engine.store.disputed_id_hint"))
     }
 
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {
@@ -487,6 +492,22 @@ mod identity_tests {
             assert_eq!(store.list().unwrap_err().code, ErrorCode::InvalidInput);
             assert_eq!(fs::read_to_string(&store.file).unwrap(), conflicting);
         }
+    }
+    #[test]
+    fn a_disputed_identity_tells_the_local_owner_how_to_recover() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store { file: home.path().join("connections.toml") };
+        let original = format!("[connections.first]\n{ROW}[connections.second]\n{ROW}");
+        fs::write(&store.file, &original).unwrap();
+        let error = culprit_core::i18n::scope("en", || store.list().unwrap_err());
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.hint.as_deref(),
+            Some(
+                "Back up the connections file, then repair or restore it offline. Culprit has left the disputed connection’s reports and passwords untouched."
+            )
+        );
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), original);
     }
 }
 

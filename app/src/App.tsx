@@ -74,6 +74,7 @@ export function App() {
   const palette = useStore((s) => s.palette);
   const toast = useStore((s) => s.toast);
   const [scanFailure, setScanFailure] = useState<ScanErrorDisplay | null>(null);
+  const connectionListFailure = useStore((s) => s.connectionListFailure);
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
   useEffect(() => installPlanPaste(() => getState().view), []);
@@ -94,7 +95,12 @@ export function App() {
         if (admitEngine(connection.engine)) void import("./views/Dashboard").catch(() => {});
         return openConnection(connection.name);
       }
-    }).catch((error) => { if (!cancelled) notifyError(errorMessage(error)); });
+    }, (error) => {
+      const failure = errorMessage(error);
+      if (!cancelled && !failure.hint) notifyError(failure);
+    }).catch((error) => {
+      if (!cancelled) notifyError(errorMessage(error));
+    });
     return () => { cancelled = true; };
   }, []);
 
@@ -136,7 +142,14 @@ export function App() {
                 <Plans />
               </Suspense>
             ) : view === "connections" || !active ? (
-              <Connections />
+              <>
+                {connectionListFailure?.hint && (
+                  <div className="notice error" role="alert">
+                    <div><b>{connectionListFailure.message}</b><div>{connectionListFailure.hint}</div></div>
+                  </div>
+                )}
+                <Connections />
+              </>
             ) : (
               <Workspace view={view} name={active} scanFailure={scanFailure} />
             )}
