@@ -11,7 +11,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use culprit_core::{Finding, Plan, Report, Result, format};
+use culprit_core::{EngineRefusal, Finding, OwnerVisitor, OwnerWalkError, Plan, Report, Result, format};
 
 use crate::reports;
 
@@ -20,6 +20,13 @@ use crate::reports;
 /// insights.
 pub fn open(path: &Path) -> Result<Report> {
     let mut input = reports::load_analysis_input(path)?;
+    OwnerVisitor::walk(&input.snapshot, &mut |_| true).map_err(|error| match error {
+        OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+            EngineRefusal::InvalidSource
+        }
+    })?;
+    input.validate_retained_binding()?;
     if let Some(dir) = path.parent() {
         reports::rebase_on_scans(dir, &mut input.snapshot);
     }

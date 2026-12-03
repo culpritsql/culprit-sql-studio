@@ -304,11 +304,18 @@ pub(crate) fn rebase_on_scans_in(
     });
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REPLAY_REBASES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn rebase_on_scans_with(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
     compare: impl FnOnce(&Path, &mut culprit_core::Snapshot, Option<&culprit_core::Snapshot>),
 ) {
+    #[cfg(test)]
+    REPLAY_REBASES.with(|count| count.set(count.get() + 1));
     apply_compilation_baseline(dir, snapshot, None);
     if let Some(baseline) = evictions_baseline(dir, snapshot) {
         snapshot.evictions_before = Some(baseline);

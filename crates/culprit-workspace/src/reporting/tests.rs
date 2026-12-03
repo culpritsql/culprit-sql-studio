@@ -628,6 +628,106 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     assert!(!provenance.baselines.contains(&superseded));
 }
 
+fn add_mismatched_native_observation(snapshot: &mut Snapshot) {
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, PostgresFact},
+        telemetry::TelemetryRecord,
+    };
+    use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
+
+    let (_, mut records) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
+    let TelemetryRecord::Operational(mut observation) = records.remove(0) else { panic!("native sample") };
+    let ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) =
+        &mut observation.body
+    else {
+        panic!("PostgreSQL recovery point")
+    };
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    let census: culprit_core::telemetry::ActivityCensusRead =
+        serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
+    point.focus.original.session_context = census.observations[0].session_context.clone();
+    snapshot.observations.push(observation);
+    assert_eq!(
+        culprit_core::OwnerVisitor::walk(snapshot, &mut |_| true),
+        Err(culprit_core::OwnerWalkError::InvalidContext),
+    );
+}
+
+#[test]
+fn reopen_checks_the_decoded_snapshot_before_rebasing_its_history() {
+    use culprit_core::Engine;
+    use reports::REPLAY_REBASES;
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("input.json");
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let write = |snapshot: &Snapshot| std::fs::write(&path, serde_json::to_vec(snapshot).unwrap()).unwrap();
+
+    write(&snapshot);
+    REPLAY_REBASES.with(|count| count.set(0));
+    crate::reading::open_in(&path, &roster).unwrap();
+    assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 1);
+
+    snapshot.workload.as_mut().unwrap().queries[0].plan =
+        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap().engine = Engine::Mysql;
+    write(&snapshot);
+    REPLAY_REBASES.with(|count| count.set(0));
+    let refused = crate::reading::open_in(&path, &roster).unwrap_err();
+    assert_eq!(refused.hint.as_deref(), Some("mysql"));
+    assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
+
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut wrong_identity = snapshot.clone();
+    wrong_identity.identity.as_mut().unwrap().database = "another-database".into();
+    let structural = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+    write(&wrong_identity);
+    assert_eq!(serde_json::to_value(crate::reading::open(&path).unwrap_err()).unwrap(), structural);
+    assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
+
+    add_mismatched_native_observation(&mut snapshot);
+    write(&snapshot);
+    let full = culprit_core::builtin_roster();
+    let saved = crate::reading::open(&path).unwrap_err();
+    let scoped = crate::reading::open_in(&path, &full).unwrap_err();
+    assert_eq!(serde_json::to_value(saved).unwrap(), structural);
+    assert_eq!(serde_json::to_value(scoped).unwrap(), structural);
+    assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
+}
+
+#[test]
+fn replay_refuses_malformed_identity_before_roster_exclusion_and_rebase() {
+    use culprit_core::Engine;
+    use reports::REPLAY_REBASES;
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let path = home.path().join("input.json");
+    let good: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut malformed = good.clone();
+    malformed.identity.as_mut().unwrap().database = "another-database".into();
+    let full = Arc::new(culprit_core::builtin_roster());
+    let excluding = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    for (input, roster, expected) in [
+        (&malformed, &full, Error::from(EngineRefusal::InvalidSource)),
+        (&malformed, &excluding, Error::from(EngineRefusal::InvalidSource)),
+        (&good, &excluding, excluding.require(&Engine::Postgres).unwrap_err()),
+    ] {
+        std::fs::write(&path, serde_json::to_vec(input).unwrap()).unwrap();
+        REPLAY_REBASES.with(|count| count.set(0));
+        let expected = serde_json::to_vec(&expected).unwrap();
+        let reply = crate::reading::open_in(&path, roster).unwrap_err();
+        assert_eq!(serde_json::to_vec(&reply).unwrap(), expected);
+        let service = Reports { paths: &paths, store: &store, roster, checks: &[] };
+        let reply = service.select_from_file::<()>(&path, |_| panic!("selection must not run")).unwrap_err();
+        assert_eq!(serde_json::to_vec(&reply).unwrap(), expected);
+        assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
+    }
+}
+
 #[test]
 fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     let home = tempfile::tempdir().unwrap();

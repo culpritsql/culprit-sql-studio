@@ -548,7 +548,7 @@ fn rebase_input(
     mut input: analysis::Input,
     roster: &Roster,
 ) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
-    let engine = roster.require(&input.snapshot.server.engine)?;
+    let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
     if let Some(dir) = path.parent() {
         reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
     }
