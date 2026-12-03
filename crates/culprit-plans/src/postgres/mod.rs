@@ -40,6 +40,7 @@ pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan
 pub(crate) const ENGINE: Engine = Engine::Postgres;
 
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
+    crate::value_depth::require_bounded_depth(value)?;
     let top = match value {
         Value::Array(items) => items.first(),
         Value::Object(_) => Some(value),

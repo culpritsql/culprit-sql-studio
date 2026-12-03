@@ -83,6 +83,7 @@ fn parse_for(
     schema: Option<&str>,
     server: impl FnOnce() -> &'static str,
 ) -> Result<Plan> {
+    crate::value_depth::require_bounded_depth(value)?;
     let block = value
         .get("query_block")
         .and_then(Value::as_object)

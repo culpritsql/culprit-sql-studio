@@ -38,6 +38,9 @@ mod saved_plan_tests;
 #[cfg(all(test, feature = "telemetry"))]
 mod scoped_twins_tests;
 pub mod sqlite;
+mod value_depth;
+#[cfg(test)]
+mod value_depth_tests;
 pub mod view;
 pub mod xml;
 pub mod yugabyte;
