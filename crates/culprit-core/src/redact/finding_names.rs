@@ -35,7 +35,7 @@ impl NameEvidence<'_> {
     fn subject(&self, kind: SubjectKind, name: &str) -> bool {
         match kind {
             SubjectKind::Query => self.snapshot.queries().iter().any(|query| query.id == name),
-            SubjectKind::Database => self.snapshot.server.database == name,
+            SubjectKind::Database => self.snapshot.server.database == name || self.linked_sequence(name),
             SubjectKind::Setting => self.snapshot.settings.iter().any(|setting| setting.name == name),
             SubjectKind::Table => self.table(name),
             SubjectKind::Index => {
@@ -51,14 +51,14 @@ impl NameEvidence<'_> {
             .tables
             .iter()
             .any(|table| name == table.name || name == format!("{}.{}", table.schema, table.name))
-            || self.snapshot.sequences().any(|sequence| {
-                name == sequence.name
-                    && (self.refs.is_empty()
-                        || self
-                            .refs
-                            .iter()
-                            .any(|r| matches!(r, CatalogObjectRef::Sequence { name } if name == &sequence.name)))
-            })
+    }
+
+    fn linked_sequence(&self, name: &str) -> bool {
+        // Sequence findings use the database subject on the wire and carry an exact sequence link.
+        self.refs
+            .iter()
+            .any(|reference| matches!(reference, CatalogObjectRef::Sequence { name: linked } if linked == name))
+            && self.snapshot.sequences().any(|sequence| sequence.name == name)
     }
 
     fn column(&self, name: &str) -> bool {

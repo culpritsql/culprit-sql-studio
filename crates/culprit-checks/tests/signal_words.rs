@@ -3141,6 +3141,60 @@ verify: Re-scan after building `ix_customers_created_at_brin`: verify time-range
 // ── sequence-capacity ──────────────────────────────────────────────────────────────────────────────
 
 #[test]
+fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
+    use culprit_core::{CatalogObjectRef, Engine, ResolvedSnapshot, Roster, SubjectKind, operations::SequenceCapacity};
+
+    let mut snapshot = fixture("postgres-demo");
+    let name = r#"public.order_numbers "quoted-identifier""#;
+    snapshot.set_sequences(vec![SequenceCapacity {
+        name: name.into(),
+        table: None,
+        current: "2147483640".into(),
+        increment: "1".into(),
+        minimum: "1".into(),
+        maximum: "2147483647".into(),
+        cycles: false,
+        allocated: false,
+    }]);
+    let findings = run("sequence-capacity", &snapshot);
+    let [finding] = findings.as_slice() else { panic!("expected one sequence finding") };
+    let identity = r#"sequence-capacity:public.order_numbers "quoted-identifier""#;
+    let link = CatalogObjectRef::Sequence { name: name.into() };
+    assert_eq!(finding.subject.kind, SubjectKind::Database);
+    assert_eq!(finding.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
+    assert!(snapshot.tables.iter().all(|table| table.qualified() != name));
+    for roster in [Roster::new([Engine::Postgres]).unwrap(), Roster::new([Engine::Postgres, Engine::Mysql]).unwrap()] {
+        let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
+        assert_eq!(shared.subject.name, name);
+        assert_eq!(shared.id, identity);
+        assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
+    }
+
+    let mut forged = finding.clone();
+    forged.subject.kind = SubjectKind::Table;
+    forged.facts.table = Some(name.into());
+    let roster = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
+    assert_eq!(shared.subject.name, "…");
+    assert_eq!(shared.facts.table.as_deref(), Some("…"));
+    assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
+    assert_eq!(shared.id, identity);
+
+    snapshot.tables.push(culprit_core::TableStat {
+        schema: "public".into(),
+        name: r#"order_numbers "quoted-identifier""#.into(),
+        ..snapshot.tables[0].clone()
+    });
+    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let corroborated = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
+    assert_eq!(corroborated.subject.name, name);
+    assert_eq!(corroborated.facts.table.as_deref(), Some(name));
+    assert_eq!(corroborated.facts.catalog_refs, [link]);
+}
+
+#[test]
 fn sequences_near_their_bound() {
     use culprit_core::operations::SequenceCapacity;
     let sequence = |name: &str, current: &str, allocated: bool, table: Option<&str>| SequenceCapacity {
