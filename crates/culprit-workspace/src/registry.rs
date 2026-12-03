@@ -61,7 +61,24 @@ pub enum DriverAdmissionError {
     Registration(Error),
 }
 
-impl DriverAdmissionError {
+#[derive(Debug)]
+pub(crate) enum DriverSelectionError {
+    NotInstalled(Engine),
+    Registration(Error),
+}
+
+impl From<DriverSelectionError> for DriverAdmissionError {
+    fn from(error: DriverSelectionError) -> Self {
+        match error {
+            DriverSelectionError::NotInstalled(id) => {
+                Self::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id })
+            }
+            DriverSelectionError::Registration(error) => Self::Registration(error),
+        }
+    }
+}
+
+impl DriverSelectionError {
     pub(crate) fn for_engine(self, engine: Engine) -> Error {
         self.for_label(|| engine.label())
     }
@@ -73,14 +90,14 @@ impl DriverAdmissionError {
     fn for_label(self, label: impl FnOnce() -> &'static str) -> Error {
         match self {
             Self::Registration(error) => error,
-            Self::Refused(_) => {
+            Self::NotInstalled(_) => {
                 Error::new(culprit_core::ErrorCode::Unsupported, t!("engine.registry.unsupported", engine = label()))
             }
         }
     }
 }
 
-pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<ProviderRegistration, DriverAdmissionError> {
+pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<ProviderRegistration, DriverSelectionError> {
     let registration: Option<Result<ProviderRegistration>> = match engine {
         #[cfg(feature = "mssql")]
         Engine::Mssql => Some(mssql_registration()),
@@ -117,8 +134,8 @@ pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<Provide
         _ => None,
     };
     match registration {
-        Some(registration) => registration.map_err(DriverAdmissionError::Registration),
-        None => Err(DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id: engine })),
+        Some(registration) => registration.map_err(DriverSelectionError::Registration),
+        None => Err(DriverSelectionError::NotInstalled(engine)),
     }
 }
 
@@ -512,5 +529,24 @@ mod mysql_safety_tests {
         .unwrap();
         assert!(!untrusted.verify_builtin_safety(policy).unwrap());
         assert!(untrusted.validate_profile(&request, &profile).is_err());
+    }
+}
+
+#[cfg(test)]
+mod driver_admission_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_missing_driver_reads_the_engine_label() {
+        let error = Error::invalid("controlled-registration");
+        let failure = DriverSelectionError::Registration(error.clone());
+        assert_eq!(failure.for_label(|| panic!("registration failure has no engine label")).message, error.message);
+        let id = Engine::Sqlite;
+        let failure = DriverSelectionError::NotInstalled(id);
+        assert!(matches!(
+            DriverAdmissionError::from(failure),
+            DriverAdmissionError::Refused(culprit_core::EngineRefusal::DriverNotInstalled { id: Engine::Sqlite })
+        ));
+        assert_eq!(DriverSelectionError::NotInstalled(id).for_engine(id).code, culprit_core::ErrorCode::Unsupported);
     }
 }

@@ -106,7 +106,7 @@ impl Connections<'_> {
     pub(crate) fn selected_driver_registration(
         &self,
         engine: Engine,
-    ) -> std::result::Result<ProviderRegistration, registry::DriverAdmissionError> {
+    ) -> std::result::Result<ProviderRegistration, registry::DriverSelectionError> {
         match self.providers.iter().find(|(selected, _)| *selected == engine) {
             Some((_, registration)) => Ok(registration.clone()),
             None => registry::driver_registration(engine),

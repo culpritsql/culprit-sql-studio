@@ -203,19 +203,15 @@ fn read_plan_with(
         (_, hint) => hint,
     };
     let format = source_engine.map_or(detected, |engine| native_format(detected, engine));
-    // The PostgreSQL JSON codec is the roster-backed proof path. Other codecs keep their original
-    // entry until their callers are converted. Format detection and structural refusals precede admission.
-    let admitted = if let Some(roster) = roster {
-        if format == PlanFormat::PostgresJson {
-            let policy = roster.resolve(&postgres::ENGINE)?;
+    // Structural detection stays first. A native codec and its error formatting require its admitted owner.
+    let admitted = match (roster, codec_owner(format)) {
+        (Some(roster), Some(owner)) => {
+            let policy = roster.resolve(&owner)?;
             roster.require_parser(policy, format)?;
             observe(PlanReadStep::Codec, policy);
             Some(policy)
-        } else {
-            None
         }
-    } else {
-        None
+        _ => None,
     };
     let unreadable = |e: Error| {
         let error =
@@ -248,7 +244,16 @@ fn read_plan_with(
     if format != PlanFormat::Culprit {
         plan.raw = Some(block.into());
     }
-    if let Some(policy) = admitted {
+    let policy = match (roster, admitted) {
+        (Some(roster), None) => {
+            // A saved portable plan carries its own owner. Admit it after structural decoding.
+            let policy = roster.resolve(&plan.engine)?;
+            roster.require_parser(policy, format)?;
+            Some(policy)
+        }
+        (_, policy) => policy,
+    };
+    if let Some(policy) = policy {
         let view = PlanView::open(&plan, policy)?;
         observe(PlanReadStep::Insights, view.policy());
         plan.insights = Some(crate::insights::annotate_resolved(view));
@@ -268,6 +273,18 @@ fn read_plan_with(
         roster.resolve(&plan.engine)?;
     }
     Ok(plan)
+}
+
+fn codec_owner(format: PlanFormat) -> Option<Engine> {
+    Some(match format {
+        PlanFormat::ClickHouseJson => Engine::Clickhouse,
+        PlanFormat::ShowplanXml => Engine::Mssql,
+        PlanFormat::PostgresJson | PlanFormat::PostgresText => postgres::ENGINE,
+        PlanFormat::YugabyteJson => Engine::Yugabyte,
+        PlanFormat::MysqlJson | PlanFormat::MysqlTree => Engine::Mysql,
+        PlanFormat::SqliteText => Engine::Sqlite,
+        PlanFormat::Culprit => return None,
+    })
 }
 
 /// Check the saved model with its own deserializers. Detach each operator's children so

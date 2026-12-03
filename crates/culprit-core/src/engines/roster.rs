@@ -20,7 +20,18 @@ pub enum EngineRefusal {
 impl EngineRefusal {
     fn unknown(tag: &str) -> Self {
         const MAX_TAG_CHARS: usize = 64;
-        Self::UnknownEngine { tag: tag.chars().take(MAX_TAG_CHARS).collect() }
+        let tag = tag
+            .chars()
+            .take(MAX_TAG_CHARS)
+            .filter(|&ch| {
+                !ch.is_control()
+                    && !matches!(
+                        ch, '\\' | '\u{061c}' | '\u{200e}' | '\u{200f}'
+                            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                    )
+            })
+            .collect();
+        Self::UnknownEngine { tag }
     }
 }
 
@@ -140,6 +151,34 @@ pub fn builtin_roster() -> Roster {
 mod tests {
     use super::*;
     use std::{collections::HashSet, hash::DefaultHasher};
+
+    // Two applicable impls make this inference ambiguous if the handle ever gains the prohibited trait.
+    macro_rules! assert_not_implemented {
+        ($trait:path) => {
+            const _: fn() = || {
+                trait Probe<Marker> {
+                    fn check() {}
+                }
+                impl<T: ?Sized> Probe<()> for T {}
+                impl<T: ?Sized + $trait> Probe<u8> for T {}
+                let _ = <ResolvedEngine as Probe<_>>::check;
+            };
+        };
+    }
+
+    assert_not_implemented!(serde::Serialize);
+    assert_not_implemented!(serde::de::DeserializeOwned);
+    assert_not_implemented!(PartialOrd);
+    assert_not_implemented!(Ord);
+
+    #[test]
+    fn unknown_engine_refusal_strips_controls_and_bounds_the_raw_input() {
+        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let tag = "x\n\u{001b}[31m\u{0085}\\y\u{061c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}";
+        assert_eq!(roster.resolve_tag(tag), Err(EngineRefusal::UnknownEngine { tag: "x[31my".into() }));
+        let hostile_prefix = format!("{}extra", "\u{202e}".repeat(64));
+        assert_eq!(roster.resolve_tag(&hostile_prefix), Err(EngineRefusal::UnknownEngine { tag: "".into() }));
+    }
 
     #[test]
     fn disjoint_rosters_admit_only_their_own_ids() {

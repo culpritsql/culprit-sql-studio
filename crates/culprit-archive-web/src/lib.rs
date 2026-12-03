@@ -347,9 +347,9 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || {
                             culprit_core::i18n::scope(&lang, || {
-                                let plan = culprit_plans::parse_plan(&req.text)?;
-                                roster.require(&plan.engine)?;
-                                Ok(plan)
+                                use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+                                let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+                                plans.parse(&req.text, None, |_, _| {}).map_err(PlanReadError::into_error)
                             })
                         })
                         .await;
@@ -846,6 +846,36 @@ mod tests {
                     "hint":null
                 }),
                 "{endpoint}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_import_refuses_an_excluded_engine_before_its_native_codec() {
+        use culprit_core::{Engine, Roster};
+        let reader = Arc::new(StubReader);
+        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let expected = culprit_core::i18n::scope("en", || roster.require(&Engine::Postgres).unwrap_err());
+        let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, roster);
+        let headers = BTreeMap::from([
+            ("host".into(), LOOPBACK.into()),
+            ("content-type".into(), "application/json".into()),
+            ("x-culprit-lang".into(), "en".into()),
+            ("x-user".into(), "fixture".into()),
+        ]);
+        for text in
+            [r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5}}]"#, r#"{"Plan":null}"#]
+        {
+            let body = serde_json::to_vec(&serde_json::json!({ "text": text })).unwrap();
+            let response = app
+                .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/plans/parse", &headers, &body, &Default::default())
+                .await;
+            assert_eq!(response.status, 400, "{text}");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&response.body).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
+                "{text}"
             );
         }
     }

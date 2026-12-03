@@ -62,8 +62,7 @@ pub struct PlanRoster<'a> {
 }
 
 impl<'a> PlanRoster<'a> {
-    /// Parse PostgreSQL JSON with admitted codec, insight and presentation policy.
-    /// The other formats still enter the existing reader during this transition.
+    /// Parse with admission before any native codec and use the admitted policy for the resulting plan.
     pub fn parse(
         &self,
         text: &str,

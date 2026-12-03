@@ -317,7 +317,7 @@ impl Workspace {
         id: &culprit_core::EngineId,
     ) -> std::result::Result<(culprit_core::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError> {
         let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
-        let registration = self.connection_service().selected_driver_registration(*id)?;
+        let registration = self.connection_service().selected_driver_registration(engine.id())?;
         Ok((engine, registration))
     }
 
