@@ -373,3 +373,6 @@ mod telemetry_reexports {
 }
 #[cfg(feature = "telemetry")]
 pub use telemetry_reexports::*;
+
+#[cfg(test)]
+mod test_support;

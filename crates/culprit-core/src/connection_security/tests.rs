@@ -384,7 +384,7 @@ fn admitted_tls_validation_preserves_saved_result() {
     for owner in roster.engines() {
         for auth in [crate::AuthKind::Password, crate::AuthKind::Entra] {
             let route = ConnectionSpec { auth, ..spec(owner.id()) };
-            let admitted = crate::ResolvedConnection::open(&route, owner).unwrap();
+            let admitted = crate::test_support::connection(&roster, &route);
             let scoped = admitted.validate_security();
             assert_eq!(format!("{:?}", serde_json::to_value(scoped).unwrap()), expected.next().unwrap());
         }

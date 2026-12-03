@@ -155,7 +155,7 @@ fn snapshot_with_foreign_plans() -> Snapshot {
 fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let snapshot = snapshot_with_foreign_plans();
     let roster = crate::builtin_roster();
-    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let checked = crate::test_support::snapshot(&roster, &snapshot);
     let shared = redact_snapshot_in(&checked).unwrap();
     let output = serde_json::to_string(&shared).unwrap();
     assert_eq!(

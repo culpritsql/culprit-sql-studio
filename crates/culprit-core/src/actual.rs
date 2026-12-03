@@ -499,7 +499,8 @@ mod tests {
         let own = self_times(&p).unwrap();
         assert_eq!(own[&0], 10.0);
         assert_eq!(own[&1], 90.0);
-        let s = actual_summary(&p).unwrap();
+        let roster = crate::builtin_roster();
+        let s = actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();
         assert_eq!((s.slowest_node, s.elapsed_ms), (Some(1), Some(100.0)));
         assert_eq!(s.worst_estimate_node, Some(1), "50,000 rows against an estimate of 10");
     }
