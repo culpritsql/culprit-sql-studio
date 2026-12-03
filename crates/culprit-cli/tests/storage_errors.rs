@@ -267,10 +267,10 @@ async fn stdio_audit_failure_prints_one_fixed_warning_without_changing_tool_repl
     let dir = home("mcp-audit-path-is-directory");
     fs::write(dir.0.join("connections.toml"), b"[private-fixture").unwrap();
     let aliases = ["visible", "hidden", "missing"];
-    let recorded = call_stdio(&dir.0, &aliases).await;
+    let recorded = call_stdio(&dir, &aliases).await;
     fs::remove_file(dir.0.join("audit.jsonl")).unwrap();
     fs::create_dir(dir.0.join("audit.jsonl")).unwrap();
-    let failed = call_stdio(&dir.0, &aliases).await;
+    let failed = call_stdio(&dir, &aliases).await;
     assert_eq!(failed.status, recorded.status);
     assert_eq!(failed.stdout, recorded.stdout);
     assert_eq!(failed.tool_replies, recorded.tool_replies);
@@ -354,7 +354,7 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
 
     let root = home("agent-init-existing-and-missing");
     let initial = |alias| {
-        Command::new(env!("CARGO_BIN_EXE_culprit"))
+        cli(&dir)
             .args([
                 "agent",
                 "init",
@@ -366,8 +366,6 @@ async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_val
                 "--format",
                 "json",
             ])
-            .env("CULPRIT_HOME", &dir.0)
-            .env("CULPRIT_KEYCHAIN", "off")
             .env("CULPRIT_LANG", "en")
             .output()
             .unwrap()
@@ -389,16 +387,8 @@ const JSON_ALIAS: &str = "shop.json";
 const FILE_REPORT: &str = include_str!("../../../fixtures/sqlite-demo.report.json");
 const SAVED_REPORT: &str = include_str!("../../../fixtures/pg-demo.report.json");
 
-fn report_command(home: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_culprit"))
-        .args(args)
-        .args(["--format", "json"])
-        .current_dir(home)
-        .env("CULPRIT_HOME", home)
-        .env("CULPRIT_KEYCHAIN", "off")
-        .env("CULPRIT_LANG", "en")
-        .output()
-        .unwrap()
+fn report_command(home: &Home, args: &[&str]) -> Output {
+    cli(home).args(args).args(["--format", "json"]).current_dir(&home.0).env("CULPRIT_LANG", "en").output().unwrap()
 }
 
 fn successful_json(output: &Output) -> Value {
@@ -429,7 +419,7 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
 
     let dir = home("owner-json-alias-collision");
     let ws = saved_json_alias(&dir.0);
-    let run = |args: &[&str]| report_command(&dir.0, args);
+    let run = |args: &[&str]| report_command(&dir, args);
     let saved_findings = run(&["findings", JSON_ALIAS]);
     fs::write(dir.0.join(JSON_ALIAS), FILE_REPORT).unwrap();
     let explicit_findings = run(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]);
@@ -478,6 +468,58 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
     }
     assert_eq!(run(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]).stdout, explicit_findings.stdout);
     assert_eq!(run(&["show", JSON_ALIAS, &file_id, "--report", JSON_ALIAS]).stdout, explicit_show.stdout);
+}
+
+#[test]
+fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() {
+    let dir = home("other-json-alias-collisions");
+    let ws = saved_json_alias(&dir.0);
+    ws.set_agent_access(JSON_ALIAS, culprit_workspace::AgentAccess::Off).unwrap();
+    let control = "file-control.json";
+    fs::write(dir.0.join(control), FILE_REPORT).unwrap();
+    let lint = "CREATE INDEX ix_orders_status ON orders (status);";
+    let args = |name| {
+        [
+            vec!["drift", name, name],
+            vec!["indexes", name],
+            vec!["dashboard", name, "--no-live"],
+            vec!["lint-sql", name, "--sql", lint],
+        ]
+    };
+    let run_plan = |name| {
+        args(name).map(|args| {
+            let reply = report_command(&dir, &args);
+            successful_json(&reply);
+            reply.stdout
+        })
+    };
+    let saved = run_plan(JSON_ALIAS);
+    let local = run_plan(control);
+    for (saved, local) in saved.iter().zip(&local) {
+        assert_ne!(saved, local, "each command must distinguish the saved report from the file");
+    }
+    fs::write(dir.0.join(JSON_ALIAS), FILE_REPORT).unwrap();
+    assert_eq!(run_plan(JSON_ALIAS), saved);
+    let explicit = report_command(&dir, &["lint-sql", JSON_ALIAS, "--sql", lint, "--report", JSON_ALIAS]);
+    assert!(explicit.status.success());
+    assert_eq!(explicit.stdout, local[3]);
+
+    let path = ws.paths().connections_file();
+    let store = fs::read_to_string(&path).unwrap();
+    ws.remove_connection(JSON_ALIAS).unwrap().report_retirement.unwrap();
+    assert_eq!(run_plan(JSON_ALIAS), local);
+
+    fs::write(&path, format!("{store}\n{}", store.replace(JSON_ALIAS, "another"))).unwrap();
+    for args in args(JSON_ALIAS) {
+        assert!(failed_stderr(report_command(&dir, &args)).contains("connections.toml"));
+    }
+    let absolute = dir.0.join(JSON_ALIAS);
+    for path in ["./shop.json", absolute.to_str().unwrap()] {
+        assert_eq!(run_plan(path), local, "an explicit report path bypasses the broken store");
+    }
+    let explicit = report_command(&dir, &["lint-sql", JSON_ALIAS, "--sql", lint, "--report", JSON_ALIAS]);
+    assert!(explicit.status.success());
+    assert_eq!(explicit.stdout, local[3]);
 }
 
 #[test]

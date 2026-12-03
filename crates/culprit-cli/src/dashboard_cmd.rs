@@ -6,7 +6,11 @@ use culprit_core::{Dashboard, Result, SnapshotOptions, Tile, TileKey, TileStatus
 use culprit_workspace::Workspace;
 use serde_json::json;
 
-use crate::output::{Format, Out, age};
+use crate::{
+    ReportSource,
+    output::{Format, Out, age},
+    select_report_source,
+};
 
 #[derive(Args)]
 pub struct DashboardArgs {
@@ -27,16 +31,21 @@ pub struct DashboardArgs {
 }
 
 pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::CommandTask<'a> {
-    match crate::report_file(&args.connection) {
-        Some(path) => Box::pin(async move {
-            print_dashboard(from_file(ws, &path)?, out, ws.roster())?;
-            Ok(0)
-        }),
-        None => Box::pin(async move {
-            print_dashboard(from_connection(ws, &args, out).await?, out, ws.roster())?;
-            Ok(0)
-        }),
-    }
+    Box::pin(async move {
+        let dashboard = match select_report_source(ws, &args.connection, None)? {
+            ReportSource::File(path) => from_file(ws, path)?,
+            ReportSource::Alias if !args.scan => {
+                ws.dashboard(&args.connection, crate::window_minutes(args.window, args.window_days), !args.no_live)
+                    .await?
+            }
+            ReportSource::Alias => {
+                from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
+            }
+            ReportSource::Saved(mut source) => from_connection(ws, &args, out, &mut source).await?,
+        };
+        print_dashboard(dashboard, out, ws.roster())?;
+        Ok(0)
+    })
 }
 
 fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
@@ -44,33 +53,50 @@ fn from_file(ws: &Workspace, path: &std::path::Path) -> Result<Dashboard> {
     culprit_workspace::dashboard_report_in(&culprit_workspace::resolve_report(&report, ws.roster())?)
 }
 
-async fn from_connection(ws: &Workspace, args: &DashboardArgs, out: &Out) -> Result<Dashboard> {
+async fn from_connection(
+    ws: &Workspace,
+    args: &DashboardArgs,
+    out: &Out,
+    source: &mut culprit_workspace::LocalSavedReport<'_>,
+) -> Result<Dashboard> {
     let window = crate::window_minutes(args.window, args.window_days);
     if args.scan {
+        source.require_current()?;
         let defaults = SnapshotOptions::default();
         let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
         out.progress(&culprit_core::t!("cli.scanning", connection = &args.connection));
-        {
-            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-            let result = ws.scan(&args.connection, &options, observation.operation()?).await;
-            let attempt = observation.finish_call(result);
-            let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
-            match attempt.into_result() {
-                Ok(_) => {
-                    if let Some(current) = &current {
-                        out.current_acquisition(current);
-                    }
+        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
+        #[cfg(test)]
+        BEFORE_SCAN.with(|hook| {
+            if let Some(change) = hook.take() {
+                change();
+            }
+        });
+        let result = source.scan(&options, observation.operation()?).await;
+        // A replaced route cannot publish even the progress receipt of its original operation.
+        source.require_current()?;
+        let attempt = observation.finish_call(result);
+        let current = attempt.acquisition().map(culprit_workspace::explain_provider_acquisition);
+        match attempt.into_result() {
+            Ok(_) => {
+                if let Some(current) = &current {
+                    out.current_acquisition(current);
                 }
-                Err(error) => {
-                    if let Some(current) = &current {
-                        out.acquisition_failure(current, &error);
-                    }
-                    return Err(error);
+            }
+            Err(error) => {
+                if let Some(current) = &current {
+                    out.acquisition_failure(current, &error);
                 }
+                return Err(error);
             }
         }
     }
-    ws.dashboard(&args.connection, window, !args.no_live).await
+    source.dashboard(window, !args.no_live).await
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_SCAN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_core::Roster) -> Result<()> {
@@ -253,6 +279,64 @@ fn print_markdown(d: &Dashboard) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dashboard_scan_never_opens_an_alias_replaced_after_route_validation() {
+        use culprit_core::{AuthKind, Engine};
+        use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let home = crate::test_home::home("dashboard-captured-scan");
+        let factories = Arc::new(AtomicUsize::new(0));
+        let calls = factories.clone();
+        let ws = Arc::new(
+            Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster())).with_provider(
+                Engine::Postgres,
+                ProviderRegistration::new(
+                    Arc::new(move |_, _| {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Err(culprit_core::Error::internal("fixture attempted to open a provider"))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        );
+        let connection = |host| NewConnection {
+            name: "shop.json".into(),
+            input: format!("postgres://reader@{host}/orders").into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        };
+        ws.add_connection(connection("original.invalid")).unwrap();
+        let mut captured = ws.require_local_saved_report("shop.json").unwrap();
+        let replace = ws.clone();
+        BEFORE_SCAN.with(|hook| {
+            assert!(
+                hook.replace(Some(Box::new(move || {
+                    replace.replace_connection(connection("replacement.invalid")).unwrap();
+                })))
+                .is_none()
+            );
+        });
+        let args = DashboardArgs {
+            connection: "shop.json".into(),
+            window_days: None,
+            window: None,
+            scan: true,
+            no_live: true,
+        };
+        let refused = from_connection(&ws, &args, &Out::new(Format::Json), &mut captured).await.unwrap_err();
+        assert_eq!(refused.code, culprit_core::ErrorCode::NotFound);
+        assert_eq!(refused.message, "No connection named 'shop.json'");
+        assert_eq!(factories.load(Ordering::SeqCst), 0);
+        assert_eq!(ws.connection("shop.json").unwrap().host, "replacement.invalid");
+        assert!(!ws.connection_reports_dir("shop.json").join("latest.json").exists());
+    }
 
     #[test]
     fn report_file_refuses_an_excluded_engine_before_dashboard_rendering() {

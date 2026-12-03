@@ -7,7 +7,8 @@ use culprit_workspace::Workspace;
 
 use crate::output::Out;
 use crate::{
-    ChangesArgs, ExplainArgs, FindingsArgs, RunArgs, SavedCommand, ScanArgs, TopArgs, fail_code, load, report_file,
+    ChangesArgs, ExplainArgs, FindingsArgs, ReportSource, RunArgs, SavedCommand, ScanArgs, TopArgs, fail_code, load,
+    select_report_source,
 };
 
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
@@ -78,7 +79,6 @@ pub(super) fn show(
                 .with_hint(t!("cli.list_findings", connection = &connection))
         })
     };
-    use crate::ReportSource;
     let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref())? {
         ReportSource::File(path) => ws.select_from_file(path, select)?,
         ReportSource::Saved(source) => source.select(select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
@@ -135,19 +135,16 @@ pub(super) async fn catalog(ws: &Workspace, connection: &str, out: &Out) -> Resu
 }
 
 pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u8> {
-    let drift = match (report_file(&a), report_file(&b)) {
-        (None, None) => ws.drift(&a, &b)?,
-        (fa, fb) => {
-            let side = |name: &str, file: Option<PathBuf>| match file {
-                Some(path) => ws.analyze_file(&path),
-                None => load(ws, name, None).map(|mut r| {
-                    r.snapshot.connection = name.to_string();
-                    r
-                }),
-            };
-            culprit_workspace::drift_reports_in(&side(&a, fa)?, &side(&b, fb)?, ws.roster())?
+    let side = |name: &str| -> Result<_> {
+        let source = select_report_source(ws, name, None)?;
+        let from_file = matches!(source, ReportSource::File(_));
+        let mut report = source.read(ws, name)?;
+        if !from_file {
+            report.snapshot.connection = name.to_string();
         }
+        Ok(report)
     };
+    let drift = culprit_workspace::drift_reports_in(&side(&a)?, &side(&b)?, ws.roster())?;
     out.drift(&drift);
     Ok(0)
 }
@@ -158,13 +155,14 @@ pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Res
 }
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
-    let advice = match report_file(&connection) {
-        Some(path) => {
-            let report = ws.analyze_file(&path)?;
+    let advice = match select_report_source(ws, &connection, None)? {
+        ReportSource::File(path) => {
+            let report = ws.analyze_file(path)?;
             let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
             culprit_workspace::index_advice_in(&admitted)?
         }
-        None => ws.index_advice(&connection)?,
+        ReportSource::Saved(source) => source.index_advice()?,
+        ReportSource::Alias => ws.index_advice(&connection)?,
     };
     out.index_advice(&advice);
     Ok(0)

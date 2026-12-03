@@ -669,17 +669,23 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
 }
 
 pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
-    match select_report_source(ws, connection, path.map(PathBuf::as_path))? {
-        ReportSource::File(path) => ws.analyze_file(path),
-        ReportSource::Saved(source) => source.report()?.ok_or_else(|| no_saved_report(connection)),
-        ReportSource::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
-    }
+    select_report_source(ws, connection, path.map(PathBuf::as_path))?.read(ws, connection)
 }
 
 pub(crate) enum ReportSource<'a> {
     File(&'a std::path::Path),
     Saved(Box<culprit_workspace::LocalSavedReport<'a>>),
     Alias,
+}
+
+impl ReportSource<'_> {
+    pub(crate) fn read(self, ws: &Workspace, connection: &str) -> culprit_core::Result<Report> {
+        match self {
+            Self::File(path) => ws.analyze_file(path),
+            Self::Saved(source) => source.report()?.ok_or_else(|| no_saved_report(connection)),
+            Self::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
+        }
+    }
 }
 
 pub(crate) fn select_report_source<'a>(
@@ -691,10 +697,13 @@ pub(crate) fn select_report_source<'a>(
         return Ok(ReportSource::File(path));
     }
     if connection.to_ascii_lowercase().ends_with(".json") {
-        return Ok(ws.local_saved_report(connection)?.map_or_else(
-            || ReportSource::File(std::path::Path::new(connection)),
-            |source| ReportSource::Saved(Box::new(source)),
-        ));
+        let report_path = std::path::Path::new(connection);
+        if report_path.is_absolute() || report_path.components().count() > 1 {
+            return Ok(ReportSource::File(report_path));
+        }
+        return Ok(ws
+            .local_saved_report(connection)?
+            .map_or_else(|| ReportSource::File(report_path), |source| ReportSource::Saved(Box::new(source))));
     }
     Ok(ReportSource::Alias)
 }
@@ -702,12 +711,6 @@ pub(crate) fn select_report_source<'a>(
 pub(crate) fn no_saved_report(connection: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = connection))
         .with_hint(t!("engine.scan_first", name = connection))
-}
-
-/// `arg` names a saved report file rather than a connection.
-pub(crate) fn report_file(arg: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(arg);
-    (arg.ends_with(".json") && path.is_file()).then_some(path)
 }
 
 #[cfg(test)]

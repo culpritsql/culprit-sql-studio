@@ -23,6 +23,37 @@ impl LocalSavedReport<'_> {
         result
     }
 
+    pub fn require_current(&self) -> Result<()> {
+        self.workspace.connection_service().require_current_route(&self.route).map_err(|error| {
+            if error.detail == Some(culprit_core::ErrorDetail::SessionActionChanged) {
+                crate::store::connection_not_found(&self.route.name)
+            } else {
+                error
+            }
+        })
+    }
+
+    pub async fn scan(
+        &mut self,
+        options: &culprit_core::SnapshotOptions,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        let (call, successor) =
+            self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
+        self.route = successor;
+        Ok(call?.map(|reports| reports.requested))
+    }
+
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+        self.workspace.execution_service().dashboard_on(&self.route, window_minutes, live).await
+    }
+
+    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
+        let report = self.report()?.ok_or_else(|| no_saved_report(&self.route.name))?;
+        let admitted = resolve_report(&report, self.workspace.roster())?;
+        crate::index_advice_in(&admitted)
+    }
+
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
         let connections = self.workspace.connection_service();
         connections.require_current_route(&self.route)?;
@@ -33,6 +64,10 @@ impl LocalSavedReport<'_> {
 }
 
 impl crate::Workspace {
+    pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
+        self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
+    }
+
     /// Capture an exact saved alias before deciding whether the input is a local report file.
     pub fn local_saved_report(&self, alias: &str) -> Result<Option<LocalSavedReport<'_>>> {
         let route = self.connection_service().optional_saved_route(alias)?;

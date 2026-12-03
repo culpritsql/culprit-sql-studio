@@ -5,7 +5,7 @@ use culprit_core::{Error, Severity};
 use culprit_workspace::Workspace;
 
 use crate::output::Out;
-use crate::{SeverityArg, fail_code, load, report_file};
+use crate::{SeverityArg, fail_code, load};
 
 #[derive(Args)]
 pub(crate) struct LintSqlArgs {
@@ -33,8 +33,7 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_core:
     if write && files.is_empty() {
         return Err(Error::invalid(culprit_core::t!("cli.lint.write_needs_file")));
     }
-    let report_path = report.or_else(|| report_file(&connection));
-    let mut base_report = load(ws, &connection, report_path.as_ref())?;
+    let mut base_report = load(ws, &connection, report.as_ref())?;
     let mut batches: Vec<(Option<String>, String, Vec<culprit_core::Finding>)> = Vec::new();
     let mut all_findings = Vec::new();
 
