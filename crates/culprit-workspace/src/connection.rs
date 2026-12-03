@@ -1043,6 +1043,10 @@ impl Connections<'_> {
     fn capture_saved_route(&self, name: &str, stored: StoredConnection) -> Result<SavedRoute> {
         #[cfg(test)]
         route_change_test::after_snapshot();
+        self.saved_route_from(name, stored)
+    }
+
+    fn saved_route_from(&self, name: &str, stored: StoredConnection) -> Result<SavedRoute> {
         Ok(SavedRoute {
             name: name.into(),
             revision: self.revision_for(name, &stored)?,

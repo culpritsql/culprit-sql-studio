@@ -20,9 +20,10 @@ pub(super) async fn read_live(
 pub(crate) async fn dashboard_live(
     ws: Ws<'_>,
     name: String,
-    dashboard: culprit_core::Dashboard,
+    report_id: String,
+    binding: String,
 ) -> Result<culprit_core::DashboardLive> {
-    let reply = ws.dashboard_live(&name, dashboard).await?;
+    let reply = ws.dashboard_live(&name, &report_id, &binding).await?;
     dashboard_live_reply(ws.roster(), reply)
 }
 

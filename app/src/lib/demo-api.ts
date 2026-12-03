@@ -500,7 +500,7 @@ export async function demoApi(): Promise<Api> {
     },
     dashboard: async (name) => {
       const sample = (await dashboardSample())[reportName(name)];
-      if (sample) return { ...sample, connection: name };
+      if (sample) return [{ ...sample, connection: name }, name];
       return noReport(name);
     },
     dashboardLive: async (name, dashboard) => {

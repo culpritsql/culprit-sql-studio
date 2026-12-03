@@ -49,13 +49,15 @@ fn recorded() -> LiveState {
     all.remove("postgres").unwrap()
 }
 
+const CHOSEN_REPORT: &str = "20261110T080000Z";
+
 fn dashboard() -> Dashboard {
     let report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
     let mut dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
     dashboard.connection = "replayed".into();
-    dashboard.report_id = "chosen-report".into();
+    dashboard.report_id = CHOSEN_REPORT.into();
     dashboard.coverage = Some("The selected report's coverage".into());
     dashboard
 }
@@ -64,6 +66,7 @@ struct Fixture {
     ws: Workspace,
     home: std::path::PathBuf,
     reads: Arc<AtomicUsize>,
+    factories: Arc<AtomicUsize>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -83,11 +86,18 @@ fn fixture_in(
 ) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
     let reads = Arc::new(AtomicUsize::new(0));
+    let factories = Arc::new(AtomicUsize::new(0));
     let reader = Reader { reads: reads.clone(), response, locks };
     let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
-            Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
+            Arc::new({
+                let factories = factories.clone();
+                move |_, _context| {
+                    factories.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(reader.clone()))
+                }
+            }),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
         )
@@ -100,7 +110,11 @@ fn fixture_in(
         ..Default::default()
     })
     .unwrap();
-    Fixture { ws, home, reads }
+    let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.snapshot.id = CHOSEN_REPORT.into();
+    report.snapshot.connection = "replayed".into();
+    culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
+    Fixture { ws, home, reads, factories }
 }
 
 fn actor(id: &str) -> culprit_core::telemetry::ActivityKey {
@@ -148,8 +162,8 @@ async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_roste
         [("full", culprit_core::builtin_roster()), ("narrow", culprit_core::Roster::new([Engine::Postgres]).unwrap())]
     {
         let f = fixture_in(tag, Ok(with_nested_target(Engine::Mssql)), Vec::new(), roster);
-        let before = dashboard();
-        let reply = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+        let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+        let reply = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
         assert!(reply.live.is_none());
         let error = reply.error.unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
@@ -200,8 +214,8 @@ async fn a_live_refresh_preserves_the_selected_report_and_ranks_its_new_session_
     }
     live.blocking = culprit_core::blocking::analyze(Engine::Postgres, &live.sessions, &[], &[]);
     let f = fixture("success", Ok(live));
-    let before = dashboard();
-    let result = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+    let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let result = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
     assert_eq!(f.reads.load(Ordering::SeqCst), 1);
     assert!(result.error.is_none());
     assert!(result.live.is_some());
@@ -218,8 +232,8 @@ async fn a_live_refresh_preserves_the_selected_report_and_ranks_its_new_session_
 #[tokio::test]
 async fn a_failed_live_read_withholds_the_measurements_and_keeps_the_scan() {
     let f = fixture("error", Err(Error::new(ErrorCode::PermissionDenied, "Session visibility was denied")));
-    let before = dashboard();
-    let result = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+    let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let result = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
     assert_eq!(f.reads.load(Ordering::SeqCst), 1);
     assert_eq!(result.error.unwrap().code, ErrorCode::PermissionDenied);
     assert!(result.live.is_none());
@@ -239,8 +253,8 @@ async fn a_foreign_activity_frame_fails_the_live_slot_before_projection() {
     assert!(frame.frame().is_ok());
     live.activity_census = Some(Box::new(frame));
     let f = fixture("foreign-census", Ok(live));
-    let before = dashboard();
-    let reply = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+    let (before, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let reply = f.ws.dashboard_live("replayed", &before.report_id, binding.as_deref().unwrap()).await.unwrap();
     assert_eq!(f.reads.load(Ordering::SeqCst), 1);
     assert!(reply.live.is_none());
     let error = reply.error.unwrap();
@@ -250,12 +264,79 @@ async fn a_foreign_activity_frame_fails_the_live_slot_before_projection() {
 }
 
 #[tokio::test]
-async fn another_connections_dashboard_is_rejected_before_reading() {
+async fn a_dashboard_binding_cannot_select_another_report() {
     let f = fixture("scope", Ok(recorded()));
-    let mut board = dashboard();
-    board.connection = "another".into();
-    assert!(f.ws.dashboard_live("replayed", board).await.is_err());
+    let (_, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    assert!(f.ws.dashboard_live("replayed", "20261110T080001Z", binding.as_deref().unwrap()).await.is_err());
     assert_eq!(f.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn other_dashboard_selections_do_not_evict_a_current_display() {
+    let f = fixture("active-dashboard", Ok(recorded()));
+    let (shown, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let binding = binding.unwrap();
+    assert!(f.ws.dashboard_live("replayed", &shown.report_id, &binding).await.unwrap().live.is_some());
+    for _ in 0..32 {
+        let (_, same) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+        assert_eq!(same.as_deref(), Some(binding.as_str()));
+    }
+    let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.evidence = None;
+    let directory = f.ws.connection_reports_dir("replayed");
+    for index in 1..=32 {
+        report.snapshot.id = format!("20261110T0800{index:02}Z");
+        culprit_workspace::reports::save(&directory, &report).unwrap();
+        f.ws.select_dashboard("replayed", None, Some(&report.snapshot.id)).unwrap();
+    }
+    assert!(f.ws.dashboard_live("replayed", &shown.report_id, &binding).await.unwrap().live.is_some());
+    assert_eq!(f.reads.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
+async fn reassigned_alias_cannot_refresh_an_older_dashboard() {
+    let f = fixture("reassigned-dashboard", Ok(recorded()));
+    let (dashboard, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    f.ws.rename_connection("replayed", "original").unwrap();
+    f.ws.add_connection(NewConnection {
+        name: "replayed".into(),
+        input: "postgres://reader@replacement.example.test/demo".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut report: Report = serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.snapshot.id = dashboard.report_id.clone();
+    culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
+    let result = f.ws.dashboard_live("replayed", &dashboard.report_id, binding.as_deref().unwrap()).await;
+    assert_eq!(result.unwrap_err().message, culprit_core::t!("engine.execution.live_elsewhere"));
+    assert_eq!(f.factories.load(Ordering::Acquire), 0);
+    assert_eq!(f.reads.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn editing_the_saved_route_invalidates_its_dashboard_even_with_the_same_report_id() {
+    let f = fixture("edited-dashboard", Ok(recorded()));
+    let (selected, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let id = f.ws.connection_id("replayed").unwrap();
+    f.ws.set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    assert_eq!(f.ws.connection_id("replayed").unwrap(), id);
+    let refusal = f.ws.dashboard_live("replayed", &selected.report_id, binding.as_deref().unwrap()).await.unwrap_err();
+    assert_eq!(refusal.message, culprit_core::t!("engine.execution.live_elsewhere"));
+    assert_eq!(f.factories.load(Ordering::Acquire), 0);
+    assert_eq!(f.reads.load(Ordering::Acquire), 0);
+
+    let (same_report, fresh) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    assert_eq!(selected.report_id, same_report.report_id);
+    assert!(
+        f.ws.dashboard_live("replayed", &same_report.report_id, fresh.as_deref().unwrap())
+            .await
+            .unwrap()
+            .live
+            .is_some()
+    );
+    assert_eq!(f.factories.load(Ordering::Acquire), 1);
+    assert_eq!(f.reads.load(Ordering::Acquire), 1);
 }
 
 #[test]
@@ -309,10 +390,10 @@ async fn renaming_a_connection_keeps_its_saved_dashboard_refreshable() {
     report.snapshot.connection = "replayed".into();
     culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
     f.ws.rename_connection("replayed", "renamed").unwrap();
-    let pinned = f.ws.dashboard_for_report("renamed", &report.snapshot.id).unwrap();
+    let (pinned, binding) = f.ws.select_dashboard("renamed", None, Some(&report.snapshot.id)).unwrap();
     assert_eq!(pinned.connection, "renamed");
     assert_eq!(f.ws.dashboard("renamed", None, false).await.unwrap().connection, "renamed");
-    let refreshed = f.ws.dashboard_live("renamed", pinned).await.unwrap();
+    let refreshed = f.ws.dashboard_live("renamed", &pinned.report_id, binding.as_deref().unwrap()).await.unwrap();
     assert!(refreshed.live.is_some());
     assert!(refreshed.error.is_none());
 }
@@ -345,5 +426,24 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
                 &format!("{name}/{key}: regenerate browser fixtures"),
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn dashboard_refresh_keeps_the_exact_board_after_a_same_id_report_rewrite() {
+    let f = fixture("rewritten-dashboard", Ok(recorded()));
+    let (original, binding) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+    snapshot.id = CHOSEN_REPORT.into();
+    snapshot.connection = "replayed".into();
+    snapshot.workload = None;
+    let report = culprit_checks::analyze(snapshot);
+    culprit_workspace::reports::save(&f.ws.connection_reports_dir("replayed"), &report).unwrap();
+    let (replacement, _) = f.ws.select_dashboard("replayed", None, Some(CHOSEN_REPORT)).unwrap();
+    assert_ne!(replacement.coverage, original.coverage);
+    let refresh = f.ws.dashboard_live("replayed", CHOSEN_REPORT, binding.as_deref().unwrap()).await.unwrap();
+    assert_eq!(refresh.dashboard.coverage, original.coverage);
+    for tile in original.tiles.iter().filter(|tile| tile.key != TileKey::Now) {
+        assert_eq!(refresh.dashboard.tile(tile.key), Some(tile));
     }
 }

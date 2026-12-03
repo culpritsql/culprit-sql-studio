@@ -156,19 +156,9 @@ pub(crate) async fn dashboard(
     name: String,
     window_minutes: Option<u32>,
     report_id: Option<String>,
-) -> Result<culprit_core::Dashboard> {
+) -> Result<(culprit_core::Dashboard, Option<String>)> {
     blocking_workspace(ws.inner().clone(), move |ws| {
-        if let Some(report_id) = report_id {
-            return ws.dashboard_for_report(&name, &report_id);
-        }
-        let report = ws.latest_report(&name, requested_window(window_minutes))?.ok_or_else(|| {
-            Error::not_found(culprit_core::message!("engine.no_saved_report", name = &name))
-                .with_hint(culprit_core::message!("engine.scan_first", name = &name))
-        })?;
-        let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-        let mut dashboard = culprit_workspace::dashboard_report_in(&admitted)?;
-        dashboard.connection = name;
-        Ok(dashboard)
+        ws.select_dashboard(&name, requested_window(window_minutes), report_id.as_deref())
     })
     .await
 }

@@ -26,7 +26,7 @@ export type LiveNow = {
 };
 
 /** Sessions right now, read every few seconds while the window is visible; never for an engine without sessions. */
-export function useLiveNow(connection: string, enabled: boolean, dashboard: DashboardModel | null, scope: string): LiveNow {
+export function useLiveNow(connection: string, enabled: boolean, selection: [DashboardModel, string | null] | null, scope: string): LiveNow {
   const [read, setRead] = useState<{ scope: string; view: DashboardLive | null; error: ApiError | null; history: Sample[] } | null>(null);
   const current = read?.scope === scope ? read : null;
   const state = current?.view?.live ?? null;
@@ -46,16 +46,19 @@ export function useLiveNow(connection: string, enabled: boolean, dashboard: Dash
     return () => clearInterval(timer);
   }, [hidden]);
 
+  const refusedBinding = useRef<string | null>(null);
   const hasRead = useRef(false);
   hasRead.current = state !== null || error !== null;
   useEffect(() => {
     // The first read always happens, so the tile has something to say; after that, nothing while hidden.
-    if (!enabled || !dashboard || (hidden && hasRead.current)) return;
+    if (!enabled || !selection || (hidden && hasRead.current)) return;
+    const [dashboard, binding] = selection;
+    if (!binding || refusedBinding.current === binding) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
       try {
-        const next = await (await api()).dashboardLive(connection, dashboard);
+        const next = await (await api()).dashboardLive(connection, dashboard, binding);
         if (cancelled) return;
         const tile = next.dashboard.tiles.find((t) => t.key === "now");
         const active = tile?.metrics.find((m) => m.key === "active")?.value;
@@ -69,7 +72,10 @@ export function useLiveNow(connection: string, enabled: boolean, dashboard: Dash
       } catch (e) {
         const error = errorMessage(e);
         if (!cancelled) setRead((old) => ({ scope, view: null, error, history: old?.scope === scope ? old.history : [] }));
-        if (error.code === "unsupported") return;
+        if (error.code === "unsupported" || error.code === "invalid_input" || error.code === "not_found") {
+          if (!cancelled) refusedBinding.current = binding;
+          return;
+        }
       }
       if (!cancelled && !document.hidden) timer = setTimeout(tick, REFRESH_MS);
     };
@@ -78,7 +84,7 @@ export function useLiveNow(connection: string, enabled: boolean, dashboard: Dash
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [connection, hidden, enabled, dashboard, scope]);
+  }, [connection, hidden, enabled, selection, scope]);
 
   const age = state ? Math.max(0, Math.round((now - Date.parse(state.taken_at)) / 1000)) : null;
   return { dashboard: current?.view?.dashboard ?? null, state, error, hidden, history: current?.history ?? [], age };

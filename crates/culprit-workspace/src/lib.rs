@@ -165,6 +165,7 @@ pub struct Workspace {
     ssh: ssh::Manager,
     previews: tokio::sync::Semaphore,
     run_approvals: execution::approval::Approvals,
+    dashboard_bindings: execution::dashboard_binding::DashboardBindings,
     source_gate: Arc<culprit_read::admission::SourceGate>,
     #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
@@ -220,6 +221,7 @@ impl Workspace {
             ssh: ssh::Manager::default(),
             previews: tokio::sync::Semaphore::new(1),
             run_approvals: Default::default(),
+            dashboard_bindings: Default::default(),
             source_gate: Default::default(),
             #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
@@ -919,13 +921,37 @@ impl Workspace {
         self.execution_service().dashboard_for_report(name, report_id)
     }
 
-    /// Refresh sessions without reloading another report or selected window. One read, with Rust's shared assessment.
+    /// Select the saved dashboard and issue the binding used for its live refresh.
+    pub fn select_dashboard(
+        &self,
+        name: &str,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+    ) -> Result<(culprit_core::Dashboard, Option<String>)> {
+        let execution = self.execution_service();
+        let Some(route) = execution.connections.optional_saved_route(name)? else {
+            // The desktop also displays reports left by an offline replay.
+            if report_id.is_some() {
+                return Err(store::connection_not_found(name));
+            }
+            let report = self.latest_report(name, window_minutes)?.ok_or_else(|| reporting::no_saved_report(name))?;
+            let mut dashboard = dashboard_report_in(&resolve_report(&report, self.roster())?)?;
+            dashboard.connection = name.into();
+            return Ok((dashboard, None));
+        };
+        let dashboard = execution.dashboard_selected(&route, report_id, window_minutes)?;
+        let binding = self.dashboard_bindings.issue(&route, &dashboard)?;
+        Ok((dashboard, Some(binding)))
+    }
+
+    /// Refresh sessions for the exact saved report and connection associated with the display binding.
     pub async fn dashboard_live(
         &self,
         name: &str,
-        dashboard: culprit_core::Dashboard,
+        report_id: &str,
+        binding: &str,
     ) -> Result<culprit_core::DashboardLive> {
-        self.execution_service().dashboard_live(name, dashboard).await
+        self.execution_service().dashboard_live(name, report_id, binding, &self.dashboard_bindings).await
     }
 
     /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.

@@ -44,7 +44,7 @@ import { compareSince } from "./Overview";
 
 const WaitsPanel = lazy(() => import("../components/WaitsPanel"));
 
-type Loaded = { status: "loading" } | { status: "ready"; scope: string; model: DashboardModel } | { status: "error"; scope: string; error: ApiError };
+type Loaded = { status: "loading" } | { status: "ready"; scope: string; selection: [DashboardModel, string | null] } | { status: "error"; scope: string; error: ApiError };
 
 /**
  * One database at a glance: fourteen tiles, each a plain sentence, a small honest picture and a door to the view that
@@ -56,22 +56,22 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [waits, setWaits] = useState<{ tab: WaitsTab; category?: string } | null>(null);
   const scope = JSON.stringify([connection.name, windowMinutes, report.snapshot.id]);
-  const cold = loaded.status === "ready" && loaded.scope === scope ? loaded.model : null;
-  const live = useLiveNow(connection.name, can(connection.engine, "sessions"), cold, scope);
+  const selected = loaded.status === "ready" && loaded.scope === scope ? loaded.selection : null;
+  const live = useLiveNow(connection.name, can(connection.engine, "sessions"), selected, scope);
   const gridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let current = true;
     api()
       .then((client) => client.dashboard(connection.name, windowMinutes, report.snapshot.id))
-      .then((model) => current && setLoaded({ status: "ready", scope, model }))
+      .then((selection) => current && setLoaded({ status: "ready", scope, selection }))
       .catch((e) => current && setLoaded({ status: "error", scope, error: errorMessage(e) }));
     return () => {
       current = false;
     };
   }, [connection.name, windowMinutes, report.snapshot.id, scope]);
 
-  const model = live.dashboard ?? cold;
+  const model = live.dashboard ?? selected?.[0];
 
   // From nowhere in particular, j or ↓ steps into the grid; inside it, the grid's own keys take over.
   const enter = () => {
@@ -150,7 +150,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         <FindingsTile tile={tile("findings")} report={report} />
         <TopQueriesTile tile={tile("top-queries")} report={report} />
         <WaitsTile tile={tile("waits")} onOpen={openWaits} sample={can(connection.engine, "wait_sample")} />
-        <NowTile tile={tile("now")} live={live} sessions={can(connection.engine, "sessions")} />
+        <NowTile tile={tile("now")} live={live} sessions={!!selected?.[1] && can(connection.engine, "sessions")} />
         <HealthTile tile={tile("health")} onOpen={() => openWaits("health")} />
         <DeadlocksTile tile={tile("deadlocks")} report={report} />
         <IndexesTile tile={tile("indexes")} />

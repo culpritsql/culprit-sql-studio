@@ -18,6 +18,7 @@ use culprit_core::{
 mod live_evidence;
 
 pub(crate) mod approval;
+pub(crate) mod dashboard_binding;
 
 pub(crate) struct Execution<'a> {
     pub connections: Connections<'a>,
@@ -118,16 +119,7 @@ impl Execution<'_> {
         let (dashboard, sessions) = self
             .reports
             .background(move |reports| {
-                let report = reports
-                    .report_on(&selection, None, window_minutes, None)?
-                    .ok_or_else(|| crate::reporting::no_saved_report(&selection.name))?;
-                let engine = reports.roster.require(&selection.stored.engine)?;
-                let mut dashboard = culprit_checks::dashboard_in(
-                    &report,
-                    EngineAccess::admitted(engine),
-                    CheckEngines::Admitted(reports.roster).plans(),
-                )?;
-                dashboard.connection = selection.name;
+                let (dashboard, engine) = saved_dashboard(&reports, &selection, None, window_minutes)?;
                 Ok((dashboard, engine.spec().abilities().sessions))
             })
             .await?;
@@ -141,26 +133,33 @@ impl Execution<'_> {
 
     /// The dashboard for the report already displayed by the caller, even if a newer scan was saved in the meantime.
     pub(crate) fn dashboard_for_report(&self, name: &str, report_id: &str) -> Result<culprit_core::Dashboard> {
-        self.connections.store.get(name)?;
-        let report = self.reports.report_at(name, report_id)?;
-        let engine = self.reports.roster.require(&report.snapshot.server.engine)?;
-        let mut dashboard = culprit_checks::dashboard_in(
-            &report,
-            EngineAccess::admitted(engine),
-            CheckEngines::Admitted(self.reports.roster).plans(),
-        )?;
-        dashboard.connection = name.into();
+        let route = self.connections.saved_route(name)?;
+        self.dashboard_selected(&route, Some(report_id), None)
+    }
+
+    pub(crate) fn dashboard_selected(
+        &self,
+        route: &SavedRoute,
+        report_id: Option<&str>,
+        window_minutes: Option<u32>,
+    ) -> Result<culprit_core::Dashboard> {
+        self.connections.require_current_route(route)?;
+        let (dashboard, _) = saved_dashboard(&self.reports, route, report_id, window_minutes)?;
+        self.connections.require_current_route(route)?;
         Ok(dashboard)
     }
 
-    /// Refresh sessions without reloading another report or selected window. One read, with Rust's shared assessment.
+    /// The display selection authenticates both the route and the exact report used for live refresh.
     pub(crate) async fn dashboard_live(
         &self,
         name: &str,
-        dashboard: culprit_core::Dashboard,
+        report_id: &str,
+        binding: &str,
+        bindings: &dashboard_binding::DashboardBindings,
     ) -> Result<culprit_core::DashboardLive> {
         let route = self.connections.saved_route(name)?;
-        self.dashboard_live_on(&route, dashboard).await
+        let board = bindings.board(&route, report_id, binding)?;
+        self.dashboard_live_on(&route, board).await
     }
 
     async fn dashboard_live_on(
@@ -1070,6 +1069,26 @@ impl Execution<'_> {
         .await;
         observed.finish(result).await
     }
+}
+
+fn saved_dashboard(
+    reports: &Reports<'_>,
+    route: &SavedRoute,
+    report_id: Option<&str>,
+    window_minutes: Option<u32>,
+) -> Result<(culprit_core::Dashboard, culprit_core::ResolvedEngine)> {
+    let report = reports.report_on(route, report_id, window_minutes, None)?.ok_or_else(|| match report_id {
+        Some(id) => crate::reporting::no_saved_report_id(&route.name, id),
+        None => crate::reporting::no_saved_report(&route.name),
+    })?;
+    let engine = reports.roster.require(&route.stored.engine)?;
+    let mut dashboard = culprit_checks::dashboard_in(
+        &report,
+        EngineAccess::admitted(engine),
+        CheckEngines::Admitted(reports.roster).plans(),
+    )?;
+    dashboard.connection = route.name.clone();
+    Ok((dashboard, engine))
 }
 
 /// "The server reads this text as: select, insert.": the statement types the server's own parser reported.

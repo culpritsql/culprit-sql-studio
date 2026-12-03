@@ -352,6 +352,16 @@ async fn agent_progress_refuses_a_grant_revoked_during_the_provider_read() {
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 
+fn saved_dashboard_fixture(
+    ws: &Workspace,
+    connection: &str,
+    report: &culprit_core::Report,
+) -> (culprit_core::Dashboard, String) {
+    crate::reports::save(&ws.connection_reports_dir(connection), report).unwrap();
+    let (board, binding) = ws.select_dashboard(connection, None, Some(&report.snapshot.id)).unwrap();
+    (board, binding.unwrap())
+}
+
 #[tokio::test]
 async fn dashboard_checks_the_raw_census_before_building_the_frame() {
     let fixtures: serde_json::Value =
@@ -375,11 +385,10 @@ async fn dashboard_checks_the_raw_census_before_building_the_frame() {
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
     let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-    let mut dashboard = crate::dashboard_report(&report);
-    dashboard.connection = "pilot".into();
+    let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
 
     *state.live.lock().unwrap() = Some(live.clone());
-    let control = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+    let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
     assert!(control.error.is_none());
     assert!(control.live.unwrap().session_census.is_some());
 
@@ -393,9 +402,28 @@ async fn dashboard_checks_the_raw_census_before_building_the_frame() {
     *state.live.lock().unwrap() = Some(live);
     for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
         ws.roster = Arc::new(roster);
-        let reply = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+        let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
         assert!(reply.live.is_none());
         assert_eq!(serde_json::to_vec(&reply.error.unwrap()).unwrap(), serde_json::to_vec(&expected).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let report: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let expected = crate::reporting::no_saved_report_id("pilot", &report.snapshot.id);
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        ws.roster = Arc::new(roster);
+        let Err(error) = ws.select_dashboard("pilot", None, Some(&report.snapshot.id)) else {
+            panic!("a dashboard without a saved report got a live binding");
+        };
+        assert!(ws.dashboard_live("pilot", &report.snapshot.id, "unissued").await.is_err());
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+        assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     }
 }
 

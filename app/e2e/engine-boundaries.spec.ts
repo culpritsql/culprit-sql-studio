@@ -179,3 +179,25 @@ test("a foreign Explain reply refuses only the editor's plan viewer", async ({ p
   await expect(page.locator(".cm-content")).toContainText("SELECT 1");
   await expect(page.locator(".plan-surface")).toHaveCount(0);
 });
+
+test("an obsolete dashboard binding stops polling and shows the refusal", async ({ page }) => {
+  await page.clock.install();
+  await openConnection(page, "pg-demo");
+  await waitForReport(page);
+  await expect(page.locator('[data-tile="health"]')).toBeVisible();
+  await page.evaluate(async ({ apiPath, storePath }) => {
+    const client = await (await import(apiPath) as typeof import("../src/lib/api")).api();
+    const probe = { reads: 0 };
+    Object.assign(window, { staleDashboard: probe });
+    client.dashboardLive = async () => {
+      probe.reads++;
+      throw { code: "invalid_input", message: "The dashboard binding was revoked." };
+    };
+    (await import(storePath) as typeof import("../src/lib/store")).setState({ view: "overview" });
+  }, { apiPath, storePath });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Findings");
+  await page.getByRole("navigation").getByRole("button", { name: /^Dashboard/ }).click();
+  await expect(page.getByText("The dashboard binding was revoked.")).toBeVisible();
+  await page.clock.runFor(16000);
+  expect(await page.evaluate(() => (window as unknown as { staleDashboard: { reads: number } }).staleDashboard.reads)).toBe(1);
+});

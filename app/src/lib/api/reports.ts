@@ -26,7 +26,7 @@ export interface ReportsApi {
   /** The index advisor for the displayed report: indexes to add, to clean up, and tables to look at. */
   indexAdvice(name: string, reportId: string): Promise<IndexAdvice>;
   /** The dashboard for the latest report with this window (no live read; the app polls sessions itself). */
-  dashboard(name: string, windowMinutes: number | null, reportId?: string): Promise<Dashboard>;
+  dashboard(name: string, windowMinutes: number | null, reportId?: string): Promise<[Dashboard, string | null]>;
   /** Re-scan and compare with the displayed exact report, finding by finding. */
   verifyFindings(name: string, reportId: string, ids: string[], askedFor?: boolean): Promise<Verification>;
   exportFinding(name: string, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
