@@ -104,6 +104,50 @@ impl Reports<'_> {
         self.analyze_file(&directory.join(format!("{}.json", summary.id))).map(Some)
     }
 
+    pub(crate) fn report_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        report_id: Option<&str>,
+        window: Option<u32>,
+        population: Option<&culprit_core::telemetry::NativeIdentity>,
+    ) -> Result<Option<Report>> {
+        let Some((path, input)) = self.route_report_input(route, report_id, window, population)? else {
+            return Ok(None);
+        };
+        self.replay_route_input(&path, input).map(Some)
+    }
+
+    fn route_report_input(
+        &self,
+        route: &crate::connection::SavedRoute,
+        report_id: Option<&str>,
+        window: Option<u32>,
+        population: Option<&culprit_core::telemetry::NativeIdentity>,
+    ) -> Result<Option<(std::path::PathBuf, analysis::Input)>> {
+        let owner = EngineAccess::admitted(self.roster.require(&route.stored.engine)?);
+        let directory = self.paths.reports_dir(&route.stored.id);
+        let path = match report_id {
+            Some(id) => report_path_at(&directory, &route.name, id)?,
+            None => {
+                let Some(summary) = reports::latest_selected_summary(&directory, window, population)? else {
+                    return Ok(None);
+                };
+                directory.join(format!("{}.json", summary.id))
+            }
+        };
+        let input = reports::load_analysis_input(&path)?;
+        owner.require_owner(input.snapshot.server.engine)?;
+        if let Some(collected) = &input.collected {
+            owner.require_owner(collected.server.engine)?;
+        }
+        Ok(Some((path, input)))
+    }
+
+    fn replay_route_input(&self, path: &std::path::Path, input: analysis::Input) -> Result<Report> {
+        let (input, engine) = rebase_input(path, input, self.roster)?;
+        analysis::admitted(input, self.checks, self.roster, engine)
+    }
+
     pub(crate) fn select_from_latest<T>(
         &self,
         directory: &std::path::Path,
@@ -343,9 +387,13 @@ pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &
     analysis::admitted(input, checks, roster, engine)
 }
 
+pub(crate) fn no_saved_report_id(name: &str, id: &str) -> Error {
+    Error::not_found(t!("engine.reporting.no_report_id", id = id, name = name))
+}
+
 fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> Result<std::path::PathBuf> {
     if !reports::report_ids(directory).iter().any(|id| id == report_id) {
-        return Err(Error::not_found(t!("engine.reporting.no_report_id", id = report_id, name = name)));
+        return Err(no_saved_report_id(name, report_id));
     }
     Ok(directory.join(format!("{report_id}.json")))
 }

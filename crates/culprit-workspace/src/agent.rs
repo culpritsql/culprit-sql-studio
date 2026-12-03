@@ -377,7 +377,9 @@ impl AgentRead<'_> {
     }
 
     fn require_visible_grant(&self) -> Result<()> {
-        self.current_grant()?
+        self.current_grant()
+            .ok()
+            .flatten()
             .filter(|row| row.agent_access != AgentAccess::Off)
             .map(|_| ())
             .ok_or_else(|| crate::store::connection_not_found(&self.admission.route().name))
@@ -437,6 +439,26 @@ impl AgentRead<'_> {
             .select_from_report(None, None, |report| crate::share::finding_index(report, name, id))?
             .ok_or_else(|| crate::share::not_scanned(name))?;
         crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
+    }
+
+    /// Scan only the database that supplied the agent grant.
+    pub async fn scan(
+        &self,
+        options: &culprit_core::SnapshotOptions,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        self.require_visible_grant()?;
+        let result = self.workspace.scan_on(self.admission.route(), options, observation).await;
+        self.require_visible_grant()?;
+        result
+    }
+
+    /// Re-scan and compare the latest report for the captured route.
+    pub async fn verify(&self, ids: &[String]) -> Result<culprit_core::Verification> {
+        self.require_visible_grant()?;
+        let result = self.workspace.verify_on(self.admission.route(), ids).await;
+        self.require_visible_grant()?;
+        result
     }
 
     /// Sample progress on the exact row that supplied the agent grant.

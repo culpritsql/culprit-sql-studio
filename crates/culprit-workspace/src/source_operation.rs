@@ -73,7 +73,7 @@ impl<'a> Connections<'a> {
         route: &crate::connection::SavedRoute,
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
-        let operation = self.source_operation(&route.name, None).await?;
+        let operation = self.source_operation_on(route, ProviderOperationObservation::unobserved()).await?;
         operation.opened_provider(self.provider_at_route_in(route, roster).await).await
     }
 
@@ -117,14 +117,37 @@ impl<'a> Connections<'a> {
         admitted_start_before: Option<tokio::time::Instant>,
         observation: ProviderOperationObservation,
     ) -> Result<SourceOperation<'a>> {
+        self.begin_source_operation(route, None, admitted_start_before, observation).await
+    }
+
+    pub(crate) async fn source_operation_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        observation: ProviderOperationObservation,
+    ) -> Result<SourceOperation<'a>> {
+        let association = SourceAdmissionRoute::SavedConnection { name: route.name.clone() };
+        self.begin_source_operation(association, Some(route), None, observation).await
+    }
+
+    async fn begin_source_operation(
+        &self,
+        route: SourceAdmissionRoute,
+        saved_route: Option<&crate::connection::SavedRoute>,
+        admitted_start_before: Option<tokio::time::Instant>,
+        observation: ProviderOperationObservation,
+    ) -> Result<SourceOperation<'a>> {
         if !route.is_valid() {
             return Err(CollectionStop::InvalidPage.error());
         }
-        if let Some(name) = route.saved_connection() {
+        if let Some(saved) = saved_route {
+            self.require_current_route(saved)?;
+        } else if let Some(name) = route.saved_connection() {
             self.store.get(name)?;
         }
         observation.require_open()?;
-        observation.bind_route(route.clone());
+        if saved_route.is_none() {
+            observation.bind_route(route.clone());
+        }
         let journal = SourceAdmission::acquire(admission_path(self.paths)).await?;
         let mut permit = match admitted_start_before {
             Some(deadline) => tokio::time::timeout_at(deadline, self.source_gate.acquire())
@@ -136,6 +159,10 @@ impl<'a> Connections<'a> {
             return Err(CollectionStop::TimedOut.error());
         }
         observation.require_open()?;
+        if let Some(saved) = saved_route {
+            self.require_current_route(saved)?;
+            observation.bind_route(route.clone());
+        }
         let id = match observation.observation_id() {
             Some(id) => id,
             None => culprit_read::admission::observation_identity()?.observation_id,

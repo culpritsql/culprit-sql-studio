@@ -627,32 +627,61 @@ impl Workspace {
         observation: culprit_core::ProviderOperationObservation,
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
-        let stored_conn = self.store.get(name)?;
-        let engine = self.roster.require(&stored_conn.engine)?;
+        let route = self.connection_service().saved_route(name)?;
+        Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
+    }
+
+    pub(crate) async fn scan_on(
+        &self,
+        route: &connection::SavedRoute,
+        options: &SnapshotOptions,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        let call = Box::pin(self.scan_observation_on(route, options, None, None, observation)).await?;
+        Ok(call.map(|reports| reports.requested))
+    }
+
+    pub(crate) async fn scan_observation_on(
+        &self,
+        route: &connection::SavedRoute,
+        options: &SnapshotOptions,
+        query_log: Option<&std::path::Path>,
+        captured: Option<scan::CapturedScanEvidence>,
+        observation: culprit_core::ProviderOperationObservation,
+    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
         let connections = self.connection_service();
-        let report_dir = self.paths.reports_dir(&stored_conn.id);
-        let saved = stored_conn.query_log.map(std::path::PathBuf::from);
-        let found =
-            if query_log.is_none() && saved.is_none() { connections.discover_query_log(name, engine) } else { None };
-        let query_log = query_log.or(saved.as_deref()).or(found.as_deref());
+        connections.require_current_route(route)?;
+        let name = route.name.as_str();
+        let stored = &route.stored;
+        let engine = self.roster.require(&stored.engine)?;
+        let report_dir = self.paths.reports_dir(&stored.id);
+        let saved = stored.query_log.as_deref().map(std::path::Path::new);
+        let found = if query_log.is_none() && saved.is_none() {
+            connections.discover_query_log_on(route, engine)
+        } else {
+            None
+        };
+        let query_log = query_log.or(saved).or(found.as_deref());
         let scan = scan::Scan::begin(report_dir, &self.extra_checks, &self.roster, engine);
-        let mut operation = connections
-            .source_operation_at(
-                culprit_core::telemetry::SourceAdmissionRoute::SavedConnection { name: name.into() },
-                None,
-                observation,
-            )
-            .await?;
-        let opened = connections.normal_provider(name, engine, operation.observation()).await;
+        let mut operation = connections.source_operation_on(route, observation).await?;
+        let opened = connections.normal_provider_on(route, engine, operation.observation()).await;
         let provider = match opened {
             Ok(provider) => provider,
             Err(error) => {
-                return Ok(operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await);
+                let settled =
+                    operation.finish_call(Err(error), culprit_core::telemetry::SourceShutdown::Quiescent).await;
+                connections.require_current_route(route)?;
+                return Ok(settled);
             }
         };
         operation.native_started();
         let result = async {
-            let snapshots = connections.forget_rejected(name, provider.snapshot_populations(name, options).await)?;
+            let snapshots = connections.forget_rejected_on(
+                name,
+                Some(route),
+                provider.snapshot_populations(name, options).await,
+            )?;
             ensure_source_quiet(provider.as_ref())?;
             let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
             scan.collect_inputs(provider.as_ref(), snapshots, name, options, log).await
@@ -660,6 +689,7 @@ impl Workspace {
         .await;
         let call = operation.finish_call(result, provider.source_shutdown()).await;
         drop(provider);
+        connections.require_current_route(route)?;
         let (result, finalization, acquisition) = call.into_parts();
         let result = result.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
         let mut collected = match result {
@@ -677,19 +707,18 @@ impl Workspace {
         if let Some(captured) = captured {
             collected.attach_captured(captured)?;
         }
-        if let Ok(stored) = self.store.get(name)
-            && stored.engine == engine.id()
-        {
-            // Posture consumes host and database metadata, so projecting a UI connection (including TLS) is unnecessary.
-            let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
-            if self.cloud.recognizes_posture(&connection) {
-                let posture =
-                    crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
-                        .await;
-                collected.attach_cloud_posture(posture);
-            }
+        connections.require_current_route(route)?;
+        // Posture consumes the captured host and database, without a second selection by alias.
+        let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
+        if self.cloud.recognizes_posture(&connection) {
+            let posture =
+                crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection)).await;
+            collected.attach_cloud_posture(posture);
         }
-        Ok(culprit_core::ProviderCall::completed(collected.finish().await, finalization, acquisition))
+        connections.require_current_route(route)?;
+        let completed = collected.finish().await;
+        connections.require_current_route(route)?;
+        Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
     }
 
     /// The newest saved report, or the newest one scanned with a window of `window_minutes` when given, read the way a

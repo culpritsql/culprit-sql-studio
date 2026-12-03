@@ -561,7 +561,8 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let log = f.dir.join("production.jsonl");
         std::fs::write(&log, br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
         let dir = f.ws.connection_reports_dir(connection);
-        reports::save(&dir, &report()).unwrap();
+        let report = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+        reports::save(&dir, &report).unwrap();
         let count = reports::list(&dir).unwrap().len();
         let (failed, body) = call(&server(&f, Options::default()), name, json!({"connection":connection})).await;
         assert_eq!(failed, broken, "{name}: {body}");

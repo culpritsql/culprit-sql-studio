@@ -863,3 +863,38 @@ async fn successful_native_probe_value_is_retained_when_durable_finalization_fai
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert_eq!(CollectionStop::from_error(&attempt.into_result().unwrap_err()), CollectionStop::StorageFailed);
 }
+
+#[tokio::test]
+async fn scan_does_not_open_a_replacement_while_queued() {
+    use std::{
+        future::{Future, poll_fn},
+        task::Poll,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let permit = ws.source_gate.acquire().await.unwrap();
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let options = SnapshotOptions::default();
+    let scan = ws.scan("pilot", &options, observation.operation().unwrap());
+    tokio::pin!(scan);
+    poll_fn(|cx| {
+        assert!(scan.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    let (replacement, _) = ws
+        .replace_connection_in(NewConnection {
+            name: "pilot".into(),
+            input: "postgres://reader@replacement.example.test/demo".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    drop(permit);
+    let result = observation.finish_call(scan.await).into_result();
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
+    assert!(result.is_err());
+    assert!(ws.report_history(&replacement.name).unwrap().is_empty());
+}

@@ -395,27 +395,30 @@ impl Connections<'_> {
 
     /// The log a file database's application writes beside it, found and saved on the connection when it has none and
     /// the person didn't remove one ([`query_log::discover`]).
-    pub(crate) fn discover_query_log(
+    pub(crate) fn discover_query_log_on(
         &self,
-        name: &str,
+        route: &SavedRoute,
         engine: culprit_core::ResolvedEngine,
     ) -> Option<std::path::PathBuf> {
-        let stored = self.store.get(name).ok()?;
-        if stored.engine != engine.id() || engine.spec().abilities().sessions {
+        if route.stored.engine != engine.id() || engine.spec().abilities().sessions {
             return None;
         }
-        self.discover_query_log_for_file(name, &stored)
+        self.discover_query_log_for_file(&route.name, &route.stored)
     }
 
     fn discover_query_log_for_file(&self, name: &str, stored: &StoredConnection) -> Option<std::path::PathBuf> {
         if stored.query_log.is_some() || stored.no_query_log {
             return None;
         }
+        let revision = self.revision_for(name, stored).ok()?;
         let found = query_log::discover(&culprit_core::expand_home(stored.database.as_deref()?))?;
         let mut saved = false;
         self.store
             .try_update(name, |stored| {
                 crate::RequestOperation::check_cancellation()?;
+                if self.revision_for(name, stored)? != revision {
+                    return Err(store::connection_not_found(name));
+                }
                 if stored.query_log.is_none() && !stored.no_query_log {
                     stored.query_log = Some(found.to_string_lossy().into_owned());
                     saved = true;
@@ -1037,17 +1040,16 @@ impl Connections<'_> {
         self.require_current_route(route)?;
         Ok(spec)
     }
-    pub(crate) async fn normal_provider(
+    pub(crate) async fn normal_provider_on(
         &self,
-        name: &str,
+        route: &SavedRoute,
         engine: culprit_core::ResolvedEngine,
         observation: &culprit_core::ProviderOperationObservation,
     ) -> Result<Box<dyn Provider>> {
-        let route = self.saved_route(name)?;
         if route.stored.engine != engine.id() {
-            return Err((route.changed)(name));
+            return Err((route.changed)(&route.name));
         }
-        let spec = self.spec_at_route_in(&route, Some(engine)).await?;
+        let spec = self.spec_at_route_in(route, Some(engine)).await?;
         let connection = culprit_core::ResolvedConnection::open(&spec, engine)?;
         let registration = self
             .selected_driver_registration(connection.engine().id())

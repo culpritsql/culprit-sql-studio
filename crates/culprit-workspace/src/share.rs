@@ -158,35 +158,70 @@ impl Workspace {
     /// Re-scan `name` with the same window as its latest scan and compare, finding by finding. `ids` empty checks every
     /// finding the earlier scan had.
     pub async fn verify(&self, name: &str, ids: &[String]) -> Result<Verification> {
-        Box::pin(self.verify_observation(name, None, ids)).await
+        let route = self.verification_route(name, None)?;
+        Box::pin(self.verify_on(&route, ids)).await
     }
 
     /// Re-scan and compare the exact saved report's native population and window, without a default-report fallback.
     pub async fn verify_at(&self, name: &str, report_id: &str, ids: &[String]) -> Result<Verification> {
-        Box::pin(self.verify_observation(name, Some(report_id), ids)).await
+        let route = self.verification_route(name, Some(report_id))?;
+        Box::pin(self.verify_observation_on(&route, Some(report_id), ids)).await
     }
 
-    async fn verify_observation(&self, name: &str, report_id: Option<&str>, ids: &[String]) -> Result<Verification> {
-        let report_name = name.to_owned();
+    fn verification_route(&self, name: &str, report_id: Option<&str>) -> Result<crate::connection::SavedRoute> {
+        self.connection_service().saved_route(name).map_err(|error| {
+            if error.code == culprit_core::ErrorCode::NotFound {
+                report_id.map_or_else(|| verify_unscanned(name), |id| crate::reporting::no_saved_report_id(name, id))
+            } else {
+                error
+            }
+        })
+    }
+
+    pub(crate) async fn verify_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        ids: &[String],
+    ) -> Result<Verification> {
+        Box::pin(self.verify_observation_on(route, None, ids)).await
+    }
+
+    async fn verify_observation_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        report_id: Option<&str>,
+        ids: &[String],
+    ) -> Result<Verification> {
+        let connections = self.connection_service();
+        connections.require_current_route(route)?;
+        let name = route.name.as_str();
+        let selection = route.clone();
         let report_id = report_id.map(str::to_owned);
         let before = self
             .report_service()
-            .background(move |reports| Ok(reports.plan_report(&report_name, report_id.as_deref())?.map(Box::new)))
+            .background(move |reports| {
+                Ok(reports.report_on(&selection, report_id.as_deref(), None, None)?.map(Box::new))
+            })
             .await?
-            .ok_or_else(|| {
-                Error::not_found(t!("engine.share.verify_unscanned", name = name))
-                    .with_hint(t!("engine.share.verify_unscanned_hint", name = name))
-            })?;
+            .ok_or_else(|| verify_unscanned(name))?;
         let mut options = before.snapshot.options.clone().unwrap_or_else(SnapshotOptions::default);
         if let Some(population) = before.snapshot.workload.as_ref().and_then(|workload| workload.population.clone()) {
             options.workload_population = Some(population);
         }
         let observation = self.begin_provider_read(culprit_core::ProviderReadKind::Scan)?;
-        let result = self.scan_populations(name, &options, observation.operation()?).await;
+        let result = Box::pin(self.scan_observation_on(route, &options, None, None, observation.operation()?)).await;
         let after = observation.finish_call(result).into_result()?.requested;
         let ids = ids.to_vec();
-        crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.as_ref(), &ids))).await
+        let verification =
+            crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.as_ref(), &ids))).await;
+        connections.require_current_route(route)?;
+        verification
     }
+}
+
+fn verify_unscanned(name: &str) -> Error {
+    Error::not_found(t!("engine.share.verify_unscanned", name = name))
+        .with_hint(t!("engine.share.verify_unscanned_hint", name = name))
 }
 
 pub(crate) fn finding_index(report: crate::ReportSelection<'_>, name: &str, id: &str) -> Result<usize> {
