@@ -87,6 +87,7 @@ fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> ResourceSource<Fak
 
 #[tokio::test]
 async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_database_or_replica() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(vec![
         edition(),
         Ok(vec![identity_row()]),
@@ -114,7 +115,13 @@ async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_dat
     assert_eq!(records.len(), 2);
     let capture = CaptureIdentity { observation_id: "pool-capture".into(), revision: None };
     for record in records {
-        let exported = ExportedRecord::new(&description, &capture, record).unwrap();
+        let exported = ExportedRecord::new_in(
+            &description,
+            &capture,
+            record,
+            roster.require(&description.target.engine()).unwrap(),
+        )
+        .unwrap();
         let TelemetryRecord::ResourceSample(sample) = exported.record else { panic!() };
         assert!(sample.replica_id.is_none());
         assert!(sample.is_valid());

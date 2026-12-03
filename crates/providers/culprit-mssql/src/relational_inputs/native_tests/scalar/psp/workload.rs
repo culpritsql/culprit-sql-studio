@@ -17,6 +17,7 @@ pub(super) async fn read(
     object: i64,
     cancellation: &CollectionCancellation,
 ) -> Box<Snapshot> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     // The complete population read owns its one reader through the final close; callers retain a pointer.
     Box::pin(async {
         assert!(!cancellation.is_cancelled());
@@ -59,12 +60,21 @@ pub(super) async fn read(
         snapshot.bind_identity(identity);
         snapshot.waits = result.waits;
         result.coverage.append_to(&mut snapshot);
-        let check = culprit_checks::all().into_iter().find(|check| check.info().id == "parameter-sensitive").unwrap();
+        let check = culprit_checks::all()
+            .into_iter()
+            .find(|check| {
+                check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "parameter-sensitive"
+            })
+            .unwrap();
         // Each real child reaches the count policy. One plan per native child remains one plan; this does not
         // fabricate cross-child averages or claim that all database parameter evidence is complete/healthy.
         assert!(
             check
-                .run(&snapshot)
+                .run_in(
+                    &snapshot,
+                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::check::CheckEngines::Admitted(&roster).plans()
+                )
                 .iter()
                 .all(|finding| finding.queries.iter().all(|query| !child_ids.contains(&query.id))),
             "healthy native children are not a plan-switch regression"

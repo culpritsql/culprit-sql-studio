@@ -52,6 +52,7 @@ fn source(final_context: crate::value::Rec) -> MemorySource<FakeRead> {
 
 #[tokio::test]
 async fn explicit_request_memory_pages_export_the_same_typed_participants_and_guarded_sql_as_scans() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(context());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
@@ -71,10 +72,11 @@ async fn explicit_request_memory_pages_export_the_same_typed_participants_and_gu
         };
         assert_eq!(records.len(), 1);
         for record in records {
-            let exported = ExportedRecord::new(
+            let exported = ExportedRecord::new_in(
                 &description,
                 &CaptureIdentity { observation_id: "memory-capture".into(), revision: None },
                 record,
+                roster.require(&description.target.engine()).unwrap(),
             )
             .unwrap();
             let TelemetryRecord::Operational(row) = exported.record else { panic!() };

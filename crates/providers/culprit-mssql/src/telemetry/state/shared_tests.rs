@@ -61,6 +61,7 @@ fn supplied_state(source: &str) -> culprit_core::SourceState {
 
 #[tokio::test]
 async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_facts_to_a_database() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(metadata(), SourceShutdown::Quiescent);
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));
@@ -95,8 +96,13 @@ async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_fac
         }
     }
     for record in records {
-        let row = ExportedRecord::new(&description, &capture, record.clone())
-            .unwrap_or_else(|error| panic!("original observation {record:?} failed: {error:?}"));
+        let row = ExportedRecord::new_in(
+            &description,
+            &capture,
+            record.clone(),
+            roster.require(&description.target.engine()).unwrap(),
+        )
+        .unwrap_or_else(|error| panic!("original observation {record:?} failed: {error:?}"));
         assert!(row.record_id.is_some());
         let TelemetryRecord::Operational(observation) = row.record else { panic!() };
         match observation.body {

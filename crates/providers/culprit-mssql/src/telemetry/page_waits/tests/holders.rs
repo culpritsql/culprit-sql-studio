@@ -74,6 +74,7 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
 
 #[tokio::test]
 async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verified_on_the_same_native_owner() {
+    let roster = culprit_core::builtin_roster();
     let request = request().await;
     let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
     let description = source.describe().await.unwrap();
@@ -102,10 +103,11 @@ async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verifie
         panic!("holder row")
     };
     assert_eq!(records.len(), 1);
-    let canonical = ExportedRecord::new(
+    let canonical = ExportedRecord::new_in(
         &description,
         &CaptureIdentity { observation_id: "holder-export".into(), revision: None },
         records[0].clone(),
+        roster.require(&description.target.engine()).unwrap(),
     )
     .unwrap();
     let TelemetryRecord::Operational(row) = &canonical.record else { panic!("operational row") };

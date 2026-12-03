@@ -108,6 +108,7 @@ async fn capture(fixture: &owned_fixture::Fixture, case: Case) -> Result<Capture
 }
 
 async fn run(case: Case) {
+    let roster = culprit_core::builtin_roster();
     let captured = owned_fixture::run(case.name(), matches!(case, Case::Absolute), move |fixture| {
         Box::pin(async move { capture(fixture, case).await })
     })
@@ -148,7 +149,13 @@ async fn run(case: Case) {
             assert!(!records.is_empty(), "the owned deadlock must be retained in the configured file");
             let identity = CaptureIdentity { observation_id: case.name().into(), revision: None };
             for record in records {
-                let exported = ExportedRecord::new(&description, &identity, record).unwrap();
+                let exported = ExportedRecord::new_in(
+                    &description,
+                    &identity,
+                    record,
+                    roster.require(&description.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let TelemetryRecord::Deadlock(row) = exported.record else { panic!("native deadlock event") };
                 assert!(row.is_valid());
                 assert!(row.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));

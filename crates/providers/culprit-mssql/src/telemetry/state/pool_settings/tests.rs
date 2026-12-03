@@ -76,6 +76,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_header_and_no_database_projection() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source_from_replies(replies(), &request(9));
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();
@@ -92,10 +93,11 @@ async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_hea
         let TelemetryRecord::Setting(value) = &row else { panic!() };
         assert!(value.fits_source(&original));
         assert!(crate::settings::application(value).is_none(), "a pool configuration cannot grade the routed database");
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &original,
             &CaptureIdentity { observation_id: "pool-original".into(), revision: None },
             row,
+            roster.require(&original.target.engine()).unwrap(),
         )
         .unwrap();
     }

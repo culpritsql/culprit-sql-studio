@@ -7,6 +7,7 @@ use culprit_core::{
 };
 
 pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan: &Plan) {
+    let roster = culprit_core::builtin_roster();
     let context = plan.facts().parameter_context.as_ref().expect("retained source parameter context");
     assert!(context.is_valid());
     assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);
@@ -51,7 +52,11 @@ pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan
     });
     if context.parameters.iter().all(|parameter| parameter.comparison == PlanParameterComparison::Unavailable) {
         assert!(
-            !culprit_plans::insights::insights(plan).iter().any(|insight| insight.rule == "parameter-context"),
+            !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap()
+            ))
+            .iter()
+            .any(|insight| insight.rule == "parameter-context"),
             "missing source runtime values never become a difference finding"
         );
     }

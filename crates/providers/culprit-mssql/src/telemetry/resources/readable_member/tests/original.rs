@@ -19,6 +19,7 @@ impl SourceFactory for Factory {
 }
 #[tokio::test]
 async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_primary_alias_or_native_recollection() {
+    let roster = culprit_core::builtin_roster();
     let directory = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(&directory.path().join("outbox"), OutboxLimits::default()).unwrap();
     let request = request();
@@ -53,7 +54,16 @@ async fn readonly_history_roundtrips_the_real_canonical_writer_and_eof_without_p
     let mut rows = 0;
     for line in raw.lines() {
         let row: ExportedRecord = serde_json::from_str(line).unwrap();
-        assert_eq!(row, ExportedRecord::new(description, &manifest.capture, row.record.clone()).unwrap());
+        assert_eq!(
+            row,
+            ExportedRecord::new_in(
+                description,
+                &manifest.capture,
+                row.record.clone(),
+                roster.require(&description.target.engine()).unwrap()
+            )
+            .unwrap()
+        );
         assert!(matches!(row.record,TelemetryRecord::ResourceSample(sample) if sample.replica_id.is_none()));
         rows += 1;
     }

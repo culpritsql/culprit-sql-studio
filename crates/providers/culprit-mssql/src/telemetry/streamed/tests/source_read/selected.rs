@@ -7,6 +7,7 @@ struct OriginalQuery {
     request: CollectionRequest,
 }
 fn original_query(query_id: &str) -> OriginalQuery {
+    let roster = culprit_core::builtin_roster();
     let mut request = request();
     let CollectionSelection::SourceRead { focus, execution } = &mut request.selection else { panic!() };
     let mut query =
@@ -42,7 +43,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
             native_properties: Default::default(),
         }),
     };
-    let row = ExportedRecord::new(
+    let row = ExportedRecord::new_in(
         &source,
         &CaptureIdentity {
             observation_id: "selected-query-original".into(),
@@ -73,6 +74,7 @@ fn original_query(query_id: &str) -> OriginalQuery {
             first_execution_at: None,
             last_execution_at: None,
         }),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
     *focus.basis =
@@ -95,6 +97,7 @@ fn answer(
     source: &CollectionDescription,
     records: Vec<TelemetryRecord>,
 ) -> QueryCompilationAnswer {
+    let roster = culprit_core::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity {
             observation_id: "selected-query-result".into(),
@@ -105,7 +108,10 @@ fn answer(
     };
     let exports = records
         .into_iter()
-        .map(|record| ExportedRecord::new(source, &capture.capture, record).unwrap())
+        .map(|record| {
+            ExportedRecord::new_in(source, &capture.capture, record, roster.require(&source.target.engine()).unwrap())
+                .unwrap()
+        })
         .collect::<Vec<_>>();
     let references = exports
         .iter()

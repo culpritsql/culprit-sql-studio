@@ -30,6 +30,7 @@ fn restore(row: &mut Rec, limit: usize) -> Result<()> {
 
 #[test]
 fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across_encodings() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     for padding in [1, COMPRESS_FROM_BYTES] {
         let xml = format!(
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'private🦀'"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="'private🦀'"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
@@ -44,9 +45,10 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         assert_eq!(value_bytes(&old), value_bytes(&restored));
         let plan = Payload::read(&restored, Some(n), n).unwrap();
         assert_eq!(plan.text(), Some(xml.as_str()));
-        let archived = DefinitionPayload::plan(plan.text().unwrap(), Engine::Mssql);
+        let archived =
+            DefinitionPayload::plan_in(plan.text().unwrap(), roster.require(&Engine::Mssql).unwrap().plan_policy());
         assert!(matches!(&archived, DefinitionPayload::Available { .. }));
-        assert_eq!(archived, DefinitionPayload::plan(&xml, Engine::Mssql));
+        assert_eq!(archived, DefinitionPayload::plan_in(&xml, roster.require(&Engine::Mssql).unwrap().plan_policy()));
     }
 }
 

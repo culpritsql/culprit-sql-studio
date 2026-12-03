@@ -269,8 +269,9 @@ impl Probe {
     }
 
     pub async fn record(&mut self, bucket: i32, expected: CacheExpectation<'_>) -> Box<RecordedRun> {
+        let roster = culprit_core::builtin_roster();
         let mut run = self.record_native(bucket, expected).await;
-        run.plan = culprit_plans::redact_plan(&run.plan);
+        run.plan = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&run.plan, &roster).unwrap());
         run
     }
 

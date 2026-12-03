@@ -66,6 +66,7 @@ async fn consume(source: &mut EventSource<FakeRead>) -> (CollectionDescription, 
 
 #[tokio::test]
 async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_a_database_owner_or_complete_history() {
+    let roster = culprit_core::builtin_roster();
     let rows = rows();
     let mut source = EventSource::with_io(
         replies(rows.clone(), rows, vec![configuration()], metadata()),
@@ -85,7 +86,15 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     assert_eq!(records.len(), 2);
     let capture = CaptureIdentity { observation_id: "shared-original-deadlocks".into(), revision: None };
     for record in &records {
-        assert!(ExportedRecord::new(&description, &capture, record.clone()).is_ok());
+        assert!(
+            ExportedRecord::new_in(
+                &description,
+                &capture,
+                record.clone(),
+                roster.require(&description.target.engine()).unwrap()
+            )
+            .is_ok()
+        );
     }
     let TelemetryRecord::Deadlock(first) = &records[0] else { panic!() };
     let TelemetryRecord::Deadlock(second) = &records[1] else { panic!() };

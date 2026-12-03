@@ -42,6 +42,7 @@ fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> State
 
 #[tokio::test]
 async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_total_phases() {
+    let roster = culprit_core::builtin_roster();
     for major in [12, 16] {
         let requested = request();
         let mut source = source(responses(major), &requested);
@@ -61,7 +62,13 @@ async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_tot
         let records = drain(&mut source).await;
         let capture = CaptureIdentity { observation_id: format!("original-mi-settings-{major}"), revision: None };
         for record in &records {
-            let exported = ExportedRecord::new(&original, &capture, record.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &original,
+                &capture,
+                record.clone(),
+                roster.require(&original.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
                 exported

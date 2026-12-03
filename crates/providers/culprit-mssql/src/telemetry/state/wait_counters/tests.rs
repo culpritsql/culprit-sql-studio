@@ -60,6 +60,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 
 #[tokio::test]
 async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_and_unknown_reset() {
+    let roster = culprit_core::builtin_roster();
     for edition in [2, 3, 4, 8] {
         let mut source = source(replies(edition), 8);
         let original = source.describe().await.unwrap();
@@ -80,7 +81,13 @@ async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_an
         let counters = records
             .iter()
             .map(|record| {
-                let exported = ExportedRecord::new(&original, &capture, record.clone()).unwrap();
+                let exported = ExportedRecord::new_in(
+                    &original,
+                    &capture,
+                    record.clone(),
+                    roster.require(&original.target.engine()).unwrap(),
+                )
+                .unwrap();
                 let TelemetryRecord::WaitCounter(row) = exported.record else { panic!() };
                 assert_eq!(row.scope, MeasurementScope::Server);
                 assert_eq!(row.reset, ResetMarker::Unknown);

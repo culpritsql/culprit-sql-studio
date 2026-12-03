@@ -30,7 +30,11 @@ enum CurrentModule {
 }
 
 pub(super) fn save_completed(directory: &Path, plans: &[String]) -> Result<()> {
-    let plans = plans.iter().map(|raw| DefinitionPayload::plan(raw, culprit_core::Engine::Mssql)).collect::<Vec<_>>();
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let plans = plans
+        .iter()
+        .map(|raw| DefinitionPayload::plan_in(raw, roster.require(&culprit_core::Engine::Mssql).unwrap().plan_policy()))
+        .collect::<Vec<_>>();
     save_cost_receipt(
         directory,
         "completed-execution-before-post-metadata",

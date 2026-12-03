@@ -9,6 +9,7 @@ use culprit_evidence::analytical::test_support::worker_starvation_basis;
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
 fn request_in_context(context: NativeReadContext) -> CollectionRequest {
+    let roster = culprit_core::builtin_roster();
     let shared = matches!(context.target, CollectionTarget::Shared(_));
     let (mut source, mut records) = worker_starvation_basis(shared);
     source.target = context.target.clone();
@@ -39,7 +40,9 @@ fn request_in_context(context: NativeReadContext) -> CollectionRequest {
     };
     assert!(source.partition_is_consistent());
     assert!(records[0].is_valid());
-    let original = ExportedRecord::new(&source, &capture, records[0].clone()).unwrap();
+    let original =
+        ExportedRecord::new_in(&source, &capture, records[0].clone(), roster.require(&source.target.engine()).unwrap())
+            .unwrap();
     let basis =
         DiagnosticEvidenceRef::from_export(&source, &culprit_core::telemetry::digest(b"worker-original"), &original, 0)
             .unwrap();

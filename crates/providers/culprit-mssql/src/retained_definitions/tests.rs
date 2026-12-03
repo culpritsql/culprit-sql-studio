@@ -133,6 +133,7 @@ fn retained_statement_prefix_requires_known_clear_encryption() {
 
 #[test]
 fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_without_borrowing_other_definitions() {
+    let roster = culprit_core::builtin_roster();
     let layout = Layout {
         maximum_bytes: 4096,
         maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,
@@ -153,8 +154,12 @@ fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_wi
     assert_eq!(plan.root.act_rows, Some(1000.0));
     assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(10000.0));
     assert!(plan.root.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insight =
-        culprit_plans::insights::insights(&plan).into_iter().find(|insight| insight.rule == "misestimate").unwrap();
+    let insight = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+    ))
+    .into_iter()
+    .find(|insight| insight.rule == "misestimate")
+    .unwrap();
     assert!(insight.detail.contains(&culprit_core::t!(
         "insight.relational_input.completed_input_counts",
         estimated = "100",

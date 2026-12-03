@@ -41,7 +41,8 @@ impl SourceFactory for Factory {
 }
 
 fn sql(database: &str, secondary_only: bool) -> String {
-    let database = Engine::Mssql.dialect().quote(database);
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let database = roster.require(&Engine::Mssql).unwrap().spec().dialect().quote(database);
     if secondary_only {
         format!("SELECT MAX(DATALENGTH(owner)) AS readable_secondary_only FROM {database}.dbo.culprit_ag_marker")
     } else {

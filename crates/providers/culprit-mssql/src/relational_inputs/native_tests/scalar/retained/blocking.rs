@@ -90,6 +90,7 @@ fn require_original_blocking(
     blocker: &NativeActivityIdentity,
     statement: &CachedStatementContext,
 ) {
+    let roster = culprit_core::builtin_roster();
     capture
         .with_activity_frame(|frame| {
             assert!(frame.read_complete() && frame.context().has_qualified_local_owner());
@@ -116,7 +117,11 @@ fn require_original_blocking(
             let [edge] = edges.as_slice() else { panic!("one recorded native lock owner") };
             assert_eq!(edge.owner.session().as_ref(), Some(blocker));
             assert!(edge.owner_observed);
-            let graph = culprit_core::blocking::analyze_activity(frame)?.unwrap();
+            let graph = culprit_core::blocking::analyze_activity_in(
+                frame,
+                roster.require(&frame.source().target.engine()).unwrap(),
+            )?
+            .unwrap();
             assert!(graph.chains.iter().any(|chain| {
                 chain.tree.owner.as_ref().and_then(ActivityWaitOwner::session).as_ref() == Some(blocker)
             }));
@@ -126,6 +131,7 @@ fn require_original_blocking(
 }
 
 async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
+    let roster = culprit_core::builtin_roster();
     let directory = crate::test_support::receipt_directory();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     eprintln!("owned scalar blocking phase=prime");
@@ -200,10 +206,12 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
         .unwrap();
     assert!(observed.detail.as_ref().unwrap().contains(&culprit_core::t!("core.plan_compare.scalar_reuse.limit")));
     assert!(
-        culprit_plans::insights::insights(&original.plan)
-            .iter()
-            .filter(|insight| insight.rule == "parameter-context")
-            .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
+        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&original.plan, &roster).unwrap()
+        ))
+        .iter()
+        .filter(|insight| insight.rule == "parameter-context")
+        .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
     );
     // The record itself, native edge and completed access work survive both original actors disappearing.
     batch(&mut probe.application, "DROP PROCEDURE dbo.scalar_probe").await;

@@ -16,13 +16,17 @@ fn input_counts() -> String {
 }
 
 fn assert_incomplete(plan: &Plan) {
-    let observed = culprit_plans::insights::insights(plan);
+    let roster = culprit_core::builtin_roster();
+    let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+    ));
     assert!(observed.iter().all(|insight| !insight.detail.contains(&input_counts())));
     assert!(observed.iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
 }
 
 #[test]
 fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflating_join_output() {
+    let roster = culprit_core::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let plan = parse(SQL, &native_hash(), Some(&read));
     assert_eq!(plan.root.facts().hash_build_input, Some(1));
@@ -33,10 +37,12 @@ fn original_native_inner_hash_build_binds_full_tvp_consumption_without_conflatin
     assert_eq!(plan.root.children[0].facts().access_rows.unwrap().actual_total, Some(20_000.0));
     assert_eq!(plan.root.children[0].act_rows, Some(10_000.0));
     assert_eq!(plan.root.act_rows, Some(100.0));
-    let concern = culprit_plans::insights::insights(&plan)
-        .into_iter()
-        .find(|insight| insight.nodes == vec![1] && insight.rule == "misestimate")
-        .unwrap();
+    let concern = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+    ))
+    .into_iter()
+    .find(|insight| insight.nodes == vec![1] && insight.rule == "misestimate")
+    .unwrap();
     assert!(concern.detail.contains(&input_counts()));
     assert!(concern.detail.contains(&culprit_core::t!("insight.relational_input.root_output", actual = "100")));
     assert!(concern.fix.ends_with(&culprit_core::t!("insight.misestimate.fix.tvp", table = "@Rows")));
@@ -60,6 +66,7 @@ fn a_completed_native_tvp_probe_is_still_only_access_evidence() {
 
 #[test]
 fn native_hash_role_refuses_other_algorithms_logical_semantics_adaptation_and_ambiguous_inputs() {
+    let roster = culprit_core::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let native = native_hash();
     for (case, xml) in [
@@ -86,7 +93,7 @@ fn native_hash_role_refuses_other_algorithms_logical_semantics_adaptation_and_am
         let plan = parse(SQL, &xml, Some(&read));
         assert!(plan.root.facts().hash_build_input.is_none(), "{case}");
         if matches!(case, "duplicate-id" | "missing-id") {
-            let observed = culprit_plans::insights::insights(&plan);
+            let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()));
             assert!(observed.iter().all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
             assert!(observed.iter().all(|insight| insight.fix_sql.is_none()));
         } else {
@@ -131,6 +138,7 @@ fn original_module_namespace_and_native_access_identity_remain_required_for_hash
 
 #[test]
 fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_current_schema_authority() {
+    let roster = culprit_core::builtin_roster();
     use culprit_core::telemetry::*;
     for retained in [false, true] {
         let raw = native_hash();
@@ -162,7 +170,9 @@ fn original_hash_build_role_replays_from_cached_and_retained_payloads_without_cu
         };
         assert_eq!(plan.root.facts().hash_build_input, Some(1));
         assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-        let observed = culprit_plans::insights::insights(&plan);
+        let observed = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ));
         assert_eq!(observed.iter().any(|insight| insight.detail.contains(&input_counts())), retained);
     }
 }

@@ -51,6 +51,7 @@ async fn retained_event_reads_are_measured_with_large_unrelated_event_history() 
 #[tokio::test]
 #[ignore = "requires nonce-owned disposable SQL Server and private native receipts; shared history has no database membership proof"]
 async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     owned_fixture::run("native-deadlock-parser-parity", true, |fixture| {
         Box::pin(async move {
             let until = fixture.native_time().await?;
@@ -114,7 +115,7 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
                 resources: graph.resources.clone(),
                 pattern: graph.pattern,
             };
-            exported.redact(Engine::Mssql);
+            exported.redact_for_grammar(roster.require(&Engine::Mssql).unwrap().grammar());
             assert!(exported.is_valid());
             assert!(exported.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
             assert_eq!(interactive.scope, Some(MeasurementScope::Server));

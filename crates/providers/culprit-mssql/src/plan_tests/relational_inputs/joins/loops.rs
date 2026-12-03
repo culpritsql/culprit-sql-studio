@@ -15,7 +15,12 @@ fn loop_xml() -> String {
 }
 
 fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
-    culprit_plans::insights::insights(plan).into_iter().find(|insight| insight.rule == "nested-loops")
+    let roster = culprit_core::builtin_roster();
+    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+    ))
+    .into_iter()
+    .find(|insight| insight.rule == "nested-loops")
 }
 
 fn wrapped_loop_xml() -> String {

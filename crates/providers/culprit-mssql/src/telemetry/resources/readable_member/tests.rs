@@ -78,6 +78,7 @@ async fn page(source: &mut ResourceSource<FakeRead>) -> Result<Vec<TelemetryReco
 }
 #[tokio::test]
 async fn each_native_readonly_role_retains_history_without_rebinding_its_samples_to_the_current_member() {
+    let roster = culprit_core::builtin_roster();
     for role in [1, 2, 3] {
         let mut source = scripted_source(replies(role));
         let description = source.describe().await.unwrap();
@@ -114,10 +115,11 @@ async fn each_native_readonly_role_retains_history_without_rebinding_its_samples
                 .unwrap();
             assert_eq!(cpu.value, Some(0.0));
             assert_eq!(cpu.limit_basis, ResourceLimitBasis::DatabaseLimit);
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &description,
                 &CaptureIdentity { observation_id: "readable-history-scripted".into(), revision: None },
                 record,
+                roster.require(&description.target.engine()).unwrap(),
             )
             .unwrap();
         }

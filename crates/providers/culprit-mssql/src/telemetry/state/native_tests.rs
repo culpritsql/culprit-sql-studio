@@ -52,6 +52,7 @@ async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
 #[tokio::test]
 #[ignore = "requires the owned loopback SQL Server provider fixture"]
 async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_scheduler_facts() {
+    let roster = culprit_core::builtin_roster();
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let master = provider(fixture.port, "master", fixture.password().expose_secret());
     let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
@@ -132,7 +133,13 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
         };
         records += page.len();
         for record in page {
-            let row = ExportedRecord::new(&description, &capture, record).unwrap();
+            let row = ExportedRecord::new_in(
+                &description,
+                &capture,
+                record,
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap();
             if let TelemetryRecord::Operational(culprit_core::Observation { source, body: fact, .. }) = row.record {
                 match fact {
                     culprit_core::ObservationBody::CounterSet(set) => {

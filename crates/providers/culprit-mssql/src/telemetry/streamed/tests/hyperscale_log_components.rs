@@ -33,6 +33,7 @@ async fn drain(source: &mut StreamedSnapshot<HyperscaleLogComponents, StreamingR
 }
 #[tokio::test]
 async fn one_native_stream_preserves_exact_components_and_full_eight_query_roster_before_quiet_close() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(layout_row());
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);
@@ -56,7 +57,15 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
     assert!(point.role_desc.is_none());
     assert!(point.last_reported_time_without_offset.is_none());
     let capture = CaptureIdentity { observation_id: "held-native-hs-log-components".into(), revision: None };
-    assert!(ExportedRecord::new(&completed, &capture, rows[0].clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &completed,
+            &capture,
+            rows[0].clone(),
+            roster.require(&completed.target.engine()).unwrap()
+        )
+        .is_ok()
+    );
     let calls = &source.inner.reader().io.native.calls;
     assert_eq!(calls.iter().filter(|call| call.sql.contains("supported_columns")).count(), 2);
     assert_eq!(calls.iter().filter(|call| call.sql.contains("FROM sys.dm_hs_database_log_rate(")).count(), 1);
@@ -82,6 +91,7 @@ async fn final_schema_permission_and_profile_changes_withhold_success_without_na
 }
 
 fn log_rate_request() -> CollectionRequest {
+    let roster = culprit_core::builtin_roster();
     let original = crate::activity::memory::focus::tests::original_focus();
     let mut actor = original.original;
     actor.wait = Some(ActivityWait {
@@ -110,7 +120,7 @@ fn log_rate_request() -> CollectionRequest {
             coverage: StateSourceCoverage::observed(original.source, 1, true),
         }),
     };
-    let row = ExportedRecord::new(
+    let row = ExportedRecord::new_in(
         &source,
         &CaptureIdentity {
             observation_id: "controlled-native-log-rate-wait".into(),
@@ -121,6 +131,7 @@ fn log_rate_request() -> CollectionRequest {
             }),
         },
         TelemetryRecord::Activity(Box::new(actor.clone())),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled original log-rate manifest"), &row, 0)

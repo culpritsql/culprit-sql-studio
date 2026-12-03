@@ -488,7 +488,8 @@ impl Drop for Fixture {
 
 #[cfg(test)]
 fn other_target_gate_statement(database: &str) -> String {
-    let database = Engine::Mssql.dialect().quote(database);
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let database = roster.require(&Engine::Mssql).unwrap().spec().dialect().quote(database);
     format!(
         "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT id FROM {database}.dbo.page_fixture_split WITH(UPDLOCK,HOLDLOCK,ROWLOCK) WHERE id=1;"
     )

@@ -87,6 +87,7 @@ async fn drain(source: &mut Source<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknown_membership_completes() {
+    let roster = culprit_core::builtin_roster();
     for edition in [3, 8] {
         let native_runtime = [7, 9].map(|group| {
             replace(&identified_runtime(group, 1_000 + group), &[("count_executions", Val::Int(9_007_199_254_740_993))])
@@ -108,8 +109,13 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
         assert_eq!(history.population_binding, QueryHistoryPopulationBinding::Unknown);
         let records = drain(&mut source).await;
         let capture = CaptureIdentity { observation_id: "boxed-original-source".into(), revision: None };
-        let exported =
-            records.into_iter().map(|row| ExportedRecord::new(&original, &capture, row).unwrap()).collect::<Vec<_>>();
+        let exported = records
+            .into_iter()
+            .map(|row| {
+                ExportedRecord::new_in(&original, &capture, row, roster.require(&original.target.engine()).unwrap())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
         let completion = source.finish().await.unwrap();
         assert_eq!(
             source.query_count(),
@@ -137,7 +143,13 @@ async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknow
         assert_eq!(completed.target, original.target);
         assert_eq!(completed.partition, original.partition);
         for original in &exported {
-            let replay = ExportedRecord::new(&completed, &capture, original.record.clone()).unwrap();
+            let replay = ExportedRecord::new_in(
+                &completed,
+                &capture,
+                original.record.clone(),
+                roster.require(&completed.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(&replay, original, "completion does not rewrite or re-export original record bytes");
             assert_eq!(replay.payload_sha256().unwrap(), original.payload_sha256().unwrap());
         }
@@ -322,6 +334,7 @@ async fn a_native_group_roster_larger_than_the_existing_header_bound_withholds_c
 
 #[tokio::test]
 async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_same_definition_namespace() {
+    let roster = culprit_core::builtin_roster();
     for edition in [3, 8] {
         let runtime = replace(&identified_runtime(7, 1000), &[("replica_group_id", Val::Null)]);
         let wait = replace(&identified_wait(7, 37), &[("replica_group_id", Val::Null)]);
@@ -353,8 +366,19 @@ async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_
         );
         let capture = CaptureIdentity { observation_id: "native-unpartitioned-history".into(), revision: None };
         for row in records {
-            let first = ExportedRecord::new(&original, &capture, row).unwrap();
-            assert_eq!(first, ExportedRecord::new(&final_source, &capture, first.record.clone()).unwrap());
+            let first =
+                ExportedRecord::new_in(&original, &capture, row, roster.require(&original.target.engine()).unwrap())
+                    .unwrap();
+            assert_eq!(
+                first,
+                ExportedRecord::new_in(
+                    &final_source,
+                    &capture,
+                    first.record.clone(),
+                    roster.require(&final_source.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
         }
         assert_eq!(source.query_count(), 24);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -405,6 +429,7 @@ fn with_read_mode(mut replies: Vec<ReadResult<Vec<Rec>>>, mode: &str) -> Vec<Rea
 
 #[tokio::test]
 async fn readonly_local_profiles_preserve_historical_populations_without_claiming_the_current_member_executed_them() {
+    let roster = culprit_core::builtin_roster();
     for edition in [3, 8] {
         for (mode, capture) in [("READ_ONLY", "false"), ("READ_CAPTURE_SECONDARY", "true")] {
             let replies = with_read_mode(
@@ -430,9 +455,21 @@ async fn readonly_local_profiles_preserve_historical_populations_without_claimin
             assert_eq!(history.dimensions["replica_group_id"], ["7"]);
             let capture = CaptureIdentity { observation_id: "scripted-readonly-history".into(), revision: None };
             for row in records {
-                let original_row = ExportedRecord::new(&original, &capture, row).unwrap();
+                let original_row = ExportedRecord::new_in(
+                    &original,
+                    &capture,
+                    row,
+                    roster.require(&original.target.engine()).unwrap(),
+                )
+                .unwrap();
                 assert_eq!(
-                    ExportedRecord::new(&completed, &capture, original_row.record.clone()).unwrap(),
+                    ExportedRecord::new_in(
+                        &completed,
+                        &capture,
+                        original_row.record.clone(),
+                        roster.require(&completed.target.engine()).unwrap()
+                    )
+                    .unwrap(),
                     original_row
                 );
             }

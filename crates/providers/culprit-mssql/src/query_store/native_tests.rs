@@ -509,6 +509,7 @@ async fn interrupted_owned_read_cannot_be_replaced_before_the_old_task_is_settle
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
 async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
     let mut observer =
@@ -532,7 +533,12 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         .unwrap();
         let [row] = rows.as_slice() else { panic!("one owned setup session") };
         let sql = row.string("sent_sql");
-        let comments = culprit_core::sql::block_comments(&sql, culprit_core::Engine::Mssql).unwrap().unwrap();
+        let comments = culprit_core::sql::block_comments_for_grammar(
+            &sql,
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        )
+        .unwrap()
+        .unwrap();
         assert!(
             comments.contains(&crate::statement_origin::OWN_QUERY_MARKER),
             "the server received untagged session setup"

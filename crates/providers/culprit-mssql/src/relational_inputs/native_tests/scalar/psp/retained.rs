@@ -70,6 +70,7 @@ impl SavedVariants {
         saved
     }
     fn explain(&self) {
+        let roster = culprit_core::builtin_roster();
         for original in &self.selected {
             let plan = super::super::retained::explain(&self.capture, original.position, &original.identity);
             assert_eq!(
@@ -92,12 +93,14 @@ impl SavedVariants {
             assert_eq!(super::identity::variant_id(xml), Some(original.variant));
             assert!(plan.facts().parameter_context.as_ref().is_some_and(|context| context.is_valid()));
             assert!(
-                culprit_plans::insights::insights(&plan)
-                    .iter()
-                    .filter(|insight| insight.rule == "parameter-context")
-                    .all(|insight| insight.severity == culprit_core::Severity::Low
-                        && insight.impact == 0.0
-                        && insight.fix_sql.is_none())
+                culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+                ))
+                .iter()
+                .filter(|insight| insight.rule == "parameter-context")
+                .all(|insight| insight.severity == culprit_core::Severity::Low
+                    && insight.impact == 0.0
+                    && insight.fix_sql.is_none())
             );
         }
     }

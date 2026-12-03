@@ -41,6 +41,7 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
 }
 
 async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDescription) -> ExecutionGrantObservation {
+    let roster = culprit_core::builtin_roster();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
@@ -48,10 +49,11 @@ async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDesc
     };
     assert_eq!(records.len(), 1);
     assert!(next_cursor.is_none());
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         description,
         &CaptureIdentity { observation_id: "memory-native-profile".into(), revision: None },
         records.into_iter().next().unwrap(),
+        roster.require(&description.target.engine()).unwrap(),
     )
     .unwrap();
     let TelemetryRecord::Operational(culprit_core::Observation {

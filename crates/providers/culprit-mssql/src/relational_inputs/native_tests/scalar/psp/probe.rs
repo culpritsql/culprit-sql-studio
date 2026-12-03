@@ -72,6 +72,7 @@ impl<'a> Probe<'a> {
         routing: RoutingExpectation,
         original: Option<&CachedStatementContext>,
     ) -> Run {
+        let roster = culprit_core::builtin_roster();
         // Keep application capture, exact binding and metadata close inside the same owned phase.
         Box::pin(async {
             active(self.cancellation);
@@ -135,7 +136,8 @@ impl<'a> Probe<'a> {
                     skew::expected_result(bucket),
                     "neither routing nor intervention may change query semantics"
                 );
-                let plan = culprit_plans::redact_plan(&plan);
+                let plan =
+                    culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap());
                 Run {
                     recorded: Box::new(super::super::probe::RecordedRun {
                         plan,

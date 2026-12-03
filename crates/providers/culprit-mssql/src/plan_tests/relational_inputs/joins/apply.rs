@@ -15,6 +15,7 @@ fn kind(plan: &Plan) -> Kind {
 
 #[test]
 fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_new_advice() {
+    let roster = culprit_core::builtin_roster();
     let xml = native(SQL, ROWS, "");
     let plan = parse(SQL, &xml, None);
     assert_eq!(kind(&plan), Kind::TableValuedParameter);
@@ -25,10 +26,15 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
     assert_eq!(plan.root.act_rows, Some(10_000.0));
     let direct = "SELECT r.id FROM @Rows AS r";
     let direct = parse(direct, &native(direct, ROWS, ""), None);
-    let insights = culprit_plans::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+    ));
     assert_eq!(
         serde_json::to_value(&insights).unwrap(),
-        serde_json::to_value(culprit_plans::insights::insights(&direct)).unwrap()
+        serde_json::to_value(culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&direct, &roster).unwrap()
+        )))
+        .unwrap()
     );
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert!(concern.fix_sql.is_none());
@@ -39,9 +45,11 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
     let healthy = parse(SQL, &healthy, None);
     assert_eq!(kind(&healthy), Kind::TableValuedParameter);
     assert!(
-        culprit_plans::insights::insights(&healthy)
-            .iter()
-            .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
+        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&healthy, &roster).unwrap()
+        ))
+        .iter()
+        .all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access"))
     );
     assert_eq!(
         kind(&culprit_plans::mssql::parse(&xml).unwrap()),
@@ -52,6 +60,7 @@ fn a_closed_apply_uses_the_original_tvp_alias_and_measured_population_without_ne
 
 #[test]
 fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_to_tvps() {
+    let roster = culprit_core::builtin_roster();
     let sql = SQL.replace("@Rows", "@Local");
     let object = ROWS.replace("[@Rows]", "[@Local]");
     for (declaration, expected) in [
@@ -64,7 +73,9 @@ fn direct_projection_never_promotes_local_scalar_typed_local_or_unknown_inputs_t
         assert_eq!(kind(&plan), expected, "{declaration}");
         assert_eq!(plan.root.facts().table_alias.as_deref(), Some("r"));
         assert_eq!(plan.root.facts().access_rows.unwrap().actual_total, Some(20_000.0));
-        let insights = culprit_plans::insights::insights(&plan);
+        let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ));
         assert!(insights.iter().all(|insight| insight.fix_sql.is_none()));
     }
 }

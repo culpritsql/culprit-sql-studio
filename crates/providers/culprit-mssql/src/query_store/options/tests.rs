@@ -74,6 +74,7 @@ fn public_optional_cohorts_are_independently_visible_and_absence_is_typed_null()
 
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let ordinary = query("", "");
     let native_flags = Rec::of(&[("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))]);
     for waits in [false, true] {
@@ -83,7 +84,12 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
             let provenance = crate::statement_origin::read(&native_flags, Some(&inner));
             assert_eq!(provenance.origin, StatementOrigin::CulpritMonitoring);
             assert!(provenance.template_id.is_some());
-            let comments = culprit_core::sql::block_comments(&inner, Engine::Mssql).unwrap().unwrap();
+            let comments = culprit_core::sql::block_comments_for_grammar(
+                &inner,
+                roster.require(&Engine::Mssql).unwrap().grammar(),
+            )
+            .unwrap()
+            .unwrap();
             assert!(comments.contains(&crate::statement_origin::MONITORING_QUERY_MARKER));
         }
     }

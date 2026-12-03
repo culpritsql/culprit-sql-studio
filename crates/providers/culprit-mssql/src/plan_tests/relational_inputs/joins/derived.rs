@@ -4,6 +4,7 @@ pub(super) const SQL: &str = "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d J
 
 #[test]
 fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace() {
+    let roster = culprit_core::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(SQL, &xml, Some(&read));
@@ -12,7 +13,9 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
     assert_eq!(input.facts().table_alias.as_deref(), Some("r"));
     assert_eq!(input.facts().relational_input.unwrap().provenance, Provenance::NativeParameterMetadata);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20000.0));
-    let insights = culprit_plans::insights::insights(&plan);
+    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+    ));
     let concern = insights.iter().find(|insight| insight.rule == "misestimate").unwrap();
     assert_eq!(
         concern.fix,
@@ -43,7 +46,13 @@ fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace()
         .replace("ActualRowsRead=\"20000\"", "ActualRowsRead=\"100\"");
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
-    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(
+        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+        ))
+        .iter()
+        .any(|insight| insight.rule == "misestimate")
+    );
 }
 
 #[test]

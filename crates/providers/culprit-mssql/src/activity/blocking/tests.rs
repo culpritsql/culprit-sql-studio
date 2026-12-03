@@ -63,6 +63,7 @@ pub(crate) fn unconfirmed_reader(
     owner
 }
 pub(crate) async fn focus() -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let mut values = bound();
     values.push(Ok(vec![waiter(), owner()]));
     values.extend(bound());
@@ -79,7 +80,13 @@ pub(crate) async fn focus() -> ActivityRequestFocus {
             sequence: "1".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, TelemetryRecord::from(current.clone())).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::from(current.clone()),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original native lock manifest"), &row, 0).unwrap();
     ActivityRequestFocus {

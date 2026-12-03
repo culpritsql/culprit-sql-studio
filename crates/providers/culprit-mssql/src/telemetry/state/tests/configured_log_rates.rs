@@ -16,6 +16,7 @@ fn configured_identity() -> Rec {
 
 #[tokio::test]
 async fn governance_configuration_is_a_separate_point_in_the_existing_identity_query_and_close_owner() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source_initial(true, false, configured_identity(), identity());
     let description = source.describe().await.unwrap();
     let header = description.observation.snapshot().unwrap();
@@ -40,8 +41,13 @@ async fn governance_configuration_is_a_separate_point_in_the_existing_identity_q
     }
     assert_eq!(points.len(), 12);
     let capture = CaptureIdentity { observation_id: "current-native-governance".into(), revision: None };
-    let exported =
-        points.into_iter().map(|row| ExportedRecord::new(&description, &capture, row).unwrap()).collect::<Vec<_>>();
+    let exported = points
+        .into_iter()
+        .map(|row| {
+            ExportedRecord::new_in(&description, &capture, row, roster.require(&description.target.engine()).unwrap())
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
     let point = exported
         .iter()
         .find_map(|row| match &row.record {

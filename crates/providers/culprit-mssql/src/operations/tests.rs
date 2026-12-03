@@ -127,7 +127,11 @@ async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot
 
 #[tokio::test]
 async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_events_between_scans() {
-    let check = culprit_checks::all().into_iter().find(|check| check.info().id == "operational-errors").unwrap();
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let check = culprit_checks::all()
+        .into_iter()
+        .find(|check| check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "operational-errors")
+        .unwrap();
     // A status edit can grow the active subset without adding a row; deletion can shrink either population.
     for ((old_active, old_retained), (active, retained)) in
         [((1, 3), (3, 3)), ((3, 3), (1, 3)), ((1, 3), (20, 22)), ((0, 5), (0, 1)), ((2, 4), (2, 4))]
@@ -140,8 +144,24 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
         assert_eq!(serde_json::to_value(culprit_core::facts::mssql::suspect_pages(&current)).unwrap(), original);
         assert!((previous.counters().next().is_none()));
         assert!((current.counters().next().is_none()));
-        assert!(check.run(&previous).is_empty());
-        assert!(check.run(&current).is_empty());
+        assert!(
+            check
+                .run_in(
+                    &previous,
+                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::check::CheckEngines::Admitted(&roster).plans()
+                )
+                .is_empty()
+        );
+        assert!(
+            check
+                .run_in(
+                    &current,
+                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::check::CheckEngines::Admitted(&roster).plans()
+                )
+                .is_empty()
+        );
         let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
         assert_eq!(report.active_rows.as_deref(), Some(active.to_string().as_str()));
         assert_eq!(report.retained_rows.as_deref(), Some(retained.to_string().as_str()));

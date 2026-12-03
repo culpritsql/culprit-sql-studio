@@ -21,6 +21,7 @@ pub(crate) fn waiter_row() -> Rec {
     )
 }
 pub(crate) fn focus() -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let mut focus = original_focus();
     focus.original = super::super::rows::record(&waiter_row()).unwrap().unwrap().facts;
     focus.statement_identity = focus.original.statement_identity.clone().unwrap();
@@ -42,8 +43,13 @@ pub(crate) fn focus() -> ActivityRequestFocus {
             coverage: StateSourceCoverage::observed(focus.source.clone(), 1, true),
         }),
     };
-    let row =
-        ExportedRecord::new(&source, &focus.parent.capture, TelemetryRecord::from(focus.original.clone())).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &focus.parent.capture,
+        TelemetryRecord::from(focus.original.clone()),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     focus.parent = DiagnosticEvidenceRef::from_export(&source, &focus.parent.manifest_sha256, &row, 0).unwrap();
     focus
 }

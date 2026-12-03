@@ -91,6 +91,7 @@ async fn drain(source: &mut ReplicationSource<FakeRead>) -> Vec<TelemetryRecord>
 
 #[tokio::test]
 async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_with_exact_scope_and_receipts() {
+    let roster = culprit_core::builtin_roster();
     for edition in [3, 8] {
         let hadr = if edition == 8 { Val::Null } else { Val::Int(1) };
         let mut data = vec![Ok(vec![layout(hadr, 1)]), Ok(vec![primary(), availability()])];
@@ -110,7 +111,13 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
         let rows = drain(&mut source).await;
         let capture = CaptureIdentity { observation_id: "controlled-replication".into(), revision: None };
         for row in &rows {
-            let exported = ExportedRecord::new(&description, &capture, row.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &description,
+                &capture,
+                row.clone(),
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert!(exported.record_id.is_some());
         }
         let TelemetryRecord::Replication(remote) = &rows[1] else { panic!() };
@@ -131,6 +138,7 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
 
 #[tokio::test]
 async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or_primary_role_fabrication() {
+    let roster = culprit_core::builtin_roster();
     let secondary =
         replace(&geo(), &[("role", Val::Int(1)), ("lag_seconds", Val::Null), ("last_replication_at", Val::Null)]);
     let mut source = source(5, vec![Ok(vec![secondary])]);
@@ -150,7 +158,15 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
     let mut wrong_source = rows[0].clone();
     let TelemetryRecord::Replication(row) = &mut wrong_source else { panic!() };
     row.source = "another-native-family".into();
-    assert!(ExportedRecord::new(&description, &capture, wrong_source).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &description,
+            &capture,
+            wrong_source,
+            roster.require(&description.target.engine()).unwrap()
+        )
+        .is_err()
+    );
     let mut wrong_dataset = description.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -162,7 +178,15 @@ async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or
         panic!()
     };
     snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::WaitCounters);
-    assert!(ExportedRecord::new(&wrong_dataset, &capture, rows[0].clone()).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &wrong_dataset,
+            &capture,
+            rows[0].clone(),
+            roster.require(&wrong_dataset.target.engine()).unwrap()
+        )
+        .is_err()
+    );
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 7);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

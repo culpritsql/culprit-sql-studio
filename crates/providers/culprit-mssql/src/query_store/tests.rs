@@ -174,6 +174,7 @@ pub(crate) fn variant_definition_row(sql: &str) -> Rec {
 }
 #[tokio::test]
 async fn definitions_read_complete_bounded_native_text_and_keep_private_literals_until_export() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     let sql = "SELECT N'private-definition-canary'";
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64))])]),
@@ -182,7 +183,10 @@ async fn definitions_read_complete_bounded_native_text_and_keep_private_literals
     let definition = reader.definitions(&["3".into()], definitions::Kind::Query, 1024).await.unwrap().remove(0);
     assert_eq!(definition.payload.text(), Some(sql));
     assert_eq!(definition.query.unwrap().query_id, "3");
-    let redacted = DefinitionPayload::sql(definition.payload.text().unwrap(), culprit_core::Engine::Mssql);
+    let redacted = DefinitionPayload::sql_with_grammar(
+        definition.payload.text().unwrap(),
+        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     let DefinitionPayload::Available { text, .. } = redacted else { panic!("safe SQL") };
     assert!(!text.contains("private-definition-canary"));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

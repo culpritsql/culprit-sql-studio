@@ -19,6 +19,7 @@ impl SourceFactory for Factory {
 }
 #[tokio::test]
 async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_native_recollection() {
+    let roster = culprit_core::builtin_roster();
     let (_directory, outbox, manifest, factory) = capture_source(scripted_source(replies(), 22)).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 21);
@@ -68,7 +69,9 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert!(storage.entries[0].fields.iter().any(|field| field.key == "user_bytes" && field.value.is_some()));
     assert!(storage.entries[0].fields.iter().any(|field| field.key == "internal_bytes" && field.value.is_some()));
     assert!(storage.entries[0].fields.iter().any(|field| field.key == "version_bytes" && field.value.is_some()));
-    let public = culprit_core::redact::redact_snapshot(&scan);
+    let public =
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&scan, &roster).unwrap())
+            .unwrap();
     assert!(culprit_core::facts::mssql::memory_clerks(&public).is_none());
     assert!(!serde_json::to_string(&public).unwrap().contains(PHYSICAL));
     assert!(factory.0.lock().unwrap().is_none()); // no reopened native source for any consumer.

@@ -293,6 +293,7 @@ mod tests {
 
     #[test]
     fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
+        let roster = culprit_core::builtin_roster();
         let row = retained_row();
         assert_eq!(row.executions, "9007199254740993");
         assert!(row.last_start_without_offset.is_some());
@@ -306,7 +307,12 @@ mod tests {
         assert!(plan.facts().last_run_at.is_none());
         assert!(!plan.props.contains_key("LastRunAt"));
         assert!(!plan.props.contains_key("CachedExecutions"));
-        assert!(culprit_core::actual_summary(&plan).unwrap().last_run_at.is_none());
+        assert!(
+            culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
+                .unwrap()
+                .last_run_at
+                .is_none()
+        );
     }
 
     #[test]
@@ -345,6 +351,7 @@ mod tests {
 
     #[test]
     fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_measured_fallbacks() {
+        let roster = culprit_core::builtin_roster();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();
@@ -357,7 +364,9 @@ mod tests {
         plan.props.insert("ElapsedMs".into(), "0".into());
         plan.props.insert("CpuMs".into(), "0".into());
         mssql::clear_unrecorded_times(&mut plan);
-        let actual = culprit_core::actual_summary(&plan).unwrap();
+        let actual =
+            culprit_core::actual::actual_summary_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())
+                .unwrap();
         assert_eq!((actual.elapsed_ms, actual.cpu_ms), (Some(10.0), Some(2.0)));
         plan.facts_mut().elapsed_ms = Some(8.0);
         plan.facts_mut().cpu_ms = Some(3.0);

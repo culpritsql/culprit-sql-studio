@@ -18,6 +18,7 @@ fn framed(row: &Rec) -> Rec {
 }
 
 pub(crate) fn assert_row_contract(context: &NativeReadContext, values: &[SettingObservation], name: &str) {
+    let roster = culprit_core::builtin_roster();
     let description = CollectionDescription {
         source: "settings-state".into(),
         target: context.target.clone(),
@@ -37,7 +38,13 @@ pub(crate) fn assert_row_contract(context: &NativeReadContext, values: &[Setting
     assert!(description.target.database().unwrap().incarnation.is_none());
     let capture = CaptureIdentity { observation_id: name.into(), revision: None };
     for value in values {
-        let original = ExportedRecord::new(&description, &capture, TelemetryRecord::Setting(value.clone())).unwrap();
+        let original = ExportedRecord::new_in(
+            &description,
+            &capture,
+            TelemetryRecord::Setting(value.clone()),
+            roster.require(&description.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&original).unwrap()).unwrap(),
             original

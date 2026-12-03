@@ -126,6 +126,7 @@ async fn drain(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 
 #[tokio::test]
 async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exact_distinct_scopes() {
+    let roster = culprit_core::builtin_roster();
     let mut source = settings_source(replies(), &request());
     let description = source.describe().await.unwrap();
     let context = NativeReadContext::from_snapshot(&description).unwrap();
@@ -171,7 +172,9 @@ async fn boxed_settings_reuse_four_native_families_with_local_authority_and_exac
     );
     let capture = CaptureIdentity { observation_id: "local-settings".into(), revision: None };
     for row in rows {
-        let original = ExportedRecord::new(&description, &capture, row).unwrap();
+        let original =
+            ExportedRecord::new_in(&description, &capture, row, roster.require(&description.target.engine()).unwrap())
+                .unwrap();
         assert_eq!(
             serde_json::from_str::<ExportedRecord>(&serde_json::to_string(&original).unwrap()).unwrap(),
             original

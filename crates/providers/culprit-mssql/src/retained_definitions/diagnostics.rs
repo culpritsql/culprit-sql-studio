@@ -20,6 +20,8 @@ fn summary(
     definition: Option<&MssqlRetainedPlanDefinition>,
     error: &Error,
 ) -> Value {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let context = cached_statements::context(row).ok();
     let raw_text = crate::read::optional_text(row, "text_prefix").ok().flatten();
     let statement = context.as_ref().and_then(|context| {
@@ -71,18 +73,15 @@ fn summary(
             "has_parameter_proof": value.parameter_context_proof.is_some(),
             "statement_available": value.statement.payload.is_available(),
             "plan_available": value.batch_plan.payload.is_available(),
-            "statement_redaction_stable": payload_stable(&value.statement.payload, DefinitionPayload::sql),
-            "plan_redaction_stable": payload_stable(&value.batch_plan.payload, DefinitionPayload::plan),
+            "statement_redaction_stable": payload_stable(&value.statement.payload, |text| DefinitionPayload::sql_with_grammar(text, owner.grammar())),
+            "plan_redaction_stable": payload_stable(&value.batch_plan.payload, |text| DefinitionPayload::plan_in(text, owner.plan_policy())),
         })),
     })
 }
 
-fn payload_stable(
-    payload: &DefinitionPayload,
-    redact: fn(&str, culprit_core::Engine) -> DefinitionPayload,
-) -> Option<bool> {
+fn payload_stable(payload: &DefinitionPayload, redact: impl FnOnce(&str) -> DefinitionPayload) -> Option<bool> {
     match payload {
-        DefinitionPayload::Available { text, .. } => Some(&redact(text, culprit_core::Engine::Mssql) == payload),
+        DefinitionPayload::Available { text, .. } => Some(&redact(text) == payload),
         DefinitionPayload::Unavailable { .. } => None,
     }
 }

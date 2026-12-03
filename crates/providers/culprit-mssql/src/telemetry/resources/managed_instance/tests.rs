@@ -114,6 +114,7 @@ async fn drain(source: &mut ManagedInstanceResourceSource<ObservedRead>) -> Vec<
 }
 #[tokio::test]
 async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final_verification() {
+    let roster = culprit_core::builtin_roster();
     let mut request = request();
     request.budget.page_rows = 1;
     let reader = ObservedRead::new(replies(vec![first(), frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z")]));
@@ -132,7 +133,8 @@ async fn frozen_pages_keep_the_original_history_and_one_reader_until_exact_final
     assert_eq!(source.query_count(), 4, "frozen paging sends no more history queries");
     let capture = CaptureIdentity { observation_id: "mi-native-source".into(), revision: None };
     for record in records {
-        ExportedRecord::new(&description, &capture, record).unwrap();
+        ExportedRecord::new_in(&description, &capture, record, roster.require(&description.target.engine()).unwrap())
+            .unwrap();
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 6);

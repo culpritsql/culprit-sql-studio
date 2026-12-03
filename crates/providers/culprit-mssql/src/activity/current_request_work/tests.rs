@@ -77,6 +77,7 @@ pub(crate) async fn focus_for_statement(
     focus_for_original(writable, Some((statement, text))).await
 }
 async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, &str)>) -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let mut reader =
         io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
@@ -99,7 +100,8 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
     if let Some((identity, text)) = statement {
         focus.statement_identity = identity.clone();
         focus.original.statement_identity = Some(identity.clone());
-        focus.original.statement = DefinitionPayload::sql(text, Engine::Mssql);
+        focus.original.statement =
+            DefinitionPayload::sql_with_grammar(text, roster.require(&Engine::Mssql).unwrap().grammar());
     }
     let parent = CollectionDescription {
         target: focus.target.clone(),
@@ -127,8 +129,13 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
             sequence: "1".into(),
         }),
     };
-    let row =
-        ExportedRecord::new(&parent, &capture, TelemetryRecord::Activity(Box::new(focus.original.clone()))).unwrap();
+    let row = ExportedRecord::new_in(
+        &parent,
+        &capture,
+        TelemetryRecord::Activity(Box::new(focus.original.clone())),
+        roster.require(&parent.target.engine()).unwrap(),
+    )
+    .unwrap();
     focus.parent =
         DiagnosticEvidenceRef::from_export(&parent, &digest(b"controlled-native-current-manifest"), &row, 0).unwrap();
     assert!(focus.matches_parent(&parent, &focus.original, &focus.parent));

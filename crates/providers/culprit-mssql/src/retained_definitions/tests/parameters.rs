@@ -38,6 +38,7 @@ fn limits() -> Layout {
 
 #[test]
 fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_without_literal_or_counter_borrowing() {
+    let roster = culprit_core::builtin_roster();
     let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
     let row = row(Some(SQL), XML);
     let definition = decode(&row, &limits(), Some(&source)).unwrap();
@@ -61,7 +62,9 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
     assert_eq!(offline.root.facts().serial_execution_count.as_deref(), Some("1"));
     assert!(offline.facts().last_run_at.is_none());
     assert_eq!(definition.statement_executions.as_deref(), Some("9007199254740993"));
-    let insights = culprit_plans::insights::insights(&offline);
+    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap(),
+    ));
     let context = insights.iter().find(|insight| insight.rule == "parameter-context").unwrap();
     assert_eq!(context.nodes, vec![7]);
     assert_eq!(context.impact, 0.0);
@@ -73,6 +76,7 @@ fn original_scalar_facts_and_node_access_are_identical_interactive_and_offline_w
 
 #[test]
 fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matching_query_hash() {
+    let roster = culprit_core::builtin_roster();
     let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
     for sql in [None, Some("SELECT customer FROM dbo.other_orders WHERE customer=@customer")] {
         let definition = decode(&row(sql, XML), &limits(), Some(&source)).unwrap();
@@ -92,7 +96,13 @@ fn missing_or_different_original_statement_never_gets_scalar_proof_from_a_matchi
         assert!(context.uses.is_empty());
         assert!(context.parameters.iter().all(|parameter| parameter.comparison == Comparison::Unavailable));
         let offline = culprit_plans::mssql::parse_retained_definition(&definition, &source).unwrap();
-        assert!(culprit_plans::insights::insights(&offline).iter().all(|insight| insight.rule != "parameter-context"));
+        assert!(
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                culprit_core::engines::PlanView::resolve(&offline, &roster).unwrap()
+            ))
+            .iter()
+            .all(|insight| insight.rule != "parameter-context")
+        );
     }
 }
 
@@ -131,6 +141,7 @@ mod full_batch;
 
 #[test]
 fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canonical_export_and_restore() {
+    let roster = culprit_core::builtin_roster();
     let source = culprit_plans::mssql::test_support::test_source(SnapshotDataset::RetainedPlans);
     let sql = SQL.replacen("SELECT ", "SELECT\r\n\t", 1);
     let xml = XML.replacen("StatementText=\"SELECT ", "StatementText=\"SELECT&#xD;&#xA;&#x9;", 1);
@@ -150,8 +161,15 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     );
     // This is the canonical structural boundary, not a claim of durable capture authentication.
     let capture = CaptureIdentity { observation_id: "controlled-original-parameter-proof".into(), revision: None };
-    let first = ExportedRecord::new(&source, &capture, record).unwrap();
-    let second = ExportedRecord::new(&source, &capture, first.record.clone()).unwrap();
+    let first =
+        ExportedRecord::new_in(&source, &capture, record, roster.require(&source.target.engine()).unwrap()).unwrap();
+    let second = ExportedRecord::new_in(
+        &source,
+        &capture,
+        first.record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(first, second, "canonical export may not change the content-bound original proof");
     let TelemetryRecord::ObjectDefinition(record) = &first.record else { panic!() };
     let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -172,7 +190,9 @@ fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_canoni
     }
 
     let mut changed = (**retained).clone();
-    changed.batch_plan.payload =
-        DefinitionPayload::plan(&xml.replace("NodeId=\"7\"", "NodeId=\"8\""), culprit_core::Engine::Mssql);
+    changed.batch_plan.payload = DefinitionPayload::plan_in(
+        &xml.replace("NodeId=\"7\"", "NodeId=\"8\""),
+        roster.require(&culprit_core::Engine::Mssql).unwrap().plan_policy(),
+    );
     assert!(!changed.is_valid(), "a canonical body change must still invalidate the original proof");
 }

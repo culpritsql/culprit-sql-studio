@@ -31,6 +31,7 @@ fn source(changed_final: bool) -> CompilerAdmissionSource<FakeRead> {
 
 #[tokio::test]
 async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completion() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(false);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());
@@ -42,10 +43,11 @@ async fn focused_source_binds_exact_question_raw_receipts_and_confirmed_completi
     assert_eq!(records.len(), 2);
     assert!(next_cursor.is_none());
     for record in records {
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "synthetic-compiler-focus".into(), revision: None },
             record,
+            roster.require(&description.target.engine()).unwrap(),
         )
         .unwrap();
     }

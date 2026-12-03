@@ -520,6 +520,7 @@ mod tests {
     }
     #[tokio::test]
     async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
+        let roster = culprit_core::builtin_roster();
         let mut source = EventSource::with_io(
             replies(vec![event(1), event(2)], vec![event(1), event(2)]),
             &request(),
@@ -540,10 +541,11 @@ mod tests {
         for canary in ["private-deadlock-canary", "private-host", "private-user"] {
             assert!(!encoded.contains(canary));
         }
-        let row = ExportedRecord::new(
+        let row = ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "observation".into(), revision: None },
             records[0].clone(),
+            roster.require(&description.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(row.record_id.is_some());

@@ -36,6 +36,7 @@ fn request() -> CollectionRequest {
     }
 }
 fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
+    let roster = culprit_core::builtin_roster();
     let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };
     let source_name = crate::sources::COMPILATION_GATEWAYS.name.to_owned();
     let native = culprit_core::Observation::sample(
@@ -78,7 +79,13 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
             sequence: "2".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(native)).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::Operational(native),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     CompilationAdmissionReport {
         observation: DiagnosticEvidenceRef::from_export(&source, &digest(b"protocol-context-manifest"), &row, 0)
             .unwrap(),

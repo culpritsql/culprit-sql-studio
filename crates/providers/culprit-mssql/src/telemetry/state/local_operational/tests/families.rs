@@ -64,6 +64,7 @@ fn operational(rows: &[TelemetryRecord]) -> Vec<culprit_core::Observation> {
 
 #[tokio::test]
 async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_readers_and_local_owner() {
+    let roster = culprit_core::builtin_roster();
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(full_replies(edition, writable), &full_request());
         let description = source.describe().await.unwrap();
@@ -102,7 +103,13 @@ async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_read
         let capture =
             CaptureIdentity { observation_id: format!("local-operational-{edition}-{writable}"), revision: None };
         for row in &rows {
-            let exported = ExportedRecord::new(&description, &capture, row.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &description,
+                &capture,
+                row.clone(),
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
                 exported

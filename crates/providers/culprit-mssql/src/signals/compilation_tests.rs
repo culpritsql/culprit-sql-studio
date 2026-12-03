@@ -61,6 +61,7 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
 
 #[tokio::test]
 async fn original_agreeing_population_definitions_supply_policy_only_after_quiet_native_close_without_extra_reads() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
     use crate::query_store::costs::CompilationStatement;
     use culprit_core::telemetry::{DefinitionPayload, PayloadUnavailable, StatementOrigin};
     let identities = compilation_identities();
@@ -68,13 +69,18 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
     let statement = CompilationStatement {
         identity: original.clone(),
         origin: StatementOrigin::Application,
-        statement: DefinitionPayload::sql("SELECT id FROM dbo.orders OPTION (RECOMPILE)", culprit_core::Engine::Mssql),
+        statement: DefinitionPayload::sql_with_grammar(
+            "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
+            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        ),
     };
     for outcome in ["agree", "missing", "conflict", "wrong-identity", "unconfirmed"] {
         let mut changed = statement.clone();
         if outcome == "conflict" {
-            changed.statement =
-                DefinitionPayload::sql("SELECT id FROM dbo.changed OPTION (RECOMPILE)", culprit_core::Engine::Mssql);
+            changed.statement = DefinitionPayload::sql_with_grammar(
+                "SELECT id FROM dbo.changed OPTION (RECOMPILE)",
+                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            );
         }
         if outcome == "wrong-identity" {
             changed.identity.qualifiers.insert("context_settings_id".into(), "99".into());

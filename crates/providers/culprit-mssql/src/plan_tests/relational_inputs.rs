@@ -99,16 +99,19 @@ fn missing_or_invalid_execution_and_access_counters_cannot_become_actual_access_
 
 #[test]
 fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_local() {
+    let roster = culprit_core::builtin_roster();
     let xml = document(&statement(
         r#"<TableScan><Object Table="[@rows]" /></TableScan>"#,
         r#"<ParameterList><ColumnReference Column="@rows" ParameterDataType="[dbo].[RowsType]" /></ParameterList>"#,
     ));
     assert_eq!(input(&xml), Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved }));
     let plan = culprit_plans::mssql::parse(&xml).unwrap();
-    let concern = culprit_plans::insights::insights(&plan)
-        .into_iter()
-        .find(|insight| insight.rule == "misestimate")
-        .expect("recorded estimate mismatch remains useful without knowing input kind");
+    let concern = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+    ))
+    .into_iter()
+    .find(|insight| insight.rule == "misestimate")
+    .expect("recorded estimate mismatch remains useful without knowing input kind");
     assert!(concern.title.contains("100"), "{}", concern.title);
     assert!(!concern.title.contains("Expected 1 row"), "{}", concern.title);
     assert!(concern.fix_sql.is_none());
@@ -191,6 +194,7 @@ fn only_native_tvf_or_qualified_tempdb_object_establishes_those_kinds() {
 
 #[test]
 fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
+    let roster = culprit_core::builtin_roster();
     let base = document(&statement(r#"<TableScan><Object Table="[@rows]" /></TableScan>"#, ""));
     let filtered = base.replace(
         "ActualRows=\"10000\" ActualExecutions=\"1\"",
@@ -199,6 +203,12 @@ fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
     let repeated = base.replace("ActualExecutions=\"1\"", "ActualExecutions=\"100\"");
     for xml in [filtered, repeated] {
         let plan = culprit_plans::mssql::parse(&xml).unwrap();
-        assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+        assert!(
+            !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            ))
+            .iter()
+            .any(|insight| insight.rule == "misestimate")
+        );
     }
 }

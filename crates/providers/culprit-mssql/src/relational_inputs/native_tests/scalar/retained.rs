@@ -93,6 +93,7 @@ impl Original {
         database: &str,
         actor: probe::Actor,
     ) {
+        let roster = culprit_core::builtin_roster();
         verify_actor_count(fixture, database, &actor, 0, &self.cancellation).await;
         self.owner.verify_retained(&self.capture).await.unwrap();
         let plan = self.explain();
@@ -108,16 +109,24 @@ impl Original {
             "resolved history keeps its own original lookup evidence, without borrowing the executed plan's parameter facts"
         );
         assert!(
-            culprit_plans::insights::insights(&plan)
-                .iter()
-                .filter(|insight| insight.rule == "parameter-context")
-                .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            ))
+            .iter()
+            .filter(|insight| insight.rule == "parameter-context")
+            .all(|insight| insight.severity == Severity::Low && insight.impact == 0.0 && insight.fix_sql.is_none())
         );
     }
 }
 
 fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
-    culprit_plans::insights::insights(plan).into_iter().filter(|insight| insight.rule == "key-lookups").collect()
+    let roster = culprit_core::builtin_roster();
+    culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+    ))
+    .into_iter()
+    .filter(|insight| insight.rule == "key-lookups")
+    .collect()
 }
 
 /// Only authenticated original records enter the native retained parser. This is shared by the scalar and PSP

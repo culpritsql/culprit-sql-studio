@@ -562,6 +562,7 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
 
 #[tokio::test]
 async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_redacts_injected_text() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::columns::Columns;
     let budget = CollectionBudget { max_sql_bytes: 1024, ..Default::default() };
     let row =
@@ -604,10 +605,11 @@ async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_reda
         },
     });
     let record = ObjectDefinitionRecord::new(crate::sources::COLUMNS.name.into(), fact).unwrap();
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
         TelemetryRecord::ObjectDefinition(record),
+        roster.require(&initial.target.engine()).unwrap(),
     )
     .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("export-boundary-secret"));
@@ -658,6 +660,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
 
 #[tokio::test]
 async fn index_capture_uses_native_column_identities_and_preserves_counter_availability() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::indexes::Indexes;
     let mut source = catalog_source(Indexes, crate::indexes::tests::row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
@@ -677,10 +680,11 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
     assert_eq!(index.columns[0].name, "owner\u{1f}name");
     let MssqlIndexUsage::Observed(usage) = &index.usage else { panic!("usage") };
     assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
         records[0].clone(),
+        roster.require(&initial.target.engine()).unwrap(),
     )
     .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-owner"));
@@ -753,6 +757,7 @@ async fn retiring_a_page_future_requires_native_close_before_any_more_work() {
 
 #[tokio::test]
 async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared_decoder() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::compilation::QueryCompilation;
     let mut source =
         catalog_source(QueryCompilation, crate::query_store::tests::compilation_row(), true, true, Default::default());
@@ -777,10 +782,11 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
     );
     assert_eq!(compilation.compilations, "9007199254740993");
     assert_eq!(compilation.memory.unwrap().maximum_kb, Some(16384.0));
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
         records[0].clone(),
+        roster.require(&initial.target.engine()).unwrap(),
     )
     .unwrap();
     assert!(serde_json::to_string(&exported).unwrap().contains("9007199254740993"));
@@ -792,6 +798,7 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
 
 #[tokio::test]
 async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_native_counters() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::cached_runtime::CachedRuntime;
     for measured in [true, false] {
         let row = if measured {
@@ -824,10 +831,11 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
         assert_eq!(runtime.measured(), measured);
         assert_eq!(runtime.counters.contains_key(&CachedRuntimeMetric::SpilledPages), measured);
         assert_eq!(record.key, runtime.context.identity.key().unwrap());
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &initial,
             &CaptureIdentity { observation_id: "fixture".into(), revision: None },
             records[0].clone(),
+            roster.require(&initial.target.engine()).unwrap(),
         )
         .unwrap();
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -841,6 +849,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
 
 #[tokio::test]
 async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_stream_is_drained() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::triggers::Triggers;
     for known in [true, false] {
         let row = if known {
@@ -857,10 +866,11 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
         };
         assert!(next_cursor.is_none());
         assert_eq!(records.len(), 1);
-        let exported = ExportedRecord::new(
+        let exported = ExportedRecord::new_in(
             &initial,
             &CaptureIdentity { observation_id: "fixture".into(), revision: None },
             records[0].clone(),
+            roster.require(&initial.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(exported.record_id.is_some());
@@ -878,6 +888,7 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
 
 #[tokio::test]
 async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_scope_partial() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::objects::Objects;
     for final_visible in [true, false] {
         let mut source =
@@ -908,10 +919,11 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
         .unwrap();
         assert_eq!(record.key, second.key);
         assert_ne!(record.version, second.version);
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &initial,
             &CaptureIdentity { observation_id: "fixture".into(), revision: None },
             records[0].clone(),
+            roster.require(&initial.target.engine()).unwrap(),
         )
         .unwrap();
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
@@ -922,6 +934,7 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 
 #[tokio::test]
 async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::partitions::Partitions;
     for fingerprint in [true, false] {
         let row = if fingerprint {
@@ -937,10 +950,11 @@ async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing
             panic!("partition definitions")
         };
         assert!(next_cursor.is_none());
-        let exported = ExportedRecord::new(
+        let exported = ExportedRecord::new_in(
             &initial,
             &CaptureIdentity { observation_id: "fixture".into(), revision: None },
             records[0].clone(),
+            roster.require(&initial.target.engine()).unwrap(),
         )
         .unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
@@ -953,6 +967,7 @@ async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing
 
 #[tokio::test]
 async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_native_read() {
+    let roster = culprit_core::builtin_roster();
     use crate::telemetry::cached_definitions::CachedDefinitions;
     let row = crate::cached_definitions::tests::row();
     let proof = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&row).unwrap());
@@ -973,10 +988,11 @@ async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_
     assert!(next_cursor.is_none());
     assert_eq!(records.len(), 1);
     assert_eq!(source.inner.reader().io.starts, 1);
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },
         records[0].clone(),
+        roster.require(&initial.target.engine()).unwrap(),
     )
     .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-value"));

@@ -90,6 +90,7 @@ fn definitions_keep_object_identity_while_versions_follow_native_properties() {
 
 #[test]
 fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in_one_capture() {
+    let roster = culprit_core::builtin_roster();
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
@@ -119,16 +120,18 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
     )
     .unwrap();
     let record = TelemetryRecord::ObjectDefinition(definition);
-    let first = ExportedRecord::new(
+    let first = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "first".into(), revision: None },
         record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
-    let replay = ExportedRecord::new(
+    let replay = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "second".into(), revision: None },
         record.clone(),
+        roster.require(&source.target.engine()).unwrap(),
     )
     .unwrap();
     assert_eq!(first.record_id, replay.record_id);
@@ -148,8 +151,12 @@ fn definition_replay_keeps_ids_but_conflicting_versions_cannot_be_two_objects_in
         version.native_identity(),
         "one object has one current definition per observation"
     );
-    let changed =
-        ExportedRecord::new(&source, &CaptureIdentity { observation_id: "second".into(), revision: None }, version)
-            .unwrap();
+    let changed = ExportedRecord::new_in(
+        &source,
+        &CaptureIdentity { observation_id: "second".into(), revision: None },
+        version,
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     assert_ne!(first.record_id, changed.record_id);
 }

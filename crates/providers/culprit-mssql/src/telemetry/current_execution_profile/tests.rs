@@ -8,6 +8,7 @@ use culprit_core::telemetry::MssqlQuestion;
 use std::sync::atomic::Ordering;
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
+    let roster = culprit_core::builtin_roster();
     let mut request = current::focus().await;
     request.original.elapsed_ms = Some("60000".into());
     request.original.wait = Some(ActivityWait {
@@ -36,10 +37,11 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
             coverage: StateSourceCoverage::collected(request.source.clone(), 1),
         }),
     };
-    let basis = ExportedRecord::new(
+    let basis = ExportedRecord::new_in(
         &basis_source,
         &request.parent.capture,
         TelemetryRecord::Activity(Box::new(request.original.clone())),
+        roster.require(&basis_source.target.engine()).unwrap(),
     )
     .unwrap();
     request.parent =
@@ -153,7 +155,12 @@ async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> R
         let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut description.partition else { panic!() };
         member.native.id = "different-native-member".into();
     }
-    let work = ExportedRecord::new(&description, &work_capture, record)?;
+    let work = ExportedRecord::new_in(
+        &description,
+        &work_capture,
+        record,
+        roster.require(&description.target.engine()).unwrap(),
+    )?;
     let mut observation =
         DiagnosticEvidenceRef::from_export(&description, &digest(b"controlled-parallel-work-manifest"), &work, 0)
             .unwrap();

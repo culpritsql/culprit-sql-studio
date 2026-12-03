@@ -139,6 +139,7 @@ pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
 }
 
 fn assert_native_evidence(case: Probe, plan: &Plan) {
+    let roster = culprit_core::builtin_roster();
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.act_rows, Some(1.0), "COUNT_BIG returns one result row, not the TVP population");
     let inputs = plan.nodes().into_iter().filter(|node| node.facts().relational_input.is_some()).collect::<Vec<_>>();
@@ -180,7 +181,9 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
     assert_eq!(access.actual_total, Some(LARGE_INPUT as f64));
     assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
     assert_eq!(input.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights = culprit_plans::insights::insights(plan);
+    let insights = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+    ));
     if case.is_healthy() {
         assert_eq!(
             access.estimated_per_execution,

@@ -136,6 +136,7 @@ fn storage(source: &CollectionDescription, rows: &[TelemetryRecord]) -> StorageR
 
 #[tokio::test]
 async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing_decoder() {
+    let roster = culprit_core::builtin_roster();
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(replies(edition, writable), &request());
         let description = source.describe().await.unwrap();
@@ -165,7 +166,13 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
         assert_eq!(rows, expected, "qualification must not replace the normal file decoder");
         let capture = CaptureIdentity { observation_id: format!("local-file-{edition}-{writable}"), revision: None };
         for row in &rows {
-            let exported = ExportedRecord::new(&description, &capture, row.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &description,
+                &capture,
+                row.clone(),
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert_eq!(
                 serde_json::from_slice::<ExportedRecord>(&serde_json::to_vec(&exported).unwrap()).unwrap(),
                 exported

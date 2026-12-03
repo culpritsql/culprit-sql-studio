@@ -193,6 +193,7 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
 
 #[tokio::test]
 async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknown_parts() {
+    let roster = culprit_core::builtin_roster();
     let mut source = source(true, false, identity());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();
@@ -227,10 +228,11 @@ async fn bounded_operational_pages_retain_units_exact_sequence_values_and_unknow
     assert_eq!(records.len(), 11);
     assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
     for record in &records {
-        let exported = ExportedRecord::new(
+        let exported = ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "state-fixture".into(), revision: None },
             record.clone(),
+            roster.require(&description.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(exported.record_id.is_some());
@@ -370,6 +372,7 @@ async fn buffered_snapshot_lifecycle_never_reopens_closed_or_failed_work_or_repe
 
 #[tokio::test]
 async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_source_closure() {
+    let roster = culprit_core::builtin_roster();
     let row = |wait: &str| {
         Rec::of(&[
             ("wait_type", Val::Text(wait.into())),
@@ -396,7 +399,13 @@ async fn wait_snapshots_export_native_types_and_counter_semantics_with_per_sourc
     let capture = CaptureIdentity { observation_id: "wait-fixture".into(), revision: None };
     let mut ids = std::collections::BTreeSet::new();
     for record in records {
-        let exported = ExportedRecord::new(&description, &capture, record).unwrap();
+        let exported = ExportedRecord::new_in(
+            &description,
+            &capture,
+            record,
+            roster.require(&description.target.engine()).unwrap(),
+        )
+        .unwrap();
         assert!(ids.insert(exported.record_id.unwrap()));
         let TelemetryRecord::WaitCounter(counter) = exported.record else { panic!("native wait counter") };
         assert_eq!(counter.wait_time_ms, "9007199254740993");
@@ -454,6 +463,7 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
 
 #[tokio::test]
 async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
+    let roster = culprit_core::builtin_roster();
     use crate::settings::{
         Kind,
         tests::{database, options, scoped},
@@ -501,7 +511,17 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
     let capture = CaptureIdentity { observation_id: "settings-fixture".into(), revision: None };
     let ids = records
         .iter()
-        .map(|record| ExportedRecord::new(&description, &capture, record.clone()).unwrap().record_id.unwrap())
+        .map(|record| {
+            ExportedRecord::new_in(
+                &description,
+                &capture,
+                record.clone(),
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap()
+            .record_id
+            .unwrap()
+        })
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(ids.len(), 46);
     let options = records
@@ -547,6 +567,7 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
 
 #[tokio::test]
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
+    let roster = culprit_core::builtin_roster();
     let mut source = point_source(
         SnapshotDataset::Mssql(MssqlDataset::PlanCacheSummary),
         Ok(vec![crate::cache_summary::tests::row()]),
@@ -575,10 +596,11 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
     assert_eq!(records.len(), 6);
     assert_eq!(source.finish().await.unwrap(), culprit_core::telemetry::SourceCompletion::Verified);
     assert!(records.into_iter().all(|record| {
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "cache-fixture".into(), revision: None },
             record,
+            roster.require(&description.target.engine()).unwrap(),
         )
         .is_ok()
     }));
@@ -592,6 +614,7 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
 
 #[tokio::test]
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
+    let roster = culprit_core::builtin_roster();
     use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
     let mut request = request();
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::Tuning));
@@ -628,10 +651,11 @@ async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individu
     };
     assert_eq!(records.len(), 2);
     assert!(records.into_iter().all(|record| {
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "tuning-fixture".into(), revision: None },
             record,
+            roster.require(&description.target.engine()).unwrap(),
         )
         .is_ok()
     }));

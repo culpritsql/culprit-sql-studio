@@ -44,14 +44,26 @@ fn document(statements: &str) -> String {
     )
 }
 
-fn payload(raw: &str, redact: fn(&str, Engine) -> DefinitionPayload) -> MssqlCachedPayload {
-    crate::cached_payload::from_raw(
-        crate::query_store::payload::Payload::Text(raw.into()),
-        Some(raw.encode_utf16().count() * 2),
-        32 * 1024,
-        redact,
-    )
-    .unwrap()
+fn sql_payload(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
+}
+
+fn plan_payload(raw: &str) -> MssqlCachedPayload {
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
+}
+
+fn payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
+    let value = MssqlCachedPayload {
+        source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
+        native_sha256: Some(digest(raw.as_bytes())),
+        payload,
+    };
+    assert!(value.is_valid());
+    value
 }
 
 fn cached(xml: &str) -> MssqlCachedDefinition {
@@ -60,8 +72,8 @@ fn cached(xml: &str) -> MssqlCachedDefinition {
         current_type_schema: None,
         relational_input_proof: None,
         query_plan_hash: None,
-        statement: payload(SQL, DefinitionPayload::sql),
-        estimated_plan: payload(xml, DefinitionPayload::plan),
+        statement: sql_payload(SQL),
+        estimated_plan: plan_payload(xml),
         module_parameters: Some(MssqlModuleParameters {
             database_id: context.database_id,
             object_id: 1001,
@@ -121,10 +133,11 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
         )
         .is_ok()
     );
-    definition.estimated_plan = payload(
-        &document(&format!("{}{}", statement(HASH, 1, false), statement("0xFEDCBA9876543210", 99, false))),
-        DefinitionPayload::plan,
-    );
+    definition.estimated_plan = plan_payload(&document(&format!(
+        "{}{}",
+        statement(HASH, 1, false),
+        statement("0xFEDCBA9876543210", 99, false)
+    )));
     assert!(
         parse_cached_definition(
             &definition,
@@ -156,6 +169,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
 
 #[test]
 fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_problem() {
+    let roster = culprit_core::builtin_roster();
     let definition = cached(&document(&statement(HASH, 1, false)));
     let plan = parse_cached_definition(
         &definition,
@@ -168,7 +182,13 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert_eq!(plan.kind, PlanKind::Estimated);
     assert_eq!(plan.root.est_rows, 100.0);
     assert_eq!(plan.root.act_rows, None);
-    assert!(!culprit_plans::insights::insights(&plan).iter().any(|insight| insight.rule == "misestimate"));
+    assert!(
+        !culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+        ))
+        .iter()
+        .any(|insight| insight.rule == "misestimate")
+    );
     let mut foreign = definition;
     foreign.module_parameters.as_mut().unwrap().sql_handle = "0x0506".into();
     assert!(
@@ -198,7 +218,7 @@ fn retained_actual_rows_have_no_borrowed_module_kind_cache_population_or_placeho
             payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         },
         module_parameters: None,
-        batch_plan: payload(&document(&statement(HASH, 1, true)), DefinitionPayload::plan),
+        batch_plan: plan_payload(&document(&statement(HASH, 1, true))),
     };
     let plan = parse_retained_definition(
         &definition,
@@ -228,7 +248,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
         )
         .is_err()
     );
-    definition.estimated_plan = payload("<ShowPlanXML><broken>", DefinitionPayload::plan);
+    definition.estimated_plan = plan_payload("<ShowPlanXML><broken>");
     assert!(
         parse_cached_definition(
             &definition,

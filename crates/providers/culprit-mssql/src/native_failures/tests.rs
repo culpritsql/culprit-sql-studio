@@ -105,6 +105,7 @@ async fn same_buffer_file_offset_and_identical_events_stay_distinct_and_mid_buff
 
 #[tokio::test]
 async fn missing_config_oversized_targets_permissions_and_database_session_guards_never_touch_azure_dl() {
+    let roster = culprit_core::builtin_roster();
     // Missing configuration -> Unsupported.
     let mut missing = FakeRead::new(vec![Ok(vec![])]);
     assert_eq!(SystemHealthEventTarget::read(&mut missing).await.unwrap_err().code, ErrorCode::Unsupported);
@@ -188,6 +189,12 @@ async fn missing_config_oversized_targets_permissions_and_database_session_guard
     };
     assert_eq!(captured.records.len(), 1);
     for record in captured.records {
-        culprit_core::telemetry::ExportedRecord::new(&captured.description, &export_id, record).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            &captured.description,
+            &export_id,
+            record,
+            roster.require(&captured.description.target.engine()).unwrap(),
+        )
+        .unwrap();
     }
 }

@@ -62,6 +62,7 @@ pub(super) async fn capture(fixture: &OwnedSourceFixture, budget: &CollectionBud
 
 impl Capture {
     pub(super) fn assert_complete(&self, fixture: &OwnedSourceFixture, budget: &CollectionBudget) {
+        let roster = culprit_core::builtin_roster();
         assert_eq!(self.shutdown, SourceShutdown::Quiescent);
         assert!(self.accounting["measurement_complete"].as_bool().unwrap_or(false), "{}", self.accounting);
         assert!(matches!(&self.verification, Some(Ok(true))));
@@ -87,7 +88,13 @@ impl Capture {
         }
         let capture = CaptureIdentity { observation_id: "owned-replication-cost".into(), revision: None };
         for record in &observed.records {
-            let exported = ExportedRecord::new(source, &capture, record.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                source,
+                &capture,
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             assert!(exported.record_id.is_some());
             let TelemetryRecord::Replication(row) = &exported.record else { panic!("replication row") };
             assert!(

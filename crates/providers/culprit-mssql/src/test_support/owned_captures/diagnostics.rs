@@ -16,10 +16,16 @@ pub(super) fn source(inner: Box<dyn TelemetrySource>, capture: CaptureIdentity) 
 }
 impl SourceDiagnostics {
     fn inspect(&mut self, records: &[TelemetryRecord]) {
+        let roster = culprit_core::builtin_roster();
         let Some(source) = self.description.as_deref() else { return };
         for record in records {
             let duplicate = !self.seen.insert(record.native_identity());
-            let exported = ExportedRecord::new(source, &self.capture, record.clone());
+            let exported = ExportedRecord::new_in(
+                source,
+                &self.capture,
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            );
             if (!duplicate && exported.is_ok()) || self.failure_samples == MAX_FAILURE_SAMPLES {
                 continue;
             }
@@ -55,6 +61,8 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
         }
         _ => false,
     };
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let retained = match record {
         TelemetryRecord::ObjectDefinition(row) => match &row.fact {
             ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -66,8 +74,8 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
                 "has_relational_proof":value.relational_input_proof.is_some(),
                 "has_parameter_proof":value.parameter_context_proof.is_some(),
                 "proofs_match_source":row.fact.native_plan_proofs_match(source),
-                "statement_redaction_stable":stable(&value.statement.payload,DefinitionPayload::sql),
-                "plan_redaction_stable":stable(&value.batch_plan.payload,DefinitionPayload::plan),
+                "statement_redaction_stable":stable(&value.statement.payload, |text| DefinitionPayload::sql_with_grammar(text, owner.grammar())),
+                "plan_redaction_stable":stable(&value.batch_plan.payload, |text| DefinitionPayload::plan_in(text, owner.plan_policy())),
             })),
             _ => None,
         },
@@ -84,9 +92,9 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
         "retained":retained,
     })
 }
-fn stable(payload: &DefinitionPayload, redact: fn(&str, culprit_core::Engine) -> DefinitionPayload) -> Option<bool> {
+fn stable(payload: &DefinitionPayload, redact: impl FnOnce(&str) -> DefinitionPayload) -> Option<bool> {
     match payload {
-        DefinitionPayload::Available { text, .. } => Some(&redact(text, culprit_core::Engine::Mssql) == payload),
+        DefinitionPayload::Available { text, .. } => Some(&redact(text) == payload),
         DefinitionPayload::Unavailable { .. } => None,
     }
 }

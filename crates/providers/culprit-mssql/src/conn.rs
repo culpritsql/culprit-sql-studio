@@ -624,6 +624,7 @@ mod tests {
 
     #[test]
     fn monitoring_marks_identify_every_recorded_statement_without_changing_literal_text() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
         for (sql, count) in [
             ("DECLARE @x int=1;SELECT a FROM t", 1),
             ("WITH s AS(SELECT 1 AS a)SELECT a FROM s", 2),
@@ -633,7 +634,12 @@ mod tests {
             ("SELECTED", 1),
         ] {
             let marked = crate::statement_origin::monitoring_batch(sql);
-            let comments = culprit_core::sql::block_comments(&marked, Engine::Mssql).unwrap().unwrap();
+            let comments = culprit_core::sql::block_comments_for_grammar(
+                &marked,
+                roster.require(&Engine::Mssql).unwrap().grammar(),
+            )
+            .unwrap()
+            .unwrap();
             assert_eq!(comments.iter().filter(|comment| **comment == OWN_QUERY_MARKER).count(), count);
             assert_eq!(comments.iter().filter(|comment| **comment == MONITORING_QUERY_MARKER).count(), count);
             let template = format!("/* culprit:template:{} */", crate::statement_origin::template_id(sql));

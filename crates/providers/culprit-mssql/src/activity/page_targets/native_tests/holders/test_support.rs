@@ -67,6 +67,7 @@ impl RetainedScenario {
     }
 
     pub(super) fn rebind_originals(&mut self) {
+        let roster = culprit_core::builtin_roster();
         let SourceObservation::Activity { snapshot: native, .. } = &mut self.activity_source.observation else {
             panic!()
         };
@@ -86,7 +87,13 @@ impl RetainedScenario {
             .iter()
             .enumerate()
             .map(|(ordinal, row)| {
-                let exported = ExportedRecord::new(&self.activity_source, &capture, row.clone().into()).unwrap();
+                let exported = ExportedRecord::new_in(
+                    &self.activity_source,
+                    &capture,
+                    row.clone().into(),
+                    roster.require(&self.activity_source.target.engine()).unwrap(),
+                )
+                .unwrap();
                 DiagnosticEvidenceRef::from_export(
                     &self.activity_source,
                     &digest(b"controlled identity-witness original manifest"),
@@ -112,6 +119,7 @@ impl RetainedScenario {
     }
 
     pub(super) fn plan(&self, receipts: bool) -> DiagnosticFocusPlan {
+        let roster = culprit_core::builtin_roster();
         let capture = CaptureIdentity {
             observation_id: "controlled-identity-witness-page".into(),
             revision: Some(CaptureRevision {
@@ -127,7 +135,13 @@ impl RetainedScenario {
                 culprit_core::facts::MssqlFact::PageWait(Box::new(self.page.clone())),
             )),
         );
-        let exported = ExportedRecord::new(&self.page_source, &capture, TelemetryRecord::Operational(row)).unwrap();
+        let exported = ExportedRecord::new_in(
+            &self.page_source,
+            &capture,
+            TelemetryRecord::Operational(row),
+            roster.require(&self.page_source.target.engine()).unwrap(),
+        )
+        .unwrap();
         let reference = DiagnosticEvidenceRef::from_export(
             &self.page_source,
             &digest(b"controlled identity-witness page manifest"),

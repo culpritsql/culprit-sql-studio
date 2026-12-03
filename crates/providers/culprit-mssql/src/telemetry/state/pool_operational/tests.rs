@@ -206,6 +206,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_relabelling_raw_scope() {
+    let roster = culprit_core::builtin_roster();
     let mut source = scripted_source(replies(), 22);
     let original = source.describe().await.unwrap();
     let rows = drain(&mut source).await;
@@ -220,7 +221,8 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
     assert_eq!(original.continuity, SourceContinuity::Unverified);
     let capture = CaptureIdentity { observation_id: "pool-native-scripted".into(), revision: None };
     for row in &rows {
-        ExportedRecord::new(&original, &capture, row.clone()).unwrap();
+        ExportedRecord::new_in(&original, &capture, row.clone(), roster.require(&original.target.engine()).unwrap())
+            .unwrap();
     }
     let observations = rows
         .iter()
