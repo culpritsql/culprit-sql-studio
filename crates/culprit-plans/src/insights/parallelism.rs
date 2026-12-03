@@ -246,9 +246,12 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
+    let Some(rows) = cx.parallel_worker_rows else { return Vec::new() };
     let mut out = Vec::new();
     for n in &cx.nodes {
-        let Some((workers, total, max, unit)) = cx.input.parallel_distribution(n) else {
+        let Some((workers, total, max)) =
+            culprit_core::plan_facts::parallel_distribution_for(n, Some(rows.includes_leader))
+        else {
             continue;
         };
         let avg = total / workers as f64;
@@ -260,7 +263,7 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         let mut d = Draft::new("parallel-skew", InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
         d.cap = if has_top || total < 100_000.0 { Severity::Low } else { Severity::Medium };
         let (workers, share) = (format::digits(workers.to_string()), format::percent(max / total));
-        if unit == ParallelWorkerUnit::Processes {
+        if rows.unit == ParallelWorkerUnit::Processes {
             d.title = t!("insight.parallel_skew.title_process", workers = workers, share = share, op = &n.op);
             d.detail = t!("insight.parallel_skew.detail_process");
             d.verify = t!("insight.parallel_skew.verify_process");

@@ -135,6 +135,26 @@ fn plan_policy_parallel_worker_matrix() {
 }
 
 #[test]
+fn plan_policy_declining_worker_rows_withholds_skew_advice() {
+    struct TestPlanProfile {
+        parallel_worker_rows: Option<ParallelWorkerRows>,
+    }
+    const PROFILE: TestPlanProfile = TestPlanProfile { parallel_worker_rows: None };
+
+    let mut step = node(0, "Parallel Scan", NodeKind::Parallelism);
+    step.act_rows = Some(100_000.0);
+    step.runtime =
+        Some(culprit_core::NodeRuntime { thread_rows: vec![98_000.0, 1000.0, 1000.0, 0.0], ..Default::default() });
+    let plan = actual(Engine::Mssql, step, 1000.0);
+    let roster = Roster::new([plan.engine]).unwrap();
+    let mut cx = Cx::from_input(PlanInput::Resolved(PlanView::resolve(&plan, &roster).unwrap()));
+    assert_eq!(parallel_skew(&cx).len(), 1);
+
+    cx.parallel_worker_rows = PROFILE.parallel_worker_rows;
+    assert!(parallel_skew(&cx).is_empty());
+}
+
+#[test]
 fn plan_policy_coverage_matrix() {
     let cases = [
         (None, None, false),

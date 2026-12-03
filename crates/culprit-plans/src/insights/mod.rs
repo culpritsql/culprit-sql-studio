@@ -15,7 +15,7 @@ use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
     catalog_key,
-    engines::{CoverageInput, DateCastIndexUse, ParallelWorkerUnit, PlanCoverageWording, PlanView},
+    engines::{CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanView},
     t,
 };
 
@@ -267,23 +267,18 @@ impl<'a> PlanInput<'a> {
         }
     }
 
-    fn parallel_distribution(self, node: &PlanNode) -> Option<(usize, f64, f64, ParallelWorkerUnit)> {
+    fn parallel_worker_rows(self) -> Option<ParallelWorkerRows> {
         match self {
             Self::Saved(plan) => {
-                let (workers, total, max) = culprit_core::plan_facts::parallel_distribution(node, plan.engine)?;
+                let includes_leader = plan.engine.spec().parallel_thread_rows_include_leader()?;
                 let unit = if plan.engine == Engine::Postgres {
                     ParallelWorkerUnit::Processes
                 } else {
                     ParallelWorkerUnit::Threads
                 };
-                Some((workers, total, max, unit))
+                Some(ParallelWorkerRows { includes_leader, unit })
             }
-            Self::Resolved(view) => {
-                let rows = view.policy().parallel_worker_rows()?;
-                let (workers, total, max) =
-                    culprit_core::plan_facts::parallel_distribution_for(node, Some(rows.includes_leader))?;
-                Some((workers, total, max, rows.unit))
-            }
+            Self::Resolved(view) => view.policy().parallel_worker_rows(),
         }
     }
 }
@@ -515,6 +510,7 @@ pub fn is_system_object(object: &str) -> bool {
 struct Cx<'a> {
     input: PlanInput<'a>,
     date_cast_index_use: DateCastIndexUse,
+    parallel_worker_rows: Option<ParallelWorkerRows>,
     plan: &'a Plan,
     nodes: Vec<&'a PlanNode>,
     node_ids_unique: bool,
@@ -547,6 +543,7 @@ impl<'a> Cx<'a> {
         Cx {
             input,
             date_cast_index_use: input.date_cast_index_use(),
+            parallel_worker_rows: input.parallel_worker_rows(),
             plan,
             nodes,
             node_ids_unique: plan.root.has_unique_node_ids(),

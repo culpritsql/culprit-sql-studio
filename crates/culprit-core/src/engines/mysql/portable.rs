@@ -419,9 +419,16 @@ fn no_session_advice(_: &str) -> Option<String> {
     None
 }
 
+// Marker in recorded server versions such as `10.11.6-MariaDB`. Matching is deliberately case-sensitive.
+const MARIADB_VERSION_MARKER: &str = "MariaDB";
+
+fn is_mariadb_plan(product: &ProductDescriptor, flavor: Option<&str>, version: Option<&str>) -> bool {
+    flavor.is_some_and(|flavor| flavor.eq_ignore_ascii_case(product.id))
+        || version.is_some_and(|version| version.contains(MARIADB_VERSION_MARKER))
+}
+
 fn plan_work_threshold(input: PlanCostInput<'_>) -> Option<f64> {
-    let is_mariadb = input.flavor.is_some_and(|flavor| flavor.eq_ignore_ascii_case("MariaDB"))
-        || input.server_version.is_some_and(|version| version.contains("MariaDB"));
+    let is_mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
     Some(if is_mariadb && input.has_row_cost_basis {
         10_000.0
     } else if is_mariadb {
@@ -432,8 +439,7 @@ fn plan_work_threshold(input: PlanCostInput<'_>) -> Option<f64> {
 }
 
 fn plan_coverage_note(input: CoverageInput<'_>) -> Option<crate::i18n::CatalogKey<'static>> {
-    let mariadb = input.flavor.is_some_and(|flavor| flavor.eq_ignore_ascii_case(MARIADB_PRODUCT.id))
-        || input.version.is_some_and(|version| version.contains(MARIADB_PRODUCT.label));
+    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.version);
     Some(match (mariadb, input.observed_actuals) {
         (true, false) => catalog_key!("insight.note.mariadb_estimated"),
         (true, true) => catalog_key!("insight.note.mariadb_actual"),
@@ -770,6 +776,13 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_mariadb_version_recognition_is_independent_of_display_label() {
+        let mut product = MARIADB_PRODUCT;
+        product.label = "Alternate display label";
+        assert!(is_mariadb_plan(&product, Some("mysql"), Some("10.11.6-MariaDB")));
+    }
 
     #[test]
     fn foreign_product_uses_mysql_primary_policy() {
