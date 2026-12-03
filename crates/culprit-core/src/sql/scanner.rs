@@ -465,33 +465,52 @@ pub(crate) fn skip_quoted_smart_bytes(
     }
     let followed_by_word =
         |pos: usize| text.get(pos..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let (primary_clean, _) = quotes_clean_from_bytes(grammar, text, end, close, default_backslash, stop_at_backtick);
-    let primary_ok = closed && !followed_by_word(end) && primary_clean;
-    if !primary_ok {
-        let (alt_clean, alt_quotes) =
-            quotes_clean_from_bytes(grammar, text, alt_end, close, !default_backslash, stop_at_backtick);
+    let primary = quotes_clean_from_bytes(grammar, text, end, alt_end, close, default_backslash, stop_at_backtick);
+    if primary == QuoteSuffix::ContestedComment {
+        return (alt_end, alt_closed);
+    }
+    let primary_ok = closed && !followed_by_word(end) && matches!(primary, QuoteSuffix::Clean(_));
+    if !primary_ok && alt_closed && !followed_by_word(alt_end) {
+        let alternative =
+            quotes_clean_from_bytes(grammar, text, alt_end, end, close, !default_backslash, stop_at_backtick);
         let switch_to_literal = default_backslash && alt_end < end;
-        if alt_closed && !followed_by_word(alt_end) && alt_clean && (!switch_to_literal || alt_quotes > 0) {
+        if matches!(alternative, QuoteSuffix::Clean(quotes) if !switch_to_literal || quotes > 0) {
             return (alt_end, alt_closed);
         }
     }
     (end, closed)
 }
 
+#[derive(PartialEq, Eq)]
+enum QuoteSuffix {
+    Clean(usize),
+    Invalid,
+    ContestedComment,
+}
+
 fn quotes_clean_from_bytes(
     grammar: &GrammarProfile,
     text: &str,
     mut i: usize,
+    other_quote_end: usize,
     close: u8,
     backslash: bool,
     stop_at_backtick: bool,
-) -> (bool, usize) {
+) -> QuoteSuffix {
     let bytes = text.as_bytes();
     let mut count = 0usize;
     while i < bytes.len() && !(stop_at_backtick && bytes[i] == b'`') {
         if let Some((_, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always) {
+            // A comment opener within the longer reading might be literal data. It cannot
+            // establish an earlier close by making the remainder look balanced.
+            if i < other_quote_end {
+                return QuoteSuffix::ContestedComment;
+            }
             i += end;
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            if i < other_quote_end {
+                return QuoteSuffix::ContestedComment;
+            }
             i = block_comment_end(bytes, i, grammar.nested_block_comments).unwrap_or(bytes.len());
         } else if bytes[i] == close {
             count += 1;
@@ -499,7 +518,7 @@ fn quotes_clean_from_bytes(
             let followed_by_word =
                 text.get(end..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
             if !closed || followed_by_word {
-                return (false, count);
+                return QuoteSuffix::Invalid;
             }
             i = end;
         } else {
@@ -507,7 +526,7 @@ fn quotes_clean_from_bytes(
             i += step;
         }
     }
-    (true, count)
+    QuoteSuffix::Clean(count)
 }
 
 pub(crate) fn number_end_bytes(bytes: &[u8], from: usize) -> usize {

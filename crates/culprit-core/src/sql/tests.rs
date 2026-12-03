@@ -1555,6 +1555,19 @@ fn comment_boundaries_match_the_conformance_table() {
 }
 
 #[test]
+fn archive_quote_lookahead_keeps_ambiguous_literal_bytes_masked() {
+    let cases = [
+        (Engine::Clickhouse, "SELECT 'a\\' F60_SENTINEL // rest' AS \"col'part\"\n, 'ok'"),
+        (Engine::Mysql, "SELECT 'a\\' F60_SENTINEL # rest' AS `col'part`\n, 'ok'"),
+        (Engine::Postgres, "SELECT 'a\\' F60_SENTINEL -- rest' AS \"col'part\"\n, 'ok'"),
+    ];
+    assert_eq!(
+        cases.map(|(engine, sql)| crate::redact::redact_sql(sql, engine)),
+        ["SELECT '?' AS \"col'part\"\n, '?'", "SELECT '?' AS `col'part`\n, '?'", "SELECT '?' AS \"col'part\"\n, '?'"],
+    );
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 
