@@ -2222,7 +2222,7 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-core/src/engines/profile.rs": ("i18n::t(key)", "i18n::t(key)"),
     "crates/culprit-core/src/events.rs": ("i18n::t(key)",),
     "crates/culprit-core/src/finding.rs": ("i18n::t(key)", "i18n::t(key)"),
-    "crates/culprit-core/src/model/capability.rs": ("i18n::t(engine.spec().estimated_plans_label())",),
+    "crates/culprit-core/src/model/capability.rs": ("i18n::t(profile.estimated_plans_label())",),
     "crates/culprit-core/src/model/span.rs": ("Message::catalog(key)",),
     "crates/culprit-core/src/model/workload.rs": ("Message::catalog(key)",),
     "crates/culprit-core/src/redact/mod.rs": ("Message::Catalog", "Message::Catalog"),

@@ -22,9 +22,9 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
             return Err(error);
         }
     };
-    ws.roster().require(&info.engine)?;
+    let engine = ws.roster().require(&info.engine)?;
     let locked = ws.locked_checks(server);
-    out.doctor(&info, server, &locked, Some(&attempt.acquisition));
+    out.doctor(&info, culprit_core::ResolvedServer::open(server, engine)?, &locked, Some(&attempt.acquisition));
     out.current_acquisition(&attempt.acquisition);
     Ok(0)
 }

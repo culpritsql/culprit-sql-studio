@@ -171,6 +171,27 @@ class BrowserCatalogTests(unittest.TestCase):
             source.write_text('fn example() { i18n::t(catalog_key!("engine.plans.empty"), &[]); }')
             BOUNDARIES.verify_browser_catalog_sources(root)
 
+    def test_only_the_scoped_capability_catalog_expression_is_allowed_in_its_owner(self):
+        scoped = "i18n::t(profile.estimated_plans_label(), &[])"
+        saved = "i18n::t(engine.spec().estimated_plans_label(), &[])"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owner = root / "crates/culprit-core/src/model/capability.rs"
+            owner.parent.mkdir(parents=True)
+            owner.write_text(f"fn label() {{ {scoped}; }}")
+            BOUNDARIES.verify_browser_catalog_sources(root)
+
+            # The old caller has no exception, even in the file that owned it.
+            for path, expression in ((owner, saved), (owner.with_name("unrelated.rs"), saved),
+                                     (owner.with_name("unrelated.rs"), scoped)):
+                with self.subTest(path=path, expression=expression):
+                    path.write_text(f"fn label() {{ {expression}; }}")
+                    with self.assertRaisesRegex(RuntimeError, "unchecked browser catalog access"):
+                        BOUNDARIES.verify_browser_catalog_sources(root)
+                    if path != owner:
+                        path.unlink()
+                    owner.write_text(f"fn label() {{ {scoped}; }}")
+
     def test_bare_english_key_in_a_compiler_input_must_be_in_the_subset(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

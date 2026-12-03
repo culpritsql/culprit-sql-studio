@@ -443,10 +443,12 @@ impl Out {
     pub fn doctor(
         &self,
         info: &ConnectionInfo,
-        server: &ServerInfo,
+        server: ResolvedServer<'_>,
         locked: &[LockedCheck],
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
     ) {
+        let profile = server.engine().spec();
+        let server = server.wire();
         if self.format == Format::Json {
             return self
                 .json(&json!({"connection":info,"server":server,"locked":locked,"provider_acquisition":acquisition}));
@@ -462,10 +464,10 @@ impl Out {
         }
         println!();
         for cap in &server.capabilities {
-            println!("  {} {}", self.paint(GREEN, "✓"), cap.label_for(server.engine));
+            println!("  {} {}", self.paint(GREEN, "✓"), cap.label_for_in(profile));
         }
         for m in &server.missing {
-            println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for(server.engine), m.reason);
+            println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(profile), m.reason);
             if let Some(fix) = &m.fix {
                 println!("    {}", self.paint(DIM, &fix.text().replace('\n', "\n    ")));
             }
@@ -474,7 +476,7 @@ impl Out {
             println!();
             println!("{}", self.paint(BOLD, &t!("cli.doctor.locked")));
             for l in locked {
-                let needs: Vec<String> = l.missing.iter().map(|c| c.label_for(server.engine).to_string()).collect();
+                let needs: Vec<String> = l.missing.iter().map(|c| c.label_for_in(profile)).collect();
                 println!("  {}", t!("cli.doctor.needs", check = &l.check.title, needs = format::list(&needs)));
             }
         }
@@ -823,7 +825,7 @@ impl Out {
         for (engine, sources) in engines.iter().filter(|(_, s)| !s.is_empty()) {
             println!("{}", self.paint(BOLD, engine.label()));
             for s in *sources {
-                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for(engine.id())).collect();
+                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for_in(engine.spec())).collect();
                 println!(
                     "  {:<25} {}",
                     s.name,
