@@ -810,6 +810,30 @@ fn constraint(table: &str, name: &str, kind: culprit_core::ConstraintKind) -> cu
 }
 
 #[test]
+fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
+    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, Engine, ResolvedSnapshot, Roster};
+    let mut snapshot = fixture("mssql-demo");
+    let name = r#"orders "quoted-identifier""#;
+    let table = snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap();
+    table.name = name.into();
+    snapshot.constraints = vec![constraint(name, "positive_total", Check)];
+
+    let findings = run("untrusted-constraint", &snapshot);
+    let [finding] = findings.as_slice() else { panic!("expected one constraint finding") };
+    let catalog_link = CatalogObjectRef::Table { schema: "shop".into(), table: name.into() };
+    assert!(finding.facts.catalog_refs.contains(&catalog_link));
+    let CatalogObjectRef::Table { schema, table } = &catalog_link else { unreachable!() };
+    assert_eq!(snapshot.table(schema, table).unwrap().name, name);
+    let roster = Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+
+    let shared = culprit_core::redact::redact_finding_in(finding, &checked).unwrap();
+    assert_eq!(shared.subject.name, r#"shop.orders "quoted-identifier""#);
+    assert_eq!(shared.id, finding.id);
+    assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
+}
+
+#[test]
 fn untrusted_constraints_on_sql_server() {
     use culprit_core::ConstraintKind::{Check, ForeignKey};
     let mut s = fixture("mssql-demo");

@@ -38,94 +38,30 @@ impl NameEvidence<'_> {
             SubjectKind::Database => self.snapshot.server.database == name,
             SubjectKind::Setting => self.snapshot.settings.iter().any(|setting| setting.name == name),
             SubjectKind::Table => self.table(name),
-            SubjectKind::Index => self.snapshot.indexes.iter().any(|index| {
-                (name == index.name || name == format!("{}.{}.{}", index.schema, index.table, index.name))
-                    && (self.refs.is_empty()
-                        || self.refs.iter().any(|r| {
-                            matches!(r, CatalogObjectRef::Index { schema, table, index: actual }
-                            if schema == &index.schema && table == &index.table && actual == &index.name)
-                        }))
-            }),
+            SubjectKind::Index => {
+                self.snapshot.indexes.iter().any(|index| {
+                    name == index.name || name == format!("{}.{}.{}", index.schema, index.table, index.name)
+                })
+            }
         }
     }
 
     fn table(&self, name: &str) -> bool {
-        self.snapshot.tables.iter().any(|table| {
-            (name == table.name || name == format!("{}.{}", table.schema, table.name))
-                && self.relation(&table.schema, &table.name)
-        }) || self.snapshot.sequences().any(|sequence| {
-            name == sequence.name
-                && (self.refs.is_empty()
-                    || self
-                        .refs
-                        .iter()
-                        .any(|r| matches!(r, CatalogObjectRef::Sequence { name } if name == &sequence.name)))
-        })
+        self.snapshot
+            .tables
+            .iter()
+            .any(|table| name == table.name || name == format!("{}.{}", table.schema, table.name))
+            || self.snapshot.sequences().any(|sequence| {
+                name == sequence.name
+                    && (self.refs.is_empty()
+                        || self
+                            .refs
+                            .iter()
+                            .any(|r| matches!(r, CatalogObjectRef::Sequence { name } if name == &sequence.name)))
+            })
     }
 
     fn column(&self, name: &str) -> bool {
-        self.snapshot.columns.iter().any(|column| {
-            name == column.name
-                && self.relation(&column.schema, &column.table)
-                && (self.refs.iter().all(|r| !matches!(r, CatalogObjectRef::Column { .. }))
-                    || self.refs.iter().any(|r| {
-                        matches!(r, CatalogObjectRef::Column { schema, table, column: actual }
-                            if schema == &column.schema && table == &column.table && actual == &column.name)
-                    }))
-        })
-    }
-
-    fn relation(&self, schema: &str, table: &str) -> bool {
-        self.refs.is_empty() || self.refs.iter().any(|reference| self.recorded_in(reference, schema, table))
-    }
-
-    fn recorded_in(&self, reference: &CatalogObjectRef, schema: &str, table: &str) -> bool {
-        use CatalogObjectRef::*;
-
-        let pair = |s: &str, t: &str| s == schema && t == table;
-        let snapshot = self.snapshot;
-        match reference {
-            Table { schema, table } => {
-                pair(schema, table) && snapshot.tables.iter().any(|row| row.schema == *schema && row.name == *table)
-            }
-            Index { schema, table, index } => {
-                pair(schema, table)
-                    && snapshot
-                        .indexes
-                        .iter()
-                        .any(|row| row.schema == *schema && row.table == *table && row.name == *index)
-            }
-            Column { schema, table, column } => {
-                pair(schema, table)
-                    && snapshot
-                        .columns
-                        .iter()
-                        .any(|row| row.schema == *schema && row.table == *table && row.name == *column)
-            }
-            ForeignKey { schema, table, name } => {
-                pair(schema, table)
-                    && snapshot
-                        .foreign_keys
-                        .iter()
-                        .any(|row| row.schema == *schema && row.table == *table && row.name == *name)
-            }
-            Constraint { schema, table, name } => {
-                pair(schema, table)
-                    && snapshot
-                        .constraints
-                        .iter()
-                        .any(|row| row.schema == *schema && row.table == *table && row.name == *name)
-            }
-            Statistics { schema, table, name } => {
-                pair(schema, table)
-                    && snapshot
-                        .statistics
-                        .iter()
-                        .any(|row| row.schema == *schema && row.table == *table && row.name == *name)
-            }
-            Sequence { name } => snapshot
-                .sequences()
-                .any(|row| row.name == *name && row.table.as_deref() == Some(format!("{schema}.{table}").as_str())),
-        }
+        self.snapshot.columns.iter().any(|column| name == column.name)
     }
 }

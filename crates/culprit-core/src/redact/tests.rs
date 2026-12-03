@@ -1438,6 +1438,32 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
 }
 
 #[test]
+fn f83_exact_plan_reference_does_not_narrow_the_display_mask() {
+    let (snapshot, mut finding) = finding_with_current_plan();
+    finding.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
+    finding.facts.runtime_variation = None;
+    finding.impact.label = r#"Rows matching SELECT "display-sample""#.into();
+    finding.metrics = vec![crate::Metric::new(r#"Metric at SELECT "display-sample""#, 1.0, crate::Unit::Count)];
+    let absent_name = r#"table "display-sample""#;
+    finding.subject = crate::Subject { kind: crate::SubjectKind::Table, name: absent_name.into() };
+    finding.facts.table = Some(absent_name.into());
+    finding.facts.catalog_refs =
+        vec![crate::CatalogObjectRef::Table { schema: "dbo".into(), table: absent_name.into() }];
+    assert!(snapshot.table("dbo", absent_name).is_none());
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.impact.label, "…");
+    assert_eq!(shared.metrics[0].label, "…");
+    assert_eq!(shared.subject.name, "…");
+    assert_eq!(shared.facts.table.as_deref(), Some("…"));
+    assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
+    assert_eq!(shared.id, finding.id);
+}
+
+#[test]
 fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
     let (mut snapshot, mut original) = finding_with_current_plan();
     let name = "orders 'quoted-display'";
@@ -1476,6 +1502,51 @@ fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
         redact_finding_for_grammar(&original, crate::builtin_roster().require(&Engine::Mssql).unwrap().grammar());
     assert_eq!(no_snapshot.subject.name, "…");
     assert_eq!(no_snapshot.facts.catalog_refs, original.facts.catalog_refs);
+}
+
+#[test]
+fn f83_recorded_display_names_survive_an_unrelated_catalog_link() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    finding.id = "fixture:display".into();
+    finding.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
+    finding.facts.runtime_variation = None;
+    let table_name = r#"orders "quoted-identifier""#;
+    snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap().name =
+        table_name.into();
+    let index_name = r#"lookup "recorded-index""#;
+    snapshot.indexes.iter_mut().find(|index| index.schema == "shop" && index.table == "customers").unwrap().name =
+        index_name.into();
+    let column_name = r#"value "recorded-column""#;
+    snapshot.columns.iter_mut().find(|column| column.schema == "shop" && column.table == "customers").unwrap().name =
+        column_name.into();
+    assert!(snapshot.table("shop", "products").is_some());
+    let unrelated = crate::CatalogObjectRef::Table { schema: "shop".into(), table: "products".into() };
+    finding.facts.catalog_refs = vec![unrelated.clone()];
+    finding.facts.table = Some(table_name.into());
+    finding.facts.histogram_columns = vec![column_name.into()];
+    finding.facts.index_keys = vec![column_name.into()];
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    for (kind, name) in [(crate::SubjectKind::Table, table_name), (crate::SubjectKind::Index, index_name)] {
+        finding.subject = crate::Subject { kind, name: name.into() };
+        let shared = redact_finding_in(&finding, &checked).unwrap();
+        assert_eq!(shared.subject.name, name);
+        assert_eq!(shared.facts.table.as_deref(), Some(table_name));
+        assert_eq!(shared.facts.histogram_columns, [column_name]);
+        assert_eq!(shared.facts.index_keys, [column_name]);
+        assert_eq!(shared.id, "fixture:display");
+        assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&unrelated));
+    }
+
+    snapshot.tables.retain(|table| table.name != table_name);
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    finding.subject = crate::Subject { kind: crate::SubjectKind::Table, name: table_name.into() };
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.subject.name, "…");
+    assert_eq!(shared.facts.table.as_deref(), Some("…"));
+    assert_eq!(shared.id, "fixture:display");
+    assert_eq!(shared.facts.catalog_refs, [unrelated]);
 }
 
 #[test]

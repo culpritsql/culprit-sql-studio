@@ -871,7 +871,8 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
-    Ok(redact_finding_with_grammars(finding, &grammars, Some(snapshot.wire())))
+    let display_grammars: Vec<_> = snapshot.roster().engines().map(crate::ResolvedEngine::grammar).collect();
+    Ok(redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire())))
 }
 
 #[cfg(feature = "telemetry")]
@@ -962,19 +963,20 @@ fn add_finding_evidence_grammars(
 
 #[cfg(feature = "telemetry")]
 pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
-    redact_finding_with_grammars(finding, &[grammar], None)
+    redact_finding_with_grammars(finding, &[grammar], &[grammar], None)
 }
 
 #[cfg(feature = "telemetry")]
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
+    display_grammars: &[&GrammarProfile],
     snapshot: Option<&Snapshot>,
 ) -> Finding {
     let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
     let redact_label = |text: &mut String| {
-        if grammars.iter().any(|grammar| sql::redact_finding_label_for_grammar(text, grammar) != *text) {
+        if display_grammars.iter().any(|grammar| sql::redact_finding_label_for_grammar(text, grammar) != *text) {
             *text = "…".into();
         }
     };
@@ -1000,7 +1002,7 @@ fn redact_finding_with_grammars(
         fix.cost = fix.cost.as_deref().map(prose);
         fix.sql = fix.sql.as_deref().and_then(sql);
     }
-    finding_names::redact_display_names(&mut f, snapshot, grammars);
+    finding_names::redact_display_names(&mut f, snapshot, display_grammars);
     f
 }
 
