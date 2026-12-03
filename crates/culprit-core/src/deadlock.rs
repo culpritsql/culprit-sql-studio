@@ -224,8 +224,12 @@ impl Deadlock {
 
     /// Clear native actor labels and redact captured SQL before an imported/shared graph is exposed.
     pub fn redact(&mut self, engine: Engine) {
-        redact_processes(&mut self.processes, engine);
-        classify(engine, self);
+        self.redact_in(engine.spec());
+    }
+
+    pub fn redact_in(&mut self, profile: &crate::Profile) {
+        redact_processes_for_grammar(&mut self.processes, profile.grammar());
+        classify_in(profile, self);
     }
 
     pub fn victim(&self) -> Option<&DeadlockProcess> {
@@ -263,6 +267,10 @@ fn row_level(kind: &str) -> bool {
 
 /// Name the pattern and write the headline, explanation and fixes.
 pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
+    classify_in(engine.spec(), deadlock);
+}
+
+pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
     let d = &*deadlock;
     let objects: Vec<String> =
         d.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
@@ -367,9 +375,8 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
         DeadlockPattern::Cycle => t!("core.deadlock.explanation.cycle"),
     };
 
-    let spec = engine.spec();
     let mut fixes = match pattern {
-        DeadlockPattern::KeyLookup if spec.deadlock_key_lookup_uses_rcsi() => vec![
+        DeadlockPattern::KeyLookup if profile.deadlock_key_lookup_uses_rcsi() => vec![
             DeadlockFix {
                 title: t!("core.deadlock.fix.skip_lookup.title"),
                 detail: match &secondary {
@@ -392,7 +399,7 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
         DeadlockPattern::LockConversion => vec![DeadlockFix {
             title: t!("core.deadlock.fix.write_lock.title"),
             detail: t!("core.deadlock.fix.write_lock.detail"),
-            sql: Some(spec.deadlock_write_lock_hint_sql().into()),
+            sql: Some(profile.deadlock_write_lock_hint_sql().into()),
             finding: None,
             kind: Some(DeadlockFixKind::WriteLock),
         }],
@@ -428,7 +435,7 @@ pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
         }],
     };
     if pattern != DeadlockPattern::Parallelism
-        && let Some(detail) = engine.spec().deadlock_retry_detail()
+        && let Some(detail) = profile.deadlock_retry_detail()
     {
         fixes.push(DeadlockFix {
             title: t!("core.deadlock.fix.retry.title"),
@@ -519,9 +526,17 @@ fn rcsi(d: &Deadlock) -> DeadlockFix {
     }
 }
 
+#[cfg(feature = "telemetry")]
 pub(crate) fn redact_processes(processes: &mut [DeadlockProcess], engine: Engine) {
+    redact_processes_for_grammar(processes, engine.grammar());
+}
+
+pub(crate) fn redact_processes_for_grammar(
+    processes: &mut [DeadlockProcess],
+    grammar: &crate::dialect::GrammarProfile,
+) {
     for process in processes {
-        process.statement = process.statement.as_deref().map(|sql| crate::redact::redact_sql(sql, engine));
+        process.statement = process.statement.as_deref().map(|sql| crate::redact::redact_sql_for_grammar(sql, grammar));
         process.login = None;
         process.host = None;
         process.application = None;

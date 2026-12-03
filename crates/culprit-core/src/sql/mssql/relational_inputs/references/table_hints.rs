@@ -1,6 +1,7 @@
 //! Consume only a closed no-operand locking-hint clause. Hints are syntax, never acquired lock/row evidence.
-use super::{Engine, Token, word};
-use crate::sql::lexer::literal_fragments;
+use super::{Token, word};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::literal_fragments_for_grammar;
 use std::{collections::BTreeSet, ops::Range};
 
 const MAX_LOCKING_HINTS: usize = 4;
@@ -44,5 +45,5 @@ pub(super) fn read(text: &str, tokens: &[Token<'_>], at: &mut usize) -> Option<R
             Token::Punct(_) | Token::OpaqueIdentifier(_) => None,
         })
         .unwrap_or(text.len());
-    literal_fragments(text.get(from..until)?, Engine::Mssql)?.is_empty().then_some(start..*at)
+    literal_fragments_for_grammar(text.get(from..until)?, native_filter_grammar())?.is_empty().then_some(start..*at)
 }

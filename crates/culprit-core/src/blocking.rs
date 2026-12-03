@@ -114,6 +114,15 @@ pub fn analyze(
     locks: &[LockWait],
     unqualified_owner_ids: &[String],
 ) -> Option<Blocking> {
+    analyze_in(engine.spec(), sessions, locks, unqualified_owner_ids)
+}
+
+pub fn analyze_in(
+    profile: &crate::Profile,
+    sessions: &[Session],
+    locks: &[LockWait],
+    unqualified_owner_ids: &[String],
+) -> Option<Blocking> {
     let contexts = qualified_contexts(sessions, unqualified_owner_ids);
     let lock_of: HashMap<&str, &LockWait> = locks.iter().map(|l| (l.session.as_str(), l)).collect();
     let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -122,11 +131,20 @@ pub fn analyze(
             children.entry(blocker).or_default().insert(&s.id);
         }
     }
-    graph(engine, &children, &contexts, &lock_of)
+    graph_in(profile, &children, &contexts, &lock_of)
 }
 
 fn graph<'a>(
     engine: Engine,
+    children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    contexts: &HashMap<&str, &Session>,
+    lock_of: &HashMap<&str, &LockWait>,
+) -> Option<Blocking> {
+    graph_in(engine.spec(), children, contexts, lock_of)
+}
+
+fn graph_in<'a>(
+    profile: &crate::Profile,
     children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
     contexts: &HashMap<&str, &Session>,
     lock_of: &HashMap<&str, &LockWait>,
@@ -156,7 +174,7 @@ fn graph<'a>(
             let mut seen = BTreeSet::new();
             let mut ancestors = BTreeSet::new();
             let tree = node(head, children, lock_of, contexts, &mut seen, &mut ancestors, true);
-            chain(engine, head, tree)
+            chain_in(profile, head, tree)
         })
         .filter(|c| c.waiters > 0)
         .collect();
@@ -351,6 +369,10 @@ pub fn lock_phrase(wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<S
 }
 
 fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
+    chain_in(engine.spec(), head, tree)
+}
+
+fn chain_in(profile: &crate::Profile, head: &str, tree: BlockNode) -> BlockingChain {
     let session = tree.context.as_ref();
     let kind = head_kind(session);
     let all = descendants(&tree);
@@ -360,7 +382,7 @@ fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
         .filter_map(|n| n.context.as_ref().and_then(|s| s.wait_ms.or(s.elapsed_ms)))
         .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
     // MySQL's "wait" is the processlist state (updating, statistics), not a wait type; the lock says it better.
-    let wait_type = if !engine.spec().session_wait_reports_lock_type() {
+    let wait_type = if !profile.session_wait_reports_lock_type() {
         None
     } else {
         most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
@@ -415,7 +437,7 @@ fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
         HeadKind::Idle => t!("core.blocking.headline.idle", head = head, behind = behind),
         HeadKind::Unknown => t!("core.blocking.headline.unknown", head = head, behind = behind),
     };
-    let advice = advice(engine, kind, head, wait_type.as_deref());
+    let advice = advice(profile, kind, head, wait_type.as_deref());
     BlockingChain {
         head: head.to_string(),
         head_kind: kind,
@@ -431,17 +453,17 @@ fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
     }
 }
 
-fn advice(engine: Engine, kind: HeadKind, head: &str, wait_type: Option<&str>) -> String {
+fn advice(profile: &crate::Profile, kind: HeadKind, head: &str, wait_type: Option<&str>) -> String {
     let readers = wait_type.is_some_and(|w| w == "LCK_M_S" || w == "LCK_M_IS");
     match kind {
         HeadKind::IdleInTransaction => {
             // How each engine keeps an idle transaction from holding its locks.
-            let prevent = engine.spec().idle_in_transaction_prevention_advice();
+            let prevent = profile.idle_in_transaction_prevention_advice();
             [t!("core.blocking.advice.idle_in_transaction", head = head), prevent].join(" ")
         }
         HeadKind::Running => {
             let mut sentences = vec![t!("core.blocking.advice.running")];
-            if readers && let Some(rcsi) = engine.spec().reader_lock_rcsi_advice() {
+            if readers && let Some(rcsi) = profile.reader_lock_rcsi_advice() {
                 sentences.push(rcsi);
             }
             sentences.join(" ")

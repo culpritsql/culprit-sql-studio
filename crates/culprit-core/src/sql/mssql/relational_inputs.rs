@@ -1,14 +1,17 @@
 //! Strict relational-reference and declaration recognition for native SQL Server input binding.
 
-use crate::Engine;
-use crate::sql::lexer::{Token, readings};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::{Token, readings_for_grammar};
 
 /// The local variable in one complete `DECLARE @name [AS] TABLE (...)` statement. Callers must additionally prove
 /// that this declaration belongs to the selected statement's native batch/scope. A user-defined type name, a
 /// procedure parameter, dynamic SQL or a declaration elsewhere cannot establish a local table variable here.
 pub fn mssql_declared_table_variable(text: &str) -> Option<String> {
-    let candidates =
-        readings(text, Engine::Mssql).ok()?.iter().map(|tokens| declaration(tokens)).collect::<Option<Vec<_>>>()?;
+    let candidates = readings_for_grammar(text, native_filter_grammar())
+        .ok()?
+        .iter()
+        .map(|tokens| declaration(tokens))
+        .collect::<Option<Vec<_>>>()?;
     let first = candidates.first()?;
     candidates.iter().all(|candidate| candidate == first).then(|| first.clone())
 }

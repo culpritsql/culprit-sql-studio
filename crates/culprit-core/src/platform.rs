@@ -15,12 +15,16 @@ pub use value::{PLATFORMS, Platform};
 impl Platform {
     /// How a person names it: "Amazon RDS", "Azure Database for PostgreSQL".
     pub fn label(self, engine: Engine) -> &'static str {
+        self.label_in(engine.spec())
+    }
+
+    pub fn label_in(self, profile: &crate::Profile) -> &'static str {
         match self {
             Platform::AmazonRds => "Amazon RDS",
             Platform::AmazonAurora => "Amazon Aurora",
             Platform::AzureSqlDatabase => "Azure SQL Database",
             Platform::AzureSqlManagedInstance => "Azure SQL Managed Instance",
-            Platform::AzureDatabase => engine.spec().azure_database_label(),
+            Platform::AzureDatabase => profile.azure_database_label(),
             Platform::GoogleCloudSql => "Google Cloud SQL",
             Platform::GoogleAlloyDb => "Google AlloyDB",
             Platform::Neon => "Neon",

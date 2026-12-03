@@ -1,4 +1,7 @@
-use super::{Engine, Token, readings};
+use super::{Token, readings_for_grammar};
+#[cfg(test)]
+use crate::Engine;
+use crate::engines::native_filter_grammar;
 
 const MAX_RELATIONAL_REFERENCES: usize = 64;
 const MAX_RELATIONAL_SQL_BYTES: usize = 64 * 1024;
@@ -45,7 +48,7 @@ fn inventory(text: &str, form: options::TextForm) -> Option<Vec<MssqlRelationRef
     if text.len() > MAX_RELATIONAL_SQL_BYTES {
         return None;
     }
-    let readings = readings(text, Engine::Mssql).ok()?;
+    let readings = readings_for_grammar(text, native_filter_grammar()).ok()?;
     let mut candidates = readings
         .iter()
         .map(|tokens| options::statement(text, tokens, form).and_then(|scope| references(scope.text, scope.tokens)));

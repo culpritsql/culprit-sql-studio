@@ -58,6 +58,21 @@ pub struct OutputBlockingEvidence {
 }
 
 pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlockingEvidence> {
+    output_blocking_for_owner(frame, frame.source().target.engine())
+}
+
+pub fn output_blocking_in(
+    frame: &ActivityFrameEvidence<'_>,
+    engine: crate::ResolvedEngine,
+) -> Result<OutputBlockingEvidence> {
+    let id = engine.id();
+    if id != frame.source().target.engine() {
+        return Err(invalid_output());
+    }
+    output_blocking_for_owner(frame, id)
+}
+
+fn output_blocking_for_owner(frame: &ActivityFrameEvidence<'_>, id: crate::EngineId) -> Result<OutputBlockingEvidence> {
     let mut issues = BTreeSet::new();
     let mut cases = Vec::new();
     let Some(result) = frame.source().observation.activity_blocking_result() else {
@@ -94,7 +109,7 @@ pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlocki
                 continue;
             }
             let Some(point) = dependency(row.observation, &edge.owner, &mut issues) else { continue };
-            if let Some(case) = qualify(frame, waiter, point, &mut issues)? {
+            if let Some(case) = qualify(frame, id, waiter, point, &mut issues)? {
                 cases.push(case);
             }
         }
@@ -186,6 +201,7 @@ fn dependency<'a>(
 }
 fn qualify(
     frame: &ActivityFrameEvidence<'_>,
+    id: crate::EngineId,
     waiter: &ActivityKey,
     point: Dependency<'_>,
     issues: &mut BTreeSet<OutputBlockingIssue>,
@@ -218,8 +234,7 @@ fn qualify(
         issues.insert(OutputBlockingIssue::UnknownNativeWait);
         return Ok(None);
     };
-    if crate::native_spec(frame.source().target.engine()).native_wait_mechanism(native)
-        != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
+    if crate::native_spec(id).native_wait_mechanism(native) != Some(crate::telemetry::WaitMechanism::ClientResultOutput)
     {
         return Ok(None);
     }

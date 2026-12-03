@@ -1,7 +1,7 @@
 //! Bounded native procedure-header parsing. It supplies declared parameter kind, not input values or cardinality.
 
-use crate::Engine;
-use crate::sql::lexer::{Token, readings};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::{Token, readings_for_grammar};
 use std::collections::BTreeMap;
 
 /// READONLY parameters from a complete, unambiguous native `CREATE/ALTER PROCEDURE` header. A caller must bind the
@@ -15,7 +15,7 @@ pub fn mssql_procedure_table_parameters(prefix: &str) -> Option<BTreeMap<String,
         {
             continue;
         }
-        let Ok(readings) = readings(&prefix[..at + 2], Engine::Mssql) else { continue };
+        let Ok(readings) = readings_for_grammar(&prefix[..at + 2], native_filter_grammar()) else { continue };
         let candidates = readings.iter().map(|tokens| header(tokens)).collect::<Option<Vec<_>>>();
         let Some(candidates) = candidates else { continue };
         if let Some(first) = candidates.first()

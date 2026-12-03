@@ -1,6 +1,6 @@
 //! A direct native default can establish its generator; a substring or compound expression cannot.
-use crate::Engine;
-use crate::sql::lexer::{Token, literal_free_readings};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::{Token, literal_free_readings_for_grammar};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,7 +14,7 @@ pub enum DefaultGenerator {
 }
 
 pub fn mssql_default_generator(expression: &str) -> Option<DefaultGenerator> {
-    let readings = literal_free_readings(expression, Engine::Mssql)?;
+    let readings = literal_free_readings_for_grammar(expression, native_filter_grammar())?;
     let mut agreed = None;
     for tokens in readings {
         let generator = classify(unwrap_parentheses(&tokens)?)?;

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::sql::lexer::{Token, lex_with_spans, readings, readings_for_grammar};
+use crate::sql::lexer::{Token, lex_with_spans, readings_for_grammar};
 use crate::{
     Engine, Error, ErrorCode, ErrorDetail, Result,
     dialect::{GrammarProfile, ReadSafetyProfile},
@@ -122,17 +122,30 @@ pub fn reads_only_for_grammar(text: &str, grammar: &GrammarProfile, profile: &cr
 
 /// Return the single read as it should be sent, preserving boundary errors and the read-only refusal.
 pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
-    let statement = single_statement(text, engine)?;
-    if statement_reads_only(statement, engine) {
+    read_only_statement_with_policy(text, engine.grammar(), engine.read_safety())
+}
+
+/// Return the admitted read using the matching grammar and profile supplied by the operation.
+pub fn read_only_statement_for_grammar<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    profile: &crate::Profile,
+) -> Result<&'a str> {
+    read_only_statement_with_policy(text, grammar, profile.read_safety())
+}
+
+fn read_only_statement_with_policy<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    policy: &ReadSafetyProfile,
+) -> Result<&'a str> {
+    let statement = single_statement_for_grammar(text, grammar)?;
+    if statement_reads_only_for_grammar(statement, grammar, policy) {
         Ok(statement)
     } else {
         Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
             .with_hint(t!("engine.execution.reads_only_hint")))
     }
-}
-
-fn statement_reads_only(statement: &str, engine: Engine) -> bool {
-    statement_reads_only_for_grammar(statement, engine.grammar(), engine.read_safety())
 }
 
 fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, policy: &ReadSafetyProfile) -> bool {
@@ -199,7 +212,11 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
 
 /// Classify `text` for the run path: reads run as they are, anything else needs confirmation on production.
 pub fn check(text: &str, engine: Engine) -> StatementCheck {
-    let statement = match single_statement(text, engine) {
+    check_for_grammar(text, engine.grammar(), engine.spec())
+}
+
+pub fn check_for_grammar(text: &str, grammar: &GrammarProfile, profile: &crate::Profile) -> StatementCheck {
+    let statement = match single_statement_for_grammar(text, grammar) {
         Ok(statement) => statement,
         Err(e) => {
             let problem_kind = match e.detail {
@@ -215,8 +232,8 @@ pub fn check(text: &str, engine: Engine) -> StatementCheck {
             };
         }
     };
-    let reads = statement_reads_only(statement, engine);
-    let words: Vec<String> = readings(statement, engine)
+    let reads = statement_reads_only_for_grammar(statement, grammar, profile.read_safety());
+    let words: Vec<String> = readings_for_grammar(statement, grammar)
         .ok()
         .and_then(|r| r.into_iter().next())
         .unwrap_or_default()

@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::lexer::{Token, readings};
-use crate::{Engine, Error, Result, ResultSet, dialect::PreviewLimit, t};
+use super::lexer::{Token, readings_for_grammar};
+use crate::{
+    Engine, Error, Result, ResultSet,
+    dialect::{GrammarProfile, PreviewLimit},
+    t,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -39,12 +43,12 @@ pub struct TablePreview {
 
 /// Keep a predicate inside its parentheses under every supported quoting mode. The full query still passes the
 /// normal read-only classifier and server checks before execution; the database validates expression semantics.
-fn predicate(text: &str, engine: Engine) -> Result<&str> {
+fn predicate<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
     let text = text.trim();
     if text.len() > 16 * 1024 {
         return Err(Error::invalid(t!("core.sql.preview.filter_too_long")).with_hint(t!("core.sql.preview.use_editor")));
     }
-    for tokens in readings(text, engine)? {
+    for tokens in readings_for_grammar(text, grammar)? {
         let mut depth = 0;
         for token in tokens {
             let invalid = match token {
@@ -97,12 +101,15 @@ fn filter_error() -> Error {
 }
 
 pub fn table_preview_sql(engine: Engine, options: &TablePreviewOptions) -> Result<String> {
+    table_preview_sql_for_grammar(engine.grammar(), options)
+}
+
+pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePreviewOptions) -> Result<String> {
     if options.schema.is_empty() || options.table.is_empty() {
         return Err(Error::invalid(t!("core.sql.preview.choose_table")));
     }
     let limit = options.limit.clamp(1, crate::limits::MAX_RESULT_ROWS);
     // Always quote catalog names, including lowercase reserved words. The advice dialect may omit simple quotes.
-    let grammar = engine.grammar();
     let quote = |name| grammar.quote_strict(name);
     let name = format!("{}.{}", quote(&options.schema), quote(&options.table));
     let mut sql = match grammar.preview_limit {
@@ -110,7 +117,7 @@ pub fn table_preview_sql(engine: Engine, options: &TablePreviewOptions) -> Resul
         PreviewLimit::TrailingLimit => format!("SELECT * FROM {name}"),
     };
     if let Some(filter) = options.filter.as_deref().filter(|filter| !filter.trim().is_empty()) {
-        let filter = predicate(filter, engine)?;
+        let filter = predicate(filter, grammar)?;
         // A trailing line comment cannot swallow the closing parenthesis or result limit.
         sql.push_str(&format!(" WHERE (\n{filter}\n)"));
     }

@@ -1,6 +1,6 @@
 //! Statement shape and object inspection: table/alias references, CTE write targets, pagination, and DDL/hint checks.
 
-use crate::sql::lexer::{Token, lex_for_grammar, readings, readings_for_grammar};
+use crate::sql::lexer::{Token, lex_for_grammar, readings_for_grammar};
 use crate::sql::safety::without_parameter_list;
 use crate::{
     Engine,
@@ -150,10 +150,13 @@ pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile
 /// Whether an UPDATE's only assignment and returned value are this counter. This establishes only its SQL shape;
 /// application requirements (per-parent numbering, gaps, ordering and atomicity) still need to be checked.
 pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool {
-    let grammar = engine.grammar();
+    isolated_counter_update_for_grammar(text, engine.grammar(), column)
+}
+
+pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
     let is_counter =
         |token| identifier_without_escapes(token, grammar).is_some_and(|name| name.eq_ignore_ascii_case(column));
-    let Ok(readings) = readings(without_parameter_list(text), engine) else { return false };
+    let Ok(readings) = readings_for_grammar(without_parameter_list(text), grammar) else { return false };
     readings.iter().all(|tokens| {
         if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update")) {
             return false;
@@ -482,7 +485,11 @@ fn after_limit<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<&'a str> {
 
 /// Whether the statement has a LIMIT of its own, whatever its count.
 pub fn has_limit(text: &str, engine: Engine) -> bool {
-    after_limit(text, engine.grammar()).is_some()
+    has_limit_for_grammar(text, engine.grammar())
+}
+
+pub fn has_limit_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
+    after_limit(text, grammar).is_some()
 }
 
 /// A literal top-level pagination offset, agreed by every SQL lexing mode. Parameter values and expressions remain
@@ -548,7 +555,11 @@ pub fn offset_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<
 /// MySQL's `LIMIT 10, 50`, `LIMIT 50 OFFSET 10`); `None` without a LIMIT, for a placeholder (`LIMIT ?`, `LIMIT $1`), for
 /// anything else between the keyword and the count, and for a count past [`MAX_LIMIT_ROWS`].
 pub fn limit_count(text: &str, engine: Engine) -> Option<f64> {
-    let rest = after_limit(text, engine.grammar())?;
+    limit_count_for_grammar(text, engine.grammar())
+}
+
+pub fn limit_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<f64> {
+    let rest = after_limit(text, grammar)?;
     let number = |s: &str| -> Option<(u64, usize)> {
         let s = s.trim_start_matches([' ', '\t', '\n', '\r']);
         let digits = s.bytes().take_while(u8::is_ascii_digit).count();

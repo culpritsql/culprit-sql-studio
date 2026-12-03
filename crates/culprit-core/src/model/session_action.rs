@@ -76,6 +76,18 @@ pub struct SessionActionRequest {
 
 impl SessionActionRequest {
     pub fn validate(&self) -> crate::Result<()> {
+        self.validated_session_with(|id| Ok(id.spec())).map(|_| ())
+    }
+
+    /// Check the claimed target's syntax using only the supplied roster's portable profile.
+    pub fn validate_in(&self, roster: &crate::Roster) -> crate::Result<()> {
+        self.validated_session_with(|id| roster.require(&id).map(crate::ResolvedEngine::spec)).map(|_| ())
+    }
+
+    fn validated_session_with(
+        &self,
+        profile_for_claim: impl FnOnce(Engine) -> crate::Result<&'static crate::Profile>,
+    ) -> crate::Result<String> {
         if self.route.connection.is_empty()
             || self.route.connection.len() > 64
             || !crate::telemetry::valid_digest(&self.route.revision)
@@ -83,17 +95,35 @@ impl SessionActionRequest {
         {
             return Err(SessionActionTarget::unavailable());
         }
-        let engine = self.target.context.target.engine();
+        let profile = profile_for_claim(self.target.context.target.engine())?;
         let native_session = &self.target.activity.session;
-        let session = engine.spec().live_session_id(&native_session.id, &native_session.generation);
-        engine.spec().validate_session_id(&session)?;
-        Ok(())
+        let session = profile.live_session_id(&native_session.id, &native_session.generation);
+        profile.validate_session_id(&session)?;
+        Ok(session)
     }
 }
 
 impl LiveState {
     /// Preserve one exact observation for a later signal. Ambiguous IDs cannot select an arbitrary row.
     pub fn action_request(&self, session: &str, action: SessionAction) -> crate::Result<SessionActionRequest> {
+        self.action_request_with(session, action, |id| Ok(id.spec()))
+    }
+
+    pub fn action_request_in(
+        &self,
+        session: &str,
+        action: SessionAction,
+        roster: &crate::Roster,
+    ) -> crate::Result<SessionActionRequest> {
+        self.action_request_with(session, action, |id| roster.require(&id).map(crate::ResolvedEngine::spec))
+    }
+
+    fn action_request_with(
+        &self,
+        session: &str,
+        action: SessionAction,
+        profile_for_claim: impl FnOnce(Engine) -> crate::Result<&'static crate::Profile>,
+    ) -> crate::Result<SessionActionRequest> {
         if !self.session_actions.contains(&action) {
             return Err(SessionActionTarget::unavailable());
         }
@@ -107,10 +137,7 @@ impl LiveState {
             target: row.action_target.clone().ok_or_else(SessionActionTarget::unavailable)?,
             action,
         };
-        request.validate()?;
-        let engine = request.target.context.target.engine();
-        let native_session = &request.target.activity.session;
-        if engine.spec().live_session_id(&native_session.id, &native_session.generation) != row.id {
+        if request.validated_session_with(profile_for_claim)? != row.id {
             return Err(SessionActionTarget::changed());
         }
         Ok(request)
@@ -127,3 +154,50 @@ pub enum SessionActionOutcome {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
+    use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
+
+    let engine = Engine::Postgres;
+    let admitted = crate::Roster::new([engine]).unwrap();
+    let excluded = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let mut request = SessionActionRequest {
+        route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") },
+        target: SessionActionTarget {
+            context: NativeReadContext {
+                target: crate::DatabaseIdentity::server(engine, "orders", "fixture.invalid", 5432, None).into(),
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(SharedResourceIdentity {
+                        engine,
+                        kind: SharedResourceKind::Instance,
+                        namespace: NativeIdentity::new("cluster"),
+                        native: NativeIdentity::new("member"),
+                    }),
+                    epoch: Some("epoch".into()),
+                },
+                observed_from: "2026-11-15T12:00:00Z".into(),
+                observed_until: "2026-11-15T12:00:01Z".into(),
+                database_writable: Some(true),
+            },
+            activity: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "backend-start".into() },
+                request: None,
+                transaction: None,
+            },
+            statement: None,
+        },
+        action: SessionAction::Terminate,
+    };
+    request.validate().unwrap();
+    request.validate_in(&admitted).unwrap();
+    let encode = |error: crate::Error| serde_json::to_value(error).unwrap();
+    let absent = encode(excluded.require(&engine).unwrap_err());
+    request.target.activity.session.id = "invalid-pid".into();
+    let invalid_syntax = encode(request.validate().unwrap_err());
+    assert_eq!(encode(request.validate_in(&admitted).unwrap_err()), invalid_syntax);
+    assert_eq!(encode(request.validate_in(&excluded).unwrap_err()), absent);
+    request.route.connection.clear();
+    assert_eq!(encode(request.validate_in(&excluded).unwrap_err()), encode(SessionActionTarget::unavailable()),);
+}

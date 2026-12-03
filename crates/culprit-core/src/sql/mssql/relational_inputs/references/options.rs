@@ -1,7 +1,8 @@
 //! Relation inventory accepts these execution hints as syntax, never as native behavior or runtime proof.
 //! https://learn.microsoft.com/sql/t-sql/queries/hints-transact-sql-query
-use super::{Engine, Token, expressions::MAX_EXPRESSION_DEPTH, word};
-use crate::sql::lexer::{literal_fragments, literal_free_readings};
+use super::{Token, expressions::MAX_EXPRESSION_DEPTH, word};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
 
 const MAX_HINTS: usize = 6;
 const PROFILE_HINT: usize = 5;
@@ -57,7 +58,7 @@ pub(super) fn statement<'a, 'sql>(
     let offset = (option.as_ptr() as usize).checked_sub(text.as_ptr() as usize)?;
     // The ordinary token view omits strings. Bind the only admitted literal to its exact USE HINT operand;
     // an omitted string elsewhere must not leave apparently valid hint syntax.
-    let literals = literal_fragments(text.get(offset..)?, Engine::Mssql)?;
+    let literals = literal_fragments_for_grammar(text.get(offset..)?, native_filter_grammar())?;
     let tail = &tokens[at + 1..];
     if tail.first() != Some(&Token::Punct('(')) || tail.last() != Some(&Token::Punct(')')) {
         return None;
@@ -123,7 +124,7 @@ fn profile_hint(text: &str, tokens: &[Token<'_>], literals: &[&str], form: TextF
     let Some(from) = (start.as_ptr() as usize).checked_sub(text.as_ptr() as usize) else { return false };
     let Some(until) = (literal.as_ptr() as usize).checked_sub(text.as_ptr() as usize) else { return false };
     text.get(from..until)
-        .and_then(|prefix| literal_free_readings(prefix, Engine::Mssql))
+        .and_then(|prefix| literal_free_readings_for_grammar(prefix, native_filter_grammar()))
         .is_some_and(|readings| readings.iter().all(|reading| reading == &tokens[..3]))
 }
 /// Bind a decimal's exact spelling to the existing lexical tokens. Values split by whitespace, removed strings

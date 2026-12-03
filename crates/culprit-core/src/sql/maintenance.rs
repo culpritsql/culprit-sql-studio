@@ -1,14 +1,18 @@
 //! Classify the leading operation of one complete statement, never a keyword inside text or another command.
-use super::lexer::{Token, readings};
+use super::lexer::{Token, readings_for_grammar};
 use crate::{
     Engine, Error, Result,
-    dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind},
+    dialect::{CreateIndexGrammar, GrammarProfile, MaintenanceGrammar, MaintenanceKind},
 };
 
 pub fn maintenance_statement(text: &str, engine: Engine) -> Result<Option<MaintenanceKind>> {
-    let statement = super::single_statement(text, engine)?;
-    let readings = readings(statement, engine)?;
-    let mut classifications = readings.iter().map(|tokens| classify(tokens, &engine.grammar().maintenance));
+    maintenance_statement_for_grammar(text, engine.grammar())
+}
+
+pub fn maintenance_statement_for_grammar(text: &str, grammar: &GrammarProfile) -> Result<Option<MaintenanceKind>> {
+    let statement = super::single_statement_for_grammar(text, grammar)?;
+    let readings = readings_for_grammar(statement, grammar)?;
+    let mut classifications = readings.iter().map(|tokens| classify(tokens, &grammar.maintenance));
     let first = classifications.next().ok_or_else(invalid)??;
     for classification in classifications {
         if classification? != first {

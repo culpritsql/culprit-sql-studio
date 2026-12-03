@@ -1,7 +1,8 @@
 //! T-SQL statement marking, hint/statistics inspection, defaults, procedure headers, and relational inputs.
 
 use crate::Engine;
-use crate::sql::lexer::{Token, readings};
+use crate::engines::native_filter_grammar;
+use crate::sql::lexer::{Token, readings_for_grammar};
 
 mod defaults;
 mod procedure_parameters;
@@ -37,7 +38,7 @@ const MODULES: [&str; 5] = ["PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW"];
 /// then sees what was written), and when the text defines a procedure, function, trigger or view: the marker would
 /// become part of its body, and every statement it runs would be left out of the workload for good.
 pub fn mark_mssql_statements(text: &str, marker: &str) -> String {
-    let Ok(readings) = readings(text, Engine::Mssql) else { return text.to_string() };
+    let Ok(readings) = readings_for_grammar(text, native_filter_grammar()) else { return text.to_string() };
     let ends = |tokens: &[Token<'_>]| -> Option<Vec<usize>> {
         let words: Vec<&str> =
             tokens.iter().filter_map(|t| if let Token::Word(w) = t { Some(*w) } else { None }).collect();
