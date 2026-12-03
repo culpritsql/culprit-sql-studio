@@ -103,4 +103,4 @@ pub fn project_scan_attempt(attempt: ProviderAttempt<Box<culprit_core::Report>>)
 }
 
 #[cfg(all(test, feature = "collector"))]
-mod tests;
+pub(super) mod tests;

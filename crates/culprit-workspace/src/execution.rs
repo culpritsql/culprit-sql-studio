@@ -454,6 +454,8 @@ impl Execution<'_> {
         let progress = observed.finish(result).await;
         self.connections.require_current_route(&route)?;
         let progress = progress?;
+        #[cfg(all(test, feature = "collector"))]
+        let progress = crate::provider_reads::tests::progress_before_publication(progress);
         crate::admit_progress_reply(self.reports.roster, route.stored.engine, &progress)?;
         Ok(progress)
     }

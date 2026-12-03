@@ -9,6 +9,38 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 use tauri::Manager;
 
+#[path = "../../../../../tests/support/progress_reply.rs"]
+mod progress_reply;
+
+#[tokio::test]
+async fn desktop_progress_checks_native_plan_ownership_before_publication() {
+    use culprit_core::{Engine, EngineRefusal, Error, Roster};
+
+    for (narrow, roster) in [(true, Roster::new([Engine::Postgres]).unwrap()), (false, culprit_core::builtin_roster())]
+    {
+        let directory = std::env::temp_dir().join(format!("culprit-desktop-progress-{}-{narrow}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let roster = Arc::new(roster);
+        for foreign_child in [false, true] {
+            let app = tauri::test::mock_app();
+            let workspace = progress_reply::configure(Workspace::open_in(&directory, roster.clone()), foreign_child);
+            assert!(app.manage(Arc::new(workspace)));
+            let result =
+                query_progress(app.state(), progress_reply::CONNECTION.into(), progress_reply::SESSION.into(), true)
+                    .await;
+            if foreign_child {
+                let wire = tauri::ipc::InvokeError::from(result.unwrap_err()).0;
+                let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+                assert_eq!(wire, expected);
+            } else {
+                assert!(result.unwrap().plan.unwrap().view.is_some());
+            }
+            drop(app);
+            std::fs::remove_dir_all(&directory).unwrap();
+        }
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn queued_plan_commands_keep_their_language_boundaries() {
     // The desktop language is process-wide. Keep the change out of other tests in this binary.

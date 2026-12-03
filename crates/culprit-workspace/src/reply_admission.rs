@@ -5,6 +5,9 @@ use culprit_core::{
 };
 
 pub fn admit_progress_reply(roster: &Roster, expected: Engine, progress: &QueryProgress) -> Result<()> {
+    if let Some(plan) = &progress.plan {
+        crate::progress_presentation::require_plan_owner(plan)?;
+    }
     roster.admit_value(progress)?;
     // The plan has its own owner. The progress and observation contexts describe this route.
     let route_evidence =

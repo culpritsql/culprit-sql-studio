@@ -311,6 +311,117 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
 }
 
 #[tokio::test]
+async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() {
+    use crate::progress_presentation::PLAN_PRESENTATIONS;
+    use culprit_core::{EngineRefusal, QueryProgress};
+
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let at = "2026-01-01T12:00:01Z";
+    let mut progress = QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    progress.running = Some(true);
+    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+
+    let mut foreign_child = plan.clone();
+    foreign_child.facts_mut().current_type_schema =
+        Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
+    let mut at_limit = plan.clone();
+    let leaf = at_limit.root.clone();
+    for _ in 1..culprit_core::plan::MAX_PLAN_DEPTH {
+        at_limit.root = culprit_core::PlanNode { children: vec![at_limit.root], ..leaf.clone() };
+    }
+    assert_eq!(at_limit.depth(), culprit_core::plan::MAX_PLAN_DEPTH);
+    let mut deep = at_limit.clone();
+    deep.engine = Engine::Mysql;
+    deep.root = culprit_core::PlanNode { children: vec![deep.root], ..leaf };
+    assert_eq!(deep.depth(), culprit_core::plan::MAX_PLAN_DEPTH + 1);
+    let mut deep_foreign = deep.clone();
+    deep_foreign.facts_mut().current_type_schema = foreign_child.facts().current_type_schema.clone();
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        ws.roster = Arc::new(roster);
+        progress.plan = Some(at_limit.clone());
+        *state.progress.lock().unwrap() = Some(progress.clone());
+        PLAN_PRESENTATIONS.with(|count| count.set(0));
+        let reply = ws.query_progress("pilot", "42", true).await.unwrap();
+        assert!(reply.plan.unwrap().view.is_some());
+        assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 1);
+
+        for (invalid, expected) in [
+            (&foreign_child, Error::from(EngineRefusal::InvalidSource)),
+            (&deep, culprit_core::plan::too_deep()),
+            (&deep_foreign, culprit_core::plan::too_deep()),
+        ] {
+            progress.plan = Some(invalid.clone());
+            *state.progress.lock().unwrap() = Some(progress.clone());
+            PLAN_PRESENTATIONS.with(|count| count.set(0));
+            let reply = ws.query_progress("pilot", "42", true).await.unwrap_err();
+            assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
+            assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
+        }
+    }
+}
+
+thread_local! {
+    static REPLACE_PRESENTED_PLAN: std::cell::RefCell<Option<Plan>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn progress_before_publication(mut progress: culprit_core::QueryProgress) -> culprit_core::QueryProgress {
+    if let Some(plan) = REPLACE_PRESENTED_PLAN.with(|replacement| replacement.take()) {
+        assert!(progress.plan.as_ref().is_some_and(|plan| plan.view.is_some()));
+        progress.plan = Some(plan);
+    }
+    progress
+}
+
+#[tokio::test]
+async fn bound_progress_refuses_a_foreign_owner_at_final_publication() {
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into());
+    progress.running = Some(true);
+    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    progress.plan = Some(plan.clone());
+    *state.progress.lock().unwrap() = Some(progress);
+    let agent = ws.agent_read("pilot").unwrap();
+    assert!(agent.query_progress("42").await.unwrap().plan.unwrap().view.is_some());
+
+    plan.engine = Engine::Mysql;
+    REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan)).is_none()));
+    let expected = Error::from(ws.roster.resolve(&Engine::Mysql).unwrap_err());
+    let reply = agent.query_progress("42").await.unwrap_err();
+    assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+    REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.borrow().is_none()));
+}
+
+#[tokio::test]
+async fn bound_progress_refuses_a_mismatched_native_plan_at_final_publication() {
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let at = "2026-01-01T12:00:01Z";
+    let mut progress = culprit_core::QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    progress.running = Some(true);
+    let mut plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    progress.plan = Some(plan.clone());
+    *state.progress.lock().unwrap() = Some(progress);
+    plan.facts_mut().current_type_schema =
+        Some(Box::new(MssqlCurrentTypeSchema::unavailable(at.into(), MssqlCurrentTypeSchemaStatus::Restricted)));
+    let expected = serde_json::to_value(Error::from(culprit_core::EngineRefusal::InvalidSource)).unwrap();
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        ws.roster = Arc::new(roster);
+        REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.replace(Some(plan.clone())).is_none()));
+        let reply = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
+        assert_eq!(serde_json::to_value(reply).unwrap(), expected);
+        REPLACE_PRESENTED_PLAN.with(|replacement| assert!(replacement.borrow().is_none()));
+    }
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
     let state = Arc::new(State { hold_progress: true, ..Default::default() });
     let home = tempfile::tempdir().unwrap();
@@ -318,7 +429,9 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
     *state.progress.lock().unwrap() =
         Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
     let replace = async {
-        state.entered.notified().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified())
+            .await
+            .expect("provider progress read started");
         let mut replacement = input();
         replacement.name = "pilot".into();
         replacement.input = "postgres://reader@replacement.invalid/demo".into();
@@ -341,7 +454,9 @@ async fn agent_progress_refuses_a_grant_revoked_during_the_provider_read() {
     *state.progress.lock().unwrap() =
         Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
     let revoke = async {
-        state.entered.notified().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified())
+            .await
+            .expect("provider progress read started");
         let result = ws.set_agent_access("pilot", crate::AgentAccess::Off);
         state.release_progress.notify_one();
         result.unwrap();

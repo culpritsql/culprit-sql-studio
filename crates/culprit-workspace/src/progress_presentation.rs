@@ -1,7 +1,7 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
 use culprit_core::{
-    EngineAccess, Error, Profile, QueryProgress, ResolvedEngine, Result, Roster, Session, engines::PlanView, t,
-    telemetry::ActivityFrameEvidence,
+    EngineAccess, EngineRefusal, Error, OwnerVisitor, OwnerWalkError, Profile, QueryProgress, ResolvedEngine, Result,
+    Roster, Session, engines::PlanView, t, telemetry::ActivityFrameEvidence,
 };
 use std::collections::BTreeMap;
 
@@ -68,18 +68,22 @@ pub(super) fn present_in(
         return Err(invalid());
     }
     validate_session_point(&progress)?;
+    if progress.plan.as_ref().is_some_and(|plan| plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH) {
+        return Err(culprit_core::plan::too_deep());
+    }
+    // Provider-supplied projections are discarded. Walk the actual reply, including a plan we may omit.
+    progress.current_work_report = None;
+    progress.page_server_reads_report = None;
+    OwnerVisitor::walk(&progress, &mut |_| true).map_err(walk_error)?;
+
     let owner = EngineAccess::admitted(engine);
     owner.require_owner(progress.engine)?;
-    if let Some(captured) = progress.current_work.as_deref() {
-        owner.require_owner(captured.context.target.engine())?;
-    }
-    let plan_policy =
-        progress.plan.as_ref().and_then(|plan| roster.resolve(&plan.engine).ok()).map(ResolvedEngine::plan_policy);
+    OwnerVisitor::walk(&(&progress.current_work, &progress.session_context), &mut |id| *id == engine.id())
+        .map_err(walk_error)?;
+    let plan_policy = admitted_plan_policy(&progress, roster)?;
     if plan_policy.is_none() {
         progress.plan = None;
     }
-    progress.current_work_report = None;
-    progress.page_server_reads_report = None;
     if progress.session_context.is_some() {
         progress.request_key = None;
     }
@@ -91,9 +95,41 @@ pub(super) fn present_in(
         progress.nodes.clear();
     }
     if let (Some(plan), Some(policy)) = (&mut progress.plan, plan_policy) {
-        plan.view = Some(culprit_plans::view::present_progress_plan_in(PlanView::open(plan, policy)?));
+        let view = PlanView::open(plan, policy)?;
+        #[cfg(test)]
+        PLAN_PRESENTATIONS.with(|count| count.set(count.get() + 1));
+        plan.view = Some(culprit_plans::view::present_progress_plan_in(view));
     }
     Ok(progress)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PLAN_PRESENTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn admitted_plan_policy(
+    progress: &QueryProgress,
+    roster: &Roster,
+) -> Result<Option<culprit_core::engines::PlanPolicy>> {
+    let Some(plan) = &progress.plan else { return Ok(None) };
+    require_plan_owner(plan)?;
+    let Ok(engine) = roster.resolve(&plan.engine) else { return Ok(None) };
+    roster.admit_value(plan)?;
+    Ok(Some(engine.plan_policy()))
+}
+
+pub(super) fn require_plan_owner(plan: &culprit_core::Plan) -> Result<()> {
+    OwnerVisitor::walk(plan, &mut |id| *id == plan.engine).map_err(walk_error)
+}
+
+fn walk_error(error: OwnerWalkError) -> Error {
+    match error {
+        OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit.into(),
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+            EngineRefusal::InvalidSource.into()
+        }
+    }
 }
 
 fn explain_page_server_reads(progress: &mut QueryProgress) -> Result<()> {
@@ -113,7 +149,6 @@ fn explain_page_server_reads(progress: &mut QueryProgress) -> Result<()> {
 fn validate_session_point(progress: &QueryProgress) -> Result<()> {
     let Some(point) = &progress.session_context else { return Ok(()) };
     if !point.is_valid()
-        || point.context.target.engine() != progress.engine
         || point.session != progress.session
         || progress.current_work.is_some()
         || progress.plan.is_some()

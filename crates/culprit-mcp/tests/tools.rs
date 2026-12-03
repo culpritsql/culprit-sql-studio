@@ -23,6 +23,38 @@ struct Replay {
     report: Arc<Report>,
 }
 
+#[path = "../../../tests/support/progress_reply.rs"]
+mod progress_reply;
+
+#[tokio::test]
+async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() {
+    use culprit_core::{EngineRefusal, Error, Roster};
+
+    for (narrow, roster) in [(true, Roster::new([Engine::Postgres]).unwrap()), (false, culprit_core::builtin_roster())]
+    {
+        let tag = format!("progress-native-child-{narrow}");
+        let fixture = fixture(&tag);
+        let args = json!({"connection": progress_reply::CONNECTION, "session": progress_reply::SESSION});
+        let roster = Arc::new(roster);
+        let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+        for foreign_child in [false, true] {
+            let ws = progress_reply::configure(
+                Workspace::open_in(fixture.dir.join(foreign_child.to_string()), roster.clone()),
+                foreign_child,
+            );
+            ws.set_agent_access(progress_reply::CONNECTION, AgentAccess::Query).unwrap();
+            let server = CulpritMcp::new(Arc::new(ws), Options::default());
+            let (failed, body) = call(&server, "query_progress", args.clone()).await;
+            assert_eq!(failed, foreign_child, "{body}");
+            if foreign_child {
+                assert_eq!(body["error"], expected);
+            } else {
+                assert_eq!(body["running"], true);
+            }
+        }
+    }
+}
+
 #[path = "tools/native_failures.rs"]
 mod native_failures;
 
