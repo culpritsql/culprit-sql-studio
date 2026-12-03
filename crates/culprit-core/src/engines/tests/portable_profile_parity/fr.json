@@ -4927,4 +4927,17 @@
   {"engine":"clickhouse","method":"plan_coverage_note","case":"14","value":null},
   {"engine":"clickhouse","method":"plan_coverage_note","case":"15","value":null},
   {"engine":"clickhouse","method":"plan_coverage_note","case":"16","value":null}
+,
+  {"engine":"mssql","method":"tables_dataset_proves_statistics_coverage","case":"default","value":false},
+  {"engine":"mssql","method":"replica_table_write_counters_unavailable","case":"default","value":false},
+  {"engine":"postgres","method":"tables_dataset_proves_statistics_coverage","case":"default","value":true},
+  {"engine":"postgres","method":"replica_table_write_counters_unavailable","case":"default","value":true},
+  {"engine":"yugabyte","method":"tables_dataset_proves_statistics_coverage","case":"default","value":true},
+  {"engine":"yugabyte","method":"replica_table_write_counters_unavailable","case":"default","value":false},
+  {"engine":"mysql","method":"tables_dataset_proves_statistics_coverage","case":"default","value":false},
+  {"engine":"mysql","method":"replica_table_write_counters_unavailable","case":"default","value":false},
+  {"engine":"sqlite","method":"tables_dataset_proves_statistics_coverage","case":"default","value":false},
+  {"engine":"sqlite","method":"replica_table_write_counters_unavailable","case":"default","value":false},
+  {"engine":"clickhouse","method":"tables_dataset_proves_statistics_coverage","case":"default","value":false},
+  {"engine":"clickhouse","method":"replica_table_write_counters_unavailable","case":"default","value":false}
 ]

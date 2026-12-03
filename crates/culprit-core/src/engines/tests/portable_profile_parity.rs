@@ -896,6 +896,19 @@ fn transcript(locale: &str) -> Vec<Answer> {
             let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
             record_plan_wording_answers(engine.plan_policy(), &mut recorder);
         }
+        for engine in roster.engines() {
+            let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
+            recorder.record(
+                "tables_dataset_proves_statistics_coverage",
+                "default",
+                engine.tables_dataset_proves_statistics_coverage(),
+            );
+            recorder.record(
+                "replica_table_write_counters_unavailable",
+                "default",
+                engine.replica_table_write_counters_unavailable(),
+            );
+        }
         rows
     })
 }
@@ -956,8 +969,10 @@ fn encode(rows: &[Answer]) -> String {
     for (index, row) in rows.iter().enumerate() {
         if index != 0 {
             if row.engine == Engine::ALL[0]
-                && (row.method == "infer_unqualified_catalog_objects"
-                    || (row.method == "label_for_saved_flavor" && row.case == "0"))
+                && (matches!(
+                    row.method.as_str(),
+                    "infer_unqualified_catalog_objects" | "tables_dataset_proves_statistics_coverage"
+                ) || (row.method == "label_for_saved_flavor" && row.case == "0"))
             {
                 // Keep the last line of each prior transcript unchanged.
                 json.push_str("\n,\n");
@@ -986,6 +1001,22 @@ fn all_portable_answers_match_baseline() {
         let actual = transcript(locale);
         compare_answers(locale, &expected, &actual);
         assert!(encode(&actual) == fixture, "fixture bytes for {locale}");
+    }
+}
+
+#[test]
+fn complete_admitted_tables_dataset_statistics_coverage_matrix() {
+    for engine in crate::builtin_roster().engines() {
+        let expected = matches!(engine.id(), Engine::Postgres | Engine::Yugabyte);
+        assert_eq!(engine.tables_dataset_proves_statistics_coverage(), expected, "{engine}");
+    }
+}
+
+#[test]
+fn table_write_counters_unavailable_with_replica_marker_matrix() {
+    for engine in crate::builtin_roster().engines() {
+        let expected = engine.id() == Engine::Postgres;
+        assert_eq!(engine.replica_table_write_counters_unavailable(), expected, "{engine}");
     }
 }
 

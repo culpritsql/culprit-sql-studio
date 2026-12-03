@@ -216,6 +216,7 @@ pub(in crate::engines) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile
 };
 
 pub(in crate::engines) static CATALOG: CatalogProfile = CatalogProfile {
+    tables_dataset_proves_statistics_coverage: true,
     inactive_index_state: family::inactive_index_state,
     hide_index: family::hide_index,
     unused_index_advice,
@@ -380,6 +381,7 @@ pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
     connection_churn_spec,
     failing_query_windowed_aborts_without_codes: false,
     replica_lag_kind: ReplicaLagKind::WalSlots,
+    replica_table_write_counters_unavailable: true,
     storage_file_grouping: StorageFileGrouping::PostgresClusterFiles,
     connection_slot_uses_processes: Some(true),
     session_wait_reports_lock_type: true,

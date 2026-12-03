@@ -201,6 +201,14 @@ pub struct PlanPolicy {
 }
 
 impl ResolvedEngine {
+    pub fn tables_dataset_proves_statistics_coverage(self) -> bool {
+        self.spec().catalog.tables_dataset_proves_statistics_coverage
+    }
+
+    pub fn replica_table_write_counters_unavailable(self) -> bool {
+        self.spec().reporting.replica_table_write_counters_unavailable
+    }
+
     pub fn plan_policy(self) -> PlanPolicy {
         let profile = self.spec();
         PlanPolicy {
@@ -253,6 +261,10 @@ impl PlanPolicy {
 
     pub fn supports_plan_trigger_timings(self) -> bool {
         self.plan.supports_plan_trigger_timings
+    }
+
+    pub fn plan_omits_filter_predicates(self) -> bool {
+        self.plan.plan_omits_filter_predicates
     }
 
     pub fn supports_memory_grant_feedback(self) -> bool {

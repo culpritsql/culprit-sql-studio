@@ -125,6 +125,8 @@ impl PlanCoverageWording {
 }
 
 pub struct CatalogProfile {
+    /// A complete admitted Tables dataset also establishes statistics coverage.
+    pub tables_dataset_proves_statistics_coverage: bool,
     pub inactive_index_state: fn(ServerPolicyInput<'_>) -> crate::IndexState,
     pub hide_index: fn(ServerPolicyInput<'_>, &str, &str, &str) -> Option<String>,
     pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
@@ -206,6 +208,8 @@ pub struct ReportingProfile {
     pub connection_churn_spec: fn(ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec>,
     pub failing_query_windowed_aborts_without_codes: bool,
     pub replica_lag_kind: ReplicaLagKind,
+    /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
+    pub replica_table_write_counters_unavailable: bool,
     pub storage_file_grouping: StorageFileGrouping,
     pub connection_slot_uses_processes: Option<bool>,
     pub session_wait_reports_lock_type: bool,
