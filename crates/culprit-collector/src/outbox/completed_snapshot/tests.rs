@@ -244,6 +244,31 @@ async fn source_selection_epoch_and_manifest_substitution_cannot_rebind_an_exact
 }
 
 #[tokio::test]
+async fn a_wrong_attempt_digest_is_refused_before_opening_the_capture_body() {
+    let fixture = Fixture::new(1, false).await;
+    std::fs::write(fixture.body(), b"not a capture row\n").unwrap();
+    let mut attempt = fixture.attempt.clone();
+    attempt.manifest_sha256 = Some(digest(b"foreign manifest"));
+    let error = fixture
+        .outbox
+        .delivery()
+        .completed_snapshot(
+            &attempt,
+            SnapshotDataset::Mssql(MssqlDataset::CachedRuntime),
+            CompletedCaptureBudget::default(),
+            &CollectionCancellation::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)));
+    assert_eq!(fixture.state().await, OutboxCaptureState::Ready);
+
+    let error = fixture.read(CompletedCaptureBudget::default()).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Integrity)));
+    assert_eq!(fixture.state().await, OutboxCaptureState::Quarantined);
+}
+
+#[tokio::test]
 async fn later_local_body_changes_cannot_rewrite_a_previously_authenticated_loaded_value() {
     let fixture = Fixture::new(1, false).await;
     let read = fixture.read(CompletedCaptureBudget::default()).await.unwrap();

@@ -753,6 +753,16 @@ fn selected_completed_capture(
     if capture.state != OutboxCaptureState::Ready || capture.source_work != SourceWorkState::Quiescent {
         return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
     }
+    // Reject a foreign receipt before opening evidence. Let integrity validation handle a damaged seal.
+    if let ReadRequest::Snapshot { attempt, .. }
+    | ReadRequest::Qualification { attempt, .. }
+    | ReadRequest::ResourceSamples { attempt: Some(attempt), .. } = &read.request
+        && let Some(seal) = journal.manifest_seal(&capture.identity.observation_id)?
+        && valid_digest(&seal)
+        && attempt.manifest_sha256.as_deref() != Some(seal.as_str())
+    {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
     Ok(capture)
 }
 
@@ -780,13 +790,6 @@ impl Files {
         let started_bytes = read.bytes_read;
         let validated = self.validated_capture_observed(capture, authenticated, read)?;
         read.check()?;
-        if let ReadRequest::Snapshot { attempt, .. }
-        | ReadRequest::Qualification { attempt, .. }
-        | ReadRequest::ResourceSamples { attempt: Some(attempt), .. } = &read.request
-            && attempt.manifest_sha256.as_deref() != Some(&validated.manifest_sha)
-        {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
         let manifest = validated.manifest;
         let source = manifest.description.ok_or_else(|| locate_error!(integrity()))?;
         let connection = capture.connection.clone();
