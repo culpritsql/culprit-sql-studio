@@ -907,3 +907,25 @@ fn clickhouse_archives_remove_heredocs_escaped_strings_comments_and_raw_insert_p
         assert!(!redact_sql(statement, Engine::Clickhouse).contains("PLANTED_DATA"), "{statement}");
     }
 }
+
+#[test]
+fn scoped_partition_bounds_use_the_engines_default_quotes() {
+    let source = r#"partition_bound=FOR VALUES IN ("partition-marker", '2026-10-01')"#;
+    let mysql = include_str!("../../../../fixtures/mysql-demo.json");
+    let postgres = include_str!("../../../../fixtures/postgres-demo.json");
+    let roster = crate::builtin_roster();
+    for (fixture, expected) in [(mysql, r#"partition_bound=FOR VALUES IN ("?", '2026-10-01')"#), (postgres, source)] {
+        let mut wire: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        wire["settings"].as_array_mut().unwrap().retain(|setting| setting["name"] != "sql_mode");
+        wire["settings"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"sql_mode","value":"ANSI_QUOTES","scope":"session"}));
+        let mut snapshot: Snapshot = serde_json::from_value(wire).unwrap();
+        snapshot.tables[0].storage = Some(crate::TableStorage { options: vec![source.into()], ..Default::default() });
+        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let scoped = redact_snapshot_in(&checked).unwrap();
+        assert_eq!(scoped.tables[0].storage.as_ref().unwrap().options, [expected]);
+        assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&redact_snapshot(&snapshot)).unwrap());
+    }
+}

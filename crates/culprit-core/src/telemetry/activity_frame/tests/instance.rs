@@ -1,5 +1,5 @@
 use super::*;
-fn instance_source(rows: usize) -> CollectionDescription {
+pub(crate) fn instance_source(rows: usize) -> CollectionDescription {
     let instance = SharedResourceIdentity {
         engine: Engine::Mssql,
         kind: SharedResourceKind::Instance,

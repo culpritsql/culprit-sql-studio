@@ -603,6 +603,43 @@ mod tests {
     }
 
     #[test]
+    fn scoped_event_correlation_uses_quoted_relations_and_checks_owner_first() {
+        let roster = crate::builtin_roster();
+        let foreign = roster.require(&Engine::Postgres).unwrap();
+        for (engine, text) in
+            [(Engine::Mysql, "SELECT id FROM `shop`.`orders`"), (Engine::Mssql, "SELECT id FROM [shop].[orders]")]
+        {
+            let owner = roster.require(&engine).unwrap();
+            let mut initial = changes(vec![query("orders", text, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))]);
+            initial.engine = engine;
+            let events = vec![dropped("shop.orders", "2026-10-11T12:15:00Z")];
+
+            let mut control = initial.clone();
+            correlate_for_grammar(&mut control, events.clone(), foreign.grammar());
+            assert!(control.queries[0].context.is_empty());
+            let mut saved = initial.clone();
+            correlate(&mut saved, events.clone());
+            let mut scoped = initial.clone();
+            correlate_in(&mut scoped, events.clone(), owner).unwrap();
+            assert_eq!(scoped.queries[0].context.len(), 1);
+            assert_eq!(scoped, saved);
+
+            let expected = crate::EngineAccess::admitted(foreign).require_owner(engine).unwrap_err();
+            let before = serde_json::to_vec(&initial).unwrap();
+            let error = correlate_in(&mut initial, events.clone(), foreign).unwrap_err();
+            assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
+            assert_eq!(serde_json::to_vec(&initial).unwrap(), before);
+
+            initial.baseline.start.clear();
+            let before = serde_json::to_vec(&initial).unwrap();
+            correlate_in(&mut initial, events.clone(), owner).unwrap();
+            let error = correlate_in(&mut initial, events, foreign).unwrap_err();
+            assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
+            assert_eq!(serde_json::to_vec(&initial).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn an_index_dropped_from_the_table_a_query_reads_explains_it() {
         let mut c = changes(vec![
             query(
