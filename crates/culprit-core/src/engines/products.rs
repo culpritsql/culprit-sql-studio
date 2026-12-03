@@ -196,11 +196,20 @@ mod tests {
             let facts = engine.facts();
             let json = serde_json::to_string(&facts).unwrap();
             let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();
-            for (spec, fact) in engine.spec().products().iter().zip(&decoded.products) {
-                assert_eq!(spec.id, crate::model::wire_name(&fact.id));
-                assert_eq!(spec.label, fact.label);
-                assert_eq!(spec.plan_format, fact.plan_format);
-                assert_eq!(spec.prefix, fact.prefix.as_deref());
+            let products = engine.spec().products();
+            assert_eq!(decoded.products.len(), products.len(), "{engine}");
+            for (spec, fact) in products.iter().zip(decoded.products) {
+                let ProductFacts { id, label, plan_format, prefix, wait_history_override } = fact;
+                let product = spec.id;
+                assert_eq!(crate::model::wire_name(&id), product, "{engine}: product order");
+                assert_eq!(label, spec.label, "{engine}/{product}: label");
+                assert_eq!(plan_format, spec.plan_format, "{engine}/{product}: plan format");
+                assert_eq!(prefix.as_deref(), spec.prefix, "{engine}/{product}: prefix");
+                assert_eq!(
+                    wait_history_override.as_deref(),
+                    spec.wait_history_override,
+                    "{engine}/{product}: wait history override"
+                );
             }
         }
     }

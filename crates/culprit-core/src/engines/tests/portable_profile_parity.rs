@@ -25,7 +25,7 @@ struct Answer {
 }
 
 // Keep case inputs and serialized answers stable when changing the dispatch behind this adapter.
-use crate::dialect::grammar::IdentifierQuote;
+use crate::engines::legacy_facts::product_facts;
 use crate::engines::profile::{PlanCostInput, Profile, TypeParameters, WaitPolicyPeriod};
 
 macro_rules! shared_answers {
@@ -187,9 +187,7 @@ trait AnswerSource {
     shared_answers!(declare_answers);
     server_answers!(declare_answers);
 
-    fn sql_syntax(&self) -> SqlSyntax;
-    fn products(&self) -> Vec<Value>;
-    fn product(&self, recorded: &str) -> Option<Value>;
+    fn product(&self, recorded: &str) -> Option<ProductFacts>;
     fn plan_work_threshold(
         &self,
         flavor: Option<&str>,
@@ -205,40 +203,12 @@ trait AnswerSource {
     ) -> (crate::WaitScope, String);
 }
 
-// Use the existing transcript's wire shape without depending on the temporary descriptor method.
-fn product_answer(product: &ProductDescriptor) -> Value {
-    json!({
-        "id": product.id,
-        "label": product.label,
-        "plan_format": product.plan_format,
-        "prefix": product.prefix,
-        "wait_history_override": product.wait_history_override,
-    })
-}
-
 impl AnswerSource for Profile {
     shared_answers!(forward_answers, Profile);
     server_answers!(profile_server_answers);
 
-    fn sql_syntax(&self) -> SqlSyntax {
-        // Project the grammar under test to the old transcript's five tags. The dedicated G pins exercise
-        // the complete grammar during the assembled switch.
-        let grammar = self.grammar();
-        match grammar.strict_identifier_quote {
-            IdentifierQuote::BracketDoubling => SqlSyntax::Mssql,
-            IdentifierQuote::BacktickBackslash => SqlSyntax::Clickhouse,
-            IdentifierQuote::BacktickDoubling => SqlSyntax::Mysql,
-            IdentifierQuote::DoubleQuoteDoubling if grammar.e_prefixed_string_escapes => SqlSyntax::Postgres,
-            IdentifierQuote::DoubleQuoteDoubling => SqlSyntax::Sqlite,
-        }
-    }
-
-    fn products(&self) -> Vec<Value> {
-        Profile::products(self).iter().map(product_answer).collect()
-    }
-
-    fn product(&self, recorded: &str) -> Option<Value> {
-        Profile::product(self, recorded).map(product_answer)
+    fn product(&self, recorded: &str) -> Option<ProductFacts> {
+        Profile::product(self, recorded).map(product_facts)
     }
 
     fn plan_work_threshold(
@@ -393,8 +363,9 @@ fn capture(engine: Engine, spec: &(impl AnswerSource + ?Sized)) -> Vec<Answer> {
     answer!(evidence_presentation);
     answer!(connection_security);
     answer!(partition_tail);
-    answer!(products);
-    answer!(sql_syntax);
+    let facts = engine.facts();
+    answer!(products, "default", facts.products);
+    answer!(sql_syntax, "default", facts.sql_syntax);
     answer!(statement_metrics);
     answer!(constraint_validation);
     answer!(cleanup_evidence);
@@ -941,6 +912,7 @@ fn portable_answer_table_covers_profile_accessors() {
         "character_types_share_fk_text_family",
         "compilation_recheck_directive",
         "explain_aggregate_run_variation",
+        "grammar", // The reading and read-admission pins exercise Engine::grammar().
         "nested_loop_conditions_support_cross_join_inference",
         "preserve_subplan_references",
         "read_safety",
@@ -962,8 +934,9 @@ fn portable_answer_table_covers_profile_accessors() {
             if OUTSIDE_TRANSCRIPT.contains(&name) {
                 return None;
             }
-            Some(if name == "grammar" { "sql_syntax" } else { name })
+            Some(name)
         })
+        .chain(["sql_syntax"]) // The legacy tag is an EngineFacts field, independent of grammar.
         .collect();
     assert_eq!(declared.len(), 118);
     for engine in Engine::ALL {
