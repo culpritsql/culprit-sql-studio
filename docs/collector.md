@@ -1128,13 +1128,18 @@ Web identity and instance credentials refresh in memory. An idle process keeps i
 in memory until its next lookup or exit. Named AWS profiles and RDS IAM database tokens use the
 AWS CLI, which the stock collector image lacks. In that image, use an unnamed AWS profile for S3 recovery and a
 different authentication method for the database. Credentials and session tokens stay out of configuration and errors.
-Culprit's programs install no logger. Embedding hosts must filter out the `ureq` and `ureq_proto` target prefixes in
-their `log` sink. `ureq` emits request and response metadata at DEBUG, and `ureq_proto` dumps wire headers and body
-bytes at TRACE. These records can expose signed headers, short-lived cloud credentials, and webhook secrets.
+Culprit's programs install no logger. Embedding hosts must filter out the `ureq`, `ureq_proto`, and
+`tokio_postgres` target prefixes in their `log` sink. `ureq` emits request and response metadata at DEBUG, and
+`ureq_proto` dumps wire headers and body bytes at TRACE. These records can expose signed headers, short-lived
+cloud credentials, and webhook secrets. `tokio_postgres` emits SQL statements and bound parameter values at DEBUG
+for both PostgreSQL and YugabyteDB connections.
 Hosts must also filter out the `tiberius` target prefix in their `tracing` subscriber and their `log` sink.
 `tracing/log` can forward events when no subscriber has been installed, and `tracing/log-always` forwards them
 even with a subscriber. Tiberius emits the server's own error sentence at ERROR, informational messages at DEBUG,
-and decoded row data at TRACE. Apply the filters by target prefix so other host targets retain their configured levels.
+and decoded row data at TRACE. Filter by the original target prefix at the logger or bridge intake so other host
+targets retain their configured levels. The `tracing-log` bridge keeps the original target in a separate
+`log.target` field. Hosts that treat peer names and handshake metadata as sensitive should also filter the
+`rustls` target prefix. Rustls can log peer names at DEBUG and handshake metadata at TRACE.
 
 Provision the private bucket separately. Derived AWS endpoints require the expected 12-digit owner account and sign
 that constraint on every request. S3-compatible storage accepts an explicit trusted HTTPS origin through `endpoint`;
