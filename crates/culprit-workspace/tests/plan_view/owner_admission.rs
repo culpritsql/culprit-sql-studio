@@ -4,8 +4,7 @@ use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
     Engine, Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster,
-    ServerInfo, Snapshot, SnapshotOptions, TimelineSource,
-    signals::DocdbMetrics, telemetry::NativeIdentity,
+    ServerInfo, Snapshot, SnapshotOptions, TimelineSource, signals::DocdbMetrics, telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
@@ -112,8 +111,7 @@ fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input
 }
 
 fn postgres_snapshot(connection: &str, plan: &Plan) -> Snapshot {
-    let mut snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.connection = connection.into();
     snapshot.identity = None;
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
@@ -158,6 +156,81 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
             serde_json::to_value(saved.view.unwrap()).unwrap(),
         );
     }
+}
+
+#[tokio::test]
+async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_report_readers() {
+    fn plan_at_depth(snapshot: &Snapshot, depth: usize) -> &Plan {
+        snapshot
+            .queries()
+            .iter()
+            .filter_map(|query| query.plan.as_ref())
+            .find(|plan| plan.depth() == depth)
+            .expect("the workload keeps its deep plan")
+    }
+
+    for depth in [56, 57] {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = postgres_wire_plan(depth);
+        let full = workspace(
+            dir.path(),
+            culprit_core::builtin_roster(),
+            PlanSource { first: plan.clone(), second: None },
+            "postgres://reader@sample.invalid/postgres",
+        );
+        let report = full
+            .scan("sample", &SnapshotOptions::default(), culprit_core::ProviderOperationObservation::unobserved())
+            .await
+            .unwrap()
+            .into_result()
+            .unwrap();
+        plan_at_depth(&report.snapshot, depth);
+
+        let postgres = Workspace::open_in(dir.path(), Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        let snapshot_path = dir.path().join("snapshot.json");
+        let report_path = dir.path().join("report.json");
+        std::fs::write(&snapshot_path, serde_json::to_vec(&postgres_snapshot("sample", &plan)).unwrap()).unwrap();
+        std::fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
+        for path in [&snapshot_path, &report_path] {
+            let bytes = std::fs::read(path).unwrap();
+            let loaded = culprit_workspace::reports::load_snapshot(path).unwrap();
+            plan_at_depth(&loaded, depth);
+            let replayed = full.analyze_file(path).unwrap();
+            let narrow = postgres.analyze_file(path).unwrap();
+            assert_eq!(
+                serde_json::to_vec(plan_at_depth(&replayed.snapshot, depth)).unwrap(),
+                serde_json::to_vec(plan_at_depth(&narrow.snapshot, depth)).unwrap(),
+                "{} with {depth} operators",
+                path.display()
+            );
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn saved_plan_json_nesting_error_does_not_depend_on_the_roster() {
+    use culprit_core::engines::lookup_observer::observe;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = postgres_wire_plan(1);
+    let leaf = plan.root.clone();
+    for _ in 1..160 {
+        let mut parent = leaf.clone();
+        parent.children = vec![plan.root];
+        plan.root = parent;
+    }
+    let snapshot = postgres_snapshot("sample", &plan);
+    let path = dir.path().join("over-budget.json");
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let errors = [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()].map(|roster| {
+        let workspace = Workspace::open_in(dir.path(), Arc::new(roster));
+        let (error, roster, native) = observe(|| workspace.analyze_file(&path).unwrap_err());
+        assert_eq!((roster, native), (0, 0));
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        serde_json::to_value(error).unwrap()
+    });
+    assert_eq!(errors[0], errors[1]);
 }
 
 #[tokio::test]

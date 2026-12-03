@@ -452,6 +452,7 @@ mod tests {
             }
 
             set_plan_depth(&mut plan, 160);
+            assert_eq!(full.admit_value(&plan), Err(ValueAdmissionError::DepthLimit));
             let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
             for roster in [&full, &narrow] {
                 assert_eq!(observe(|| PlanView::resolve(&plan, roster).err()), (Some(EngineRefusal::DepthLimit), 0, 0));

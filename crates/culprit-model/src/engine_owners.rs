@@ -144,6 +144,16 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         if valid { Ok(()) } else { self.stop(OwnerWalkError::InvalidContext) }
     }
 
+    /// Nominal levels available to children of the current object.
+    pub fn remaining_depth(&self) -> u16 {
+        self.remaining
+    }
+
+    pub fn check_depth(&mut self, within_limit: bool) -> OwnerWalkResult {
+        self.ensure_running()?;
+        if within_limit { Ok(()) } else { self.stop(OwnerWalkError::DepthLimit) }
+    }
+
     /// Defer a source-specific capability check until every collected owner has been admitted.
     pub fn check_admitted_source(&mut self, descriptor: &'static SourceCheck<Id>) -> OwnerWalkResult {
         self.ensure_running()?;

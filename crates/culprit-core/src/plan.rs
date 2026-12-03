@@ -395,7 +395,7 @@ pub struct PlanIndexHint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_depth)]
 pub struct Plan {
     pub engine: Engine,
     pub kind: PlanKind,
@@ -431,6 +431,13 @@ pub fn too_deep() -> crate::Error {
 }
 
 impl Plan {
+    fn validate_admission_depth(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        visitor.check_depth(self.fits_owner_operator_budget(visitor.remaining_depth()))
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         Some(self.engine)
     }

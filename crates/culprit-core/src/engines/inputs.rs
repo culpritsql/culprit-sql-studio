@@ -2,7 +2,7 @@
 use super::roster::{admit_claims, collect_claims};
 use super::{ProductDescriptor, ReadUnit, ServerPolicyInput, profile::PlanProfile};
 use crate::{
-    ConnectionSpec, EngineId, EngineRefusal, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
+    ConnectionSpec, EngineId, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
     dialect::{Dialect, GrammarProfile},
     engines::PlanCostInput,
     t,
@@ -420,10 +420,6 @@ impl<'a> PlanView<'a> {
     }
 
     fn collect_plan_claims(wire: &Plan) -> ResolveResult<culprit_model::engine_owners::OwnerClaims<EngineId>> {
-        use culprit_model::engine_owners::MAX_OWNER_DEPTH;
-        if !wire.fits_owner_operator_budget(MAX_OWNER_DEPTH - 1) {
-            return Err(EngineRefusal::DepthLimit);
-        }
         collect_claims(wire).map_err(Into::into)
     }
 
@@ -454,7 +450,7 @@ pub(super) fn invalid_source() -> Error {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
-    use crate::{BaselinePurpose, BaselineReference, Engine, ReportEvidence, ScanReference};
+    use crate::{BaselinePurpose, BaselineReference, Engine, EngineRefusal, ReportEvidence, ScanReference};
 
     #[test]
     fn admitted_access_keeps_its_owner_and_profile_after_prepare() {
