@@ -177,9 +177,14 @@ pub(super) fn lex_with_spans<'a>(
             }
             b'"' => {
                 // A string (MySQL by default, SQL Server with QUOTED_IDENTIFIER OFF) or a name (ANSI_QUOTES, Postgres,
-                // QUOTED_IDENTIFIER ON). Backslashes escape only inside a string, and only where the server says so.
+                // QUOTED_IDENTIFIER ON). Strings and names have separate backslash rules.
                 let string = mode.double_quote == DoubleQuote::String;
-                let end = quoted_end(bytes, i, b'"', string && backslash == Backslash::Escapes)?;
+                let escapes = if string {
+                    backslash == Backslash::Escapes
+                } else {
+                    grammar.double_quoted_identifier_backslash_escapes
+                };
+                let end = quoted_end(bytes, i, b'"', escapes)?;
                 if string {
                     literal(&text[i..end]);
                 } else {

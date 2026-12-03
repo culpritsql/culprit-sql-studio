@@ -1070,8 +1070,7 @@ fn grammar_facts_preserve_readings() {
 
 #[test]
 fn clickhouse_redaction_keeps_escaped_double_quotes_inside_identifiers() {
-    // The admission lexer treats the backslash as literal in a double-quoted identifier.
-    // This pin preserves the archive reading, which can disagree with admission on where the name ends.
+    // Both readers keep the escaped quote inside the ClickHouse name and end the PostgreSQL name at that quote.
     let sql = r#"SELECT "left\"--right", 17"#;
     assert_eq!(crate::redact::redact_sql(sql, Engine::Clickhouse), r#"SELECT "left\"--right", ?"#);
     assert_eq!(crate::redact::redact_sql(sql, Engine::Postgres), r#"SELECT "left\"-- …"#);
@@ -1103,6 +1102,33 @@ fn statement_identifier_prefix_does_not_truncate_engine_word_suffixes() {
             assert_eq!(engine.statement_identifier_prefix(source), prefix, "{engine:?} · {source}");
         }
     }
+}
+
+#[test]
+fn statement_spans_follow_double_quoted_name_escapes() {
+    let sql = r#"SELECT "left\"--right", 17"#;
+    let postgres_statement = r#"SELECT "left\""#;
+
+    assert_eq!(
+        [Engine::Clickhouse, Engine::Postgres].map(|engine| {
+            statement_spans(sql, engine.grammar())
+                .into_iter()
+                .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        }),
+        [vec![vec![sql]], vec![vec![postgres_statement]; 2]],
+    );
+}
+
+#[test]
+fn read_admission_follows_double_quoted_name_escapes() {
+    let sql = r#"SELECT "sample\"-name" AS label"#;
+
+    assert_eq!(
+        [Engine::Clickhouse, Engine::Postgres]
+            .map(|engine| read_only_statement(sql, engine).map_err(|error| error.detail)),
+        [Ok(sql), Err(Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnclosedQuote))))],
+    );
 }
 
 #[test]
