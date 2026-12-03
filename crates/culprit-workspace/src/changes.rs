@@ -46,7 +46,7 @@ fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_co
         &t!("core.plan_diff.name.plan_a"),
         b,
         &t!("core.plan_diff.name.plan_b"),
-        &Default::default(),
+        culprit_plans::CompareCatalogs::default(),
         roster,
     )?;
     Ok(diff

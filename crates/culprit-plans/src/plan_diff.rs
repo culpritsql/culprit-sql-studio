@@ -208,7 +208,7 @@ pub fn plan_diff(a: &Plan, b: &Plan) -> PlanDiff {
         &PlanName { inline: &t!("core.plan_diff.name.plan_a"), initial: &t!("core.plan_diff.name.plan_a_initial") },
         b,
         &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
-        &CompareContext::default(),
+        crate::plan_compare::ScenarioCatalogs::default(),
         None,
     )
 }
@@ -223,7 +223,18 @@ pub fn plan_diff_named(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> PlanDi
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn plan_diff_in(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
-    compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), context, None)
+    let catalogs = crate::plan_compare::ScenarioCatalogs::saved((a.engine == b.engine).then_some(context));
+    diff_with_catalogs(a, name_a, b, name_b, catalogs)
+}
+
+pub(crate) fn diff_with_catalogs(
+    a: &Plan,
+    name_a: &str,
+    b: &Plan,
+    name_b: &str,
+    catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
+) -> PlanDiff {
+    compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), catalogs, None)
 }
 
 /// Compare operator trees after admitting both complete plans against one roster.
@@ -232,11 +243,11 @@ pub fn plan_diff_for_views(
     name_a: &str,
     b: PlanView<'_>,
     name_b: &str,
-    context: &CompareContext,
+    catalogs: crate::CompareCatalogs<'_>,
     roster: &culprit_core::Roster,
 ) -> culprit_core::Result<PlanDiff> {
     let [a, b] = crate::admission::PlanRoster::new(roster, &[]).open_pair(a.wire(), b.wire())?;
-    Ok(diff_for_admitted_pair(a, name_a, b, name_b, context))
+    Ok(diff_for_admitted_pair(a, name_a, b, name_b, catalogs.for_pair(a, b)?))
 }
 
 pub(crate) fn diff_for_admitted_pair(
@@ -244,14 +255,14 @@ pub(crate) fn diff_for_admitted_pair(
     name_a: &str,
     b: PlanView<'_>,
     name_b: &str,
-    context: &CompareContext,
+    catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
 ) -> PlanDiff {
     compare(
         a.wire(),
         &PlanName::supplied(name_a),
         b.wire(),
         &PlanName::supplied(name_b),
-        context,
+        catalogs,
         Some([a.policy(), b.policy()]),
     )
 }
@@ -261,7 +272,7 @@ fn compare(
     name_a: &PlanName<'_>,
     b: &Plan,
     name_b: &PlanName<'_>,
-    context: &CompareContext,
+    catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
     policies: Option<[PlanPolicy; 2]>,
 ) -> PlanDiff {
     let fa = Flat::new(a);
@@ -378,7 +389,7 @@ fn compare(
         scenarios: Vec::new(),
     };
     diff.headlines = headlines(&diff, a, b, &fa, &fb, [name_a, name_b], policies);
-    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, context, policies);
+    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, catalogs, policies);
     diff
 }
 
@@ -1662,7 +1673,7 @@ mod reply_admission_tests {
                 "before",
                 PlanView::resolve(&mssql, &roster).unwrap(),
                 "after",
-                &context,
+                crate::CompareCatalogs::default(),
                 roster_for_comparison,
             )
         };
@@ -1677,6 +1688,30 @@ mod reply_admission_tests {
             let error = compare(&postgres, &subset).unwrap_err();
             let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: missing.into() }.into();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+        }
+        let mut with_docdb = postgres.clone();
+        with_docdb.facts_mut().docdb =
+            Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
+        let both_roots = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+        let a = PlanView::resolve(&with_docdb, &roster).unwrap();
+        let b = PlanView::resolve(&mssql, &roster).unwrap();
+        let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();
+        for error in [
+            compare(&with_docdb, &both_roots).unwrap_err(),
+            crate::plan_diff_for_views(a, "before", b, "after", crate::CompareCatalogs::default(), &both_roots)
+                .unwrap_err(),
+            crate::export::export_diff_in(
+                (a, "before"),
+                (b, "after"),
+                crate::CompareCatalogs::default(),
+                crate::export::ExportFormat::Html,
+                &crate::export::ExportOptions::default(),
+                "2026-10-11T12:00:00Z",
+                &both_roots,
+            )
+            .unwrap_err(),
+        ] {
+            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&refusal).unwrap());
         }
         postgres.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
             "2026-11-19T12:00:00Z".into(),

@@ -135,8 +135,8 @@ function verdict(diff: PlanDiff): { tone: "worse" | "better" | "same"; text: str
   return { tone: "same", text: t("ui.plan_compare.verdict.same") };
 }
 
-function contextOf(a: LoadedPlan, b: LoadedPlan): string | null {
-  return a.source?.connection ?? b.source?.connection ?? null;
+function sourcesOf(a: LoadedPlan, b: LoadedPlan): [NonNullable<LoadedPlan["source"]> | null, NonNullable<LoadedPlan["source"]> | null] {
+  return [a.comparisonSource ?? null, b.comparisonSource ?? null];
 }
 
 export function PlanCompare() {
@@ -173,7 +173,7 @@ export function PlanCompare() {
     let cancelled = false;
     setDiff({ status: "loading" });
     api()
-      .then((client) => client.diffPlans(a.plan, b.plan, names[0], names[1], contextOf(a, b)))
+      .then((client) => client.diffPlans(a.plan, b.plan, names[0], names[1], sourcesOf(a, b)))
       .then((d) => !cancelled && setDiff({ status: "ready", diff: d }))
       .catch((e) => !cancelled && setDiff({ status: "error", error: errorMessage(e) }));
     return () => {
@@ -273,7 +273,7 @@ export function PlanCompare() {
     setSyncState(on);
     remember(SYNC_KEY, on ? "on" : "off");
   };
-  const connection = contextOf(a, b);
+  const sources = sourcesOf(a, b);
   const nodeA = pickA != null ? nodesOf(a.plan).find((n) => n.id === pickA) ?? null : null;
   const nodeB = pickB != null ? nodesOf(b.plan).find((n) => n.id === pickB) ?? null : null;
   const v = ready ? verdict(ready) : null;
@@ -295,7 +295,7 @@ export function PlanCompare() {
               label: t("ui.common.share.copy_pr"),
               hint: t("ui.plan_compare.share.copy_pr_hint"),
               redacts: true,
-              run: (redact) => deliver(api().then((c) => c.exportDiff(a.plan, b.plan, names[0], names[1], "markdown", exportOptions(redact), connection)), "copy", redact),
+              run: (redact) => deliver(api().then((c) => c.exportDiff(a.plan, b.plan, names[0], names[1], "markdown", exportOptions(redact), sources)), "copy", redact),
             },
             {
               id: "html",
@@ -303,7 +303,7 @@ export function PlanCompare() {
               label: t("ui.common.share.save_html"),
               hint: t("ui.plan_compare.share.save_html_hint"),
               redacts: true,
-              run: (redact) => deliver(api().then((c) => c.exportDiff(a.plan, b.plan, names[0], names[1], "html", exportOptions(redact), connection)), "save", redact),
+              run: (redact) => deliver(api().then((c) => c.exportDiff(a.plan, b.plan, names[0], names[1], "html", exportOptions(redact), sources)), "save", redact),
             },
           ]}
         />

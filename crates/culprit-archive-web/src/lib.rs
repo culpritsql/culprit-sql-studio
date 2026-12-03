@@ -413,7 +413,7 @@ impl ArchiveWebApp {
                                     &req.name_a,
                                     b,
                                     &req.name_b,
-                                    &Default::default(),
+                                    culprit_plans::CompareCatalogs::default(),
                                     &roster,
                                 )
                             })
@@ -452,18 +452,10 @@ impl ArchiveWebApp {
                             culprit_core::i18n::scope(&lang, || {
                                 let a = plan_view(&roster, &req.a)?;
                                 let b = plan_view(&roster, &req.b)?;
-                                let diff = culprit_plans::compare_plans_in(
-                                    a,
-                                    &req.name_a,
-                                    b,
-                                    &req.name_b,
-                                    &Default::default(),
-                                    &roster,
-                                )?;
                                 export_diff_in(
                                     (a, &req.name_a),
                                     (b, &req.name_b),
-                                    &diff,
+                                    culprit_plans::CompareCatalogs::default(),
                                     req.format,
                                     &req.options,
                                     &exported_at(),

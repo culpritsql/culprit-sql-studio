@@ -56,7 +56,7 @@ fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
             let scoped = export_diff_in(
                 (before_view, "Before"),
                 (after_view, "After"),
-                &diff,
+                crate::CompareCatalogs::default(),
                 format,
                 &options,
                 EXPORTED_AT,
@@ -257,5 +257,45 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
         let b = r#"Observed SELECT "sample-after" \ été"#;
         assert_eq!(export(a, b, &safe), format!("compare.{ext}"));
         assert_eq!(export(a, b, &raw), format!("{}.{ext}", file_stem(&format!("compare {a} {b}"))));
+    }
+}
+
+#[test]
+fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
+    let sqlite = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+    let view = PlanView::resolve(&sqlite, &roster).unwrap();
+    let admitted = crate::plan_diff_named(&sqlite, "Before", &sqlite, "After");
+    let expected = DiffExport {
+        before: &sqlite,
+        after: &sqlite,
+        difference: &admitted,
+        before_name: "Before",
+        after_name: "After",
+    };
+    let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    let before = crate::parse_plan(showplan).unwrap();
+    let after = crate::parse_plan(&showplan.replace("Table Scan", "Hash Match")).unwrap();
+    let third_pair = crate::plan_diff_named(&before, "Excluded baseline", &after, "Excluded alternative");
+    let third_wire = serde_json::to_string(&third_pair).unwrap();
+    assert!(third_wire.contains("Hash Match"), "{third_wire}");
+    assert!(roster.admit_value(&before).is_err());
+    assert!(roster.admit_value(&after).is_err());
+    let options = ExportOptions { redact: false, ..Default::default() };
+    for format in [ExportFormat::Html, ExportFormat::Markdown] {
+        let file = export_diff_in(
+            (view, "Before"),
+            (view, "After"),
+            crate::CompareCatalogs::default(),
+            format,
+            &options,
+            EXPORTED_AT,
+            &roster,
+        )
+        .unwrap();
+        let correct = export_diff(&expected, format, &options, EXPORTED_AT).unwrap();
+        assert_eq!(file.contents, correct.contents);
+        assert!(file.contents.contains("orders"));
+        assert!(!file.contents.contains("Hash Match"), "{}", file.contents);
     }
 }

@@ -83,7 +83,7 @@ async fn parse_plan_in(
     })
     .await
 }
-/// `connection`, when the plans came from one, lets scenarios name stale statistics from its latest scan.
+/// Each recorded source supplies statistics for only its own plan side.
 #[tauri::command]
 pub(crate) async fn diff_plans(
     ws: Ws<'_>,
@@ -91,12 +91,16 @@ pub(crate) async fn diff_plans(
     b: Plan,
     name_a: String,
     name_b: String,
-    connection: Option<String>,
+    sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), move |ws| {
-        let a = ws.plan_view(&a)?;
-        let b = ws.plan_view(&b)?;
-        ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref())
+        ws.diff_plans(
+            &a,
+            &name_a,
+            &b,
+            &name_b,
+            sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref)),
+        )
     })
     .await
 }
@@ -124,16 +128,14 @@ pub(crate) struct ExportDiffRequest {
     name_b: String,
     format: ExportFormat,
     options: ExportOptions,
-    connection: Option<String>,
+    sources: Option<[Option<culprit_workspace::PlanComparisonSource>; 2]>,
 }
 #[tauri::command]
 pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
-    let ExportDiffRequest { a, b, name_a, name_b, format, options, connection } = request;
+    let ExportDiffRequest { a, b, name_a, name_b, format, options, sources } = request;
     blocking_workspace(ws.inner().clone(), move |ws| {
-        let a = ws.plan_view(&a)?;
-        let b = ws.plan_view(&b)?;
-        let diff = ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref())?;
-        ws.export_diff_in((a, &name_a), (b, &name_b), &diff, format, &options)
+        let sources = sources.as_ref().map_or([None; 2], |c| c.each_ref().map(Option::as_ref));
+        ws.export_diff_from_plans((&a, &name_a), (&b, &name_b), sources, format, &options)
     })
     .await
 }
@@ -226,7 +228,7 @@ mod admission_tests {
                 name_b: "After".into(),
                 format: ExportFormat::Markdown,
                 options: ExportOptions::default(),
-                connection: None,
+                sources: None,
             },
         )
         .await

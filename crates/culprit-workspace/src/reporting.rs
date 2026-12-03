@@ -187,6 +187,32 @@ impl Reports<'_> {
         self.select_from_file(&report_path_at(directory, name, report_id)?, select)
     }
 
+    pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
+        let directory = self.paths.reports_dir(&route.stored.id);
+        let Some(summary) = reports::latest_plan_summary(&directory)? else { return Ok(None) };
+        #[cfg(test)]
+        comparison_read_test::after_summary();
+        let report = self.plan_report_on(route, Some(&summary.id))?;
+        if report.as_ref().is_some_and(|report| report.snapshot.id != summary.id) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        Ok(report)
+    }
+
+    pub(crate) fn comparison_snapshot(
+        &self,
+        name: &str,
+        report_id: &str,
+        route: Option<&crate::connection::SavedRoute>,
+    ) -> Result<culprit_core::Snapshot> {
+        let directory = self.paths.reports_dir(route.map_or(name, |route| route.stored.id.as_str()));
+        let snapshot = reports::decode_snapshot(&report_path_at(&directory, name, report_id)?)?;
+        if snapshot.id != report_id || route.is_some_and(|route| route.stored.engine != snapshot.server.engine) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        Ok(snapshot)
+    }
+
     /// The newest saved snapshot for `name`, without re-parsing execution plans or re-running the check pipeline.
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
         let dir = self.try_reports_dir(name)?;
@@ -380,6 +406,23 @@ impl Reports<'_> {
         };
         let (engine, _) = self.view_scope(&report)?;
         Ok(culprit_checks::waits::explain_in(&report.snapshot, engine))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod comparison_read_test {
+    thread_local! {
+        static AFTER_SUMMARY: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(crate) fn replace_once(replace: impl FnOnce() + 'static) {
+        assert!(AFTER_SUMMARY.replace(Some(Box::new(replace))).is_none());
+    }
+
+    pub(super) fn after_summary() {
+        if let Some(replace) = AFTER_SUMMARY.take() {
+            replace();
+        }
     }
 }
 

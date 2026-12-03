@@ -115,7 +115,7 @@ pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
 pub use scan::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 use secrets::SecretStore;
-pub use share::{export_diff, export_plan};
+pub use share::{ComparisonOperand, PlanComparisonSource, SelectedPlanComparison, export_diff, export_plan};
 use store::{Paths, Store};
 pub use types::{
     ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection,

@@ -48,14 +48,14 @@ pub fn compare_native_pair(
     name_b: &str,
     context: &CompareContext,
 ) -> PlanDiff {
-    compare_native_pair_for(pair, name_a, name_b, context, None)
+    compare_native_pair_for(pair, name_a, name_b, ScenarioCatalogs::saved(Some(context)), None)
 }
 
 pub(crate) fn compare_native_pair_for(
     pair: NativeRuntimeInputPair<'_>,
     name_a: &str,
     name_b: &str,
-    context: &CompareContext,
+    catalogs: ScenarioCatalogs<'_>,
     policies: Option<[PlanPolicy; 2]>,
 ) -> PlanDiff {
     let mut diff = match policies {
@@ -69,12 +69,12 @@ pub(crate) fn compare_native_pair_for(
                 name_a,
                 PlanView::open(&b, policy_b).expect("redaction preserves plan identity"),
                 name_b,
-                context,
+                catalogs,
             )
         }
         None => {
             let (a, b) = (crate::redact_plan(pair.a), crate::redact_plan(pair.b));
-            crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context)
+            crate::plan_diff::diff_with_catalogs(&a, name_a, &b, name_b, catalogs)
         }
     };
     let inputs = PlanInput::pair(pair.a, pair.b, policies);
@@ -144,13 +144,137 @@ pub struct CompareContext {
     pub taken_at: Option<String>,
 }
 
+/// A prepared catalog borrowed from the report that contains this exact plan.
+#[derive(Clone, Copy)]
+pub struct CompareCatalog<'a> {
+    plan: &'a Plan,
+    source: CatalogAcquisition<'a>,
+    statistics: CatalogStatistics<'a>,
+}
+
+/// Shared advice requires the same acquisition, even when it was read twice.
+#[derive(Clone, Copy)]
+struct CatalogAcquisition<'a> {
+    database: Option<&'a culprit_core::DatabaseIdentity>,
+    report_id: &'a str,
+    taken_at: &'a str,
+    revision: [u8; 64],
+}
+
+impl CatalogAcquisition<'_> {
+    fn same_source(self, other: Self) -> bool {
+        self.report_id == other.report_id
+            && self.taken_at == other.taken_at
+            && self.revision == other.revision
+            && self.database.zip(other.database).is_some_and(|(a, b)| a == b && a.comparison(b).allows_comparison())
+    }
+}
+
+impl<'a> CompareCatalog<'a> {
+    #[cfg(feature = "telemetry")]
+    pub fn from_snapshot(
+        plan: PlanView<'a>,
+        snapshot: culprit_core::ResolvedSnapshot<'a>,
+    ) -> culprit_core::Result<Self> {
+        let recorded = snapshot.wire();
+        if plan.id() != snapshot.engine().id()
+            || !recorded.queries().iter().any(|row| {
+                row.plan
+                    .iter()
+                    .chain(row.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+                    .any(|candidate| std::ptr::eq(candidate, plan.wire()))
+            })
+        {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
+        let revision = culprit_core::telemetry::digest(
+            &serde_json::to_vec(recorded).map_err(|_| culprit_core::EngineRefusal::InvalidSource)?,
+        );
+        Ok(Self {
+            plan: plan.wire(),
+            source: CatalogAcquisition {
+                database: recorded.identity.as_ref(),
+                report_id: &recorded.id,
+                taken_at: &recorded.taken_at,
+                revision: revision.into_bytes().try_into().expect("SHA-256 uses 64 hexadecimal digits"),
+            },
+            statistics: CatalogStatistics {
+                statistics: &recorded.statistics,
+                taken_at: Some(&recorded.taken_at),
+                database: Some(&recorded.server.database),
+            },
+        })
+    }
+}
+
+/// Two proven sources, each associated with its own comparison operand.
+#[derive(Clone, Copy, Default)]
+pub struct CompareCatalogs<'a> {
+    before: Option<CompareCatalog<'a>>,
+    after: Option<CompareCatalog<'a>>,
+}
+
+impl<'a> CompareCatalogs<'a> {
+    pub fn new(before: Option<CompareCatalog<'a>>, after: Option<CompareCatalog<'a>>) -> Self {
+        Self { before, after }
+    }
+
+    pub(crate) fn for_pair(
+        self,
+        before: PlanView<'_>,
+        after: PlanView<'_>,
+    ) -> culprit_core::Result<ScenarioCatalogs<'a>> {
+        if [(self.before, before), (self.after, after)]
+            .into_iter()
+            .any(|(catalog, view)| catalog.is_some_and(|catalog| !std::ptr::eq(catalog.plan, view.wire())))
+        {
+            return Err(culprit_core::EngineRefusal::InvalidSource.into());
+        }
+        Ok(ScenarioCatalogs {
+            before: self.before.map(|c| c.statistics),
+            after: self.after.map(|c| c.statistics),
+            shared: self
+                .before
+                .zip(self.after)
+                .filter(|(a, b)| a.source.same_source(b.source))
+                .map(|(a, _)| a.statistics),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CatalogStatistics<'a> {
+    statistics: &'a [StatisticsInfo],
+    taken_at: Option<&'a str>,
+    database: Option<&'a str>,
+}
+
+/// Statistics after association has been checked at the receiving boundary. Redaction may now clone the tree.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScenarioCatalogs<'a> {
+    before: Option<CatalogStatistics<'a>>,
+    after: Option<CatalogStatistics<'a>>,
+    shared: Option<CatalogStatistics<'a>>,
+}
+
+impl<'a> ScenarioCatalogs<'a> {
+    pub(crate) fn saved(context: Option<&'a CompareContext>) -> Self {
+        let statistics = context.map(|c| CatalogStatistics {
+            statistics: &c.statistics,
+            taken_at: c.taken_at.as_deref(),
+            database: None,
+        });
+        Self { before: statistics, after: statistics, shared: statistics }
+    }
+}
+
 pub(crate) fn scenarios(
     a: &Plan,
     b: &Plan,
     diff: &PlanDiff,
     name_a: &PlanName<'_>,
     name_b: &PlanName<'_>,
-    ctx: &CompareContext,
+    catalogs: ScenarioCatalogs<'_>,
     policies: Option<[PlanPolicy; 2]>,
 ) -> Vec<Scenario> {
     let mut out = Vec::new();
@@ -233,7 +357,7 @@ pub(crate) fn scenarios(
         });
     }
 
-    estimate_scenarios(&mut out, &pairs, (a, name_a), (b, name_b), parameters_differ, ctx);
+    estimate_scenarios(&mut out, &pairs, (a, name_a), (b, name_b), parameters_differ, catalogs);
 
     // Per table, the indexes each plan reads it through (a seek plus a lookup uses two; a scan of the table uses one).
     let mut lines: Vec<(String, String)> = Vec::new();
@@ -369,7 +493,7 @@ fn estimate_scenarios(
     (a, name_a): (&Plan, &PlanName<'_>),
     (b, name_b): (&Plan, &PlanName<'_>),
     parameters_differ: bool,
-    ctx: &CompareContext,
+    catalogs: ScenarioCatalogs<'_>,
 ) {
     let mut found: Vec<(f64, Scenario)> = Vec::new();
     // Between the plans: the same step expecting very different row counts.
@@ -393,7 +517,9 @@ fn estimate_scenarios(
         let why = if parameters_differ {
             Some(t!("core.plan_compare.estimates.parameters"))
         } else {
-            stale(ctx, x)
+            catalogs
+                .shared
+                .and_then(|ctx| stale(ctx, x))
                 .map(|s| [s, t!("core.plan_compare.estimates.compiled_around_update")].join(" "))
                 .or_else(|| Some(t!("core.plan_compare.estimates.detail")))
         };
@@ -430,7 +556,7 @@ fn estimate_scenarios(
     // Within an executed plan: estimated vs actual, by the rule behind the Misestimate warning
     // (`PlanNode::misestimates`): the estimate for the runs that happened, and an operator a Limit, a semi join or a
     // merge join stopped early isn't blamed for the rows it never had to read.
-    for (plan, name, side_a) in [(a, name_a, true), (b, name_b, false)] {
+    for (plan, name, side_a, context) in [(a, name_a, true, catalogs.before), (b, name_b, false, catalogs.after)] {
         let nodes: HashMap<u32, &PlanNode> = plan.nodes().into_iter().map(|n| (n.id, n)).collect();
         for (id, factor) in plan.root.misestimates() {
             let Some(node) = nodes.get(&id) else { continue };
@@ -444,7 +570,9 @@ fn estimate_scenarios(
                 table = table(node),
                 actual = format::count(actual)
             );
-            let detail = stale(ctx, node).or_else(|| Some(t!("core.plan_compare.estimates.misestimate_detail")));
+            let detail = context
+                .and_then(|ctx| stale(ctx, node))
+                .or_else(|| Some(t!("core.plan_compare.estimates.misestimate_detail")));
             let (ia, ib) = if side_a { (Some(node.id), None) } else { (None, Some(node.id)) };
             found.push((factor.abs(), Scenario { kind: ScenarioKind::Estimates, title, detail, a: ia, b: ib }));
         }
@@ -495,10 +623,17 @@ fn index_use(a: &Plan, b: &Plan) -> Vec<IndexUse> {
 
 /// "Statistics on orders are stale: 23% of the table changed since they were updated, 6 days before the scan." for
 /// the node's table, when Culprit knows.
-fn stale(ctx: &CompareContext, node: &PlanNode) -> Option<String> {
+fn stale(ctx: CatalogStatistics<'_>, node: &PlanNode) -> Option<String> {
     let object = node.object.as_deref()?;
-    let name = bare(object);
-    let schema = object.rsplit('.').nth(1).map(bare);
+    let mut parts = object.rsplit('.');
+    let name = bare(parts.next()?);
+    let schema = parts.next().map(bare);
+    if let Some(database) = ctx.database
+        && let Some(qualifier) = parts.next()
+        && (parts.next().is_some() || unquote(qualifier) != database)
+    {
+        return None;
+    }
     let worst = ctx
         .statistics
         .iter()
@@ -508,7 +643,7 @@ fn stale(ctx: &CompareContext, node: &PlanNode) -> Option<String> {
     if worst.0 < STALE_SHARE {
         return None;
     }
-    let age = match (&worst.1.last_updated, &ctx.taken_at) {
+    let age = match (worst.1.last_updated.as_deref(), ctx.taken_at) {
         (Some(updated), Some(now)) => format::age_between(updated, now),
         _ => None,
     };
@@ -667,6 +802,26 @@ mod tests {
         number(&mut plan.root, &mut 0);
         plan.compute_self_costs();
         plan
+    }
+
+    #[test]
+    fn scoped_statistics_do_not_cross_the_plans_database_qualifier() {
+        let statistics = [StatisticsInfo {
+            schema: "dbo".into(),
+            table: "orders".into(),
+            name: "orders_stats".into(),
+            rows: Some(1000.0),
+            modifications: Some(500.0),
+            rows_sampled: None,
+            last_updated: None,
+            auto_created: false,
+        }];
+        let mut scan = node("Table Scan", NodeKind::Scan, Some("[local_db].[dbo].[orders]"), None, 1.0, vec![]);
+        let local = CatalogStatistics { statistics: &statistics, taken_at: None, database: Some("local_db") };
+        assert!(stale(local, &scan).is_some());
+        scan.object = Some("[other_db].[dbo].[orders]".into());
+        assert!(stale(local, &scan).is_none());
+        assert!(stale(CatalogStatistics { database: None, ..local }, &scan).is_some(), "saved adapter parity");
     }
 
     #[test]

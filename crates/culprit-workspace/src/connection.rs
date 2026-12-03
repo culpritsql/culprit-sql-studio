@@ -1011,7 +1011,14 @@ impl Connections<'_> {
     }
 
     pub(crate) fn saved_route(&self, name: &str) -> Result<SavedRoute> {
-        let stored = self.store.get(name)?;
+        self.capture_saved_route(name, self.store.get(name)?)
+    }
+
+    pub(crate) fn optional_saved_route(&self, name: &str) -> Result<Option<SavedRoute>> {
+        self.store.get_optional(name)?.map(|stored| self.capture_saved_route(name, stored)).transpose()
+    }
+
+    fn capture_saved_route(&self, name: &str, stored: StoredConnection) -> Result<SavedRoute> {
         #[cfg(test)]
         route_change_test::after_snapshot();
         Ok(SavedRoute {

@@ -333,3 +333,21 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
         assert_eq!(objects, ["orders", "items", "shipments"]);
     }
 }
+
+#[test]
+fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
+    culprit_core::i18n::scope("en", || {
+        let mut actual = plan();
+        actual.kind = culprit_core::PlanKind::Actual;
+        actual.root.est_rows = 1.0;
+        actual.root.act_rows = Some(2_000.0);
+        actual.root.act_executions = Some(1.0);
+        let fixture = serde_json::to_string(&actual).unwrap();
+        let context = r#"{"statistics":[{"schema":"public","table":"orders","name":"orders_idx","last_updated":null,"rows":1000,"rows_sampled":null,"modifications":500,"auto_created":false}],"taken_at":null}"#;
+        let result = response(diff_plans(&fixture, "before", &fixture, "after", context));
+        let baseline = response(diff_plans(&fixture, "before", &fixture, "after", "{}"));
+        assert_eq!(result, baseline);
+        let scenarios = result["Ok"]["scenarios"].as_array().unwrap();
+        assert!(scenarios.iter().any(|scenario| scenario["kind"] == "estimates"));
+    });
+}

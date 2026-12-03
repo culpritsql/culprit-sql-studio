@@ -25,6 +25,12 @@ pub(crate) struct Execution<'a> {
     pub previews: &'a tokio::sync::Semaphore,
 }
 
+pub(crate) struct QueryPlanSelection {
+    pub plan: Plan,
+    pub policy: PlanPolicy,
+    pub from_report: bool,
+}
+
 impl Execution<'_> {
     pub(crate) async fn preview_table(
         &self,
@@ -471,6 +477,17 @@ impl Execution<'_> {
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<(Plan, PlanPolicy)> {
+        let selected = self.select_query_plan_on(route, report, query_id, plan_id).await?;
+        Ok((selected.plan, selected.policy))
+    }
+
+    pub(crate) async fn select_query_plan_on(
+        &self,
+        route: &SavedRoute,
+        report: Option<&Report>,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<QueryPlanSelection> {
         self.connections.require_current_route(route)?;
         if let Some(report) = report {
             let engine = self.reports.roster.require(&route.stored.engine)?;
@@ -478,10 +495,11 @@ impl Execution<'_> {
         }
         let result = self.query_plan_from(route, query_id, plan_id, report).await;
         self.connections.require_current_route(route)?;
-        let (plan, policy) = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
-        let plan = self.contextual_plan(plan, policy, report.map(|r| &r.snapshot), query_id, plan_id)?;
+        let mut selected = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
+        selected.plan =
+            self.contextual_plan(selected.plan, selected.policy, report.map(|r| &r.snapshot), query_id, plan_id)?;
         self.connections.require_current_route(route)?;
-        Ok((plan, policy))
+        Ok(selected)
     }
 
     fn contextual_plan(
@@ -565,8 +583,11 @@ impl Execution<'_> {
         query_id: &str,
         plan_id: Option<&str>,
         report: Option<&Report>,
-    ) -> Result<(Plan, PlanPolicy)> {
+    ) -> Result<QueryPlanSelection> {
         let name = route.name.as_str();
+        let bind = |plan, from_report| {
+            self.bind_plan(plan).map(|(plan, policy)| QueryPlanSelection { plan, policy, from_report })
+        };
         if let Some(id) = plan_id
             && let Some(history) = report
                 .and_then(|r| r.snapshot.queries().iter().find(|q| q.id == query_id))
@@ -574,7 +595,7 @@ impl Execution<'_> {
             && history.captured_plan_id.as_deref() == Some(id)
             && let Some(plan) = &history.captured_plan
         {
-            return self.bind_plan(plan.clone());
+            return bind(plan.clone(), true);
         }
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
@@ -583,7 +604,7 @@ impl Execution<'_> {
                 let plan = provider.stored_plan(query_id, plan_id).await?.ok_or_else(|| {
                     Error::not_found(t!("engine.execution.no_stored_plan", plan = plan_id, query = query_id))
                 })?;
-                return self.bind_plan(plan);
+                return bind(plan, false);
             }
             let query = report
                 .ok_or_else(|| Error::not_found(t!("engine.execution.no_report", name = name)))?
@@ -596,12 +617,12 @@ impl Execution<'_> {
                 && query.plan_history_matches_workload()
                 && let Some(plan) = provider.stored_plan(query_id, plan_id).await?
             {
-                return self.bind_plan(plan);
+                return bind(plan, false);
             }
             if let Some(target) = report.and_then(|report| report.snapshot.identity.as_ref())
                 && let Some(plan) = provider.sampled_execution_plan(target, query).await?
             {
-                return self.bind_plan(plan);
+                return bind(plan, false);
             }
             let query_log = report
                 .and_then(|report| report.snapshot.workload.as_ref())
@@ -612,12 +633,12 @@ impl Execution<'_> {
                 culprit_core::RecordedStatement::new(&query.text, &query.id, query.native_identity.as_ref())
             };
             match (provider.explain_recorded(statement).await, &query.plan) {
-                (Ok(plan), _) => self.bind_plan(plan),
+                (Ok(plan), _) => bind(plan, false),
                 // Normalized text (`WHERE id = ?`) can't be planned again; the scan planned a real sample of it.
                 (Err(e), Some(captured))
                     if e.code != ErrorCode::AuthFailed && !crate::source_operation::native_shutdown_uncertain(&e) =>
                 {
-                    self.bind_plan(captured.clone())
+                    bind(captured.clone(), true)
                 }
                 (Err(e), _) => {
                     let hint =

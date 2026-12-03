@@ -21,6 +21,8 @@ export type LoadedPlan = {
   /** The scan the plan came from, when it came from one: scenarios read that scan's statistics, and exports can fetch
    * the plan's original text (.sqlplan). */
   source?: PlanSource;
+  /** Present only for a plan selected from a recorded workload row. */
+  comparisonSource?: PlanSource;
 };
 
 export type PlanSource = { connection: string; reportId: string; queryId: string; planId: string | null };
@@ -60,13 +62,13 @@ export function usePlans<T>(select: (s: PlansState) => T): T {
 }
 
 /** Add a plan and show it. The same plan object sent twice (e.g. "Open in Plans" again) is not duplicated. */
-export function addPlan(plan: Plan, name: string, origin: string, options: { show?: boolean; source?: PlanSource; query?: QueryStat } = {}): string {
+export function addPlan(plan: Plan, name: string, origin: string, options: { show?: boolean; source?: PlanSource; comparisonSource?: PlanSource; query?: QueryStat } = {}): string {
   sampleRequest.invalidate();
   const existing = state.items.find((p) => p.plan === plan && p.source?.connection === options.source?.connection
     && p.source?.reportId === options.source?.reportId && p.source?.queryId === options.source?.queryId
     && p.source?.planId === options.source?.planId);
   const id = existing?.id ?? `p${++counter}`;
-  if (!existing) update({ items: [...state.items, { id, name, origin, plan, source: options.source && { ...options.source }, query: options.query && structuredClone(options.query) }] });
+  if (!existing) update({ items: [...state.items, { id, name, origin, plan, source: options.source && { ...options.source }, comparisonSource: options.comparisonSource && { ...options.comparisonSource }, query: options.query && structuredClone(options.query) }] });
   if (options.show ?? true) {
     update({ selected: id, mode: "single", error: null });
     setState({ view: "plans" });
@@ -114,11 +116,11 @@ export function swapSides(): void {
 }
 
 /** Open two plans side by side (from Queries' plan variants). */
-type Side = { plan: Plan; name: string; origin: string; source?: PlanSource; query?: QueryStat };
+type Side = { plan: Plan; name: string; origin: string; source?: PlanSource; comparisonSource?: PlanSource; query?: QueryStat };
 
 export function compare(a: Side, b: Side): void {
-  const idA = addPlan(a.plan, a.name, a.origin, { show: false, source: a.source, query: a.query });
-  const idB = addPlan(b.plan, b.name, b.origin, { show: false, source: b.source, query: b.query });
+  const idA = addPlan(a.plan, a.name, a.origin, { ...a, show: false });
+  const idB = addPlan(b.plan, b.name, b.origin, { ...b, show: false });
   update({ mode: "compare", a: idA, b: idB, selected: idB, error: null });
   setState({ view: "plans" });
 }

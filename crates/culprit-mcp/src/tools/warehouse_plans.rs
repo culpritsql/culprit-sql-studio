@@ -191,7 +191,14 @@ impl CulpritMcp {
         }
         let before = self.ws.plan_view(&plan_a)?;
         let after = self.ws.plan_view(&plan_b)?;
-        let diff = plan_diff_for_views(before, &label_a, after, &label_b, &Default::default(), self.ws.roster())?;
+        let diff = plan_diff_for_views(
+            before,
+            &label_a,
+            after,
+            &label_b,
+            culprit_plans::CompareCatalogs::default(),
+            self.ws.roster(),
+        )?;
         let changes: Vec<Value> = diff
             .changes
             .iter()

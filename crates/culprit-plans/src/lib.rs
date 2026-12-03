@@ -44,7 +44,7 @@ mod value_depth_tests;
 pub mod view;
 pub mod xml;
 pub mod yugabyte;
-pub use plan_compare::{CompareContext, Scenario, ScenarioKind};
+pub use plan_compare::{CompareCatalog, CompareCatalogs, CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
     ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
     plan_diff_for_views, plan_diff_in, plan_diff_named, verify_hypothetical_index,
@@ -61,11 +61,11 @@ pub fn compare_plans_in(
     name_a: &str,
     b: PlanView<'_>,
     name_b: &str,
-    context: &CompareContext,
+    catalogs: CompareCatalogs<'_>,
     roster: &culprit_core::Roster,
 ) -> Result<PlanDiff> {
     let [a, b] = PlanRoster::new(roster, &[]).open_pair(a.wire(), b.wire())?;
-    Ok(compare::compare_in(a, name_a, b, name_b, context))
+    Ok(compare::compare_in(a, name_a, b, name_b, catalogs.for_pair(a, b)?))
 }
 
 /// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any

@@ -354,34 +354,47 @@ pub fn export_diff(
     options: &ExportOptions,
     exported_at: &str,
 ) -> Result<ExportFile> {
-    export_diff_for(comparison, format, options, exported_at, None)
+    let before_name = share_title(comparison.before_name, comparison.before, None, options.redact);
+    let after_name = share_title(comparison.after_name, comparison.after, None, options.redact);
+    let comparison = DiffExport { before_name: &before_name, after_name: &after_name, ..*comparison };
+    render_diff_file(&comparison, format, options, exported_at, None)
 }
 
 pub fn export_diff_in(
     (before, before_name): (PlanView<'_>, &str),
     (after, after_name): (PlanView<'_>, &str),
-    difference: &PlanDiff,
+    catalogs: crate::CompareCatalogs<'_>,
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
     roster: &culprit_core::Roster,
 ) -> Result<ExportFile> {
     let [before, after] = crate::admission::PlanRoster::new(roster, &[]).open_pair(before.wire(), after.wire())?;
-    let comparison = DiffExport { before: before.wire(), after: after.wire(), difference, before_name, after_name };
-    export_diff_for(&comparison, format, options, exported_at, Some([before.policy(), after.policy()]))
+    let catalogs = catalogs.for_pair(before, after)?;
+    let before_name = share_title(before_name, before.wire(), Some(before.policy()), options.redact);
+    let after_name = share_title(after_name, after.wire(), Some(after.policy()), options.redact);
+    let difference = if options.redact {
+        crate::compare::compare_redacted_in(before, &before_name, after, &after_name)
+    } else {
+        crate::compare::compare_in(before, &before_name, after, &after_name, catalogs)
+    };
+    let comparison = DiffExport {
+        before: before.wire(),
+        after: after.wire(),
+        difference: &difference,
+        before_name: &before_name,
+        after_name: &after_name,
+    };
+    render_diff_file(&comparison, format, options, exported_at, Some([before.policy(), after.policy()]))
 }
 
-fn export_diff_for(
+fn render_diff_file(
     comparison: &DiffExport<'_>,
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
     policies: Option<[PlanPolicy; 2]>,
 ) -> Result<ExportFile> {
-    let [before_policy, after_policy] = policies.map_or([None, None], |p| p.map(Some));
-    let before_name = share_title(comparison.before_name, comparison.before, before_policy, options.redact);
-    let after_name = share_title(comparison.after_name, comparison.after, after_policy, options.redact);
-    let comparison = DiffExport { before_name: &before_name, after_name: &after_name, ..*comparison };
     let stem = if options.redact {
         "compare".into()
     } else {
@@ -390,12 +403,12 @@ fn export_diff_for(
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: html::diff_html_for(&comparison, options, exported_at, policies),
+            contents: html::diff_html_for(comparison, options, exported_at, policies),
             format,
         },
         _ => ExportFile {
             name: format!("{stem}.md"),
-            contents: markdown::diff_markdown_for(&comparison, options, exported_at, policies),
+            contents: markdown::diff_markdown_for(comparison, options, exported_at, policies),
             format: ExportFormat::Markdown,
         },
     })

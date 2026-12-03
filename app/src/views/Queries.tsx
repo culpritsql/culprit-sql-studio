@@ -555,6 +555,13 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
   }, []);
   const origin = t("ui.queries.origin", { connection, id: query.id });
   const nameOf = (id: string | null) => (id ? t("ui.queries.plan_name", { id }) : t("ui.queries.query_name", { id: query.id }));
+  const planOrigin = (id: string | null) => ({ connection, reportId, queryId, planId: id });
+  const comparisonOrigin = (plan: Plan) => {
+    const history = query.plan_history;
+    if (history?.captured_plan === plan && history.captured_plan_id != null) return planOrigin(history.captured_plan_id);
+    if (query.plan === plan) return planOrigin(null);
+    return undefined;
+  };
 
   /** The dominant plan next to the selected one (or the runner-up when the dominant one is selected), faster one first. */
   const compareVariants = async () => {
@@ -571,8 +578,8 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
       if (!mounted.current) return;
       // The faster plan is the baseline, so the comparison reads "the slow plan does X where the fast one does Y".
       const speed = (id: string) => variants.find((v) => v.id === id)?.mean_time_ms ?? 0;
-      const a = { plan: first, name: nameOf(dominant), origin, source: { connection, reportId: report.snapshot.id, queryId: query.id, planId: dominant }, query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: dominant } };
-      const b = { plan: second, name: nameOf(other), origin, source: { connection, reportId: report.snapshot.id, queryId: query.id, planId: other }, query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: other } };
+      const a = { plan: first, name: nameOf(dominant), origin, source: planOrigin(dominant), comparisonSource: comparisonOrigin(first), query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: dominant } };
+      const b = { plan: second, name: nameOf(other), origin, source: planOrigin(other), comparisonSource: comparisonOrigin(second), query: query.plan_history?.kind === "cache" ? undefined : { ...query, plan_id: other } };
       if (speed(dominant) <= speed(other)) compare(a, b);
       else compare(b, a);
     } catch (e) {
@@ -621,7 +628,7 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
             </button>
           )}
           {state.status === "ready" && (
-            <button type="button" className="btn ghost" title={t("ui.queries.open_in_plans_title")} onClick={() => addPlan(state.plan, nameOf(planId), origin, { source: { connection, reportId: report.snapshot.id, queryId: query.id, planId }, query: planQuery ? { ...planQuery, plan_id: planId } : undefined })}>
+            <button type="button" className="btn ghost" title={t("ui.queries.open_in_plans_title")} onClick={() => addPlan(state.plan, nameOf(planId), origin, { source: planOrigin(planId), comparisonSource: comparisonOrigin(state.plan), query: planQuery ? { ...planQuery, plan_id: planId } : undefined })}>
               <SquareArrowOutUpRight size={13} /> {t("ui.queries.open_in_plans")}
             </button>
           )}

@@ -9,8 +9,8 @@ use clap::Subcommand;
 use culprit_core::{Error, Plan, Result};
 use culprit_plans as plans;
 use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
-use culprit_workspace::Workspace;
 use culprit_workspace::export::{ExportFormat, ExportOptions};
+use culprit_workspace::{ComparisonOperand, SelectedPlanComparison, Workspace};
 
 use crate::output::Out;
 
@@ -51,19 +51,17 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
     let plan_roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
     match command {
         PlanCommand::Show { source } => {
-            let (plan, _) = load(ws, &plan_roster, &source).await?;
-            out.plan_in(ws.plan_view(&plan)?);
+            let (plan, _) = load(ws, &plan_roster, &source, false).await?;
+            out.plan_in(ws.plan_view(plan.plan())?);
         }
         PlanCommand::Diff { a, b } => {
             if a == "-" && b == "-" {
                 return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.one_stdin")));
             }
-            let (plan_a, name_a) = load(ws, &plan_roster, &a).await?;
-            let (plan_b, name_b) = load(ws, &plan_roster, &b).await?;
+            let (plan_a, name_a) = load(ws, &plan_roster, &a, true).await?;
+            let (plan_b, name_b) = load(ws, &plan_roster, &b, true).await?;
             let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
-            let a_view = ws.plan_view(&plan_a)?;
-            let b_view = ws.plan_view(&plan_b)?;
-            let diff = ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)))?;
+            let diff = ws.diff_comparison_operands([plan_a.operand(), plan_b.operand()], [&name_a, &name_b])?;
             out.plan_diff(&diff, &name_a, &name_b);
         }
         PlanCommand::Export { a, b, html, native, no_redact, out: path } => {
@@ -75,21 +73,22 @@ pub async fn run(ws: &Workspace, command: PlanCommand, out: &Out) -> Result<u8> 
             } else {
                 ExportFormat::Markdown
             };
-            let (plan_a, name_a) = load(ws, &plan_roster, &a).await?;
+            let (plan_a, name_a) = load(ws, &plan_roster, &a, b.is_some()).await?;
             let file = match b {
                 Some(b) => {
                     if format == ExportFormat::Native {
                         return Err(Error::invalid(culprit_core::t!("cli.plan_cmd.native_one")));
                     }
-                    let (plan_b, name_b) = load(ws, &plan_roster, &b).await?;
+                    let (plan_b, name_b) = load(ws, &plan_roster, &b, true).await?;
                     let (name_a, name_b) = if name_a == name_b { sides() } else { (name_a, name_b) };
-                    let a_view = ws.plan_view(&plan_a)?;
-                    let b_view = ws.plan_view(&plan_b)?;
-                    let diff =
-                        ws.diff_plans_in(a_view, &name_a, b_view, &name_b, connection_of(&a).or(connection_of(&b)))?;
-                    ws.export_diff_in((a_view, &name_a), (b_view, &name_b), &diff, format, &options)?
+                    ws.export_comparison_operands(
+                        [plan_a.operand(), plan_b.operand()],
+                        [&name_a, &name_b],
+                        format,
+                        &options,
+                    )?
                 }
-                None => ws.export_plan_in(ws.plan_view(&plan_a)?, &name_a, format, &options)?,
+                None => ws.export_plan_in(ws.plan_view(plan_a.plan())?, &name_a, format, &options)?,
             };
             return crate::share_cmd::write_file(&file, path.as_ref());
         }
@@ -102,26 +101,45 @@ fn sides() -> (String, String) {
     (culprit_core::t!("cli.plan_cmd.plan_a"), culprit_core::t!("cli.plan_cmd.plan_b"))
 }
 
-/// The connection named by a `<connection>:<query_id>` source, for statistics that explain plan differences.
-fn connection_of(source: &str) -> Option<&str> {
-    if source == "-" || std::path::Path::new(source).is_file() {
-        return None;
-    }
-    source.split(':').next().filter(|c| !c.is_empty())
+enum LoadedPlan {
+    Submitted(Box<Plan>),
+    Selected(Box<SelectedPlanComparison>),
 }
 
-/// A plan and a short name for it in sentences ("Plan 815", "before.sqlplan").
-async fn load(ws: &Workspace, plan_roster: &PlanRoster<'_>, source: &str) -> Result<(Plan, String)> {
+impl LoadedPlan {
+    fn plan(&self) -> &Plan {
+        match self {
+            Self::Submitted(plan) => plan,
+            Self::Selected(selection) => selection.plan(),
+        }
+    }
+
+    fn operand(&self) -> ComparisonOperand<'_> {
+        match self {
+            Self::Submitted(plan) => ComparisonOperand::Submitted(plan),
+            Self::Selected(selection) => ComparisonOperand::Selected(selection),
+        }
+    }
+}
+
+/// Read a plan and its display name, carrying the acquired report only for comparisons.
+async fn load(
+    ws: &Workspace,
+    plan_roster: &PlanRoster<'_>,
+    source: &str,
+    comparison: bool,
+) -> Result<(LoadedPlan, String)> {
+    let submitted = |plan| LoadedPlan::Submitted(Box::new(plan));
     if source == "-" {
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).map_err(|e| Error::invalid(e.to_string()))?;
-        return Ok((plans::decode(&bytes)?.parse_in(plan_roster)?, culprit_core::t!("cli.plan_cmd.stdin")));
+        return Ok((submitted(plans::decode(&bytes)?.parse_in(plan_roster)?), culprit_core::t!("cli.plan_cmd.stdin")));
     }
     let path = Path::new(source);
     if path.is_file() {
         let bytes = std::fs::read(path).map_err(|e| Error::invalid(format!("{source}: {e}")))?;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| source.into());
-        return Ok((plans::decode(&bytes)?.parse_in(plan_roster)?, name));
+        return Ok((submitted(plans::decode(&bytes)?.parse_in(plan_roster)?), name));
     }
     let parts: Vec<&str> = source.split(':').collect();
     let (connection, query_id, plan_id) = match parts.as_slice() {
@@ -132,12 +150,15 @@ async fn load(ws: &Workspace, plan_roster: &PlanRoster<'_>, source: &str) -> Res
                 .with_hint(culprit_core::t!("cli.plan_cmd.no_file_hint")));
         }
     };
-    let plan = ws.query_plan(connection, query_id, plan_id).await?;
     let name = match plan_id {
         Some(id) => culprit_core::t!("cli.plan_cmd.plan_name", id = id),
         None => culprit_core::t!("cli.plan_cmd.query_name", id = query_id),
     };
-    Ok((plan, name))
+    if comparison {
+        let selected = ws.query_plan_for_comparison(connection, query_id, plan_id).await?;
+        return Ok((LoadedPlan::Selected(Box::new(selected)), name));
+    }
+    Ok((submitted(ws.query_plan(connection, query_id, plan_id).await?), name))
 }
 
 #[cfg(test)]
@@ -145,6 +166,110 @@ mod tests {
     use super::*;
     use culprit_core::{ErrorCode, Roster};
     use std::sync::Arc;
+
+    #[derive(Default)]
+    struct ComparisonCalls {
+        explained: std::sync::atomic::AtomicUsize,
+        stored: std::sync::atomic::AtomicUsize,
+    }
+
+    struct ComparisonProvider(Arc<ComparisonCalls>);
+
+    #[async_trait::async_trait]
+    impl culprit_core::Provider for ComparisonProvider {
+        fn engine(&self) -> culprit_core::Engine {
+            culprit_core::Engine::Postgres
+        }
+
+        async fn probe(&self) -> Result<culprit_core::ServerInfo> {
+            panic!("comparison must not probe")
+        }
+
+        async fn snapshot(&self, _: &str, _: &culprit_core::SnapshotOptions) -> Result<culprit_core::Snapshot> {
+            panic!("comparison must not scan")
+        }
+
+        async fn live(&self) -> Result<culprit_core::LiveState> {
+            panic!("comparison must not open live view")
+        }
+
+        async fn explain(&self, _: &str, _: culprit_core::ExplainMode) -> Result<Plan> {
+            self.0.explained.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            plans::parse_plan(r#"{"Plan":{"Node Type":"Index Scan","Relation Name":"orders","Total Cost":17}}"#)
+        }
+
+        async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
+            assert_eq!((query, plan), ("provider-query", "provider-plan"));
+            self.0.stored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            plans::parse_plan(r#"{"Plan":{"Node Type":"Sort","Total Cost":23}}"#).map(Some)
+        }
+    }
+
+    #[tokio::test]
+    async fn diff_and_share_fetch_the_same_plans_as_query_plan() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let directory = std::env::temp_dir().join(format!("culprit-comparison-provider-{}", std::process::id()));
+        let calls = Arc::new(ComparisonCalls::default());
+        let counted = calls.clone();
+        let ws = Workspace::open_in(&directory, Arc::new(culprit_core::builtin_roster())).with_provider(
+            culprit_core::Engine::Postgres,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(move |_, _| {
+                    Ok(Box::new(ComparisonProvider(counted.clone())) as Box<dyn culprit_core::Provider>)
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        ws.add_connection(culprit_workspace::NewConnection {
+            name: "saved".into(),
+            input: "postgres://reader@reports.invalid/demo".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut report: culprit_core::Report =
+            serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+        report.evidence = None;
+        let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
+        row.plan = Some(
+            plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":41}}"#).unwrap(),
+        );
+        row.plan_id = None;
+        row.plans.clear();
+        let a = format!("saved:{}", row.id);
+        let b = "saved:provider-query:provider-plan";
+        culprit_workspace::reports::save(&ws.connection_reports_dir("saved"), &report).unwrap();
+        let roster = PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS);
+        let (before, _) = load(&ws, &roster, &a, true).await.unwrap();
+        let (after, _) = load(&ws, &roster, b, true).await.unwrap();
+        assert_eq!((before.plan().root.op.as_str(), after.plan().root.op.as_str()), ("Index Scan", "Sort"));
+        let diff = ws.diff_comparison_operands([before.operand(), after.operand()], ["Before", "After"]).unwrap();
+        assert_eq!((diff.cost_a, diff.cost_b), (Some(17.0), Some(23.0)));
+        let out = Out::new(crate::output::Format::Json);
+        run(&ws, PlanCommand::Diff { a: a.clone(), b: b.into() }, &out).await.unwrap();
+        let exported = directory.join("comparison.md");
+        run(
+            &ws,
+            PlanCommand::Export {
+                a,
+                b: Some(b.into()),
+                html: false,
+                native: false,
+                no_redact: false,
+                out: Some(exported.clone()),
+            },
+            &out,
+        )
+        .await
+        .unwrap();
+        let contents = std::fs::read_to_string(exported).unwrap();
+        assert!(contents.contains("Index Scan") && contents.contains("Sort") && !contents.contains("Seq Scan"));
+        assert_eq!((calls.explained.load(Relaxed), calls.stored.load(Relaxed)), (3, 3));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[tokio::test]
     async fn malformed_decoded_file_omits_the_shifted_position() {
@@ -156,10 +281,11 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
 
         let ws = Workspace::open_in(&dir, Arc::new(culprit_core::builtin_roster()));
-        let result = load(&ws, &PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS), file.to_str().unwrap()).await;
+        let result =
+            load(&ws, &PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS), file.to_str().unwrap(), false).await;
         std::fs::remove_dir_all(&dir).unwrap();
 
-        let error = result.unwrap_err();
+        let error = result.err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, "The plan is not valid JSON (invalid syntax)");
     }
@@ -178,7 +304,7 @@ mod tests {
         for document in [UNREADABLE, VALID] {
             std::fs::write(&file, document).unwrap();
             let roster = PlanRoster::new(excluded.roster(), BUILTIN_PLAN_FORMATS);
-            let error = load(&excluded, &roster, name).await.unwrap_err();
+            let error = load(&excluded, &roster, name, false).await.err().unwrap();
             assert_eq!(error.code, ErrorCode::InvalidInput);
             assert_eq!(error.message, "Can't tell which database engine this is");
             assert_eq!(error.hint.as_deref(), Some("postgres"));
@@ -186,13 +312,13 @@ mod tests {
 
         std::fs::write(&file, UNREADABLE).unwrap();
         let missing = PlanRoster::new(full.roster(), &[]);
-        let no_parser = load(&full, &missing, name).await.unwrap_err();
+        let no_parser = load(&full, &missing, name, false).await.err().unwrap();
         assert_eq!(no_parser.code, ErrorCode::Unsupported);
         assert_eq!(no_parser.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(no_parser.hint.as_deref(), Some("postgres"));
 
         let installed = PlanRoster::new(full.roster(), BUILTIN_PLAN_FORMATS);
-        let unreadable = load(&full, &installed, name).await.unwrap_err();
+        let unreadable = load(&full, &installed, name, false).await.err().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let raw_error = plans::parse_plan(UNREADABLE).unwrap_err();
         assert_eq!(unreadable.code, raw_error.code);

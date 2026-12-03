@@ -65,6 +65,7 @@ export async function archiveWebApi(): Promise<Api> {
     return payload as T;
   }
 
+  const archivePlans = createArchivePlanClient(requestJson);
   return {
     kind: "archive-web",
     ...desktopConnections(deny),
@@ -91,7 +92,10 @@ export async function archiveWebApi(): Promise<Api> {
     addWarehouseConnection: readOnly,
     removeWarehouseConnection: readOnly,
     ...createArchiveClient(requestJson),
-    ...createArchivePlanClient(requestJson),
+    ...archivePlans,
+    // Archive comparisons have no catalog connection attributable to either saved plan.
+    diffPlans: (a, b, nameA, nameB) => archivePlans.diffPlans(a, b, nameA, nameB),
+    exportDiff: (a, b, nameA, nameB, format, options) => archivePlans.exportDiff(a, b, nameA, nameB, format, options),
     setLanguage: async (code) => {
       currentLang = code;
     },

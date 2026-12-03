@@ -257,15 +257,8 @@ pub(super) fn diff_markdown_for(
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
     let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
-    let redacted_diff = options.redact.then(|| match policies {
-        Some([pa, pb]) => crate::compare::compare_redacted_in(
-            super::plan_with_policy(a, pa),
-            name_a,
-            super::plan_with_policy(b, pb),
-            name_b,
-        ),
-        None => crate::compare_redacted(a, name_a, b, name_b),
-    });
+    // The scoped exporter has already compared the admitted pair under these names and options.
+    let redacted_diff = (options.redact && policies.is_none()).then(|| crate::compare_redacted(a, name_a, b, name_b));
     let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
     let diff = redacted_diff.as_ref().unwrap_or(diff);
     let mut out = String::new();

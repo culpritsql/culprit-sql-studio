@@ -515,6 +515,22 @@ pub(crate) fn latest_selected_summary(
         .filter(|summary| summary.workload_population.as_ref() == population))
 }
 
+/// The comparison command explicitly selected the newest report. A bad selection is an error.
+pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSummary>> {
+    let path = summary_path(directory, None);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::invalid(format!("{}: {error}", path.display()))),
+    };
+    let summary: ReportSummary =
+        serde_json::from_slice(&bytes).map_err(|error| malformed_report(&path, &bytes, &error))?;
+    if summary.format != culprit_core::SNAPSHOT_FORMAT {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    Ok(Some(summary))
+}
+
 /// A summary this version wrote, of a report it reads; `None` for one another version left behind.
 fn read_summary(path: &Path) -> Option<ReportSummary> {
     let bytes = fs::read(path).ok()?;
@@ -649,15 +665,14 @@ struct StoredRecordedChanges {
 /// Deserializes only `snapshot`, skipping findings and retained evidence differences directly in the JSON parser.
 /// Analysis replay separately reads retained original input through `load_analysis_input`.
 pub fn load_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
-    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    let mut snapshot = read_history_json(
-        path,
-        &bytes,
-        |wrapped: WrappedSnapshot| wrapped.snapshot,
-        |bytes| serde_json::from_slice(bytes),
-    )?;
+    let mut snapshot = decode_snapshot(path)?;
     snapshot.render_recorded_messages();
     Ok(snapshot)
+}
+
+pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
+    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    read_history_json(path, &bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
 }
 
 #[derive(Deserialize)]

@@ -38,10 +38,19 @@ pub fn diff_plans(
         let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
         let a = decode_browser_plan(a_json, &plans)?;
         let b = decode_browser_plan(b_json, &plans)?;
-        let context: CompareContext = decode(context_json)?;
+        // This legacy transport field carries no source association. Validate its shape without borrowing
+        // its statistics for either plan.
+        let _: CompareContext = decode(context_json)?;
         let view_a = plans.open(&a)?;
         let view_b = plans.open(&b)?;
-        culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, &context, &roster)
+        culprit_plans::compare_plans_in(
+            view_a,
+            name_a,
+            view_b,
+            name_b,
+            culprit_plans::CompareCatalogs::default(),
+            &roster,
+        )
     };
     encode(compare())
 }

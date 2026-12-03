@@ -117,7 +117,8 @@ impl<'a> PlanRoster<'a> {
         self.roster.resolve_tag(tag).map(ResolvedEngine::plan_policy)
     }
 
-    pub(crate) fn open_pair<'p>(&self, a: &'p Plan, b: &'p Plan) -> ResolveResult<[PlanView<'p>; 2]> {
+    /// Open two complete plans against this roster.
+    pub fn open_pair<'p>(&self, a: &'p Plan, b: &'p Plan) -> ResolveResult<[PlanView<'p>; 2]> {
         Ok([self.open(a)?, self.open(b)?])
     }
 
