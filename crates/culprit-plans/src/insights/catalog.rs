@@ -1,16 +1,22 @@
 //! Plan enrichment boundary: stamps catalog facts (changed column types, table indexes, partition parents, index
 //! access methods, MySQL possible keys, and SQL Server parallelism settings) onto plans.
 
+#[cfg(feature = "telemetry")]
 use std::collections::HashMap;
 
 use culprit_core::model::Engine;
+#[cfg(any(test, feature = "telemetry"))]
 use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
 use culprit_core::sql::identifier_parts;
 
+#[cfg(any(test, feature = "telemetry"))]
+use super::is_engine_system_object;
 use super::predicates::{column_reference, convert_calls, is_column_operand, same_type};
+#[cfg(any(test, feature = "telemetry"))]
+use super::relational_input_kind;
 use super::statistics_note;
-use super::{conditions, is_engine_system_object, relational_input_kind, table_leaf};
+use super::{conditions, table_leaf};
 
 const STATISTICS_MAINTENANCE: &str = "Statistics maintenance";
 
@@ -83,7 +89,11 @@ fn mark_query_for(plan: &mut Plan, statement: &str, owner: Engine) {
 }
 
 /// Stamps the server's parallelism settings ([`COST_THRESHOLD`], [`SERVER_MAXDOP`], [`DATABASE_MAXDOP`]) on a plan.
-pub fn mark_parallel_settings(plan: &mut Plan, settings: &[(&'static str, String)]) {
+#[cfg(any(test, feature = "telemetry"))]
+pub(crate) fn mark_parallel_settings(plan: &mut Plan, settings_owner: Engine, settings: &[(&'static str, String)]) {
+    if plan.engine != settings_owner {
+        return;
+    }
     use culprit_core::plan_facts::{count, nonnegative};
     let facts = plan.facts_mut();
     facts.cost_threshold_for_parallelism = None;
@@ -150,21 +160,18 @@ pub struct CatalogIndex<'a> {
 
 /// Catalog and statement evidence, already scoped by the caller to this presentation.
 /// An empty index catalog supplies no table coverage. A listed table can have zero enabled indexes.
-pub struct CatalogContext<'a> {
+#[cfg(feature = "telemetry")]
+struct CatalogContext<'a> {
     pub columns: &'a [CatalogColumn<'a>],
     pub tables: &'a [CatalogTable],
     pub partition_parents: &'a HashMap<String, Option<String>>,
     pub table_kinds: &'a HashMap<String, Option<String>>,
     pub logical_rows: Option<&'a HashMap<String, Option<f64>>>,
-    pub parallel_settings: Option<&'a [(&'static str, String)]>,
+    pub parallel_settings: Option<(Engine, &'a [(&'static str, String)])>,
     pub stopped: bool,
 }
 
-pub fn apply_catalog(plan: &mut Plan, context: CatalogContext<'_>) {
-    let engine = plan.engine;
-    apply_catalog_for(plan, context, engine, |object| is_engine_system_object(engine, object));
-}
-
+#[cfg(feature = "telemetry")]
 fn apply_catalog_for(
     plan: &mut Plan,
     context: CatalogContext<'_>,
@@ -177,9 +184,9 @@ fn apply_catalog_for(
     if let Some(rows) = context.logical_rows {
         mark_logical_rows(&mut plan.root, rows);
     }
-    mark_table_indexes_for(&mut plan.root, context.tables, context.stopped, is_system_object);
-    if let Some(settings) = context.parallel_settings {
-        mark_parallel_settings(plan, settings);
+    mark_table_indexes_for(&mut plan.root, context.tables, context.stopped, true, is_system_object);
+    if let Some((settings_owner, settings)) = context.parallel_settings {
+        mark_parallel_settings(plan, settings_owner, settings);
     }
 }
 
@@ -229,6 +236,7 @@ fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], own
     plan.facts_mut().changed_columns = changed;
 }
 
+#[cfg(feature = "telemetry")]
 fn mark_logical_rows(node: &mut PlanNode, rows: &HashMap<String, Option<f64>>) {
     node.table_rows = node.object.as_deref().and_then(|object| rows.get(object)).copied().flatten();
     for child in &mut node.children {
@@ -236,6 +244,7 @@ fn mark_logical_rows(node: &mut PlanNode, rows: &HashMap<String, Option<f64>>) {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn mark_table_kinds(node: &mut PlanNode, kinds: &HashMap<String, Option<String>>) {
     let unresolved = node.facts().table_kind.as_deref() == Some("timescale-unresolved");
     node.facts_mut().table_kind = node
@@ -250,6 +259,7 @@ fn mark_table_kinds(node: &mut PlanNode, kinds: &HashMap<String, Option<String>>
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn mark_partitions(node: &mut PlanNode, parents: &HashMap<String, Option<String>>) {
     node.facts_mut().partition_parent = None;
     node.props.remove("Partition Of");
@@ -277,13 +287,15 @@ pub struct CatalogTable {
 /// [`TABLE_GONE`]; not one the plan names without a schema (SQLite names a table by its alias) or a derived table.
 #[cfg(test)]
 pub fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
-    mark_table_indexes_for(n, tables, stopped, |object| is_engine_system_object(engine, object));
+    mark_table_indexes_for(n, tables, stopped, true, |object| is_engine_system_object(engine, object));
 }
 
+#[cfg(any(test, feature = "telemetry"))]
 fn mark_table_indexes_for(
     n: &mut PlanNode,
     tables: &[CatalogTable],
     stopped: bool,
+    keep_native_keys: bool,
     is_system_object: impl Fn(&str) -> bool + Copy,
 ) {
     n.facts_mut().table_indexes = None;
@@ -300,7 +312,10 @@ fn mark_table_indexes_for(
         let first = candidates.next();
         if let (Some(table), None) = (first, candidates.next()) {
             if n.kind == NodeKind::Scan {
-                let indexes = table.indexes.clone();
+                let mut indexes = table.indexes.clone();
+                if !keep_native_keys {
+                    indexes.iter_mut().for_each(|index| index.hash_columns = None);
+                }
                 n.props.insert(
                     TABLE_INDEXES.into(),
                     indexes
@@ -322,7 +337,7 @@ fn mark_table_indexes_for(
         }
     }
     for child in &mut n.children {
-        mark_table_indexes_for(child, tables, stopped, is_system_object);
+        mark_table_indexes_for(child, tables, stopped, keep_native_keys, is_system_object);
     }
 }
 

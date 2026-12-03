@@ -231,11 +231,20 @@ fn row_width_uses_typed_evidence_without_reviving_stale_display_numbers() {
 fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
     use crate::insights::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP, mark_parallel_settings};
     let mut p = plan();
+    let owner = p.engine;
     p.props.insert(SERVER_MAXDOP.into(), "1".into());
-    mark_parallel_settings(&mut p, &[(DATABASE_MAXDOP, "0".into()), (COST_THRESHOLD, "50".into())]);
+    mark_parallel_settings(&mut p, owner, &[(DATABASE_MAXDOP, "0".into()), (COST_THRESHOLD, "50".into())]);
+    let foreign = if owner == culprit_core::Engine::Postgres {
+        culprit_core::Engine::Mssql
+    } else {
+        culprit_core::Engine::Postgres
+    };
+    let before = serde_json::to_value(&p).unwrap();
+    mark_parallel_settings(&mut p, foreign, &[(SERVER_MAXDOP, "1".into())]);
+    assert_eq!(serde_json::to_value(&p).unwrap(), before);
     assert_eq!((p.facts().server_maxdop, p.facts().database_maxdop), (None, Some(0)));
     assert!(!p.props.contains_key(SERVER_MAXDOP));
-    mark_parallel_settings(&mut p, &[(SERVER_MAXDOP, "-1".into()), (COST_THRESHOLD, "NaN".into())]);
+    mark_parallel_settings(&mut p, owner, &[(SERVER_MAXDOP, "-1".into()), (COST_THRESHOLD, "NaN".into())]);
     assert_eq!(
         (p.facts().cost_threshold_for_parallelism, p.facts().server_maxdop, p.facts().database_maxdop),
         (None, None, None)

@@ -45,12 +45,22 @@ impl<'a> SnapshotCatalog<'a> {
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
                 logical_rows: self.rows.as_ref(),
-                parallel_settings: self.parallel.as_deref(),
+                parallel_settings: self.parallel.as_deref().map(|settings| (self.owner, settings)),
                 stopped,
             },
             owner,
             is_system_object,
         );
+    }
+
+    fn apply_attached(&self, plan: &mut Plan, stopped: bool, input: PlanInput<'_>) {
+        if self.owner == input.engine() {
+            self.apply(plan, stopped, input.engine(), |object| input.is_system_object(object));
+        } else {
+            // The row identifies the table catalog, but the standalone result owns only its plan's engine.
+            // Retain the index column list without importing the catalog engine's native key semantics.
+            mark_table_indexes_for(&mut plan.root, &self.tables, false, false, |object| input.is_system_object(object));
+        }
     }
 }
 
@@ -85,16 +95,18 @@ pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culpr
     let view = crate::admission::PlanRoster::new(snapshot.roster(), &[]).open(view.wire())?;
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
-    if carries_plan(snapshot.wire(), view.wire()) {
-        mark_plan_for(
-            &mut plan,
-            snapshot.wire(),
-            snapshot.engine().plan_policy().catalog_numbers(),
-            view.id(),
-            |object| input.is_system_object(object),
-        );
-    } else if let Some(statement) = plan.statement.clone() {
+    if let Some(statement) = plan.statement.clone() {
         mark_query_for(&mut plan, &statement, view.id());
+    }
+    if carries_plan(snapshot.wire(), view.wire()) {
+        let wire = snapshot.wire();
+        let catalog = SnapshotCatalog::new(wire, &wire.columns, snapshot.engine().plan_policy().catalog_numbers());
+        catalog.apply_attached(&mut plan, false, input);
+        if view.id() == snapshot.engine().id() {
+            let indexes = indexes(&wire.indexes);
+            apply_possible_keys_for(&mut plan, &indexes, view.id());
+            apply_index_methods(&mut plan.root, &indexes);
+        }
     }
     Ok(plan)
 }
@@ -171,7 +183,7 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::Resolve
             let input = PlanInput::Resolved(view);
             let mut plan = view.wire().clone();
             mark_query_for(&mut plan, &query.text, view.id());
-            catalog.apply(&mut plan, stopped, view.id(), |object| input.is_system_object(object));
+            catalog.apply_attached(&mut plan, stopped, input);
             Some(plan)
         })
         .collect())

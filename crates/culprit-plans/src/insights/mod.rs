@@ -40,12 +40,13 @@ mod statistics;
 mod tests;
 
 #[cfg(test)]
+pub(crate) use catalog::mark_parallel_settings;
+#[cfg(test)]
 use catalog::mark_table_indexes;
 pub use catalog::{
-    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, DATABASE_MAXDOP,
-    LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_catalog, apply_changed_columns, apply_index_methods,
-    apply_possible_keys, catalog_table_matches, mark_parallel_settings, mark_query, mark_query_in,
-    statistics_maintenance_note,
+    CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogIndex, CatalogTable, DATABASE_MAXDOP, LIMIT_ROWS,
+    SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_changed_columns, apply_index_methods, apply_possible_keys,
+    catalog_table_matches, mark_query, mark_query_in, statistics_maintenance_note,
 };
 #[cfg(feature = "telemetry")]
 pub use catalog::{

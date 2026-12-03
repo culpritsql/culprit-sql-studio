@@ -1770,7 +1770,7 @@ fn a_serial_plan_says_which_setting_keeps_it_on_one_cpu() {
         p.statement = Some(statement.into());
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
         let stamped: Vec<(&'static str, String)> = settings.iter().map(|(k, v)| (*k, v.to_string())).collect();
-        mark_parallel_settings(&mut p, &stamped);
+        mark_parallel_settings(&mut p, Engine::Mssql, &stamped);
         insights(&p).into_iter().find(|i| i.rule == "parallelism-blocked").expect("parallelism-blocked")
     };
     let known = [(COST_THRESHOLD, "5"), (SERVER_MAXDOP, "0"), (DATABASE_MAXDOP, "0")];
@@ -1805,7 +1805,7 @@ fn a_serial_plan_says_which_setting_keeps_it_on_one_cpu() {
         let mut p = plan(Engine::Mssql, root);
         p.statement = Some("SELECT COUNT(*) FROM shop.order_items OPTION (MAXDOP 1)".into());
         p.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
-        mark_parallel_settings(&mut p, &[(COST_THRESHOLD, threshold.to_string())]);
+        mark_parallel_settings(&mut p, Engine::Mssql, &[(COST_THRESHOLD, threshold.to_string())]);
         insights(&p).into_iter().find(|i| i.rule == "parallelism-blocked")
     };
     assert!(cheap("5").is_none(), "under the 50 the threshold is raised to, it stays serial either way");

@@ -353,6 +353,18 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
         assert_eq!(error.hint_source(), refusal.hint_source());
     }
 
+    let mut foreign_fact = scan_plan(Engine::Postgres, "public.orders", 1.0);
+    foreign_fact.facts_mut().current_type_schema =
+        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
+            "2026-11-19T12:00:00Z".into(),
+            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
+        )));
+    let elsewhere = builtin_roster();
+    let foreign_fact = PlanView::resolve(&foreign_fact, &elsewhere).unwrap();
+    let actual = insights::mark_plan_in(foreign_fact, excluded).unwrap_err();
+    let expected: culprit_core::Error = culprit_core::EngineRefusal::InvalidSource.into();
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let workload = insights::mark_snapshot_in(admitted).unwrap();
@@ -361,7 +373,9 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
     assert!(workload[2].is_some());
     for marked in [insights::mark_plan_in(stats, admitted).unwrap(), workload[0].clone().unwrap()] {
         assert_eq!(marked.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
-        assert!(marked.root.facts().table_indexes.is_none(), "foreign index columns are withheld");
+        let indexes = marked.root.facts().table_indexes.as_ref().unwrap();
+        assert!(!indexes.is_empty());
+        assert!(indexes.iter().all(|index| index.hash_columns.is_none()));
     }
     let marked = insights::mark_snapshot_keys_in(admitted).unwrap();
     assert_eq!(marked.len(), 3);
@@ -704,8 +718,19 @@ fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
     let mut mixed = yugabyte.clone();
     let foreign = scan_plan(Engine::Postgres, "public.orders", 1.0);
     mixed.workload.as_mut().unwrap().queries[0].plan = Some(foreign);
-    let mixed = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&mixed, &full).unwrap()).unwrap();
-    assert!(mixed[0].as_ref().unwrap().root.facts().table_indexes.is_none());
+    let admitted = ResolvedSnapshot::resolve(&mixed, &full).unwrap();
+    let foreign = mixed.queries()[0].plan.as_ref().unwrap();
+    let foreign_view = PlanView::resolve(foreign, &full).unwrap();
+    let batch = insights::mark_snapshot_in(admitted).unwrap();
+    let detached = insights::mark_plan_in(foreign_view, admitted).unwrap();
+    let postgres_only = Roster::new([Engine::Postgres]).unwrap();
+    let reader = crate::admission::PlanRoster::new(&postgres_only, &[]);
+    for marked in [batch[0].as_ref().unwrap(), &detached] {
+        let indexes = marked.root.facts().table_indexes.as_ref().expect("portable index columns");
+        assert!(indexes.iter().all(|index| index.hash_columns.is_none()));
+        assert!(indexes.iter().any(|index| index.name == "orders_pkey" && !index.columns.is_empty()));
+        assert!(reader.open(marked).is_ok(), "standalone PostgreSQL must not claim YugabyteDB");
+    }
     let scoped = insights::mark_plan_in(view, ResolvedSnapshot::resolve(&postgres, &full).unwrap()).unwrap();
     assert!(scoped.root.facts().table_indexes.is_none());
 }
@@ -741,4 +766,46 @@ fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
         let plans = insights::mark_snapshot_keys_in(admitted).unwrap();
         assert_eq!(plans[0].as_ref().unwrap().root.facts().possible_index_columns.is_some(), should_mark);
     }
+}
+
+#[test]
+fn scoped_catalog_renders_each_admitted_maxdop_source_separately() {
+    culprit_core::i18n::scope("en", || {
+        let roster = builtin_roster();
+        let mut snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
+        let mut plan = scan_plan(Engine::Mssql, "shop.orders", 542.0);
+        plan.root.kind = NodeKind::Join;
+        plan.root.op = "Hash Match".into();
+        plan.root.est_rows = 500_000.0;
+        plan.facts_mut().parallelism_blocker = Some("MaxDOPSetToOne".into());
+        snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+        let template = snapshot.settings[0].clone();
+        for (database, server, expected) in [
+            ("0", "1", "This plan runs on one CPU because the server's max degree of parallelism is 1"),
+            ("1", "0", "This plan runs on one CPU because the database's MAXDOP setting is 1"),
+        ] {
+            snapshot.settings = [
+                ("MAXDOP", "database", database),
+                ("max degree of parallelism", "server", server),
+                ("cost threshold for parallelism", "server", "5"),
+            ]
+            .into_iter()
+            .map(|(name, scope, value)| {
+                let mut setting = template.clone();
+                setting.name = name.into();
+                setting.scope = scope.into();
+                setting.value = value.into();
+                setting
+            })
+            .collect();
+            let snapshot = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let plan = snapshot.wire().queries()[0].plan.as_ref().unwrap();
+            let view = PlanView::resolve(plan, &roster).unwrap();
+            let plan = insights::mark_plan_in(view, snapshot).unwrap();
+            let view = PlanView::resolve(&plan, &roster).unwrap();
+            let output = insights::insight_set_in(view);
+            let advice = output.insights().items.iter().find(|item| item.rule == "parallelism-blocked").unwrap();
+            assert_eq!(advice.title, expected);
+        }
+    });
 }
