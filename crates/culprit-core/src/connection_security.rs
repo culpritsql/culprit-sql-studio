@@ -7,12 +7,16 @@ mod descriptor;
 #[cfg(not(target_family = "wasm"))]
 mod exclusive_ca_hint;
 #[cfg(not(target_family = "wasm"))]
+mod raw_mode;
+#[cfg(not(target_family = "wasm"))]
 mod refusal_hint;
 mod review;
 pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};
 pub use review::{ConnectionReview, ReviewedTlsMode};
-pub use route::{apply_connection_security, connection_security, validate_connection_security};
+#[cfg(not(target_family = "wasm"))]
+pub use route::validate_connection_security;
+pub use route::{apply_connection_security, connection_security};
 
 #[cfg(test)]
 use crate::{AuthKind, ConnectionSpec};

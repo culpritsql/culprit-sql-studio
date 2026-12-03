@@ -150,8 +150,8 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
 }
 
 #[tokio::test]
-async fn absent_security_keeps_legacy_and_unknown_tls_options_in_test_and_save() {
-    for mode in ["verify_identity", "future-tls-mode"] {
+async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_and_save() {
+    for mode in ["verify_identity", ""] {
         let home = tempfile::tempdir().unwrap();
         let mut options = BTreeMap::from([("SSL-MODE".into(), mode.into()), ("region".into(), "eu-west-1".into())]);
         if mode == "verify_identity" {
@@ -775,4 +775,114 @@ fn raw_and_structured_certificate_refusals_name_the_option_in_english() {
         assert_eq!(hints, expected);
         assert!(ws.connections().unwrap().is_empty());
     });
+}
+
+#[tokio::test]
+async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_without_override() {
+    let home = tempfile::tempdir().unwrap();
+    let constructions = Arc::new(AtomicUsize::new(0));
+    let observed = constructions.clone();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Mssql,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(move |_, _| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                Ok(Box::new(Probe { engine: Engine::Mssql, started: None, released: Arc::new(AtomicUsize::new(0)) }))
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let mut outcomes = Vec::new();
+    for (name, suffix) in [("plain", ""), ("override", "&trustServerCertificate=true")] {
+        let input = format!("mssql://reader@db.example/orders?encrypt=st_rict{suffix}");
+        let draft = NewConnection { name: name.into(), input: input.as_str().into(), ..Default::default() };
+        outcomes.push(culprit_workspace::parse_connection(&input, None).err());
+        outcomes.push(culprit_workspace::parse_connection_with_ssh(&input, None).err());
+        outcomes.push(
+            crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+                ws.test_connection(&draft, operation).await
+            })
+            .await
+            .err(),
+        );
+        outcomes.push(ws.add_connection(draft).err());
+    }
+    assert!(
+        outcomes.iter().all(Option::is_some),
+        "Parse, SSH Parse, Test and Add accepted a misspelled mode: {outcomes:?}"
+    );
+    for error in outcomes.into_iter().flatten() {
+        assert_unknown_raw_tls(error, "encrypt", "false, true, strict");
+    }
+    assert_eq!(constructions.load(Ordering::SeqCst), 0);
+    assert!(ws.connections().unwrap().is_empty());
+}
+
+#[test]
+fn unknown_network_tls_modes_are_refused_at_parse() {
+    let cases = [
+        ("postgres", "disable, prefer, require, verify-ca, verify-full"),
+        ("yugabyte", "disable, prefer, require, verify-ca, verify-full"),
+        ("mysql", "DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY"),
+        ("clickhouse", "verify-full, disable"),
+    ];
+    let outcomes: Vec<_> = cases
+        .into_iter()
+        .map(|(scheme, modes)| {
+            let input = format!("{scheme}://reader@db.example/orders?sslmode=private-test-value");
+            (scheme, modes, culprit_workspace::parse_connection(&input, None))
+        })
+        .collect();
+    let accepted: Vec<_> = outcomes.iter().filter_map(|(engine, _, result)| result.is_ok().then_some(engine)).collect();
+    assert!(accepted.is_empty(), "Parse projected unlisted TLS values for {accepted:?}");
+    for (_, modes, result) in outcomes {
+        assert_unknown_raw_tls(result.unwrap_err(), "sslmode", modes);
+    }
+}
+
+#[cfg(feature = "mssql")]
+#[tokio::test]
+async fn unlisted_mode_in_a_legacy_sql_server_row_is_refused_at_open_and_settings() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: "legacy".into(),
+        input: "mssql://reader@db.example/orders?encrypt=strict".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let store = Store::new(ws.paths());
+    store
+        .update("legacy", |stored| {
+            stored.options.insert("encrypt".into(), "st_rict".into());
+            stored.options.insert("trustServerCertificate".into(), "true".into());
+        })
+        .unwrap();
+    let spec = store.get("legacy").unwrap().spec();
+    let file = ws.paths().connections_file();
+    let before = std::fs::read(&file).unwrap();
+    let opened = culprit_mssql_provider::MssqlProvider::new(&spec);
+    let native_error = opened.err().expect("native provider accepted an unlisted mode on a reloaded row");
+    assert_unknown_raw_tls(native_error, "encrypt", "false, true, strict");
+    let settings = ConnectionSettings { environment: Environment::Production, security: None };
+    let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.test_connection_settings("legacy", &settings, operation).await
+    })
+    .await;
+    assert_unknown_raw_tls(tested.unwrap_err(), "encrypt", "false, true, strict");
+    assert_unknown_raw_tls(
+        ws.set_connection_settings("legacy", &settings).unwrap_err(),
+        "encrypt",
+        "false, true, strict",
+    );
+    assert_unknown_raw_tls(ws.provider("legacy").await.err().unwrap(), "encrypt", "false, true, strict");
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+fn assert_unknown_raw_tls(error: Error, option: &str, modes: &str) {
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, format!("The TLS mode in {option} is not one this engine supports."));
+    assert_eq!(error.hint, Some(format!("Use one of: {modes}.")));
 }

@@ -76,7 +76,6 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
     connection_security: Some(TlsValues {
         raw_mode_trims_whitespace: true,
         raw_mode_ignores_separators: false,
-        raw_mode_fallback: None,
         modes: &[
             TlsModeValues {
                 value: "DISABLED",

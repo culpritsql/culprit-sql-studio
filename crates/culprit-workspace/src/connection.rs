@@ -1602,16 +1602,120 @@ mod raw_tls_spellings_tests {
         }
         assert_eq!(checked, 41);
 
-        // These use a matching rule or a fallback instead of a separately enumerated alias.
+        // These spellings also exercise case, whitespace and separator matching.
         for (engine, raw, canonical) in [
             (Engine::Clickhouse, "VERIFY_FULL", "verify-full"),
             (Engine::Clickhouse, "Verify Full", "verify-full"),
             (Engine::Mysql, " VERIFY-IDENTITY ", "VERIFY_IDENTITY"),
             (Engine::Mssql, "  YeS  ", "true"),
-            (Engine::Mssql, "legacy-unknown", "true"),
         ] {
             let security = engine.spec().connection_security().unwrap();
             assert_decodes_as(engine, &security, raw, canonical);
+        }
+    }
+
+    #[test]
+    fn raw_spellings_have_independent_verification_expectations() {
+        // (Allows plaintext, verifies the chain, verifies identity when TLS is used).
+        const PLAIN: (bool, bool, bool) = (true, false, false);
+        const ENCRYPTED: (bool, bool, bool) = (false, false, false);
+        const CHAIN: (bool, bool, bool) = (false, true, false);
+        const IDENTITY: (bool, bool, bool) = (false, true, true);
+        const OPTIONAL_VERIFIED: (bool, bool, bool) = (true, true, true);
+        let pg = &[Engine::Postgres, Engine::Yugabyte][..];
+        let mysql = &[Engine::Mysql][..];
+        let sql_server = &[Engine::Mssql][..];
+        let clickhouse = &[Engine::Clickhouse][..];
+        for (engines, spellings, expected) in [
+            (pg, &["disable", "prefer", "allow"][..], PLAIN),
+            (pg, &["require"][..], ENCRYPTED),
+            (pg, &["verify-ca"][..], CHAIN),
+            (pg, &["verify-full"][..], IDENTITY),
+            (mysql, &["DISABLED", "disable", "false", "off", "PREFERRED", "prefer", "allow"][..], PLAIN),
+            (mysql, &["REQUIRED", "require", "true", "on", "trust"][..], ENCRYPTED),
+            (mysql, &["VERIFY_CA", "verify-ca"][..], CHAIN),
+            (mysql, &["VERIFY_IDENTITY", "verify-identity", "verify_full", "verify-full"][..], IDENTITY),
+            (sql_server, &["false", "optional", "no", "0"][..], OPTIONAL_VERIFIED),
+            (sql_server, &["true", "mandatory", "yes", "1", "strict"][..], IDENTITY),
+            (clickhouse, &["disable"][..], PLAIN),
+            (clickhouse, &["verify-full", "VERIFY_FULL", "Verify Full"][..], IDENTITY),
+        ] {
+            for &engine in engines {
+                for &raw in spellings {
+                    let spec = raw_spec(engine, raw);
+                    assert_eq!(native_verification(engine, &spec).unwrap(), expected, "{engine:?} {raw}");
+                }
+            }
+        }
+        // Optional and Mandatory with the separately permitted certificate override.
+        for (spellings, expected) in
+            [(&["false", "optional", "no", "0"][..], PLAIN), (&["true", "mandatory", "yes", "1"][..], ENCRYPTED)]
+        {
+            for &raw in spellings {
+                let mut spec = raw_spec(Engine::Mssql, raw);
+                spec.options.insert("trustServerCertificate".into(), "true".into());
+                assert_eq!(native_verification(Engine::Mssql, &spec).unwrap(), expected, "{raw} with trust override");
+            }
+        }
+    }
+
+    #[test]
+    fn blank_modes_use_the_default_and_unknown_modes_fail_in_native_configuration() {
+        for engine in Engine::ALL.into_iter().filter(|engine| engine.has_server()) {
+            for host in ["db.example", "localhost"] {
+                let mut default = raw_spec(engine, "");
+                default.host = host.into();
+                default.options.clear();
+                let expected = native_tls_mode(&default);
+                for raw in ["", " 	 "] {
+                    let mut spec = raw_spec(engine, raw);
+                    spec.host = host.into();
+                    culprit_core::validate_connection_security(&spec).unwrap();
+                    let info = culprit_core::connection_security(&spec).unwrap();
+                    assert_eq!(info.settings.mode, None, "{engine:?} {raw:?}");
+                    assert_eq!(info.effective_mode, expected, "{engine:?} {host}");
+                    assert_eq!(native_tls_mode(&spec), expected, "{engine:?} {host}");
+                }
+            }
+            let spec = raw_spec(engine, "private-test-value");
+            let error = native_verification(engine, &spec).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?}");
+            let key = engine.spec().connection_security().unwrap().mode_option;
+            assert_eq!(error.message, format!("The TLS mode in {key} is not one this engine supports."));
+            assert!(!error.hint.unwrap().contains("private-test-value"));
+        }
+        let mut token = raw_spec(Engine::Postgres, "private-test-value");
+        token.auth = AuthKind::AwsIam;
+        assert!(culprit_core::validate_connection_security(&token).is_err());
+        assert_eq!(native_verification(Engine::Postgres, &token).unwrap_err().code, ErrorCode::InvalidInput);
+
+        let mut shadowed = raw_spec(Engine::Mysql, "VERIFY_IDENTITY");
+        shadowed.options.insert("ssl_mode".into(), "private-test-value".into());
+        assert!(culprit_core::validate_connection_security(&shadowed).is_err());
+        assert_eq!(native_verification(Engine::Mysql, &shadowed).unwrap_err().code, ErrorCode::InvalidInput);
+    }
+
+    fn raw_spec(engine: Engine, raw: &str) -> ConnectionSpec {
+        let security = engine.spec().connection_security().unwrap();
+        let mut spec = ConnectionSpec {
+            engine: Some(engine),
+            host: "db.example".into(),
+            user: Some("reader".into()),
+            ..Default::default()
+        };
+        spec.options.insert(security.mode_option, raw.into());
+        spec
+    }
+
+    fn native_verification(engine: Engine, spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+        match engine {
+            Engine::Mssql => culprit_mssql_provider::native_test_support::parsed_tls_verification(spec),
+            Engine::Postgres | Engine::Yugabyte => {
+                culprit_postgres_provider::native_test_support::parsed_tls_verification(spec)
+            }
+            Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_verification(spec),
+            Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_verification(spec),
+            Engine::Sqlite => unreachable!("a file connection has no verifier"),
         }
     }
 

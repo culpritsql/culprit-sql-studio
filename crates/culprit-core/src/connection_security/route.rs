@@ -25,6 +25,17 @@ pub(super) fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &Con
     (mode, local)
 }
 
+pub(super) fn effective_raw_mode<'a>(
+    security: &'a ConnectionSecuritySpec,
+    spec: &ConnectionSpec,
+    requested: Option<&'a ConnectionSecurityMode>,
+) -> Option<&'a ConnectionSecurityMode> {
+    requested.filter(|mode| !requires_verified_tls(spec) || mode.verifies_identity).or_else(|| {
+        let (default, _) = route_default(security, spec);
+        security.raw_mode(default)
+    })
+}
+
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(
     security: &ConnectionSecuritySpec,
@@ -32,18 +43,17 @@ pub fn describe_connection_security(
 ) -> ConnectionSecurityInfo {
     let requires_verified_tls = requires_verified_tls(spec);
     let (default_mode, _) = route_default(security, spec);
-    let mode = security
-        .raw_mode_option(spec)
-        .map(|value| security.raw_mode(value).map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
+    let raw = security.raw_mode_options(spec).next().map(|(_, value)| value);
+    let requested = raw.and_then(|value| security.raw_mode(value));
+    let mode = raw.map(|value| requested.map_or_else(|| value.to_owned(), |mode| mode.value.clone()));
     let trust_server_certificate =
         security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
-    let selected = mode.as_deref().unwrap_or(default_mode);
-    let effective_mode =
-        if requires_verified_tls && security.raw_mode(selected).is_none_or(|mode| !mode.verifies_identity) {
-            security.default_mode.clone()
-        } else {
-            selected.into()
-        };
+    let effective_mode = match (raw, requested) {
+        // An existing row can still be displayed so it can be repaired.
+        (Some(unlisted), None) if !requires_verified_tls => unlisted.to_owned(),
+        _ => effective_raw_mode(security, spec, requested)
+            .map_or_else(|| default_mode.to_owned(), |mode| mode.value.clone()),
+    };
     ConnectionSecurityInfo {
         settings: ConnectionSecurity {
             mode,
@@ -109,35 +119,32 @@ impl ConnectionSecuritySpec {
 }
 
 /// Check the route's effective TLS policy without rewriting its raw options.
+#[cfg(not(target_family = "wasm"))]
 pub fn validate_connection_security(spec: &ConnectionSpec) -> Result<()> {
     let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
-    let info = describe_connection_security(&security, spec);
-    let mode = security.raw_mode(&info.effective_mode);
+    let mode = security.resolve_raw_mode(spec)?;
+    let trust_override = security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
+    let hostname = security.hostname_option.as_deref().and_then(|key| spec.option(key));
     // A native client can receive a raw path as supplied, including a whitespace-only filename.
     let ca = security.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
-    security.validate_certificate_options(
-        mode,
-        ca,
-        info.settings.certificate_hostname.as_deref(),
-        info.settings.trust_server_certificate,
-    )?;
-    validate_verified_authentication(&info, mode, info.settings.trust_server_certificate)
+    security.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;
+    validate_verified_authentication(spec, mode, trust_override)
 }
 
 fn validate_verified_authentication(
-    info: &ConnectionSecurityInfo,
-    mode: Option<&ConnectionSecurityMode>,
+    spec: &ConnectionSpec,
+    mode: &ConnectionSecurityMode,
     trust_override: bool,
 ) -> Result<()> {
-    if info.requires_verified_tls && (mode.is_none_or(|mode| !mode.verifies_identity) || trust_override) {
+    if requires_verified_tls(spec) && (!mode.verifies_identity || trust_override) {
         return Err(Error::invalid(t!("core.connection_security.verified_required")));
     }
     Ok(())
 }
 
 fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings: &ConnectionSecurity) -> Result<()> {
-    let info = describe_connection_security(security, spec);
-    let value = settings.mode.as_deref().unwrap_or(&info.default_mode);
+    let (default, _) = route_default(security, spec);
+    let value = settings.mode.as_deref().unwrap_or(default);
     let mode = security
         .mode(value)
         .ok_or_else(|| Error::invalid(t!("core.connection_security.unknown_mode", mode = value)))?;
@@ -147,7 +154,7 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
         settings.certificate_hostname.as_deref(),
         settings.trust_server_certificate,
     )?;
-    validate_verified_authentication(&info, Some(mode), settings.trust_server_certificate)?;
+    validate_verified_authentication(spec, mode, settings.trust_server_certificate)?;
     let mut names = vec![security.mode_option.as_str()];
     names.extend(security.mode_aliases.iter().map(String::as_str));
     names.extend(security.ca_aliases.iter().map(String::as_str));

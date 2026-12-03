@@ -280,7 +280,6 @@ pub(super) mod family {
     pub(in crate::engines) const TLS: TlsValues = TlsValues {
         raw_mode_trims_whitespace: false,
         raw_mode_ignores_separators: false,
-        raw_mode_fallback: None,
         modes: &[
             TlsModeValues {
                 value: "disable",

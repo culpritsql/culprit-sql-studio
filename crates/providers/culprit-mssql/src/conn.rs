@@ -145,14 +145,13 @@ fn encryption_policy<'a>(
     spec: &ConnectionSpec,
     security: &'a culprit_core::ConnectionSecuritySpec,
 ) -> Result<(EncryptionLevel, &'a culprit_core::ConnectionSecurityMode, bool)> {
+    let mode = security.resolve_raw_mode(spec)?;
     let entra = spec.auth == AuthKind::Entra;
     let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
     if entra && trust_any_certificate {
         return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
             .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
     }
-    let effective = culprit_core::describe_connection_security(security, spec).effective_mode;
-    let mode = security.raw_mode(&effective).expect("SQL Server declares a TLS fallback");
     let level = match mode.value.as_str() {
         "strict" => EncryptionLevel::Strict,
         "false" => EncryptionLevel::Off,
@@ -171,6 +170,18 @@ pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
         EncryptionLevel::Strict => "strict",
         _ => unreachable!("configure_tls selects only supported TDS modes"),
     })
+}
+
+/// Plaintext permitted, chain verified, and server identity verified when TLS is used.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+    let mut config = Config::new();
+    let level = configure_tls(&mut config, spec)?;
+    // The pinned client exposes its private trust bypass through Config's Debug output.
+    let config = format!("{config:?}");
+    let chain = config.contains("bypass: false");
+    assert!(chain || config.contains("bypass: true"), "Tiberius trust diagnostics changed");
+    Ok((matches!(level, EncryptionLevel::Off), chain, chain))
 }
 
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]

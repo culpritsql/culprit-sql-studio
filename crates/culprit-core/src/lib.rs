@@ -53,9 +53,11 @@ pub use connection::{
     aws_iam_host_allowed, aws_region_valid, entra_host_allowed, expand_home, is_local_host, transport_error,
 };
 pub use connection_security::route::describe_connection_security;
+#[cfg(not(target_family = "wasm"))]
+pub use connection_security::validate_connection_security;
 pub use connection_security::{
     ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
-    apply_connection_security, connection_security, validate_connection_security,
+    apply_connection_security, connection_security,
 };
 pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,

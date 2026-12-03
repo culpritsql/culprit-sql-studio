@@ -103,9 +103,6 @@ pub struct ConnectionSecuritySpec {
     #[serde(skip)]
     #[ts(skip)]
     pub(crate) raw_mode_ignores_separators: bool,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) raw_mode_fallback: Option<&'static str>,
     pub default_mode: String,
     pub local_default_mode: String,
     pub mode_option: String,
@@ -126,12 +123,16 @@ impl ConnectionSecuritySpec {
         })
     }
 
-    /// Read the first declared mode option as the native connector receives it.
-    pub fn raw_mode_option<'a>(&self, spec: &'a crate::ConnectionSpec) -> Option<&'a str> {
-        self.mode_aliases
-            .iter()
-            .find_map(|name| spec.option(name))
-            .filter(|value| !self.raw_mode_ignores_separators || !value.trim().is_empty())
+    /// Read nonblank raw mode values in declared option precedence.
+    pub(super) fn raw_mode_options<'a>(
+        &'a self,
+        spec: &'a crate::ConnectionSpec,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.mode_aliases.iter().flat_map(move |name| {
+            spec.options.iter().filter_map(move |(key, value)| {
+                (key.eq_ignore_ascii_case(name) && !value.trim().is_empty()).then_some((name.as_str(), value.as_str()))
+            })
+        })
     }
 
     /// Decode raw connection-string and saved values, leaving the import vocabulary independent.
@@ -144,13 +145,7 @@ impl ConnectionSecuritySpec {
                 name.eq_ignore_ascii_case(value)
             }
         };
-        self.modes
-            .iter()
-            .find(|mode| matches(&mode.value) || mode.raw_aliases.iter().any(|name| matches(name)))
-            .or_else(|| {
-                let fallback = self.raw_mode_fallback?;
-                self.modes.iter().find(|mode| mode.value == fallback)
-            })
+        self.modes.iter().find(|mode| matches(&mode.value) || mode.raw_aliases.iter().any(|name| matches(name)))
     }
 
     /// Whether this value selects the built-in roots instead of a CA file.

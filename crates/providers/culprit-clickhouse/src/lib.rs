@@ -2,7 +2,7 @@
 mod catalog;
 mod client;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
-pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca};
+pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 mod collect;
 mod execution;
 mod health;

@@ -312,16 +312,7 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
     let security =
         culprit_core::Engine::Postgres.spec().connection_security().expect("PostgreSQL has network security settings");
-    let default = culprit_core::describe_connection_security(&security, spec).default_mode;
-    let mode = if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) {
-        default
-    } else {
-        security.raw_mode_option(spec).unwrap_or(&default).to_ascii_lowercase()
-    };
-    let mode = security.raw_mode(&mode).ok_or_else(|| {
-        Error::invalid(t!("provider.postgres.connect.unknown_sslmode", mode = &mode))
-            .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint"))
-    })?;
+    let mode = security.resolve_raw_mode(spec)?;
     let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
     let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
     let root_cert = ca.filter(|_| !system_ca);
@@ -353,6 +344,13 @@ pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
         (SslMode::Require, Verification::Full) => "verify-full",
         _ => unreachable!("tls_policy selects only supported wire modes"),
     })
+}
+
+/// Plaintext permitted, chain verified, and server identity verified.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+    let (mode, verification, _) = tls_policy(spec)?;
+    Ok((!matches!(mode, SslMode::Require), verification != Verification::None, verification == Verification::Full))
 }
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]
@@ -908,8 +906,8 @@ mod tests {
         assert_eq!(
             refused(&spec(Some("bogus"))),
             (
-                "Unknown sslmode `bogus`".into(),
-                Some("Use one of disable, prefer, require, verify-ca, verify-full.".into())
+                "The TLS mode in sslmode is not one this engine supports.".into(),
+                Some("Use one of: disable, prefer, require, verify-ca, verify-full.".into())
             )
         );
         let mut s = spec(Some("verify-full"));

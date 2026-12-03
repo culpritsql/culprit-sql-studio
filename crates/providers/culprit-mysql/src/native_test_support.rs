@@ -5,7 +5,7 @@ mod actor;
 mod metadata_context;
 use crate::connect::Connector;
 #[cfg(debug_assertions)]
-pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca};
+pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 use actor::Actor;
 use culprit_core::{ConnectionSpec, Engine, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;

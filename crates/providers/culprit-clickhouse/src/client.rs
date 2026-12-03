@@ -74,8 +74,8 @@ impl Client {
             return Err(invalid());
         }
         let host = authority(&spec.host).ok_or_else(invalid)?;
-        let security = culprit_core::connection_security(spec).ok_or_else(invalid)?;
-        let scheme = match security.effective_mode.as_str() {
+        let security = Engine::Clickhouse.spec().connection_security().ok_or_else(invalid)?;
+        let scheme = match security.resolve_raw_mode(spec)?.value.as_str() {
             "verify-full" => "https",
             "disable" => "http",
             _ => return Err(invalid()),
@@ -91,7 +91,8 @@ impl Client {
             .proxy(None)
             .http_status_as_error(false)
             .timeout_global(Some(limits::OBSERVE_TIMEOUT + Duration::from_secs(2)));
-        if let Some(ca_path) = security.settings.ca_certificate.as_deref() {
+        let described = culprit_core::describe_connection_security(&security, spec);
+        if let Some(ca_path) = described.settings.ca_certificate.as_deref() {
             let certs = load_ca_certificates(&culprit_core::expand_home(ca_path))?;
             builder = builder.tls_config(
                 ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::Specific(Arc::new(certs))).build(),
@@ -228,6 +229,15 @@ struct Rows<T> {
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
     let client = Client::new(spec, ProviderReadContext::unobserved())?;
     Ok(if client.endpoint.url.starts_with("https://") { "verify-full" } else { "disable" })
+}
+
+/// Plaintext permitted, chain verified, and server identity verified.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    let plaintext = !client.endpoint.url.starts_with("https://");
+    let verifies = !plaintext && !client.endpoint.agent.config().tls_config().disable_verification();
+    Ok((plaintext, verifies, verifies))
 }
 
 #[cfg(all(feature = "native-test-support", debug_assertions))]

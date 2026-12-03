@@ -10,7 +10,7 @@ pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
-pub use culprit_pgwire::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca};
+pub use culprit_pgwire::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 
 use crate::{
     connect::Connector,

@@ -108,32 +108,16 @@ pub enum Tls {
     VerifyIdentity,
 }
 
-impl Tls {
-    fn parse(security: &culprit_core::ConnectionSecuritySpec, value: &str) -> Result<Tls> {
-        let mode = security.raw_mode(value).ok_or_else(|| {
-            let mode = value.trim().to_ascii_lowercase().replace('-', "_");
-            Error::invalid(t!("provider.mysql.connect.unknown_ssl_mode", mode = mode))
-                .with_hint(t!("provider.mysql.connect.ssl_modes_hint"))
-        })?;
-        Ok(match mode.value.as_str() {
-            "DISABLED" => Tls::Disabled,
-            "PREFERRED" => Tls::Preferred,
-            "REQUIRED" => Tls::Required,
-            "VERIFY_CA" => Tls::VerifyCa,
-            "VERIFY_IDENTITY" => Tls::VerifyIdentity,
-            _ => unreachable!("MySQL profile returned an unsupported TLS mode"),
-        })
-    }
-}
-
 fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecuritySpec) -> Result<Tls> {
-    let mode = security.raw_mode_option(spec);
-    // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
-    // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
-    let default = culprit_core::describe_connection_security(security, spec).default_mode;
-    let requested = Tls::parse(security, mode.unwrap_or(&default))?;
-    // Tokens travel in the cleartext authentication plugin, over fully verified TLS.
-    Ok(if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) { Tls::VerifyIdentity } else { requested })
+    let mode = security.resolve_raw_mode(spec)?;
+    Ok(match mode.value.as_str() {
+        "DISABLED" => Tls::Disabled,
+        "PREFERRED" => Tls::Preferred,
+        "REQUIRED" => Tls::Required,
+        "VERIFY_CA" => Tls::VerifyCa,
+        "VERIFY_IDENTITY" => Tls::VerifyIdentity,
+        _ => unreachable!("MySQL profile returned an unsupported TLS mode"),
+    })
 }
 
 /// Report the native parser's policy without connecting to a server.
@@ -147,6 +131,16 @@ pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
         Tls::VerifyCa => "VERIFY_CA",
         Tls::VerifyIdentity => "VERIFY_IDENTITY",
     })
+}
+
+/// Plaintext permitted, chain verified, and server identity verified.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
+    let connector = Connector::new(spec)?;
+    let plaintext = matches!(connector.tls, Tls::Disabled | Tls::Preferred);
+    let Some(ssl) = connector.ssl_opts(connector.tls) else { return Ok((plaintext, false, false)) };
+    let chain = !ssl.accept_invalid_certs();
+    Ok((plaintext, chain, chain && !ssl.skip_domain_validation()))
 }
 
 /// Which database a session starts in. Collectors start in none, so their own statements are never attributed to the
@@ -797,11 +791,16 @@ mod tests {
     #[test]
     fn ssl_modes_follow_mysql_names() {
         let security = Engine::Mysql.spec().connection_security().unwrap();
-        assert_eq!(Tls::parse(&security, "DISABLED").unwrap(), Tls::Disabled);
-        assert_eq!(Tls::parse(&security, "verify-identity").unwrap(), Tls::VerifyIdentity);
-        assert_eq!(Tls::parse(&security, "verify_ca").unwrap(), Tls::VerifyCa);
-        assert_eq!(Tls::parse(&security, "require").unwrap(), Tls::Required);
-        assert!(Tls::parse(&security, "bogus").is_err());
+        for (name, mode) in [
+            ("DISABLED", Tls::Disabled),
+            ("verify-identity", Tls::VerifyIdentity),
+            ("verify_ca", Tls::VerifyCa),
+            ("require", Tls::Required),
+        ] {
+            let mut input = spec();
+            input.options.insert("ssl-mode".into(), name.into());
+            assert_eq!(configured_tls(&input, &security).unwrap(), mode);
+        }
         // Remote hosts verify the certificate unless the connection string asks for less; local ones stay opportunistic.
         assert_eq!(Connector::new(&spec()).unwrap().tls, Tls::VerifyIdentity);
         let local = ConnectionSpec { host: "127.0.0.1".into(), ..spec() };
@@ -880,12 +879,14 @@ mod tests {
     #[test]
     fn connection_errors_say_why_in_english() {
         let security = Engine::Mysql.spec().connection_security().unwrap();
+        let mut unknown = spec();
+        unknown.options.insert("ssl-mode".into(), "bogus".into());
         assert_eq!(
-            said(Tls::parse(&security, "bogus").unwrap_err()),
+            said(configured_tls(&unknown, &security).unwrap_err()),
             (
                 ErrorCode::InvalidInput,
-                "Unknown ssl-mode `bogus`".into(),
-                Some("Use one of DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY.".into())
+                "The TLS mode in ssl-mode is not one this engine supports.".into(),
+                Some("Use one of: DISABLED, PREFERRED, REQUIRED, VERIFY_CA, VERIFY_IDENTITY.".into())
             )
         );
         let mut s = spec();
