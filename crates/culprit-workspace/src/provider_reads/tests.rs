@@ -22,6 +22,7 @@ struct State {
     entered: tokio::sync::Notify,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
     live: std::sync::Mutex<Option<LiveState>>,
+    live_database: Option<culprit_core::DatabaseIdentity>,
     hold_progress: bool,
     release_progress: tokio::sync::Notify,
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
@@ -122,6 +123,9 @@ impl Provider for FixtureProvider {
     }
     async fn live(&self) -> Result<LiveState> {
         self.state.live.lock().unwrap().clone().ok_or_else(|| Error::internal("no live fixture"))
+    }
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
+        Ok((self.live().await?, self.state.live_database.clone()))
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::internal("unused"))
@@ -513,8 +517,12 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let home = tempfile::tempdir().unwrap();
     let mut ws = saved(home.path(), &state);
     let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-    let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
 
+    let mut input = input();
+    input.name = "pilot".into();
+    input.input = "postgres://reader@fixture.invalid:5432/db".into();
+    ws.replace_connection(input).unwrap();
+    let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(live.clone());
     let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
     assert!(control.error.is_none());
@@ -627,6 +635,113 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
     let census = reply.live.unwrap().session_census.unwrap();
     assert_eq!(census.context.target.database().unwrap().database, "db");
     assert_eq!(census.observed_sessions, 3);
+}
+
+#[tokio::test]
+async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_endpoint() {
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    let read: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
+    let key = &read.observations[0].key;
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let ws = saved(home.path(), &state);
+    let id =
+        ws.roster.require(&Engine::Postgres).unwrap().spec().live_session_id(&key.session.id, &key.session.generation);
+    let session: culprit_core::Session = serde_json::from_value(serde_json::json!({
+        "id": id, "state": "active", "activity_key": key,
+    }))
+    .unwrap();
+    let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let mut dashboard = crate::dashboard_report(&report);
+    dashboard.connection = "pilot".into();
+
+    for (endpoint, matches_route) in [
+        ("fixture.invalid:5432/db", true),
+        ("fixture.invalid:5432", true),
+        ("fixture.invalid:5432/another-db", false),
+        ("elsewhere.invalid:5432/db", false),
+    ] {
+        let mut connection = input();
+        connection.name = dashboard.connection.clone();
+        connection.input = format!("postgres://reader@{endpoint}").into();
+        ws.replace_connection(connection).unwrap();
+        *state.live.lock().unwrap() = Some(LiveState {
+            taken_at: "2020-01-01T12:00:01Z".into(),
+            activity_census: Some(Box::new(read.clone())),
+            session_census: None,
+            sessions: vec![session.clone()],
+            waits: vec![],
+            notes: vec![],
+            session_actions: vec![],
+            session_actions_note: None,
+            session_action_route: None,
+            blocking: None,
+        });
+        let result = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+        if matches_route {
+            assert_eq!(result.live.unwrap().sessions[0].progress_eligible, Some(true));
+        } else {
+            assert!(result.live.is_none());
+            assert_eq!(result.error.unwrap().message, culprit_core::t!("collection.invalid_source"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn live_census_uses_the_native_database_identity_for_sql_server() {
+    use culprit_core::DatabaseIdentity;
+
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    for (native_host, census_host, census_database, admitted) in [
+        ("fixture.invalid", "fixture.invalid", "Orders", true),
+        ("fixture.invalid", "fixture.invalid", "orders", false),
+        ("fixture.invalid", "elsewhere.invalid", "Orders", false),
+        ("elsewhere.invalid", "elsewhere.invalid", "Orders", false),
+    ] {
+        let native = DatabaseIdentity::server(Engine::Mssql, "Orders", native_host, 1433, None);
+        let mut census: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
+        census.source.target = DatabaseIdentity::server(Engine::Mssql, census_database, census_host, 1433, None).into();
+        for row in &mut census.observations {
+            row.database = Some(census_database.into());
+        }
+        assert!(census.live_frame().is_ok());
+        let state = Arc::new(State { live_database: Some(native), ..Default::default() });
+        *state.live.lock().unwrap() = Some(LiveState {
+            taken_at: "2020-01-01T12:00:01Z".into(),
+            activity_census: Some(Box::new(census)),
+            session_census: None,
+            sessions: vec![],
+            waits: vec![],
+            notes: vec![],
+            session_actions: vec![],
+            session_actions_note: None,
+            session_action_route: None,
+            blocking: None,
+        });
+        let home = tempfile::tempdir().unwrap();
+        let mut ws = workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, Engine::Mssql);
+        ws.add_connection(NewConnection {
+            name: "pilot".into(),
+            input: "Server=fixture.invalid,1433;Database=orders".into(),
+            engine: Some(Engine::Mssql),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Mssql]).unwrap()] {
+            ws.roster = Arc::new(roster);
+            let reply = ws.live("pilot").await;
+            if admitted {
+                let context = reply.unwrap().session_census.unwrap().context;
+                assert_eq!(context.target.database().unwrap().database, "Orders");
+            } else {
+                let expected = Error::from(culprit_core::EngineRefusal::InvalidSource);
+                assert_eq!(serde_json::to_value(reply.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
+            }
+        }
+    }
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {

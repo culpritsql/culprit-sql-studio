@@ -279,13 +279,18 @@ impl Provider for MssqlProvider {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        live::collect(
+        Ok(self.live_with_database().await?.0)
+    }
+
+    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_core::DatabaseIdentity>)> {
+        let (live, database) = live::collect_with_database(
             self.pool.clone(),
             self.endpoint_host.clone(),
             self.endpoint_port,
             !self.environment.is_production(),
         )
-        .await
+        .await?;
+        Ok((live, Some(database)))
     }
 
     async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {

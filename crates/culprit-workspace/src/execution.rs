@@ -746,7 +746,8 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
-            let mut live = self.connections.forget_rejected_on(name, Some(route), provider.live().await)?;
+            let (mut live, database) =
+                self.connections.forget_rejected_on(name, Some(route), provider.live_with_database().await)?;
             {
                 let frame = live.activity_census.as_deref().map(|read| read.live_frame()).transpose()?;
                 if let Some(read) = live.activity_census.as_deref() {
@@ -755,6 +756,7 @@ impl Execution<'_> {
                         _ => culprit_core::EngineRefusal::InvalidSource,
                     })?;
                     owner.require_owner(read.source.target.engine())?;
+                    live_evidence::require_census_route(read, database.as_ref(), route, engine)?;
                 }
                 if let Some(census) = live.session_census.as_deref() {
                     owner.require_owner(census.context.target.engine())?;

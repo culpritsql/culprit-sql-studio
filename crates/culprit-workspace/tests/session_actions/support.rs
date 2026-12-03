@@ -9,15 +9,11 @@ use culprit_core::{
 
 /// Structurally valid synthetic native facts; this fixture supplies no production identity or cost authority.
 pub(crate) fn target(engine: Engine, session: &str) -> SessionActionTarget {
+    let mut database = DatabaseIdentity::server(engine, "shop", "action.fixture.invalid", 5432, None);
+    database.incarnation = Some("native-database-generation".into());
     SessionActionTarget {
         context: NativeReadContext {
-            target: CollectionTarget::Database(DatabaseIdentity::server(
-                engine,
-                "shop",
-                "action.fixture.invalid",
-                5432,
-                Some("native-database-generation".into()),
-            )),
+            target: CollectionTarget::Database(database),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
                     engine,

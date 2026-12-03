@@ -24,7 +24,8 @@ async fn production_live_reads_keep_the_original_query_count_and_do_not_acquire_
         Ok(vec![crate::activity::tests::metadata(42)]),
         Ok(vec![crate::activity::tests::details(42, "SELECT original_statement")]),
     ]);
-    let live = collect_qualified_from(&mut reader, false).await.unwrap();
+    let (live, database) = collect_qualified_from(&mut reader, false).await.unwrap();
+    assert_eq!(live.activity_census.as_ref().unwrap().source.target.database(), Some(&database));
     assert_eq!(reader.query_count(), 2);
     assert!(live.sessions[0].action_target.is_none());
     assert!(live.session_actions.is_empty());
@@ -41,7 +42,7 @@ async fn nonproduction_targets_keep_the_original_native_key_and_verified_member_
         Ok(vec![crate::activity::tests::details(42, "SELECT original_statement")]),
         Ok(vec![authority()]),
     ]);
-    let live = collect_qualified_from(&mut reader, true).await.unwrap();
+    let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
     let action = live.sessions[0].action_target.as_ref().unwrap();
     assert_eq!(action.activity, target().activity);
     assert!(action.context.has_qualified_local_owner());
@@ -72,7 +73,7 @@ async fn missing_member_or_denied_authority_keeps_live_positives_without_an_acti
             replies.push(Ok(vec![unknown]));
         }
         let mut reader = activity_reader(replies);
-        let live = collect_qualified_from(&mut reader, true).await.unwrap();
+        let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
         assert_eq!(live.sessions.len(), 1);
         assert_eq!(live.sessions[0].sql.as_deref(), Some("SELECT original_statement"));
         assert!(live.sessions[0].action_target.is_none());
@@ -94,7 +95,7 @@ async fn foreign_database_sessions_remain_visible_without_borrowing_the_selected
         Ok(vec![crate::activity::tests::details(42, "SELECT foreign_context")]),
         Ok(vec![authority()]),
     ]);
-    let live = collect_qualified_from(&mut reader, true).await.unwrap();
+    let (live, _) = collect_qualified_from(&mut reader, true).await.unwrap();
     assert_eq!(live.sessions[0].database.as_deref(), Some("other_database"));
     assert!(live.sessions[0].action_target.is_none());
     assert!(live.session_actions.is_empty());

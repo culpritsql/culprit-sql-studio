@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use culprit_core::{Error, ErrorCode, LiveState, Result, Session, SessionAction, WaitStat};
+use culprit_core::{DatabaseIdentity, Error, ErrorCode, LiveState, Result, Session, SessionAction, WaitStat};
 
 use crate::conn::Pool;
 use crate::waits::{BENIGN_WAITS, wait_type_category};
@@ -14,12 +14,22 @@ const LIVE_ACTIVITY_PAGE_BYTES: u32 = 8 * 1024 * 1024;
 const LIVE_STATEMENT_TIMEOUT_MS: u32 = 10_000;
 const LIVE_ACTION_QUERIES: u32 = 9;
 
+#[cfg(test)]
 pub(crate) async fn collect(
     pool: std::sync::Arc<Pool>,
     host: String,
     port: u16,
     qualify_actions: bool,
 ) -> Result<LiveState> {
+    Ok(collect_with_database(pool, host, port, qualify_actions).await?.0)
+}
+
+pub(crate) async fn collect_with_database(
+    pool: std::sync::Arc<Pool>,
+    host: String,
+    port: u16,
+    qualify_actions: bool,
+) -> Result<(LiveState, DatabaseIdentity)> {
     use crate::activity::{ActivityReader, IdentityDetail, ReadOptions};
     use culprit_core::telemetry::CollectionBudget;
     let mut budget = CollectionBudget {
@@ -40,13 +50,13 @@ pub(crate) async fn collect(
 pub(crate) async fn collect_from<R: crate::read::NativeRead>(
     reader: &mut crate::activity::ActivityReader<R>,
 ) -> Result<LiveState> {
-    collect_qualified_from(reader, false).await
+    Ok(collect_qualified_from(reader, false).await?.0)
 }
 
 async fn collect_qualified_from<R: crate::read::NativeRead>(
     reader: &mut crate::activity::ActivityReader<R>,
     qualify_actions: bool,
-) -> Result<LiveState> {
+) -> Result<(LiveState, DatabaseIdentity)> {
     use culprit_core::telemetry::{CollectionStop, SourceShutdown};
     let result = read(reader, qualify_actions).await;
     if reader.close().await == SourceShutdown::Unconfirmed {
@@ -55,10 +65,10 @@ async fn collect_qualified_from<R: crate::read::NativeRead>(
     result
 }
 
-pub(crate) async fn read<R: crate::read::NativeRead>(
+async fn read<R: crate::read::NativeRead>(
     reader: &mut crate::activity::ActivityReader<R>,
     qualify_actions: bool,
-) -> Result<LiveState> {
+) -> Result<(LiveState, DatabaseIdentity)> {
     use culprit_core::telemetry::ActivityDetailStatus;
     let authority = if qualify_actions {
         crate::activity::capture::ActivityAuthorityPolicy::AdministrativeCandidates
@@ -107,7 +117,8 @@ pub(crate) async fn read<R: crate::read::NativeRead>(
     } else {
         Vec::new()
     };
-    Ok(LiveState {
+    let database = frame.context.database;
+    let live = LiveState {
         session_census: None,
         activity_census: Some(Box::new(activity_census)),
         notes,
@@ -118,7 +129,8 @@ pub(crate) async fn read<R: crate::read::NativeRead>(
         session_actions_note: None,
         session_action_route: None,
         blocking: None,
-    })
+    };
+    Ok((live, database))
 }
 
 /// Cancelling a statement, which SQL Server can only do by ending its session.

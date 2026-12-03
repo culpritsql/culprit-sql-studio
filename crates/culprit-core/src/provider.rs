@@ -266,6 +266,11 @@ pub trait Provider: Send + Sync {
 
     async fn live(&self) -> Result<LiveState>;
 
+    /// The live reply and, when established by that read, the database identity of its native session.
+    async fn live_with_database(&self) -> Result<(LiveState, Option<crate::DatabaseIdentity>)> {
+        Ok((self.live().await?, None))
+    }
+
     /// Return up to `limit` rows. For `run` and [`preview`](Self::preview), built-in providers require SQL
     /// classified as a single read before acquiring a session or sending a request. SQL Server wraps the read in a
     /// transaction it rolls back. PostgreSQL, YugabyteDB and MySQL use read-only transactions. ClickHouse sets

@@ -1,6 +1,6 @@
 //! Validate the additional copies of connection evidence carried by a blocking reply.
 use culprit_core::{
-    EngineAccess, Error, LockWait, OwnerVisitor, Result, Session,
+    DatabaseIdentity, EngineAccess, Error, LockWait, OwnerVisitor, Result, Session,
     blocking::{BlockNode, Blocking, NativeLockEvidence},
     t,
 };
@@ -56,4 +56,32 @@ pub(super) fn clear_blocking_targets(blocking: &mut Blocking) {
         }
         pending.extend(&mut node.children);
     }
+}
+
+/// Match the acquired database target to this saved endpoint before the frame can qualify sessions.
+/// The route has no native incarnation of its own.
+pub(super) fn require_census_route(
+    read: &culprit_core::telemetry::ActivityCensusRead,
+    database: Option<&DatabaseIdentity>,
+    route: &super::SavedRoute,
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<()> {
+    let invalid = || culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+    let census = read.source.target.database().ok_or_else(invalid)?;
+    if let Some(database) = database
+        && !census.comparison(database).allows_comparison()
+    {
+        return Err(invalid());
+    }
+    let mut acquired = database.unwrap_or(census).clone();
+    acquired.incarnation = None;
+    let profile = engine.spec();
+    let port = route.stored.port.or_else(|| profile.default_port()).ok_or_else(invalid)?;
+    // The native session can establish the database's spelling. The saved row still supplies the endpoint.
+    let name = match database {
+        Some(database) => database.database.as_str(),
+        None => route.stored.database.as_deref().filter(|name| !name.is_empty()).unwrap_or(&acquired.database),
+    };
+    let saved = DatabaseIdentity::server(engine.id(), name, &route.stored.host, port, None);
+    if acquired.comparison(&saved).allows_comparison() { Ok(()) } else { Err(invalid()) }
 }

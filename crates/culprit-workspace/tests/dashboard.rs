@@ -10,6 +10,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+const REPLAY_HOST: &str = "replay.invalid";
+const REPLAY_DATABASE: &str = "demo";
+
 #[derive(Clone)]
 struct Reader {
     reads: Arc<AtomicUsize>,
@@ -105,7 +108,7 @@ fn fixture_in(
     );
     ws.add_connection(NewConnection {
         name: "replayed".into(),
-        input: "postgres://reader@replay.invalid/demo".into(),
+        input: format!("postgres://reader@{REPLAY_HOST}/{REPLAY_DATABASE}").into(),
         auth: Some(AuthKind::None),
         ..Default::default()
     })
@@ -135,7 +138,7 @@ fn with_nested_target(engine: Engine) -> LiveState {
     let session = nested_session(&mut live);
     session.action_target = Some(culprit_core::SessionActionTarget {
         context: culprit_core::telemetry::NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
+            target: culprit_core::DatabaseIdentity::server(engine, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into(),
             partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
             observed_from: "2020-01-01T12:00:00Z".into(),
             observed_until: "2020-01-01T12:00:01Z".into(),
@@ -147,7 +150,7 @@ fn with_nested_target(engine: Engine) -> LiveState {
     let mut frame: culprit_core::telemetry::ActivityCensusRead =
         serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
     frame.source.target =
-        culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
+        culprit_core::DatabaseIdentity::server(Engine::Postgres, REPLAY_DATABASE, REPLAY_HOST, 5432, None).into();
     for row in &mut frame.observations {
         row.session_context = None;
     }
