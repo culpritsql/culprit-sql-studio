@@ -36,10 +36,12 @@ export function ConnectionSettingsButton({ connection }: { connection: Connectio
 
 type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; server: string } | { kind: "error"; error: ApiError; nativeDetail?: string; unsupportedProbe?: boolean };
 
+type ConnectionSettingsDraft = Required<ConnectionSettings>;
+
 function ConnectionSettingsDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const securityFacts = connectionSecurityFacts(connection.engine);
-  const initial = useRef<ConnectionSettings>({ environment: connection.environment, security: (securityFacts && connection.security?.settings) || emptySecurity() });
-  const [draft, setDraft] = useState<ConnectionSettings>(() => ({ ...initial.current, security: securityDraft(connection.security, securityFacts) }));
+  const initial = useRef<ConnectionSettingsDraft>({ environment: connection.environment, security: (securityFacts && connection.security?.settings) || emptySecurity() });
+  const [draft, setDraft] = useState<ConnectionSettingsDraft>(() => ({ ...initial.current, security: securityDraft(connection.security, securityFacts) }));
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const form = useRef<HTMLFormElement>(null);
@@ -59,7 +61,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
   const file = connectFacts(connection.engine).file;
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
   useLayoutEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
-  const update = (changes: Partial<ConnectionSettings>) => {
+  const update = (changes: Partial<ConnectionSettingsDraft>) => {
     action.current.invalidate(); testAbort.current?.abort(); setDraft((current) => ({ ...current, ...changes })); setAcquisition(null); setStatus({ kind: "idle" });
   };
   const test = async () => {

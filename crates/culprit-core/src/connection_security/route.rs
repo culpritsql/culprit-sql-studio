@@ -56,9 +56,14 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     let mode = security
         .mode(value)
         .ok_or_else(|| Error::invalid(t!("core.connection_security.unknown_mode", mode = value)))?;
+    let supplied_certificate_options = settings.ca_certificate.is_some()
+        || settings.certificate_hostname.is_some()
+        || settings.trust_server_certificate;
     if (settings.trust_server_certificate
         && (!mode.allows_trust_certificate || security.trust_certificate_option.is_none()))
         || (settings.certificate_hostname.is_some() && security.hostname_option.is_none())
+        || (settings.ca_certificate.is_some() && !mode.uses_ca)
+        || (!mode.certificate_options && supplied_certificate_options)
     {
         return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
     }

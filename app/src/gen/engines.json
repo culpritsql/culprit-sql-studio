@@ -93,6 +93,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": true,
           "ca_verifies_certificate": false
         },
@@ -109,6 +110,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": true,
           "ca_verifies_certificate": false
         },
@@ -120,6 +122,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         }
@@ -253,6 +256,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": false,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -266,6 +270,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -277,6 +282,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": true
         },
@@ -288,6 +294,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -299,6 +306,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         }
@@ -430,6 +438,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": false,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -443,6 +452,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -454,6 +464,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": true
         },
@@ -465,6 +476,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -476,6 +488,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         }
@@ -611,6 +624,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": false,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -625,6 +639,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -640,6 +655,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -651,6 +667,7 @@
           "allows_plaintext": false,
           "verifies_identity": false,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -664,6 +681,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         }
@@ -935,6 +953,7 @@
           "allows_plaintext": false,
           "verifies_identity": true,
           "certificate_options": true,
+          "uses_ca": true,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         },
@@ -946,6 +965,7 @@
           "allows_plaintext": true,
           "verifies_identity": false,
           "certificate_options": false,
+          "uses_ca": false,
           "allows_trust_certificate": false,
           "ca_verifies_certificate": false
         }

@@ -151,5 +151,7 @@ pub struct ParsedConnection {
 #[ts(export)]
 pub struct ConnectionSettings {
     pub environment: Environment,
-    pub security: ConnectionSecurity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub security: Option<ConnectionSecurity>,
 }

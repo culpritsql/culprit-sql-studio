@@ -5,4 +5,4 @@ import type { Environment } from "./Environment";
 /**
  * Editable metadata. Endpoints, credentials, SSH routes and report ownership are retained.
  */
-export type ConnectionSettings = { environment: Environment, security: ConnectionSecurity, };
+export type ConnectionSettings = { environment: Environment, security?: ConnectionSecurity, };

@@ -330,7 +330,9 @@ export async function demoApi(): Promise<Api> {
       const current = knownConnection(name);
       if (!current) throw noConnection(name);
       validateDemoSettings(current.engine, current.security, settings);
-      const security = current.security ? { ...current.security, settings: { ...settings.security }, effective_mode: settings.security.mode ?? current.security.default_mode } : undefined;
+      const security = current.security && settings.security
+        ? { ...current.security, settings: { ...settings.security }, effective_mode: settings.security.mode ?? current.security.default_mode }
+        : current.security;
       const updated = { ...current, environment: settings.environment, security };
       connections = connections.map((connection) => connection.name === name ? updated : connection);
       return updated;

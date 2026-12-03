@@ -7,8 +7,10 @@ use culprit_core::{
 use culprit_workspace::{
     ConnectionSettings, NewConnection, Workspace,
     secrets::{Memory, SecretStore},
+    store::Store,
 };
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -65,6 +67,146 @@ impl Provider for Probe {
 }
 
 #[test]
+fn raw_tls_options_survive_until_a_structured_object_replaces_them() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let input = "mysql://reader@db.example/orders?sslmode=DISABLED&ssl-ca=legacy-ca.pem";
+    let raw =
+        ws.add_connection(NewConnection { name: "raw".into(), input: input.into(), ..Default::default() }).unwrap();
+    let raw = raw.security.unwrap().settings;
+    assert_eq!(raw.mode.as_deref(), Some("DISABLED"));
+    assert_eq!(raw.ca_certificate.as_deref(), Some("legacy-ca.pem"));
+
+    let replaced = ws
+        .add_connection(NewConnection {
+            name: "structured".into(),
+            input: input.into(),
+            security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        replaced.security.unwrap().settings,
+        ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }
+    );
+}
+
+#[tokio::test]
+async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_connections() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Mysql,
+        culprit_workspace::ProviderRegistration::new(
+            Arc::new(|_, _| panic!("incompatible settings must be refused before constructing a provider")),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let input = "mysql://reader@db.example/orders";
+    ws.add_connection(NewConnection {
+        name: "saved".into(),
+        input: input.into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let file = ws.paths().connections_file();
+    let before = std::fs::read(&file).unwrap();
+    let security = ConnectionSecurity {
+        mode: Some("DISABLED".into()),
+        ca_certificate: Some("reviewed-ca.pem".into()),
+        ..Default::default()
+    };
+    let new = NewConnection {
+        name: "draft".into(),
+        input: input.into(),
+        auth: Some(AuthKind::None),
+        security: Some(security.clone()),
+        ..Default::default()
+    };
+    let settings = ConnectionSettings { environment: Environment::Staging, security: Some(security) };
+    let expected = serde_json::to_value(Error::invalid(culprit_core::t!(
+        "core.connection_security.unsupported_certificate_options"
+    )))
+    .unwrap();
+    let new_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.test_connection(&new, operation).await
+    })
+    .await;
+    let saved_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+        ws.test_connection_settings("saved", &settings, operation).await
+    })
+    .await;
+    for (command, error) in [
+        ("test new", new_test.unwrap_err()),
+        ("test saved", saved_test.unwrap_err()),
+        ("save new", ws.add_connection(new).unwrap_err()),
+        ("save settings", ws.set_connection_settings("saved", &settings).unwrap_err()),
+    ] {
+        assert_eq!(serde_json::to_value(error).unwrap(), expected, "{command}");
+    }
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+#[tokio::test]
+async fn absent_security_keeps_legacy_and_unknown_tls_options_in_test_and_save() {
+    for mode in ["verify_identity", "future-tls-mode"] {
+        let home = tempfile::tempdir().unwrap();
+        let options = BTreeMap::from([
+            ("SSL-MODE".into(), mode.into()),
+            ("SSL-CA".into(), "legacy-ca.pem".into()),
+            ("region".into(), "eu-west-1".into()),
+        ]);
+        let expected = options.clone();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+            Engine::Mysql,
+            culprit_workspace::ProviderRegistration::new(
+                Arc::new(move |spec, _| {
+                    assert_eq!(spec.options, expected);
+                    assert_eq!(spec.environment, Environment::Staging);
+                    Ok(Box::new(Probe {
+                        engine: Engine::Mysql,
+                        started: None,
+                        released: Arc::new(AtomicUsize::new(0)),
+                    }))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        ws.add_connection(NewConnection {
+            name: "saved".into(),
+            input: "mysql://reader@db.example/orders".into(),
+            auth: Some(AuthKind::None),
+            environment: Environment::Production,
+            ..Default::default()
+        })
+        .unwrap();
+        Store::new(ws.paths()).update("saved", |stored| stored.options = options).unwrap();
+        let file = ws.paths().connections_file();
+        let before = std::fs::read_to_string(&file).unwrap();
+        let settings: ConnectionSettings =
+            serde_json::from_value(serde_json::json!({ "environment": "staging" })).unwrap();
+        assert!(settings.security.is_none());
+        crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
+            ws.test_connection_settings("saved", &settings, operation).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), before.as_bytes());
+        let saved = ws.set_connection_settings("saved", &settings).unwrap();
+        assert_eq!(saved.environment, Environment::Staging);
+        assert_eq!(
+            std::fs::read(file).unwrap(),
+            before.replacen("environment = \"production\"", "environment = \"staging\"", 1).as_bytes(),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
 fn every_provider_can_edit_security_without_replacing_saved_credentials_or_reports() {
     for engine in Engine::ALL {
         let home = home();
@@ -95,7 +237,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
             .map(|facts| facts.modes.iter().find(|mode| mode.allows_plaintext).unwrap().value.clone());
         let settings = ConnectionSettings {
             environment: Environment::Staging,
-            security: ConnectionSecurity { mode, ..Default::default() },
+            security: Some(ConnectionSecurity { mode, ..Default::default() }),
         };
         let updated = ws.set_connection_settings("saved", &settings).unwrap();
         assert_eq!(updated.environment, Environment::Staging);
@@ -111,7 +253,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
         assert_eq!(std::fs::read_to_string(reports.join("retained")).unwrap(), "saved history");
         assert_eq!(
             ws.connection("saved").unwrap().security.map(|info| info.settings),
-            engine.has_server().then_some(settings.security)
+            settings.security.filter(|_| engine.has_server())
         );
         drop(ws);
         std::fs::remove_dir_all(home).unwrap();
@@ -146,7 +288,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
     let before = std::fs::read(ws.paths().connections_file()).unwrap();
     let settings = ConnectionSettings {
         environment: Environment::Local,
-        security: ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() },
+        security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
     };
     let error = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.test_connection_settings("imported", &settings, operation).await
@@ -247,7 +389,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
                     "saved",
                     &ConnectionSettings {
                         environment: Environment::Local,
-                        security: ConnectionSecurity { mode: Some("disable".into()), ..Default::default() },
+                        security: Some(ConnectionSecurity { mode: Some("disable".into()), ..Default::default() }),
                     },
                     operation,
                 )
@@ -281,7 +423,7 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
             "cloud",
             &ConnectionSettings {
                 environment: Environment::Local,
-                security: ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }
+                security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() })
             }
         )
         .is_err()

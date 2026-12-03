@@ -308,9 +308,11 @@ impl Connections<'_> {
 
     pub(crate) fn set_connection_settings(&self, name: &str, settings: &ConnectionSettings) -> Result<ConnectionInfo> {
         self.store.try_update(name, |stored| {
-            let mut spec = stored.spec();
-            culprit_core::apply_connection_security(&mut spec, &settings.security)?;
-            stored.options = spec.options;
+            if let Some(security) = &settings.security {
+                let mut spec = stored.spec();
+                culprit_core::apply_connection_security(&mut spec, security)?;
+                stored.options = spec.options;
+            }
             stored.environment = settings.environment;
             Ok(())
         })?;
@@ -334,7 +336,9 @@ impl Connections<'_> {
         let route = self.saved_route(name)?;
         self.require_current_route(&route)?;
         let mut spec = route.stored.spec();
-        culprit_core::apply_connection_security(&mut spec, &settings.security)?;
+        if let Some(security) = &settings.security {
+            culprit_core::apply_connection_security(&mut spec, security)?;
+        }
         spec.environment = settings.environment;
         self.materialize_certificates(&mut spec)?;
         self.ssh.attach(&mut spec)?;

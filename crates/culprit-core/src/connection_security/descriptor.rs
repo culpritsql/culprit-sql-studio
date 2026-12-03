@@ -13,6 +13,7 @@ pub struct ConnectionSecurityMode {
     pub allows_plaintext: bool,
     pub verifies_identity: bool,
     pub certificate_options: bool,
+    pub uses_ca: bool,
     pub allows_trust_certificate: bool,
     pub ca_verifies_certificate: bool,
 }
@@ -27,6 +28,7 @@ impl ConnectionSecurityMode {
             allows_plaintext: false,
             verifies_identity: false,
             certificate_options: true,
+            uses_ca: false,
             allows_trust_certificate: false,
             ca_verifies_certificate: false,
         }

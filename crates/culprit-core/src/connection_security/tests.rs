@@ -1,5 +1,6 @@
 use super::*;
-use crate::{Engine, Environment};
+use crate::{Engine, Environment, Error, t};
+use std::collections::BTreeMap;
 
 fn spec(engine: Engine) -> ConnectionSpec {
     ConnectionSpec {
@@ -28,6 +29,115 @@ fn every_provider_describes_its_security_and_defaults() {
             assert_eq!(facts.mode(&mode.value.to_ascii_lowercase()).unwrap().value, mode.value);
         }
     }
+}
+
+#[test]
+fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
+    let cases = [
+        (Engine::Mssql, "encrypt", "true", "trustServerCertificateCA"),
+        (Engine::Postgres, "sslmode", "verify-full", "sslrootcert"),
+        (Engine::Yugabyte, "sslmode", "verify-full", "sslrootcert"),
+        (Engine::Mysql, "ssl-mode", "VERIFY_IDENTITY", "ssl-ca"),
+        (Engine::Clickhouse, "sslmode", "verify-full", "sslrootcert"),
+    ];
+    assert_eq!(
+        Engine::ALL.into_iter().filter(|engine| engine.spec().connection_security().is_some()).collect::<Vec<_>>(),
+        cases.map(|(engine, _, _, _)| engine),
+    );
+    for (engine, mode_key, mode, ca_key) in cases {
+        let mut connection = spec(engine);
+        connection.options = BTreeMap::from([
+            (mode_key.to_ascii_uppercase(), "previous".into()),
+            ("sslrootcert".into(), "old.pem".into()),
+            ("region".into(), "eu-west-1".into()),
+        ]);
+        let supports_trust_and_hostname = engine == Engine::Mssql;
+        apply_connection_security(
+            &mut connection,
+            &ConnectionSecurity {
+                mode: Some(mode.to_ascii_lowercase()),
+                ca_certificate: Some(" reviewed-ca.pem ".into()),
+                trust_server_certificate: supports_trust_and_hostname,
+                certificate_hostname: supports_trust_and_hostname.then(|| " db.example.com ".into()),
+            },
+        )
+        .unwrap();
+        let mut expected = BTreeMap::from([
+            (mode_key.into(), mode.into()),
+            (ca_key.into(), "reviewed-ca.pem".into()),
+            ("region".into(), "eu-west-1".into()),
+        ]);
+        if supports_trust_and_hostname {
+            expected.insert("trustServerCertificate".into(), "true".into());
+            expected.insert("hostNameInCertificate".into(), "db.example.com".into());
+        }
+        assert_eq!(connection.options, expected, "{engine:?}");
+    }
+}
+
+#[test]
+fn present_empty_security_clears_explicit_options_for_each_descriptor() {
+    for engine in Engine::ALL {
+        let Some(facts) = engine.spec().connection_security() else { continue };
+        let mut connection = spec(engine);
+        for alias in facts
+            .mode_aliases
+            .iter()
+            .chain(&facts.ca_aliases)
+            .chain(facts.hostname_option.iter())
+            .chain(facts.trust_certificate_option.iter())
+        {
+            connection.options.insert(alias.to_ascii_uppercase(), "previous".into());
+        }
+        connection.options.insert("region".into(), "eu-west-1".into());
+        apply_connection_security(&mut connection, &ConnectionSecurity::default()).unwrap();
+
+        assert_eq!(connection.options, BTreeMap::from([("region".into(), "eu-west-1".into())]), "{engine:?}");
+        let security = connection_security(&connection).unwrap();
+        assert_eq!(security.settings, ConnectionSecurity::default(), "{engine:?}");
+        assert_eq!(security.effective_mode, facts.default_mode, "{engine:?}");
+    }
+}
+
+#[test]
+fn certificate_options_are_refused_in_every_mode_without_them() {
+    let expected = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
+    let expected = serde_json::to_value(expected).unwrap();
+    let mut checked_modes = 0;
+    for engine in Engine::ALL {
+        let Some(facts) = engine.spec().connection_security() else { continue };
+        for mode in facts.modes.iter().filter(|mode| !mode.certificate_options) {
+            checked_modes += 1;
+            let mut connection = spec(engine);
+            connection.options = BTreeMap::from([
+                (facts.mode_option.clone(), facts.default_mode.clone()),
+                (facts.ca_option.clone(), "old-ca.pem".into()),
+                ("region".into(), "eu-west-1".into()),
+            ]);
+            let before = connection.options.clone();
+            for (field, mut settings) in [
+                (
+                    "CA path",
+                    ConnectionSecurity { ca_certificate: Some("reviewed-ca.pem".into()), ..Default::default() },
+                ),
+                (
+                    "certificate hostname",
+                    ConnectionSecurity {
+                        certificate_hostname: Some("certificate.example".into()),
+                        ..Default::default()
+                    },
+                ),
+                ("trust override", ConnectionSecurity { trust_server_certificate: true, ..Default::default() }),
+            ] {
+                settings.mode = Some(mode.value.clone());
+                let context = format!("{engine:?}, {}, {field}", mode.value);
+                let error = apply_connection_security(&mut connection, &settings).expect_err(&context);
+                assert_eq!(serde_json::to_value(error).unwrap(), expected, "{context}");
+                assert_eq!(connection.options, before, "{context}");
+            }
+        }
+    }
+    assert!(checked_modes > 0);
 }
 
 #[test]
@@ -136,5 +246,29 @@ fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
     for value in ["false", "no", "0", "unsupported"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
         assert!(!connection_security(&connection).unwrap().settings.trust_server_certificate, "{value}");
+    }
+}
+
+#[test]
+fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
+    for engine in crate::Engine::ALL {
+        let Some(security) = engine.spec().connection_security() else { continue };
+        for mode in &security.modes {
+            let mut spec = ConnectionSpec { engine: Some(engine), host: "db.example".into(), ..Default::default() };
+            let settings = crate::ConnectionSecurity {
+                mode: Some(mode.value.clone()),
+                ca_certificate: Some("fixture-ca.pem".into()),
+                ..Default::default()
+            };
+            let applied = crate::apply_connection_security(&mut spec, &settings);
+            if mode.uses_ca {
+                applied.unwrap();
+                assert_eq!(spec.option(&security.ca_option), Some("fixture-ca.pem"));
+            } else {
+                let error = applied.unwrap_err();
+                assert_eq!(error.message, crate::t!("core.connection_security.unsupported_certificate_options"));
+                assert!(spec.options.is_empty());
+            }
+        }
     }
 }

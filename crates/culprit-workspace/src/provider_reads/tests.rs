@@ -206,7 +206,7 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
         let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
         let settings = ConnectionSettings {
             environment: culprit_core::Environment::Local,
-            security: ws.connection("pilot").unwrap().security.unwrap().settings,
+            security: Some(ws.connection("pilot").unwrap().security.unwrap().settings),
         };
         let result = match test {
             ConnectionTestKind::Settings => {

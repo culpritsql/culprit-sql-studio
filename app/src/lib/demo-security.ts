@@ -25,14 +25,16 @@ export function demoSecurityInfo(engine: Engine, host: string, auth: AuthKind, o
 }
 
 export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInfo | undefined, settings: ConnectionSettings): void {
+  const { security } = settings;
+  if (!security) return;
   const facts = connectionSecurityFacts(engine);
   if (!facts) {
     const empty = emptySecurity();
-    if (Object.keys(empty).some((key) => settings.security[key as keyof typeof empty] !== empty[key as keyof typeof empty])) throw { code: "invalid_input", message: t("core.connection_security.not_applicable"), hint: null };
+    if (Object.keys(empty).some((key) => security[key as keyof typeof empty] !== empty[key as keyof typeof empty])) throw { code: "invalid_input", message: t("core.connection_security.not_applicable"), hint: null };
     return;
   }
-  const mode = facts.modes.find((mode) => mode.value === (settings.security.mode ?? info?.default_mode ?? facts.default_mode));
-  if (!mode) throw { code: "invalid_input", message: t("core.connection_security.unknown_mode", { mode: settings.security.mode ?? "" }), hint: null };
-  if (info?.requires_verified_tls && (!mode.verifies_identity || settings.security.trust_server_certificate)) throw { code: "invalid_input", message: t("core.connection_security.verified_required"), hint: null };
-  if (settings.security.trust_server_certificate && !mode.allows_trust_certificate) throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
+  const mode = facts.modes.find((mode) => mode.value === (security.mode ?? info?.default_mode ?? facts.default_mode));
+  if (!mode) throw { code: "invalid_input", message: t("core.connection_security.unknown_mode", { mode: security.mode ?? "" }), hint: null };
+  if (info?.requires_verified_tls && (!mode.verifies_identity || security.trust_server_certificate)) throw { code: "invalid_input", message: t("core.connection_security.verified_required"), hint: null };
+  if (security.trust_server_certificate && !mode.allows_trust_certificate) throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
 }

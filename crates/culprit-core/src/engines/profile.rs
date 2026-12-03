@@ -289,6 +289,7 @@ pub struct TlsModeValues {
     pub allows_plaintext: bool,
     pub verifies_identity: bool,
     pub certificate_options: bool,
+    pub uses_ca: bool,
     pub allows_trust_certificate: bool,
     pub ca_verifies_certificate: bool,
 }
@@ -303,6 +304,7 @@ impl TlsModeValues {
             allows_plaintext: self.allows_plaintext,
             verifies_identity: self.verifies_identity,
             certificate_options: self.certificate_options,
+            uses_ca: self.uses_ca,
             allows_trust_certificate: self.allows_trust_certificate,
             ca_verifies_certificate: self.ca_verifies_certificate,
         }
