@@ -38,9 +38,11 @@ pub fn diff_plans(
         let b: Plan = decode(b_json)?;
         let context: CompareContext = decode(context_json)?;
         let roster = culprit_core::builtin_roster();
-        roster.require(&a.engine)?;
-        roster.require(&b.engine)?;
-        Ok(culprit_plans::compare_plans(&a, name_a, &b, name_b, &context))
+        let owner_a = roster.require(&a.engine)?;
+        let owner_b = roster.require(&b.engine)?;
+        let view_a = culprit_core::engines::PlanView::open(&a, owner_a.plan_policy())?;
+        let view_b = culprit_core::engines::PlanView::open(&b, owner_b.plan_policy())?;
+        Ok(culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, &context))
     };
     encode(compare())
 }
@@ -84,8 +86,9 @@ pub fn export_plan(
         let plan: Plan = decode(plan_json)?;
         let format = decode(format_json)?;
         let options = decode(options_json)?;
-        culprit_core::builtin_roster().require(&plan.engine)?;
-        culprit_plans::export::export_plan(&plan, title, format, &options, exported_at)
+        let engine = culprit_core::builtin_roster().require(&plan.engine)?;
+        let view = culprit_core::engines::PlanView::open(&plan, engine.plan_policy())?;
+        culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
     };
     encode(export())
 }

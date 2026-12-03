@@ -41,8 +41,13 @@ mod wait_counters;
 pub(crate) mod yugabyte;
 
 pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
+pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub(crate) use sql::redact_sql_with_grammar;
 pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
+pub use sql::{
+    redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
+    redact_strings_for_grammar,
+};
 
 #[cfg(feature = "telemetry")]
 pub(crate) enum FactShareDisposition {

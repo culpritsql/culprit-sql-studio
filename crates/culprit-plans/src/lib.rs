@@ -19,7 +19,7 @@ mod deadlocks;
 mod plan_facts_tests;
 pub use culprit_core::PlanFormat;
 pub use deadlocks::parse_deadlocks;
-pub use export::format_plan_tree;
+pub use export::{format_plan_tree, format_plan_tree_in};
 pub use mssql::events::{parse_xel_batch as parse_xel_events, parse_xml_batch as parse_extended_events_xml};
 pub mod clickhouse;
 pub mod export;
@@ -42,7 +42,7 @@ pub mod yugabyte;
 pub use plan_compare::{CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
     ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
-    plan_diff_in, plan_diff_named, verify_hypothetical_index,
+    plan_diff_for_views, plan_diff_in, plan_diff_named, verify_hypothetical_index,
 };
 
 /// Compare already supplied plans. Native runtime inputs are re-read only from their existing native payloads.
@@ -50,12 +50,37 @@ pub fn compare_plans(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &C
     compare::compare(a, name_a, b, name_b, context)
 }
 
+/// Compare two plans with their independently admitted policies.
+pub fn compare_plans_in(
+    a: PlanView<'_>,
+    name_a: &str,
+    b: PlanView<'_>,
+    name_b: &str,
+    context: &CompareContext,
+) -> PlanDiff {
+    compare::compare_in(a, name_a, b, name_b, context)
+}
+
 /// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any
 /// scan-context restrictions from the source plan.
 pub fn redact_plan(plan: &Plan) -> Plan {
-    let mut redacted = culprit_core::redact::redact_plan(plan);
+    redact_plan_for(plan, None)
+}
+
+pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
+    redact_plan_for(view.wire(), Some(view))
+}
+
+fn redact_plan_for(plan: &Plan, view: Option<PlanView<'_>>) -> Plan {
+    let mut redacted =
+        view.map_or_else(|| culprit_core::redact::redact_plan(plan), culprit_core::redact::redact_plan_in);
     if plan.insights.is_some() {
-        crate::insights::annotate(&mut redacted);
+        if let Some(view) = view {
+            let redacted_view = PlanView::open(&redacted, view.policy()).expect("redaction preserves plan identity");
+            redacted.insights = Some(crate::insights::annotate_resolved(redacted_view));
+        } else {
+            crate::insights::annotate(&mut redacted);
+        }
         if let (Some(source), Some(target)) = (&plan.insights, &mut redacted.insights) {
             target.scan_context = source.scan_context;
             let mut contextual = source.scan_context.unwrap_or(true);
@@ -65,7 +90,10 @@ pub fn redact_plan(plan: &Plan) -> Plan {
                 {
                     i.scan_context = before.scan_context;
                     i.severity = i.severity.min(before.severity);
-                    i.fix_sql = before.fix_sql.as_deref().map(|sql| culprit_core::redact::redact_sql(sql, plan.engine));
+                    i.fix_sql = before.fix_sql.as_deref().map(|sql| match view {
+                        Some(view) => culprit_core::redact::redact_sql_for_grammar(sql, view.policy().grammar()),
+                        None => culprit_core::redact::redact_sql(sql, plan.engine),
+                    });
                     if before.scan_context.unwrap_or(true) {
                         contextual = true;
                         if i.area == culprit_core::InsightArea::Index {
@@ -198,15 +226,19 @@ fn read_plan_with(
     let document = if preserves_document { input } else { text };
     let positioned = original_input && preserves_document;
     let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
-    let source_engine = match (roster, source_engine) {
-        (Some(roster), Some(hint)) => Some(roster.resolve(&hint)?.id()),
-        (_, hint) => hint,
+    let hinted_policy = match (roster, source_engine) {
+        (Some(roster), Some(hint)) => Some(roster.resolve(&hint)?),
+        _ => None,
     };
-    let format = source_engine.map_or(detected, |engine| native_format(detected, engine));
+    let owner_hint = hinted_policy.map(PlanPolicy::id).or(source_engine);
+    let format = owner_hint.map_or(detected, |engine| native_format(detected, engine));
     // Structural detection stays first. A native codec and its error formatting require its admitted owner.
     let admitted = match (roster, codec_owner(format)) {
         (Some(roster), Some(owner)) => {
-            let policy = roster.resolve(&owner)?;
+            let policy = match hinted_policy.filter(|policy| policy.id() == owner) {
+                Some(policy) => policy,
+                None => roster.resolve(&owner)?,
+            };
             roster.require_parser(policy, format)?;
             observe(PlanReadStep::Codec, policy);
             Some(policy)
@@ -227,14 +259,14 @@ fn read_plan_with(
         PlanFormat::PostgresJson => postgres_json(document, positioned),
         PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
         PlanFormat::PostgresText => postgres_text(block),
-        PlanFormat::MysqlJson => mysql_json(document, positioned),
+        PlanFormat::MysqlJson => mysql_json(document, positioned, admitted),
         PlanFormat::MysqlTree => mysql_tree(text),
         PlanFormat::SqliteText if is_sqlite_text(without_bom) => sqlite::parse_text_at(without_bom, original_input),
         PlanFormat::SqliteText => sqlite::parse_text_at(text, false),
         PlanFormat::Culprit => culprit_json(document, positioned),
     }
     .map_err(unreadable)?;
-    if source_engine.is_some_and(|engine| engine != plan.engine) {
+    if owner_hint.is_some_and(|engine| engine != plan.engine) {
         return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")).into());
     }
     // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
@@ -508,7 +540,7 @@ fn postgres_text(text: &str) -> Result<Plan> {
     postgres_value(&postgres::text::to_json(text)?, None)
 }
 
-fn mysql_json(text: &str, positioned: bool) -> Result<Plan> {
+fn mysql_json(text: &str, positioned: bool, policy: Option<PlanPolicy>) -> Result<Plan> {
     let (value, statement) = read_json(text, positioned)?;
     let value = match value {
         Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
@@ -516,7 +548,7 @@ fn mysql_json(text: &str, positioned: bool) -> Result<Plan> {
     };
     if value.get("query_block").is_some() {
         let json = serde_json::to_string(&value).map_err(|_| Error::internal(message!("plans.parse.encode_mysql")))?;
-        return mysql::parse_at(&json, PlanKind::Estimated, statement.as_deref(), None, false);
+        return mysql::parse_at(&json, PlanKind::Estimated, statement.as_deref(), None, false, policy);
     }
     // Version 2 nodes carry the same operation text as the tree format; draw them through the tree reader.
     let mut tree = String::new();

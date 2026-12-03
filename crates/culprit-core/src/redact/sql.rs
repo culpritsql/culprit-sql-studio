@@ -52,12 +52,19 @@ pub fn redact_sql(text: &str, engine: Engine) -> String {
 
 /// Redact an accounted statement using the grammar supplied by the operation.
 pub(crate) fn redact_sql_with_grammar(text: &str, grammar: &GrammarProfile) -> String {
-    redact(text, grammar, true, double_quote_for(grammar, false))
+    redact_sql_for_grammar(text, grammar)
+}
+
+pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    redact_sql_in_mode_for_grammar(text, grammar, false)
 }
 
 /// Replace literal values in SQL text when the caller knows whether `ANSI_QUOTES` is active on MySQL.
 pub fn redact_sql_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    let grammar = engine.grammar();
+    redact_sql_in_mode_for_grammar(text, engine.grammar(), ansi_quotes)
+}
+
+pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
     redact(text, grammar, true, double_quote_for(grammar, ansi_quotes))
 }
 
@@ -69,7 +76,10 @@ pub fn redact_prose(text: &str, engine: Engine) -> String {
 }
 
 pub fn redact_prose_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    let grammar = engine.grammar();
+    redact_prose_in_mode_for_grammar(text, engine.grammar(), ansi_quotes)
+}
+
+pub fn redact_prose_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
     let dq = double_quote_for(grammar, ansi_quotes);
     // Values first, wherever they are: a value can hold a backtick, which would end its code span early and leave the
     // values after it looking like prose.
@@ -225,7 +235,10 @@ fn collapse_parameters(span: String) -> String {
 
 /// Strings only: for text where bare numbers are measurements (costs, row counts), not data.
 pub fn redact_strings(text: &str, engine: Engine) -> String {
-    let grammar = engine.grammar();
+    redact_strings_for_grammar(text, engine.grammar())
+}
+
+pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact(text, grammar, false, double_quote_for(grammar, false))
 }
 

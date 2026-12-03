@@ -7,7 +7,7 @@ use crate::PlanDiff;
 use crate::redact_plan;
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_core::redact::{redact_native, redact_sql};
-use culprit_core::{Engine, Error, Plan, PlanKind, PlanNode, Result, t};
+use culprit_core::{Engine, Error, Plan, PlanKind, PlanNode, PlanPolicy, Result, engines::PlanView, t};
 pub use html::{diff_html, plan_html};
 pub use markdown::{diff_markdown, plan_markdown};
 #[cfg(feature = "telemetry")]
@@ -19,8 +19,19 @@ pub use shares::{
 use std::borrow::Cow;
 
 pub fn plan_native(plan: &Plan, options: &ExportOptions) -> Option<String> {
+    plan_native_for(plan, options, None)
+}
+
+fn plan_native_for(plan: &Plan, options: &ExportOptions, policy: Option<PlanPolicy>) -> Option<String> {
     let raw = plan.raw.as_deref()?;
-    Some(if options.redact { redact_native(raw, plan.engine) } else { raw.to_string() })
+    Some(if options.redact {
+        match policy {
+            Some(policy) => culprit_core::redact::redact_native_in(raw, policy),
+            None => redact_native(raw, plan.engine),
+        }
+    } else {
+        raw.to_string()
+    })
 }
 
 pub fn native_extension(plan: &Plan) -> &'static str {
@@ -51,7 +62,18 @@ pub fn file_stem(title: &str) -> String {
 }
 
 pub fn prepared<'a>(plan: &'a Plan, options: &ExportOptions) -> Cow<'a, Plan> {
-    if options.redact { Cow::Owned(redact_plan(plan)) } else { Cow::Borrowed(plan) }
+    prepared_for(plan, options, None)
+}
+
+fn prepared_for<'a>(plan: &'a Plan, options: &ExportOptions, policy: Option<PlanPolicy>) -> Cow<'a, Plan> {
+    if options.redact {
+        Cow::Owned(match policy {
+            Some(policy) => crate::redact_plan_in(plan_with_policy(plan, policy)),
+            None => redact_plan(plan),
+        })
+    } else {
+        Cow::Borrowed(plan)
+    }
 }
 
 pub fn sql_text(text: &str, engine: Engine, options: &ExportOptions) -> String {
@@ -59,9 +81,14 @@ pub fn sql_text(text: &str, engine: Engine, options: &ExportOptions) -> String {
 }
 
 pub fn plan_engine_label(plan: &Plan) -> &'static str {
+    plan_engine_label_for(plan, None)
+}
+
+fn plan_engine_label_for(plan: &Plan, policy: Option<PlanPolicy>) -> &'static str {
+    let owner = policy.map_or(plan.engine, PlanPolicy::id);
     let mariadb =
-        plan.engine == Engine::Mysql && plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("mariadb"));
-    if mariadb { "MariaDB" } else { plan.engine.label() }
+        owner == Engine::Mysql && plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("mariadb"));
+    if mariadb { "MariaDB" } else { policy.map_or_else(|| owner.label(), PlanPolicy::label) }
 }
 
 pub fn kind_label(kind: PlanKind) -> String {
@@ -83,7 +110,27 @@ pub fn kind_inline(kind: PlanKind) -> String {
 }
 
 pub fn share(plan: &Plan, node: &PlanNode) -> Option<f64> {
-    plan.step_share(node)
+    share_for(plan, node, None)
+}
+
+fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanView<'_> {
+    PlanView::open(plan, policy).expect("export preparation preserves plan identity")
+}
+
+fn shares_note_for(plan: &Plan, policy: Option<PlanPolicy>) -> Option<String> {
+    match policy {
+        Some(policy) => {
+            shares::shares_note_in(crate::insights::PlanInput::Resolved(plan_with_policy(plan, policy)), None)
+        }
+        None => shares_note_standalone(plan),
+    }
+}
+
+fn share_for(plan: &Plan, node: &PlanNode, policy: Option<PlanPolicy>) -> Option<f64> {
+    match policy {
+        Some(policy) => crate::insights::PlanInput::Resolved(plan_with_policy(plan, policy)).step_share(node),
+        None => plan.step_share(node),
+    }
 }
 
 fn clip_inline(text: &str, max: usize) -> String {
@@ -111,13 +158,21 @@ fn tree_node_label(node: &PlanNode) -> String {
 
 /// Render a [`Plan`] as a compact, indented plain-text operator tree (shared by MCP and portable tools).
 pub fn format_plan_tree(plan: &Plan) -> String {
+    format_plan_tree_for(plan, None)
+}
+
+pub fn format_plan_tree_in(view: PlanView<'_>) -> String {
+    format_plan_tree_for(view.wire(), Some(view.policy()))
+}
+
+fn format_plan_tree_for(plan: &Plan, policy: Option<PlanPolicy>) -> String {
     let own_times = culprit_core::self_times(plan);
     let node_share = |node: &PlanNode| -> Option<f64> {
         if let Some(own) = &own_times {
             let total: f64 = own.values().sum();
             return (total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / total);
         }
-        plan.step_share(node)
+        share_for(plan, node, policy)
     };
     fn visit(
         plan: &Plan,
@@ -158,7 +213,7 @@ pub fn format_plan_tree(plan: &Plan) -> String {
     let mut out = String::new();
     visit(plan, &plan.root, 0, &node_share, &mut out);
     if own_times.is_none()
-        && let Some(note) = shares_note_standalone(plan)
+        && let Some(note) = shares_note_for(plan, policy)
     {
         out.push_str(&format!("   -  {note}\n"));
     }
@@ -212,7 +267,12 @@ pub fn rows_phrase(node: &PlanNode) -> String {
 }
 
 pub fn top_costs(plan: &Plan, limit: usize) -> Vec<(&'_ PlanNode, f64)> {
-    let mut list: Vec<(&PlanNode, f64)> = plan.nodes().into_iter().filter_map(|n| Some((n, share(plan, n)?))).collect();
+    top_costs_for(plan, limit, None)
+}
+
+fn top_costs_for(plan: &Plan, limit: usize, policy: Option<PlanPolicy>) -> Vec<(&PlanNode, f64)> {
+    let mut list: Vec<(&PlanNode, f64)> =
+        plan.nodes().into_iter().filter_map(|n| Some((n, share_for(plan, n, policy)?))).collect();
     list.sort_by(|a, b| b.1.total_cmp(&a.1));
     list.into_iter().filter(|(_, s)| *s >= 0.01).take(limit).collect()
 }
@@ -232,18 +292,41 @@ pub fn export_plan(
     options: &ExportOptions,
     exported_at: &str,
 ) -> Result<ExportFile> {
+    export_plan_for(plan, title, format, options, exported_at, None)
+}
+
+pub fn export_plan_in(
+    plan: PlanView<'_>,
+    title: &str,
+    format: ExportFormat,
+    options: &ExportOptions,
+    exported_at: &str,
+) -> Result<ExportFile> {
+    export_plan_for(plan.wire(), title, format, options, exported_at, Some(plan.policy()))
+}
+
+fn export_plan_for(
+    plan: &Plan,
+    title: &str,
+    format: ExportFormat,
+    options: &ExportOptions,
+    exported_at: &str,
+    policy: Option<PlanPolicy>,
+) -> Result<ExportFile> {
     let stem = file_stem(title);
     Ok(match format {
-        ExportFormat::Html => {
-            ExportFile { name: format!("{stem}.html"), contents: plan_html(plan, title, options, exported_at), format }
-        }
+        ExportFormat::Html => ExportFile {
+            name: format!("{stem}.html"),
+            contents: html::plan_html_for(plan, title, options, exported_at, policy),
+            format,
+        },
         ExportFormat::Markdown => ExportFile {
             name: format!("{stem}.md"),
-            contents: plan_markdown(plan, title, options, exported_at),
+            contents: markdown::plan_markdown_for(plan, title, options, exported_at, policy),
             format,
         },
         ExportFormat::Native => {
-            let contents = plan_native(plan, options).ok_or_else(|| {
+            let contents = plan_native_for(plan, options, policy).ok_or_else(|| {
                 Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint"))
             })?;
             ExportFile { name: format!("{stem}.{}", native_extension(plan)), contents, format }
@@ -267,17 +350,38 @@ pub fn export_diff(
     options: &ExportOptions,
     exported_at: &str,
 ) -> Result<ExportFile> {
-    let DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } = *comparison;
-    let stem = file_stem(&format!("compare {name_a} {name_b}"));
+    export_diff_for(comparison, format, options, exported_at, None)
+}
+
+pub fn export_diff_in(
+    (before, before_name): (PlanView<'_>, &str),
+    (after, after_name): (PlanView<'_>, &str),
+    difference: &PlanDiff,
+    format: ExportFormat,
+    options: &ExportOptions,
+    exported_at: &str,
+) -> Result<ExportFile> {
+    let comparison = DiffExport { before: before.wire(), after: after.wire(), difference, before_name, after_name };
+    export_diff_for(&comparison, format, options, exported_at, Some([before.policy(), after.policy()]))
+}
+
+fn export_diff_for(
+    comparison: &DiffExport<'_>,
+    format: ExportFormat,
+    options: &ExportOptions,
+    exported_at: &str,
+    policies: Option<[PlanPolicy; 2]>,
+) -> Result<ExportFile> {
+    let stem = file_stem(&format!("compare {} {}", comparison.before_name, comparison.after_name));
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: diff_html(a, b, diff, name_a, name_b, options, exported_at),
+            contents: html::diff_html_for(comparison, options, exported_at, policies),
             format,
         },
         _ => ExportFile {
             name: format!("{stem}.md"),
-            contents: diff_markdown(a, b, diff, name_a, name_b, options, exported_at),
+            contents: markdown::diff_markdown_for(comparison, options, exported_at, policies),
             format: ExportFormat::Markdown,
         },
     })

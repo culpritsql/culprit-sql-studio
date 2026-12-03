@@ -1,8 +1,5 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
-use super::{
-    ExportNote, ExportOptions, estimated_cost, kind_inline, plan_engine_label, prepared, rows_text, share,
-    shares_note_standalone, top_costs, where_,
-};
+use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, where_};
 use crate::{ChangeKind, PlanDiff};
 use culprit_core::{Plan, PlanNode, format, t};
 use std::fmt::Write;
@@ -72,13 +69,23 @@ pub fn rows_column(plan: &Plan) -> String {
 
 /// One plan: where the cost goes, the operators as an indented table, warnings, notes and the statement.
 pub fn plan_markdown(plan: &Plan, title: &str, options: &ExportOptions, exported_at: &str) -> String {
-    let plan = prepared(plan, options);
+    plan_markdown_for(plan, title, options, exported_at, None)
+}
+
+pub(super) fn plan_markdown_for(
+    plan: &Plan,
+    title: &str,
+    options: &ExportOptions,
+    exported_at: &str,
+    policy: Option<culprit_core::PlanPolicy>,
+) -> String {
+    let plan = super::prepared_for(plan, options, policy);
     let mut out = String::new();
     let count = plan.nodes().len();
     let _ = writeln!(out, "## {}\n", text(title.trim()));
     let line = t!(
         "engine.export.plan_line",
-        engine = plan_engine_label(&plan),
+        engine = super::plan_engine_label_for(&plan, policy),
         kind = kind_inline(plan.kind),
         n = count,
         count = count.to_string(),
@@ -86,14 +93,17 @@ pub fn plan_markdown(plan: &Plan, title: &str, options: &ExportOptions, exported
     );
     let _ = writeln!(out, "{line}\n");
     redaction_note(&mut out, options);
-    plan_body(&mut out, &plan, &options.notes);
+    plan_body_for(&mut out, &plan, &options.notes, policy);
     footer(&mut out, None, exported_at);
     out
 }
 
-fn plan_body(out: &mut String, plan: &Plan, notes: &[ExportNote]) {
-    let costs: Vec<String> =
-        top_costs(plan, 4).iter().map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&label(n)))).collect();
+fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: Option<culprit_core::PlanPolicy>) {
+    let share = |node: &PlanNode| super::share_for(plan, node, policy);
+    let costs: Vec<String> = super::top_costs_for(plan, 4, policy)
+        .iter()
+        .map(|(n, s)| format!("**{}** {}", format::percent(*s), cell(&label(n))))
+        .collect();
     if !costs.is_empty() {
         let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.where_cost_goes"), costs.join(" · "));
     }
@@ -114,11 +124,11 @@ fn plan_body(out: &mut String, plan: &Plan, notes: &[ExportNote]) {
         let indent: String = std::iter::repeat_n(NBSP, depth * 3).collect();
         let arrow = if *depth > 0 { "↳ " } else { "" };
         let mut notes_cell: Vec<String> = node.warnings.iter().map(|w| w.label().to_string()).collect();
-        if Some(node.id) == hot && share(plan, node).is_some_and(|s| s >= 0.05) {
+        if Some(node.id) == hot && share(node).is_some_and(|s| s >= 0.05) {
             notes_cell.insert(0, t!("engine.export.most_expensive"));
         }
         // An exchange's cost is the charge for passing rows between threads: never the step where the work is.
-        if node.kind == culprit_core::NodeKind::Parallelism && share(plan, node).is_some_and(|s| s >= 0.05) {
+        if node.kind == culprit_core::NodeKind::Parallelism && share(node).is_some_and(|s| s >= 0.05) {
             notes_cell.insert(0, t!("engine.export.passing_rows"));
         }
         let _ = writeln!(
@@ -127,7 +137,7 @@ fn plan_body(out: &mut String, plan: &Plan, notes: &[ExportNote]) {
             cell(&node.op),
             cell(&where_(node)),
             // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess).
-            share(plan, node).map(format::percent).unwrap_or_else(|| "—".into()),
+            share(node).map(format::percent).unwrap_or_else(|| "—".into()),
             rows_text(node),
             cell(&notes_cell.join(", "))
         );
@@ -137,12 +147,12 @@ fn plan_body(out: &mut String, plan: &Plan, notes: &[ExportNote]) {
         let _ = writeln!(out, "\n_{}_", t!("engine.export.md.more_operators", n = more, count = more.to_string()));
     }
     let _ = writeln!(out);
-    if let Some(note) = shares_note_standalone(plan) {
+    if let Some(note) = super::shares_note_for(plan, policy) {
         let _ = writeln!(out, "_{}_\n", text(&note.replace('`', "")));
     }
     let predicates: Vec<String> = rows
         .iter()
-        .filter(|(n, _)| share(plan, n).is_some_and(|s| s >= 0.05))
+        .filter(|(n, _)| share(n).is_some_and(|s| s >= 0.05))
         .flat_map(|(n, _)| {
             let mut lines = Vec::new();
             if let Some(p) = &n.seek_predicate {
@@ -233,8 +243,30 @@ pub fn diff_markdown(
     options: &ExportOptions,
     exported_at: &str,
 ) -> String {
-    let redacted_diff = options.redact.then(|| crate::compare_redacted(a, name_a, b, name_b));
-    let (a, b) = (prepared(a, options), prepared(b, options));
+    let comparison =
+        super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b };
+    diff_markdown_for(&comparison, options, exported_at, None)
+}
+
+pub(super) fn diff_markdown_for(
+    comparison: &super::DiffExport<'_>,
+    options: &ExportOptions,
+    exported_at: &str,
+    policies: Option<[culprit_core::PlanPolicy; 2]>,
+) -> String {
+    let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
+        *comparison;
+    let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
+    let redacted_diff = options.redact.then(|| match policies {
+        Some([pa, pb]) => crate::compare::compare_redacted_in(
+            super::plan_with_policy(a, pa),
+            name_a,
+            super::plan_with_policy(b, pb),
+            name_b,
+        ),
+        None => crate::compare_redacted(a, name_a, b, name_b),
+    });
+    let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
     let diff = redacted_diff.as_ref().unwrap_or(diff);
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", t!("engine.export.plan_comparison", a = name_a, b = name_b));
@@ -253,7 +285,11 @@ pub fn diff_markdown(
     let _ = writeln!(
         out,
         "{}",
-        row(t!("engine.export.row.engine"), plan_engine_label(&a).into(), plan_engine_label(&b).into())
+        row(
+            t!("engine.export.row.engine"),
+            super::plan_engine_label_for(&a, policy_a).into(),
+            super::plan_engine_label_for(&b, policy_b).into()
+        )
     );
     let _ = writeln!(out, "{}", row(t!("engine.export.plan"), kind_inline(a.kind), kind_inline(b.kind)));
     let _ = writeln!(out, "{}", row(t!("engine.export.row.estimated_cost"), estimated_cost(&a), estimated_cost(&b)));
@@ -279,11 +315,11 @@ pub fn diff_markdown(
         }
         let _ = writeln!(out);
     }
-    for (name, plan) in [(name_a, &a), (name_b, &b)] {
+    for (name, plan, policy) in [(name_a, &a, policy_a), (name_b, &b, policy_b)] {
         let count = plan.nodes().len();
         let summary = t!("engine.export.md.plan_operators", name = text(name), n = count, count = count.to_string());
         let _ = writeln!(out, "<details><summary>{summary}</summary>\n");
-        plan_body(&mut out, plan, &[]);
+        plan_body_for(&mut out, plan, &[], policy);
         let _ = writeln!(out, "</details>\n");
     }
     notes_section(&mut out, &options.notes, &b);

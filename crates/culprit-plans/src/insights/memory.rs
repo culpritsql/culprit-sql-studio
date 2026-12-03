@@ -8,7 +8,12 @@ const LARGE_GRANT_KIB: f64 = 1024.0 * 1024.0;
 const MIN_GRANT_WAIT_MS: f64 = 100.0;
 
 pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
-    let Some(feedback) = culprit_core::plan_facts::PlanMemoryGrantFeedback::disabled_in(cx.plan) else {
+    use culprit_core::plan_facts::PlanMemoryGrantFeedback;
+    let feedback = match cx.input {
+        PlanInput::Saved(plan) => PlanMemoryGrantFeedback::disabled_in(plan),
+        PlanInput::Resolved(view) => PlanMemoryGrantFeedback::disabled_for_view(view),
+    };
+    let Some(feedback) = feedback else {
         return Vec::new();
     };
     let mut concern = Draft::new(MEMORY_GRANT_FEEDBACK_RULE, InsightArea::Memory, 0.0, vec![cx.plan.root.id]);

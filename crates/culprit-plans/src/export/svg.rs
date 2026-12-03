@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 use culprit_core::{NodeKind, Plan, PlanNode, format, t};
 
-use super::{rows_out, share, table};
+use super::{rows_out, table};
 
 const W: f64 = 200.0;
 const H: f64 = 82.0;
@@ -123,6 +123,17 @@ fn path_to(node: &PlanNode, id: u32, out: &mut Vec<u32>) -> bool {
 /// The diagram for `plan`. `marks` tints operators in a comparison; `focus` outlines one operator (a finding's step).
 /// `id` keeps marker ids unique when a page holds several diagrams.
 pub fn diagram(plan: &Plan, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
+    diagram_for(plan, marks, focus, label, id, None)
+}
+
+pub(super) fn diagram_for(
+    plan: &Plan,
+    marks: &HashMap<u32, Mark>,
+    focus: Option<u32>,
+    label: &str,
+    id: &str,
+    policy: Option<culprit_core::PlanPolicy>,
+) -> String {
     let mut placed = Vec::new();
     let mut slot = 0.0;
     place(&plan.root, 0, &mut slot, &mut placed);
@@ -136,7 +147,7 @@ pub fn diagram(plan: &Plan, marks: &HashMap<u32, Mark>, focus: Option<u32>, labe
     let hottest = plan.hottest().map(|n| n.id);
     let mut hot_path = Vec::new();
     let hot: HashSet<u32> = match plan.hottest() {
-        Some(hottest) if share(plan, hottest).is_some_and(|s| s >= 0.05) => {
+        Some(hottest) if super::share_for(plan, hottest, policy).is_some_and(|s| s >= 0.05) => {
             path_to(&plan.root, hottest.id, &mut hot_path);
             hot_path.into_iter().collect()
         }
@@ -195,7 +206,7 @@ pub fn diagram(plan: &Plan, marks: &HashMap<u32, Mark>, focus: Option<u32>, labe
         let (x, y) = (px(p.x), py(p.depth));
         // No share where the plan can't state one (no costs, a step it doesn't cost, a default guess): no bar, and a dash
         // on a plan that weighs its steps.
-        let stated = share(plan, n);
+        let stated = super::share_for(plan, n, policy);
         let s = stated.unwrap_or(0.0);
         let mark = marks.get(&n.id).copied();
         let mut classes = vec!["card".to_string()];

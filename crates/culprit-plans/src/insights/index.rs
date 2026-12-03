@@ -12,6 +12,41 @@ pub(super) fn index_sql(
     include: &[String],
     kind: Option<&str>,
 ) -> Option<String> {
+    let profile = engine.spec();
+    index_sql_for(profile.dialect(), profile.table_dialect(kind), engine == Engine::Mssql, table, keys, include)
+}
+
+fn index_sql_in(
+    input: PlanInput<'_>,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+    kind: Option<&str>,
+) -> Option<String> {
+    match input {
+        PlanInput::Saved(plan) => index_sql(plan.engine, table, keys, include, kind),
+        PlanInput::Resolved(view) => {
+            let policy = view.policy();
+            index_sql_for(
+                policy.dialect(),
+                policy.table_dialect(kind),
+                policy.preserves_generated_index_name_case(),
+                table,
+                keys,
+                include,
+            )
+        }
+    }
+}
+
+fn index_sql_for(
+    dialect: &dyn culprit_core::dialect::Dialect,
+    table_dialect: &dyn culprit_core::dialect::Dialect,
+    preserve_name_case: bool,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+) -> Option<String> {
     if keys.is_empty() {
         return None;
     }
@@ -26,9 +61,9 @@ pub(super) fn index_sql(
         .filter(|c| c.is_alphanumeric() || *c == '_')
         .take(60)
         .collect();
-    let name = if engine == Engine::Mssql { name } else { name.to_ascii_lowercase() };
-    let target = qualified(engine, table);
-    engine.spec().table_dialect(kind).create_index(&culprit_core::dialect::NewIndex {
+    let name = if preserve_name_case { name } else { name.to_ascii_lowercase() };
+    let target = qualified_with(dialect, table);
+    table_dialect.create_index(&culprit_core::dialect::NewIndex {
         target: &target,
         unique: false,
         name: &name,
@@ -274,7 +309,11 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // these columns (or for a seek, covers all of them), or none.
         let leaf = table_leaf(&table);
         let has = table_indexes(n).and_then(|list| {
-            if cx.engine() == Engine::Yugabyte && list.iter().any(|i| i.hash_columns.is_none()) {
+            let requires_sharding = match cx.input {
+                PlanInput::Saved(plan) => plan.engine == Engine::Yugabyte,
+                PlanInput::Resolved(view) => view.policy().requires_docdb_sharding_for_index_catalog(),
+            };
+            if requires_sharding && list.iter().any(|i| i.hash_columns.is_none()) {
                 return None;
             }
             let mut list = list.into_iter().filter(|i| {
@@ -316,7 +355,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         match has {
             Some(Some((index, keys))) => {
                 d.fix = t!("insight.scan_filter.fix.has_index", index = &index, key = &keys[0], table = &leaf);
-                d.fix_sql = cx.engine().dialect().refresh_statistics(&qualified(cx.engine(), &table));
+                d.fix_sql = cx.input.dialect().refresh_statistics(&cx.input.qualified(&table));
             }
             Some(None) => {
                 let starts_with = if n.kind == NodeKind::Seek { format::list(&cols) } else { format::list_or(&cols) };
@@ -327,12 +366,12 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
                     columns = format::list(&cols)
                 );
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql(cx.engine(), &table, &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(cx.input, &table, &cols, &[], n.facts().table_kind.as_deref());
             }
             None => {
                 let fix = t!("insight.scan_filter.fix.index", columns = format::list(&cols));
                 d.fix = std::iter::once(fix).chain(order).collect::<Vec<_>>().join(" ");
-                d.fix_sql = index_sql(cx.engine(), &table, &cols, &[], n.facts().table_kind.as_deref());
+                d.fix_sql = index_sql_in(cx.input, &table, &cols, &[], n.facts().table_kind.as_deref());
             }
         }
         if let Some(input) = relational_input_kind(n) {
@@ -474,7 +513,7 @@ pub(super) fn automatic_index(cx: &Cx) -> Vec<Draft> {
             t!("insight.automatic_index.detail_keys", table = &leaf, serves = serves, keys = format::list(&keys))
         };
         d.fix = t!("insight.automatic_index.fix");
-        d.fix_sql = index_sql(Engine::Sqlite, &table, &keys, &[], None);
+        d.fix_sql = index_sql_in(cx.input, &table, &keys, &[], None);
         d.verify = t!("insight.automatic_index.verify");
         out.push(d);
     }

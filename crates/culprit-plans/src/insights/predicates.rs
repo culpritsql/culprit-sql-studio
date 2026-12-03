@@ -586,7 +586,7 @@ impl MismatchAdvice {
             })
             .collect();
         let [(_, operand)] = operands.as_slice() else { return Self::ColumnTypes };
-        if let Some(input) = tvp_column_input(plan, operand) {
+        if let Some(input) = tvp_column_input(plan, evidence.dialect(), operand) {
             return Self::TableValuedParameter {
                 input,
                 column: evidence.column().to_string(),
@@ -598,7 +598,7 @@ impl MismatchAdvice {
 
     fn counterpart(evidence: &ConversionEvidence<'_>, operand: &str) -> Option<Self> {
         evidence.node()?;
-        let selected = NativeComparisonColumn::read(evidence.plan(), operand)?;
+        let selected = NativeComparisonColumn::read(evidence.plan(), evidence.dialect(), operand)?;
         if !matches!(selected.node.kind, NodeKind::Scan | NodeKind::Seek)
             || super::relational_input_kind(selected.node).is_some()
         {
@@ -636,16 +636,16 @@ impl MismatchAdvice {
             return None;
         }
         let plan = evidence.plan();
-        let column = NativeComparisonColumn::read(plan, comparison.converted)?;
+        let column = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.converted)?;
         if column.node.id != selected.node.id || column.identity != selected.identity {
             return None;
         }
-        let input = NativeComparisonColumn::read(plan, comparison.counterpart)?;
+        let input = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.counterpart)?;
         if input.node.id == column.node.id {
             return None;
         }
         Some(Self::TableValuedParameterCounterpart {
-            input: tvp_column_input(plan, comparison.counterpart)?,
+            input: tvp_column_input(plan, evidence.dialect(), comparison.counterpart)?,
             input_column: input.label,
             column: evidence.column().to_string(),
             target: evidence.target().to_string(),
@@ -712,9 +712,9 @@ struct NativeComparisonColumn<'a> {
 }
 
 impl<'a> NativeComparisonColumn<'a> {
-    fn read(plan: &'a Plan, operand: &str) -> Option<Self> {
-        let node = native_conversion_owner(plan, operand)?;
-        let references = native_conversion_references(plan, operand)?;
+    fn read(plan: &'a Plan, dialect: &dyn culprit_core::dialect::Dialect, operand: &str) -> Option<Self> {
+        let node = native_conversion_owner(plan, dialect, operand)?;
+        let references = native_conversion_references(dialect, operand)?;
         let column = references.first()?.last()?.clone();
         Some(Self { node, label: column_reference(plan, operand)?.label, identity: vec![node.object.clone()?, column] })
     }
@@ -743,13 +743,13 @@ impl<'a> NativeConversionEquality<'a> {
     }
 }
 
-fn tvp_column_input(plan: &Plan, operand: &str) -> Option<String> {
+fn tvp_column_input(plan: &Plan, dialect: &dyn culprit_core::dialect::Dialect, operand: &str) -> Option<String> {
     let mut ids = std::collections::BTreeSet::new();
     let nodes = plan.nodes();
     if !nodes.iter().all(|node| ids.insert(node.id)) {
         return None;
     }
-    let input = native_conversion_owner(plan, operand)?;
+    let input = native_conversion_owner(plan, dialect, operand)?;
     if !matches!(input.kind, NodeKind::Scan | NodeKind::Seek)
         || input.facts().relational_input?.qualified_kind()
             != culprit_core::plan_facts::RelationalInputKind::TableValuedParameter
@@ -759,8 +759,12 @@ fn tvp_column_input(plan: &Plan, operand: &str) -> Option<String> {
     input.object.clone()
 }
 
-pub(super) fn native_conversion_owner<'a>(plan: &'a Plan, operand: &str) -> Option<&'a PlanNode> {
-    let references = native_conversion_references(plan, operand)?;
+pub(super) fn native_conversion_owner<'a>(
+    plan: &'a Plan,
+    dialect: &dyn culprit_core::dialect::Dialect,
+    operand: &str,
+) -> Option<&'a PlanNode> {
+    let references = native_conversion_references(dialect, operand)?;
     let nodes = plan.nodes();
     let owner = unique_conversion_relation(&nodes, references.first()?)?;
     for reference in references.iter().skip(1) {
@@ -771,21 +775,24 @@ pub(super) fn native_conversion_owner<'a>(plan: &'a Plan, operand: &str) -> Opti
     Some(owner)
 }
 
-pub(super) fn native_conversion_references(plan: &Plan, operand: &str) -> Option<Vec<Vec<String>>> {
+pub(super) fn native_conversion_references(
+    dialect: &dyn culprit_core::dialect::Dialect,
+    operand: &str,
+) -> Option<Vec<Vec<String>>> {
     let expression = column_reference_expression(operand);
-    let mut references = vec![native_column_parts(plan, expression)?];
+    let mut references = vec![native_column_parts(dialect, expression)?];
     if expression.len() != operand.len() {
-        references.push(native_column_parts(plan, operand.get(expression.len() + " as ".len()..)?)?);
+        references.push(native_column_parts(dialect, operand.get(expression.len() + " as ".len()..)?)?);
     }
     Some(references)
 }
 
-fn native_column_parts(plan: &Plan, expression: &str) -> Option<Vec<String>> {
+fn native_column_parts(dialect: &dyn culprit_core::dialect::Dialect, expression: &str) -> Option<Vec<String>> {
     let parts = identifier_parts(expression)?;
     let names: Vec<_> = parts.iter().map(String::as_str).collect();
     // Native SQL Server column references are delimited. Validate the complete physical or AS reference;
     // COLLATE, arithmetic and other opaque suffixes cannot be treated as part of a column name.
-    (parts.len() >= 2 && plan.engine.dialect().qualified(&names) == expression.trim()).then_some(parts)
+    (parts.len() >= 2 && dialect.qualified(&names) == expression.trim()).then_some(parts)
 }
 
 fn unique_conversion_relation<'a>(nodes: &[&'a PlanNode], parts: &[String]) -> Option<&'a PlanNode> {

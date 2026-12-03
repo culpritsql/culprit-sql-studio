@@ -62,8 +62,16 @@ impl PlanMemoryGrantFeedback {
     /// One implementation of the native-mechanism boundary for insights and finding consumers. A saved display
     /// property, a version, or runtime counters from an unselected statement cannot authorize this interpretation.
     pub fn disabled_in(plan: &Plan) -> Option<&Self> {
+        Self::disabled_for(plan, || plan.engine.spec().supports_memory_grant_feedback())
+    }
+
+    pub fn disabled_for_view(view: crate::engines::PlanView<'_>) -> Option<&Self> {
+        Self::disabled_for(view.wire(), || view.policy().supports_memory_grant_feedback())
+    }
+
+    fn disabled_for(plan: &Plan, supported: impl FnOnce() -> bool) -> Option<&Self> {
         let feedback = plan.facts().memory_grant_feedback.as_ref()?;
-        (plan.engine.spec().supports_memory_grant_feedback()
+        (supported()
             && plan.kind == PlanKind::Actual
             && feedback.is_valid()
             && feedback.runtime_observed

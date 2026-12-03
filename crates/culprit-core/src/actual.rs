@@ -335,6 +335,14 @@ pub fn worker_skew(plan: &Plan) -> Option<WorkerSkew> {
 }
 
 pub fn actual_summary(plan: &Plan) -> Option<ActualSummary> {
+    actual_summary_for(plan, || trigger_timings(plan))
+}
+
+pub fn actual_summary_in(view: crate::engines::PlanView<'_>) -> Option<ActualSummary> {
+    actual_summary_for(view.wire(), || trigger_timings_in(view))
+}
+
+fn actual_summary_for(plan: &Plan, triggers: impl FnOnce() -> Vec<TriggerTiming>) -> Option<ActualSummary> {
     if plan.kind != PlanKind::Actual {
         return None;
     }
@@ -370,7 +378,7 @@ pub fn actual_summary(plan: &Plan) -> Option<ActualSummary> {
     }
     let worst = (!found.is_empty()).then(|| origin(&plan.root, largest / 2.0, &factor)).flatten();
     Some(ActualSummary {
-        triggers: trigger_timings(plan),
+        triggers: triggers(),
         elapsed_ms: known(facts.elapsed_ms.or(plan.root.act_time_ms)),
         cpu_ms: known(facts.cpu_ms.or_else(|| sum(&|n| n.runtime.as_ref().and_then(|r| r.cpu_ms)))),
         logical_reads: sum(&|n| n.runtime.as_ref().and_then(|r| r.logical_reads)),
@@ -404,7 +412,15 @@ pub struct TriggerTiming {
 
 /// Trigger totals are separate from operator timings; BEFORE triggers overlap their modifying node's time.
 pub fn trigger_timings(plan: &Plan) -> Vec<TriggerTiming> {
-    if !plan.engine.spec().supports_plan_trigger_timings() {
+    trigger_timings_for(plan, plan.engine.spec().supports_plan_trigger_timings())
+}
+
+pub fn trigger_timings_in(view: crate::engines::PlanView<'_>) -> Vec<TriggerTiming> {
+    trigger_timings_for(view.wire(), view.policy().supports_plan_trigger_timings())
+}
+
+fn trigger_timings_for(plan: &Plan, supported: bool) -> Vec<TriggerTiming> {
+    if !supported {
         return vec![];
     }
     plan.facts()

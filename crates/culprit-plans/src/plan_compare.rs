@@ -12,7 +12,7 @@ use culprit_core::format;
 use culprit_core::model::{Engine, StatisticsInfo};
 use culprit_core::plan::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::redact::redact_sql;
-use culprit_core::t;
+use culprit_core::{PlanPolicy, engines::PlanView, t};
 mod scalar_reuse;
 
 /// A native parser compares complete runtime tuples while their original attributes are in memory.
@@ -49,8 +49,35 @@ pub fn compare_native_pair(
     name_b: &str,
     context: &CompareContext,
 ) -> PlanDiff {
-    let (a, b) = (crate::redact_plan(pair.a), crate::redact_plan(pair.b));
-    let mut diff = crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context);
+    compare_native_pair_for(pair, name_a, name_b, context, None)
+}
+
+pub(crate) fn compare_native_pair_for(
+    pair: NativeRuntimeInputPair<'_>,
+    name_a: &str,
+    name_b: &str,
+    context: &CompareContext,
+    policies: Option<[PlanPolicy; 2]>,
+) -> PlanDiff {
+    let mut diff = match policies {
+        Some([policy_a, policy_b]) => {
+            let a =
+                crate::redact_plan_in(PlanView::open(pair.a, policy_a).expect("comparison preserves plan identity"));
+            let b =
+                crate::redact_plan_in(PlanView::open(pair.b, policy_b).expect("comparison preserves plan identity"));
+            crate::plan_diff::plan_diff_for_views(
+                PlanView::open(&a, policy_a).expect("redaction preserves plan identity"),
+                name_a,
+                PlanView::open(&b, policy_b).expect("redaction preserves plan identity"),
+                name_b,
+                context,
+            )
+        }
+        None => {
+            let (a, b) = (crate::redact_plan(pair.a), crate::redact_plan(pair.b));
+            crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context)
+        }
+    };
     if let Some(scenario) = scalar_reuse::scenario(&pair, name_a, name_b) {
         diff.scenarios.push(scenario);
     }
@@ -122,6 +149,7 @@ pub(crate) fn scenarios(
     name_a: &PlanName<'_>,
     name_b: &PlanName<'_>,
     ctx: &CompareContext,
+    policies: Option<[PlanPolicy; 2]>,
 ) -> Vec<Scenario> {
     let mut out = Vec::new();
     let nodes_a: HashMap<u32, &PlanNode> = a.nodes().into_iter().map(|n| (n.id, n)).collect();
@@ -131,7 +159,7 @@ pub(crate) fn scenarios(
 
     if let (Some(sa), Some(sb)) = (a.statement.as_deref(), b.statement.as_deref())
         && a.engine == b.engine
-        && shape(sa, a.engine) != shape(sb, b.engine)
+        && statement_shapes_differ(sa, sb, a.engine, policies)
     {
         out.push(Scenario {
             kind: ScenarioKind::Statement,
@@ -492,8 +520,16 @@ fn stale(ctx: &CompareContext, node: &PlanNode) -> Option<String> {
 
 /// The statement with literals replaced and whitespace and case folded, so the same query with other values compares
 /// equal.
-fn shape(sql: &str, engine: Engine) -> String {
-    redact_sql(sql, engine).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+fn statement_shapes_differ(a: &str, b: &str, engine: Engine, policies: Option<[PlanPolicy; 2]>) -> bool {
+    let [a, b] = match policies {
+        Some([pa, pb]) => [
+            culprit_core::redact::redact_sql_for_grammar(a, pa.grammar()),
+            culprit_core::redact::redact_sql_for_grammar(b, pb.grammar()),
+        ],
+        None => [redact_sql(a, engine), redact_sql(b, engine)],
+    };
+    let shape = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    shape(&a) != shape(&b)
 }
 
 /// Threads when the plan runs in parallel: SQL Server's DegreeOfParallelism, or parallelism operators (Gather).

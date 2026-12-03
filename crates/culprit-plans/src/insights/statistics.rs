@@ -111,14 +111,14 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         t!("insight.misestimate.fix.mssql", table = table_leaf(t))
                     },
                     Some(if cols.len() >= 2 {
-                        format!("UPDATE STATISTICS {} WITH FULLSCAN;\nCREATE STATISTICS st_{}_{} ON {} ({});", qualified(Engine::Mssql, t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), qualified(Engine::Mssql, t), cols.iter().map(|c| quote(Engine::Mssql, c)).collect::<Vec<_>>().join(", "))
+                        format!("UPDATE STATISTICS {} WITH FULLSCAN;\nCREATE STATISTICS st_{}_{} ON {} ({});", cx.input.qualified(t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))
                     } else {
-                        format!("UPDATE STATISTICS {} WITH FULLSCAN;", qualified(Engine::Mssql, t))
+                        format!("UPDATE STATISTICS {} WITH FULLSCAN;", cx.input.qualified(t))
                     }),
                 ),
                 (None, Engine::Yugabyte, Some(t)) => (
                     t!("insight.misestimate.fix.yugabyte", table = table_leaf(t)),
-                    Engine::Yugabyte.dialect().refresh_statistics(&qualified(Engine::Yugabyte, t)),
+                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
                 (None, Engine::Postgres, Some(t)) => (
                     if cols.len() >= 2 {
@@ -129,28 +129,28 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         t!("insight.misestimate.fix.postgres", table = table_leaf(t))
                     },
                     if cols.len() >= 2 {
-                        Some(format!("ANALYZE {};\nCREATE STATISTICS {}_{}_stats (dependencies, mcv) ON {} FROM {};\nANALYZE {};", qualified(Engine::Postgres, t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), cols.iter().map(|c| quote(Engine::Postgres, c)).collect::<Vec<_>>().join(", "), qualified(Engine::Postgres, t), qualified(Engine::Postgres, t)))
+                        Some(format!("ANALYZE {};\nCREATE STATISTICS {}_{}_stats (dependencies, mcv) ON {} FROM {};\nANALYZE {};", cx.input.qualified(t), table_leaf(t).to_ascii_lowercase(), cols.join("_").to_ascii_lowercase(), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "), cx.input.qualified(t), cx.input.qualified(t)))
                     } else {
-                        Engine::Postgres.dialect().refresh_statistics(&qualified(Engine::Postgres, t))
+                        cx.input.dialect().refresh_statistics(&cx.input.qualified(t))
                     },
                 ),
                 // MariaDB collects histograms with its engine-independent statistics; MySQL has them from 8.0.
                 (None, Engine::Mysql, Some(t)) if cx.mariadb() && !cols.is_empty() => (
                     t!("insight.misestimate.fix.mariadb_columns", table = table_leaf(t), columns = format::list(&cols)),
-                    Some(format!("ANALYZE TABLE {} PERSISTENT FOR COLUMNS ({}) INDEXES ();", qualified(Engine::Mysql, t), cols.iter().map(|c| quote(Engine::Mysql, c)).collect::<Vec<_>>().join(", "))),
+                    Some(format!("ANALYZE TABLE {} PERSISTENT FOR COLUMNS ({}) INDEXES ();", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
                 ),
                 (None, Engine::Mysql, Some(t)) if mysql_histograms && !cols.is_empty() => (
                     t!("insight.misestimate.fix.mysql_columns", table = table_leaf(t), columns = format::list(&cols)),
-                    Some(format!("ANALYZE TABLE {} UPDATE HISTOGRAM ON {};", qualified(Engine::Mysql, t), cols.iter().map(|c| quote(Engine::Mysql, c)).collect::<Vec<_>>().join(", "))),
+                    Some(format!("ANALYZE TABLE {} UPDATE HISTOGRAM ON {};", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
                 ),
                 (None, Engine::Mysql, Some(t)) => (
                     t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
-                    Engine::Mysql.dialect().refresh_statistics(&qualified(Engine::Mysql, t)),
+                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
                 (None, Engine::Clickhouse, Some(_)) => (t!("core.engines.clickhouse.sort_key"), None),
                 (None, Engine::Sqlite, Some(t)) => (
                     t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
-                    Engine::Sqlite.dialect().refresh_statistics(&qualified(Engine::Sqlite, t)),
+                    cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
                 (None, _, None) => (t!("insight.misestimate.fix.below"), None),
             };
@@ -313,8 +313,7 @@ pub(super) fn index_ignored(cx: &Cx) -> Vec<Draft> {
             t!("insight.index_ignored.detail_expected", kept = kept, rows = rows, indexes = indexes)
         };
         d.fix = t!("insight.index_ignored.fix");
-        d.fix_sql =
-            n.object.as_ref().and_then(|t| Engine::Mysql.dialect().refresh_statistics(&qualified(Engine::Mysql, t)));
+        d.fix_sql = n.object.as_ref().and_then(|t| cx.input.dialect().refresh_statistics(&cx.input.qualified(t)));
         d.verify = t!("insight.index_ignored.verify");
         out.push(d);
     }

@@ -103,16 +103,22 @@ impl DefinitionPayload {
         Self::available(crate::redact::redact_partition_bound(raw, engine))
     }
     pub fn sql(raw: &str, engine: Engine) -> Self {
-        Self::available(crate::redact::redact_sql(raw, engine))
+        Self::sql_with_grammar(raw, engine.grammar())
     }
     pub(crate) fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
         Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
     }
     pub fn plan(raw: &str, engine: Engine) -> Self {
         let text = crate::redact::redact_native(raw, engine);
+        Self::redacted_plan(raw, text, engine.spec().native_plan_extension())
+    }
+    pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> Self {
+        let text = crate::redact::redact_native_in(raw, policy);
+        Self::redacted_plan(raw, text, policy.native_plan_extension())
+    }
+    fn redacted_plan(raw: &str, text: String, extension: Option<&str>) -> Self {
         // A failed XML redaction returns an inert comment. It is not an available plan.
-        if (engine.spec().native_plan_extension() == Some("sqlplan")
-            || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
+        if (extension == Some("sqlplan") || raw.trim_start_matches('\u{feff}').trim_start().starts_with('<'))
             && !crate::redact::is_showplan_xml_document(&text)
         {
             return Self::Unavailable { reason: PayloadUnavailable::RedactionFailed };

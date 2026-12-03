@@ -26,7 +26,7 @@ const OPERATIONS: [&str; 7] = [
 /// Parse EXPLAIN JSON. `schema` is the session's default database, used for unqualified tables; `statement` lets table
 /// aliases resolve back to table names.
 pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    parse_at(json, kind, statement, schema, true)
+    parse_at(json, kind, statement, schema, true, None)
 }
 
 pub(crate) fn parse_at(
@@ -35,6 +35,7 @@ pub(crate) fn parse_at(
     statement: Option<&str>,
     schema: Option<&str>,
     positioned: bool,
+    policy: Option<culprit_core::PlanPolicy>,
 ) -> Result<Plan> {
     // MariaDB before 11 repeats `table` members for a join; read them all (MySQL's JSON is unaffected).
     let value: Value = crate::mysql::json_members::parse(json).map_err(|e| {
@@ -44,12 +45,17 @@ pub(crate) fn parse_at(
         ))
     })?;
     if crate::mysql::plan_maria::is_mariadb(&value) {
-        return crate::mysql::plan_maria::parse(&value, json, kind, statement, schema);
+        return match policy {
+            Some(policy) => plan_maria::parse_in(&value, json, kind, statement, schema, policy),
+            None => plan_maria::parse(&value, json, kind, statement, schema),
+        };
     }
-    let block = value
-        .get("query_block")
-        .and_then(Value::as_object)
-        .ok_or_else(|| Error::internal(t!("provider.mysql.plan.no_query_block", server = Engine::Mysql.label())))?;
+    let block = value.get("query_block").and_then(Value::as_object).ok_or_else(|| {
+        Error::internal(t!(
+            "provider.mysql.plan.no_query_block",
+            server = policy.map_or_else(|| Engine::Mysql.label(), culprit_core::PlanPolicy::label)
+        ))
+    })?;
     let context = Context::new(statement, schema);
     let mut next_id = 0;
     let root = query_block(block, &context, &mut next_id);

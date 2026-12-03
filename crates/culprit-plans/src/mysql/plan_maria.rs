@@ -52,12 +52,41 @@ pub fn is_mariadb(value: &Value) -> bool {
 }
 
 pub fn parse(value: &Value, json: &str, kind: PlanKind, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    let block = value.get("query_block").and_then(Value::as_object).ok_or_else(|| {
-        culprit_core::Error::internal(t!(
-            "provider.mysql.plan.no_query_block",
-            server = Engine::Mysql.spec().product("MariaDB").map_or(Engine::Mysql.label(), |product| product.label)
-        ))
-    })?;
+    parse_for(value, json, kind, statement, schema, || {
+        Engine::Mysql.spec().product("MariaDB").map_or(Engine::Mysql.label(), |product| product.label)
+    })
+}
+
+pub(super) fn parse_in(
+    value: &Value,
+    json: &str,
+    kind: PlanKind,
+    statement: Option<&str>,
+    schema: Option<&str>,
+    policy: culprit_core::PlanPolicy,
+) -> Result<Plan> {
+    parse_for(value, json, kind, statement, schema, || {
+        policy
+            .products()
+            .iter()
+            .find(|product| product.prefix.is_some_and(|prefix| "MariaDB".starts_with(prefix)))
+            .or_else(|| policy.products().first())
+            .map_or_else(|| policy.label(), |product| product.label)
+    })
+}
+
+fn parse_for(
+    value: &Value,
+    json: &str,
+    kind: PlanKind,
+    statement: Option<&str>,
+    schema: Option<&str>,
+    server: impl FnOnce() -> &'static str,
+) -> Result<Plan> {
+    let block = value
+        .get("query_block")
+        .and_then(Value::as_object)
+        .ok_or_else(|| culprit_core::Error::internal(t!("provider.mysql.plan.no_query_block", server = server())))?;
     let measured = has_key(value, "r_rows") || has_key(value, "r_total_time_ms");
     // EXPLAIN never measures; a plan with measurements is an actual one whatever the caller expected.
     let kind = if measured && kind == PlanKind::Estimated { PlanKind::Actual } else { kind };

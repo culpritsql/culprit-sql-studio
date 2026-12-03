@@ -4,10 +4,7 @@
 use super::*;
 
 pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Mssql {
-        return Vec::new();
-    }
-    let Some(evidence) = conversion_evidence(cx.plan) else { return Vec::new() };
+    let Some(evidence) = conversion_evidence_in(cx.input) else { return Vec::new() };
     let node = evidence.node();
     let text = evidence.expression();
     let effect = evidence.effect();
@@ -190,9 +187,9 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
             let concurrently = if matches!(kind, Some("hypertable" | "timescale-chunk")) { "" } else { " CONCURRENTLY" };
             format!(
                 "CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX{concurrently} {}\n    ON {} USING gin ({} gin_trgm_ops);",
-                quote(Engine::Postgres, &format!("ix_{}_{}_trgm", leaf.to_ascii_lowercase(), column.to_ascii_lowercase())),
-                qualified(Engine::Postgres, &table),
-                quote(Engine::Postgres, &column)
+                cx.input.dialect().quote(&format!("ix_{}_{}_trgm", leaf.to_ascii_lowercase(), column.to_ascii_lowercase())),
+                cx.input.qualified(&table),
+                cx.input.dialect().quote(&column)
             )
         });
         d.verify = t!("insight.leading_wildcard.verify", table = &leaf);

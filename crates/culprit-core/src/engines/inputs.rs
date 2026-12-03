@@ -189,6 +189,10 @@ impl<'a> ResolvedReport<'a> {
 pub struct PlanPolicy {
     id: EngineId,
     plan: &'static PlanProfile,
+    label: &'static str,
+    native_plan_extension: Option<&'static str>,
+    preserves_generated_index_name_case: bool,
+    requires_docdb_sharding_for_index_catalog: bool,
     grammar: &'static GrammarProfile,
     system_databases: &'static [&'static str],
     products: &'static [ProductDescriptor],
@@ -202,6 +206,10 @@ impl ResolvedEngine {
         PlanPolicy {
             id: self.id(),
             plan: profile.plan,
+            label: profile.label(),
+            native_plan_extension: profile.native_plan_extension(),
+            preserves_generated_index_name_case: profile.preserves_generated_index_name_case(),
+            requires_docdb_sharding_for_index_catalog: profile.requires_docdb_sharding_for_index_catalog(),
             grammar: profile.grammar,
             system_databases: profile.system_databases(),
             products: profile.products(),
@@ -218,6 +226,57 @@ impl PlanPolicy {
 
     pub fn dialect(self) -> &'static dyn Dialect {
         self.plan.dialect
+    }
+
+    pub fn label(self) -> &'static str {
+        self.label
+    }
+
+    pub fn table_dialect(self, kind: Option<&str>) -> &'static dyn Dialect {
+        kind.and_then(|kind| {
+            self.plan.table_dialects.iter().find(|(name, _)| *name == kind).map(|(_, dialect)| *dialect)
+        })
+        .unwrap_or(self.dialect())
+    }
+
+    pub fn preserves_generated_index_name_case(self) -> bool {
+        self.preserves_generated_index_name_case
+    }
+
+    pub fn requires_docdb_sharding_for_index_catalog(self) -> bool {
+        self.requires_docdb_sharding_for_index_catalog
+    }
+
+    pub fn native_plan_extension(self) -> Option<&'static str> {
+        self.native_plan_extension
+    }
+
+    pub fn supports_plan_trigger_timings(self) -> bool {
+        self.plan.supports_plan_trigger_timings
+    }
+
+    pub fn supports_memory_grant_feedback(self) -> bool {
+        self.plan.supports_memory_grant_feedback
+    }
+
+    pub fn redact_database_qualifiers(self) -> bool {
+        self.plan.redact_database_qualifiers
+    }
+
+    pub fn preserve_subplan_references(self) -> bool {
+        self.plan.preserve_subplan_references
+    }
+
+    pub fn redact_function_to_two_parts(self) -> bool {
+        self.plan.redact_function_to_two_parts
+    }
+
+    pub fn redact_parameter_type_schema(self) -> bool {
+        self.plan.redact_parameter_type_schema
+    }
+
+    pub fn redact_xml_plan(self) -> bool {
+        self.plan.redact_xml_plan
     }
 
     pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {

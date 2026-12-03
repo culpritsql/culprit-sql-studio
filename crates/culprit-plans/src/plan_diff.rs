@@ -9,7 +9,7 @@ use ts_rs::TS;
 use crate::plan_compare::{CompareContext, PlanName, Scenario, scenarios};
 use culprit_core::format::{self, digits};
 use culprit_core::plan::{NodeKind, Plan, PlanNode, PlanWarning};
-use culprit_core::t;
+use culprit_core::{PlanPolicy, engines::PlanView, t};
 
 /// A cost-share move smaller than this (10 points of the plan's cost) is noise.
 const SHARE_SHIFT: f64 = 0.10;
@@ -189,6 +189,7 @@ pub fn plan_diff(a: &Plan, b: &Plan) -> PlanDiff {
         b,
         &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
         &CompareContext::default(),
+        None,
     )
 }
 
@@ -200,10 +201,34 @@ pub fn plan_diff_named(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> PlanDi
 /// [`plan_diff_named`] with what Culprit knows about the database (statistics from its latest scan), so scenarios can
 /// say "statistics on orders are stale".
 pub fn plan_diff_in(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
-    compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), context)
+    compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), context, None)
 }
 
-fn compare(a: &Plan, name_a: &PlanName<'_>, b: &Plan, name_b: &PlanName<'_>, context: &CompareContext) -> PlanDiff {
+pub fn plan_diff_for_views(
+    a: PlanView<'_>,
+    name_a: &str,
+    b: PlanView<'_>,
+    name_b: &str,
+    context: &CompareContext,
+) -> PlanDiff {
+    compare(
+        a.wire(),
+        &PlanName::supplied(name_a),
+        b.wire(),
+        &PlanName::supplied(name_b),
+        context,
+        Some([a.policy(), b.policy()]),
+    )
+}
+
+fn compare(
+    a: &Plan,
+    name_a: &PlanName<'_>,
+    b: &Plan,
+    name_b: &PlanName<'_>,
+    context: &CompareContext,
+    policies: Option<[PlanPolicy; 2]>,
+) -> PlanDiff {
     let fa = Flat::new(a);
     let fb = Flat::new(b);
     let mut m = Matching { a: vec![None; fa.nodes.len()], b: vec![None; fb.nodes.len()] };
@@ -317,8 +342,8 @@ fn compare(a: &Plan, name_a: &PlanName<'_>, b: &Plan, name_b: &PlanName<'_>, con
         regions: regions(&fa, &fb, &m),
         scenarios: Vec::new(),
     };
-    diff.headlines = headlines(&diff, a, b, &fa, &fb, name_a, name_b);
-    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, context);
+    diff.headlines = headlines(&diff, a, b, &fa, &fb, [name_a, name_b], policies);
+    diff.scenarios = scenarios(a, b, &diff, name_a, name_b, context, policies);
     diff
 }
 
@@ -695,12 +720,14 @@ fn headlines(
     b: &Plan,
     fa: &Flat,
     fb: &Flat,
-    name_a: &PlanName<'_>,
-    name_b: &PlanName<'_>,
+    [name_a, name_b]: [&PlanName<'_>; 2],
+    policies: Option<[PlanPolicy; 2]>,
 ) -> Vec<String> {
     let mut out = Vec::new();
     if !diff.comparable {
-        out.push(t!("core.plan_diff.headline.engines", a = a.engine.label(), b = b.engine.label()));
+        let [label_a, label_b] =
+            policies.map_or_else(|| [a.engine.label(), b.engine.label()], |p| p.map(PlanPolicy::label));
+        out.push(t!("core.plan_diff.headline.engines", a = label_a, b = label_b));
     }
     // Every other sentence opens with plan B's name.
     let plan = name_b.initial;
@@ -1245,7 +1272,7 @@ mod tests {
         let (fa, fb) = (Flat::new(&a), Flat::new(&b));
         out.push(format!(
             "## minor steps\n{}",
-            headlines(&minor, &a, &b, &fa, &fb, &PlanName::supplied("plan A"), &PlanName::supplied("Plan B"))
+            headlines(&minor, &a, &b, &fa, &fb, [&PlanName::supplied("plan A"), &PlanName::supplied("Plan B")], None)
                 .join("\n")
         ));
         // How each kind of step reads its table.

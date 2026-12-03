@@ -98,7 +98,10 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
     let real_work = input.does_real_work();
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
     let uncosted: Vec<_> = input.uncosted_steps().iter().map(|n| n.id).collect();
-    let actual = culprit_core::actual_summary(plan);
+    let actual = match input {
+        PlanInput::Saved(plan) => culprit_core::actual_summary(plan),
+        PlanInput::Resolved(view) => culprit_core::actual::actual_summary_in(view),
+    };
     let timed_total_ms = actual.as_ref().and_then(|a| a.operator_time_ms);
     let times = timed_total_ms.and_then(|_| culprit_core::self_times(plan));
     let mut subtree = BTreeMap::new();

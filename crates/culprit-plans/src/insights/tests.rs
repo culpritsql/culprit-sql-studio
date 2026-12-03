@@ -66,6 +66,12 @@ fn separately_recorded_trigger_work_does_not_turn_unknown_memory_into_zero() {
     assert_eq!(s.memory_used_kb, None);
     assert_eq!(s.triggers.len(), 1);
     assert_eq!((s.triggers[0].time_ms, s.triggers[0].calls), (120.5, Some(10.0)));
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let view = PlanView::resolve(&p, &roster).unwrap();
+    let admitted = crate::view::plan_view_resolved(view);
+    let saved =
+        crate::view::plan_view_with(&p, crate::view::PlanViewContext { measurement: None, runs: None, insights: None });
+    assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(saved).unwrap());
 }
 
 #[test]
@@ -1787,7 +1793,13 @@ fn scan_filter_advice_says_what_the_catalog_has() {
                 })
                 .collect()
         });
-        insights(&plan(Engine::Postgres, n)).into_iter().find(|i| i.rule == "scan-filter").expect("scan-filter")
+        let plan = plan(Engine::Postgres, n);
+        let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+        let view = PlanView::resolve(&plan, &roster).unwrap();
+        let saved = insights(&plan);
+        let admitted = insights_in(PlanInput::Resolved(view));
+        assert_eq!(serde_json::to_value(admitted).unwrap(), serde_json::to_value(&saved).unwrap());
+        saved.into_iter().find(|i| i.rule == "scan-filter").expect("scan-filter")
     };
     let two = "((order_items.quantity = $1) AND (order_items.product_id = $2))";
     let none = scan(two, Some("order_items_pkey=id"));

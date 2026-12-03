@@ -47,7 +47,7 @@ pub use catalog::{
     mark_changed_columns, mark_plan, mark_possible_keys, mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys,
 };
 use catalog::{table_indexes, updates_statistics};
-pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
+pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence, conversion_evidence_in};
 use index::*;
 use memory::*;
 use parallelism::*;
@@ -175,6 +175,17 @@ impl<'a> PlanInput<'a> {
             Self::Saved(plan) => plan.engine,
             Self::Resolved(view) => view.id(),
         }
+    }
+
+    pub(super) fn dialect(self) -> &'static dyn culprit_core::dialect::Dialect {
+        match self {
+            Self::Saved(plan) => plan.engine.dialect(),
+            Self::Resolved(view) => view.policy().dialect(),
+        }
+    }
+
+    pub(super) fn qualified(self, table: &str) -> String {
+        qualified_with(self.dialect(), table)
     }
 
     pub fn estimated_work_threshold(self) -> Option<f64> {
@@ -418,7 +429,7 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
 /// the schema of an application's table, reads a missing one this way.
 fn reads_only_the_catalog(input: PlanInput<'_>) -> bool {
     let plan = input.wire();
-    if plan.engine != Engine::Mssql {
+    if input.engine() != Engine::Mssql {
         return false;
     }
     let nodes = plan.nodes();
@@ -913,14 +924,19 @@ fn column_leaf(raw: &str) -> String {
 }
 
 /// A name quoted for a script (`Engine::dialect`).
+#[cfg(test)]
 fn quote(engine: Engine, name: &str) -> String {
     engine.dialect().quote(name)
 }
 
 /// A dotted table name as the plan writes it, each part cleaned of the plan's quoting and quoted for a script.
 fn qualified(engine: Engine, table: &str) -> String {
+    qualified_with(engine.dialect(), table)
+}
+
+fn qualified_with(dialect: &dyn culprit_core::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
-    engine.dialect().qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
+    dialect.qualified(&parts.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 fn table_leaf(table: &str) -> String {
