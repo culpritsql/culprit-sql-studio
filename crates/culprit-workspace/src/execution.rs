@@ -512,7 +512,7 @@ impl Execution<'_> {
             }
             let engine = self.reports.roster.require(&snapshot.server.engine)?;
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
-            plan = culprit_plans::insights::mark_plan_in(PlanView::open(&plan, policy)?, admitted);
+            plan = culprit_plans::insights::mark_plan_in(PlanView::open(&plan, policy)?, admitted)?;
             if let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id) {
                 culprit_plans::insights::mark_query_in(&mut plan, &q.text, policy)?;
                 if (plan_id.is_none() || q.plan_history_matches_workload())

@@ -1,6 +1,6 @@
 use culprit_core::{
-    Engine, NodeKind, PlanInsight, QueryStat, ResolvedSnapshot, Snapshot, builtin_roster, engines::PlanView,
-    plan::InsightArea,
+    Engine, NodeKind, Plan, PlanInsight, PlanKind, QueryStat, ResolvedSnapshot, Roster, Snapshot, builtin_roster,
+    engines::PlanView, plan::InsightArea,
 };
 use serde::Serialize;
 
@@ -146,6 +146,14 @@ fn scoped_type_schema_twin_renderers_keep_the_recorded_refusal_wording() {
     let words = view::plan_type_schema_in(PlanView::resolve(&plan, &roster).unwrap()).unwrap();
     assert_eq!(words.summary, culprit_core::t!("view.plan_type_schema.restricted"));
     same_bytes(Some(words), view::plan_type_schema(&plan), "recorded type schema", plan.engine);
+
+    plan.engine = Engine::Postgres;
+    let foreign: Plan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    let admitted = PlanView::resolve(&foreign, &postgres).unwrap();
+    assert_eq!(view::plan_type_schema(&foreign).unwrap().summary, culprit_core::t!("view.plan_type_schema.restricted"));
+    assert!(view::plan_type_schema_in(admitted).is_none());
+    assert!(view::plan_view_resolved(admitted).current_type_schema.is_none());
 }
 
 #[test]
@@ -157,34 +165,28 @@ fn scoped_catalog_twins_preserve_demo_plan_output() {
         insights::mark_snapshot(&mut legacy_workload);
         let mut legacy_keys = snapshot.clone();
         insights::mark_snapshot_keys(&mut legacy_keys);
-        let plans: Vec<_> = snapshot
-            .queries()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, query)| {
-                let view = PlanView::resolve(query.plan.as_ref()?, &roster).unwrap();
-                Some((index, query, view))
-            })
-            .collect();
-        let scoped_workload =
-            insights::mark_snapshot_in(admitted, plans.iter().map(|(_, query, view)| (*view, *query)));
-        let scoped_keys = insights::mark_snapshot_keys_in(admitted, plans.iter().map(|(_, _, view)| *view));
-        assert_eq!(scoped_workload.len(), plans.len());
-        assert_eq!(scoped_keys.len(), plans.len());
-        for ((index, query, view), (workload, keys)) in
-            plans.into_iter().zip(scoped_workload.into_iter().zip(scoped_keys))
-        {
-            let plan = view.wire();
+        let scoped_workload = insights::mark_snapshot_in(admitted);
+        let scoped_keys = insights::mark_snapshot_keys_in(admitted);
+        assert_eq!(scoped_workload.len(), snapshot.queries().len());
+        assert_eq!(scoped_keys.len(), snapshot.queries().len());
+        for (index, query) in snapshot.queries().iter().enumerate() {
+            same_bytes(
+                &scoped_workload[index],
+                &legacy_workload.queries()[index].plan,
+                "workload plan catalog",
+                snapshot.server.engine,
+            );
+            same_bytes(&scoped_keys[index], &legacy_keys.queries()[index].plan, "plan keys", snapshot.server.engine);
+            let Some(plan) = &query.plan else { continue };
+            let view = PlanView::resolve(plan, &roster).unwrap();
             let mut legacy = plan.clone();
             insights::mark_plan(&mut legacy, &snapshot);
-            same_bytes(insights::mark_plan_in(view, admitted), legacy, "independent plan catalog", plan.engine);
             same_bytes(
-                workload,
-                legacy_workload.queries()[index].plan.as_ref().unwrap(),
-                "workload plan catalog",
+                insights::mark_plan_in(view, admitted).unwrap(),
+                legacy,
+                "independent plan catalog",
                 plan.engine,
             );
-            same_bytes(keys, legacy_keys.queries()[index].plan.as_ref().unwrap(), "plan keys", plan.engine);
             let mut legacy = plan.clone();
             let mut scoped = plan.clone();
             insights::mark_query(&mut legacy, &query.text);
@@ -209,7 +211,7 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     assert_eq!(admitted.engine().id(), Engine::Postgres);
     assert_eq!(view.id(), Engine::Mssql);
 
-    let scoped = insights::mark_plan_in(view, admitted);
+    let scoped = insights::mark_plan_in(view, admitted).unwrap();
     assert_eq!(scoped.engine, Engine::Mssql);
     assert_eq!(scoped.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
     let indexes = scoped.root.facts().table_indexes.as_ref().unwrap();
@@ -222,4 +224,202 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     let before = serde_json::to_vec(&plan).unwrap();
     assert!(insights::mark_query_in(&mut plan, "SELECT * FROM orders", foreign_policy).is_err());
     assert_eq!(serde_json::to_vec(&plan).unwrap(), before);
+}
+
+fn scan_plan(engine: Engine, object: &str, cost: f64) -> Plan {
+    let mut plan = crate::postgres::parse(
+        r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Plan Rows":1,"Total Cost":1}}]"#,
+        PlanKind::Estimated,
+        None,
+    )
+    .unwrap();
+    plan.engine = engine;
+    plan.total_cost = cost;
+    plan.root.subtree_cost = cost;
+    plan.root.self_cost = cost;
+    plan.root.object = Some(object.into());
+    plan
+}
+
+fn workload_row(snapshot: &Snapshot, mut plan: Plan, statement: &str, last_seen: &str) -> QueryStat {
+    let mut query = snapshot.queries()[0].clone();
+    plan.statement = Some(statement.into());
+    query.plan = Some(plan);
+    query.text = statement.into();
+    query.last_seen = Some(last_seen.into());
+    query
+}
+
+#[test]
+fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
+    let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let stats = workload_row(
+        &snapshot,
+        scan_plan(Engine::Mssql, "public.orders", 1.0),
+        "UPDATE STATISTICS public.orders",
+        "2026-10-11T11:00:00Z",
+    );
+    let mut mysql = scan_plan(Engine::Mysql, "public.orders", 1.0);
+    mysql.root.facts_mut().possible_index_names = vec!["orders_status_idx".into()];
+    let keys = workload_row(&snapshot, mysql, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z");
+    snapshot.workload.as_mut().unwrap().queries = vec![stats, keys];
+
+    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    let mssql = Roster::new([Engine::Mssql]).unwrap();
+    let mysql = Roster::new([Engine::Mysql]).unwrap();
+    let stats = PlanView::resolve(snapshot.queries()[0].plan.as_ref().unwrap(), &mssql).unwrap();
+    let keys = PlanView::resolve(snapshot.queries()[1].plan.as_ref().unwrap(), &mysql).unwrap();
+    assert!(matches!(
+        ResolvedSnapshot::resolve(&snapshot, &postgres),
+        Err(culprit_core::EngineRefusal::UnknownEngine { .. })
+    ));
+    let postgres_snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let excluded = ResolvedSnapshot::resolve(&postgres_snapshot, &postgres).unwrap();
+    assert!(insights::mark_plan_in(stats, excluded).is_err());
+    assert!(insights::mark_plan_in(keys, excluded).is_err());
+
+    let roster = builtin_roster();
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    for marked in
+        [insights::mark_plan_in(stats, admitted).unwrap(), insights::mark_snapshot_in(admitted)[0].clone().unwrap()]
+    {
+        assert_eq!(marked.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
+        assert!(marked.root.facts().table_indexes.as_ref().unwrap().iter().any(|i| i.name == "orders_status_idx"));
+    }
+    let marked = insights::mark_snapshot_keys_in(admitted);
+    let columns =
+        marked[1].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
+    assert_eq!(columns.len(), 1, "the admitted MySQL plan gets its key columns from PostgreSQL");
+    assert_eq!(columns[0].name, "orders_status_idx");
+    assert_eq!(columns[0].columns, ["status"]);
+}
+
+#[test]
+fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
+    let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let ordinary = scan_plan(Engine::Mssql, "public.removed_orders", 1.0);
+    let recent =
+        workload_row(&snapshot, ordinary.clone(), "SELECT * FROM public.removed_orders", "2026-10-11T11:00:00Z");
+    let stopped = workload_row(&snapshot, ordinary, "UPDATE STATISTICS public.removed_orders", "2026-10-09T11:00:00Z");
+    let system = workload_row(
+        &snapshot,
+        scan_plan(Engine::Mssql, "master.orders", 1.0),
+        "SELECT * FROM master.orders",
+        "2026-10-09T11:00:00Z",
+    );
+    snapshot.workload.as_mut().unwrap().window_end = Some("2026-10-11T12:00:00Z".into());
+    snapshot.workload.as_mut().unwrap().queries = vec![recent, stopped, system];
+
+    let roster = builtin_roster();
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let plans = insights::mark_snapshot_in(admitted);
+    let [Some(recent), Some(stopped), Some(system)] = plans.as_slice() else {
+        panic!("all three mixed-owner workload plans must be marked");
+    };
+    assert!(recent.facts().statistics_maintenance.is_none());
+    assert!(recent.root.facts().table_missing.is_none());
+    assert_eq!(stopped.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
+    assert_eq!(stopped.root.facts().table_missing.as_deref(), Some("public.removed_orders"));
+    assert!(system.root.facts().table_missing.is_none(), "the SQL Server plan exempts master");
+
+    let detached = PlanView::resolve(snapshot.queries()[1].plan.as_ref().unwrap(), &roster).unwrap();
+    let detached = insights::mark_plan_in(detached, admitted).unwrap();
+    assert_eq!(detached.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
+    assert!(detached.root.facts().table_missing.is_none(), "a detached plan has no stop time");
+
+    let mut saved = snapshot;
+    insights::mark_snapshot(&mut saved);
+    for (scoped, row) in plans.iter().zip(saved.queries()) {
+        same_bytes(scoped, &row.plan, "mixed stopped workload", Engine::Mssql);
+    }
+}
+
+#[test]
+fn workload_logical_rows_require_both_catalog_and_plan_owners() {
+    let roster = builtin_roster();
+    for fixture in [POSTGRES, include_str!("../../../fixtures/yugabyte-demo.json")] {
+        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        let owner = snapshot.server.engine;
+        let mut rows = Vec::new();
+        for plan_owner in [Engine::Postgres, Engine::Yugabyte] {
+            let mut plan = scan_plan(plan_owner, "public.orders", 1.0);
+            plan.root.table_rows = Some(42.0);
+            rows.push(workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"));
+        }
+        snapshot.workload.as_mut().unwrap().queries = rows;
+        let marked = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap());
+        let [Some(postgres), Some(yugabyte)] = marked.as_slice() else {
+            panic!("both workload plans must be marked");
+        };
+        assert_eq!(postgres.root.table_rows, Some(42.0));
+        let expected = if owner == Engine::Yugabyte { Some(20_000.0) } else { Some(42.0) };
+        assert_eq!(yugabyte.root.table_rows, expected, "catalog owner {owner}");
+    }
+}
+
+#[test]
+fn hottest_estimated_step_uses_the_plans_work_threshold() {
+    let roster = builtin_roster();
+    for (engine, expected) in [(Engine::Mssql, Some(1.0)), (Engine::Postgres, None)] {
+        // Cost 1 clears SQL Server's 0.1 threshold and falls below PostgreSQL's 250.
+        let plan = scan_plan(engine, "public.orders", 1.0);
+        let admitted = PlanView::resolve(&plan, &roster).unwrap();
+        let share = hottest(view::hottest_step_in(admitted));
+        assert_eq!(share, expected.map(|share| (plan.root.id, share, None)), "{engine}");
+        same_bytes(share, hottest(view::hottest_step(&plan)), "estimated share", engine);
+    }
+}
+
+#[test]
+fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estimated_share() {
+    let roster = builtin_roster();
+    let mut plan = scan_plan(Engine::Postgres, "public.orders", 300.0);
+    plan.kind = PlanKind::Actual;
+    plan.root.act_time_ms = Some(20.0);
+    plan.facts_mut().trigger_timings = vec![culprit_core::actual::TriggerTiming {
+        name: "audit_orders".into(),
+        relation: Some("public.orders".into()),
+        time_ms: 2.0,
+        calls: Some(1.0),
+    }];
+    let admitted = PlanView::resolve(&plan, &roster).unwrap();
+    let displayed = view::plan_view_resolved(admitted);
+    assert_eq!(hottest(view::hottest_step_in(admitted)), Some((plan.root.id, 1.0, Some(20.0))));
+    assert_eq!(displayed.hottest_time, Some(plan.root.id));
+    assert_eq!(displayed.nodes[0].own_ms, Some(20.0));
+    let triggers = &displayed.actual.as_ref().unwrap().triggers;
+    assert_eq!(triggers.iter().map(|trigger| trigger.name.as_str()).collect::<Vec<_>>(), ["audit_orders"]);
+    same_bytes(displayed, view::plan_view_standalone(&plan), "actual layout", plan.engine);
+    let progress = view::present_progress_plan_in(admitted);
+    assert_eq!(progress.kind, PlanKind::Estimated);
+    assert_eq!(progress.hottest_cost, Some(plan.root.id));
+    assert_eq!(progress.nodes[0].cost_share, Some(1.0));
+    assert!(progress.actual.is_none());
+    assert!(progress.nodes[0].own_ms.is_none());
+    view::present_progress_plan(&mut plan);
+    same_bytes(Some(progress), plan.view, "in-flight layout", plan.engine);
+}
+
+#[test]
+fn admitted_mysql_uncosted_sort_withholds_shares_with_the_saved_wording() {
+    culprit_core::i18n::scope("en", || {
+        let roster = builtin_roster();
+        let mut plan = scan_plan(Engine::Mysql, "public.orders", 2_000.0);
+        let mut sort = plan.root.clone();
+        sort.id += 1;
+        sort.kind = NodeKind::Sort;
+        sort.op = "Sort".into();
+        sort.detail = Some("using filesort".into());
+        sort.self_cost = 0.0;
+        sort.subtree_cost = 0.0;
+        plan.root.children.push(sort);
+        let admitted = PlanView::resolve(&plan, &roster).unwrap();
+        let expected = "`Sort` (using filesort) has no cost of its own in the plan, so no share is given.";
+        assert_eq!(export::shares_note_standalone(&plan).as_deref(), Some(expected));
+        assert_eq!(export::shares_note_in(PlanInput::Resolved(admitted), None).as_deref(), Some(expected));
+        let displayed = view::plan_view_resolved(admitted);
+        assert!(!displayed.states_shares);
+        assert!(displayed.nodes[1].uncosted);
+        assert_eq!(displayed.cost_note.as_deref(), Some(expected));
+    });
 }

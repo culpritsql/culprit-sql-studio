@@ -72,12 +72,14 @@ pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
 }
 
 /// Mark a fetched or independently opened plan against the admitted snapshot's catalog.
-/// The returned plan keeps its own owner and uses that owner's interpretation of the catalog evidence.
-pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> Plan {
+/// The snapshot's roster must admit the plan. The rebound plan uses its own owner's catalog rules.
+pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culprit_core::Result<Plan> {
+    let owner = snapshot.roster().require(&view.id())?;
+    let view = PlanView::open(view.wire(), owner.plan_policy())?;
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
     mark_plan_for(&mut plan, snapshot.wire(), view.id(), |object| input.is_system_object(object));
-    plan
+    Ok(plan)
 }
 
 fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
@@ -95,43 +97,56 @@ fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, owner: Engine, is_system_
     apply_index_methods(&mut plan.root, &indexes);
 }
 
-/// Mark the supplied workload plans in order, reading the snapshot's catalog once.
-pub fn mark_snapshot_in<'a>(
-    snapshot: ResolvedSnapshot<'_>,
-    plans: impl IntoIterator<Item = (PlanView<'a>, &'a QueryStat)>,
-) -> Vec<Plan> {
+/// Mark the plans carried by the snapshot's workload, using each row's own statement and clock.
+/// The result has one slot per workload row, with `None` for missing or unadmitted plans.
+pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
+    let rows = admitted_workload_rows(snapshot);
+    if rows.iter().all(Option::is_none) {
+        return vec![None; rows.len()];
+    }
     let catalog = SnapshotCatalog::for_workload(snapshot.wire(), &snapshot.wire().columns, snapshot.engine().id());
     let end = snapshot
         .wire()
         .workload
         .as_ref()
         .and_then(|workload| workload.window_end.as_deref().and_then(format::epoch_seconds));
-    plans
-        .into_iter()
-        .map(|(view, query)| {
+    rows.into_iter()
+        .map(|row| {
+            let (query, view) = row?;
             let stopped = query_stopped(end, query.last_seen.as_deref());
             let input = PlanInput::Resolved(view);
             let mut plan = view.wire().clone();
             mark_query_for(&mut plan, &query.text, view.id());
             catalog.apply(&mut plan, stopped, view.id(), |object| input.is_system_object(object));
-            plan
+            Some(plan)
         })
         .collect()
 }
 
-/// Mark each admitted plan's native possible keys using a single projection of the snapshot's index catalog.
-pub fn mark_snapshot_keys_in<'a>(
-    snapshot: ResolvedSnapshot<'_>,
-    plans: impl IntoIterator<Item = PlanView<'a>>,
-) -> Vec<Plan> {
+/// Mark possible keys on the snapshot's workload plans using its index catalog.
+/// The result has one slot per workload row, with `None` for missing or unadmitted plans.
+pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
+    let rows = admitted_workload_rows(snapshot);
+    if rows.iter().all(Option::is_none) {
+        return vec![None; rows.len()];
+    }
     let indexes = indexes(&snapshot.wire().indexes);
-    plans
-        .into_iter()
-        .map(|view| {
+    rows.into_iter()
+        .map(|row| {
+            let (_, view) = row?;
             let mut plan = view.wire().clone();
             apply_possible_keys_for(&mut plan, &indexes, view.id());
-            plan
+            Some(plan)
         })
+        .collect()
+}
+
+fn admitted_workload_rows(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<(&QueryStat, PlanView<'_>)>> {
+    snapshot
+        .wire()
+        .queries()
+        .iter()
+        .map(|query| Some((query, PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?)))
         .collect()
 }
 

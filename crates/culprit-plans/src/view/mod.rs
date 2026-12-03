@@ -176,7 +176,10 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
         })
         .collect();
     PlanView {
-        current_type_schema: plan_type_schema(plan),
+        current_type_schema: match input {
+            PlanInput::Saved(plan) => plan_type_schema(plan),
+            PlanInput::Resolved(view) => plan_type_schema_in(view),
+        },
         kind: plan.kind,
         query: measurement,
         focus_checks: culprit_core::plan_view::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),

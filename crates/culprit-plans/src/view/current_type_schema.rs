@@ -1,9 +1,11 @@
 //! Current catalog metadata contextualizes a retained input; it cannot establish its compilation schema or cause.
-use culprit_core::{Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus};
+use culprit_core::{
+    Engine, Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus,
+};
 
 /// Render the recorded type-schema context attached to an admitted plan.
 pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurrentTypeSchemaView> {
-    explain(view.wire())
+    (view.id() == Engine::Mssql).then(|| explain(view.wire())).flatten()
 }
 
 pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
