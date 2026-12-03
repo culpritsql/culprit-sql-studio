@@ -123,9 +123,7 @@ fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanView<'_> {
 
 fn shares_note_for(plan: &Plan, policy: Option<PlanPolicy>) -> Option<String> {
     match policy {
-        Some(policy) => {
-            shares::shares_note_in(crate::insights::PlanInput::Resolved(plan_with_policy(plan, policy)), None)
-        }
+        Some(policy) => shares::shares_note_in(plan_with_policy(plan, policy), None),
         None => shares_note_standalone(plan),
     }
 }

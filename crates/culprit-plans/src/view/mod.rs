@@ -88,7 +88,7 @@ pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&P
 pub fn with_insights_in(input: PlanInput<'_>, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
     let measurement = query
         .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
-    let runs = query.map(|q| PlanRunContext::for_input(input, q));
+    let runs = query.map(|q| PlanRunContext::for_plan_input(input, q));
     plan_view_in(input, PlanViewContext { measurement, runs: runs.as_ref(), insights })
 }
 
@@ -170,8 +170,8 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
                     .filter(|(_, complete)| *complete)
                     .zip(timed_total_ms)
                     .map(|((ms, _), total)| ms / total),
-                no_share_reason: crate::export::shares::no_share_reason_in(input, n, runs),
-                finding_no_share_reason: crate::export::shares::finding_no_share_reason_in(input, n, runs),
+                no_share_reason: crate::export::shares::no_share_reason_for(input, n, runs),
+                finding_no_share_reason: crate::export::shares::finding_no_share_reason_for(input, n, runs),
             }
         })
         .collect();
@@ -190,7 +190,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
         hottest_cost,
         hottest_time,
         timed_total_ms,
-        cost_note: crate::export::shares::shares_note_in(input, runs),
+        cost_note: crate::export::shares::shares_note_for(input, runs),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
             .then(|| culprit_core::t!("view.plan_view.time_note")),
         actual,
@@ -201,7 +201,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: crate::insights::stated_share_in(input, i),
+                share: crate::insights::stated_share_for(input, i),
             })
             .collect(),
     }

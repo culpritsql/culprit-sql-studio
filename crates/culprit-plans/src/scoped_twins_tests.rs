@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
     export,
-    insights::{self, PlanInput, PlanRunContext},
+    insights::{self, PlanRunContext},
     view::{self, StepShare},
 };
 
@@ -62,32 +62,26 @@ fn hottest(found: Option<(&culprit_core::PlanNode, StepShare)>) -> Option<(u32, 
 
 fn compare_presentation(view: PlanView<'_>, query: &QueryStat) {
     let plan = view.wire();
-    let input = PlanInput::Resolved(view);
     let engine = view.id();
-    let runs = PlanRunContext::for_input(input, query);
+    let runs = PlanRunContext::for_input(view, query);
     let raw_runs = PlanRunContext::from_query(plan, query);
     same_bytes(run_values(&runs), run_values(&raw_runs), "run context", engine);
+    same_bytes(export::shares_note_in(view, Some(&runs)), export::shares_note(plan, Some(query)), "share note", engine);
     same_bytes(
-        export::shares_note_in(input, Some(&runs)),
-        export::shares_note(plan, Some(query)),
-        "share note",
-        engine,
-    );
-    same_bytes(
-        export::shares_note_in(input, None),
+        export::shares_note_in(view, None),
         export::shares_note_standalone(plan),
         "standalone share note",
         engine,
     );
     for node in plan.nodes() {
         same_bytes(
-            export::no_share_reason_in(input, node, Some(&runs)),
+            export::no_share_reason_in(view, node, Some(&runs)),
             export::no_share_reason(plan, node, Some(query)),
             "missing share",
             engine,
         );
         same_bytes(
-            export::finding_no_share_reason_in(input, node, Some(&runs)),
+            export::finding_no_share_reason_in(view, node, Some(&runs)),
             export::finding_no_share_reason(plan, node, Some(query)),
             "finding missing share",
             engine,
@@ -109,7 +103,7 @@ fn compare_presentation(view: PlanView<'_>, query: &QueryStat) {
         index_hint: None,
         scan_context: None,
     };
-    same_bytes(insights::stated_share_in(input, &insight), insights::stated_share(plan, &insight), "impact", engine);
+    same_bytes(insights::stated_share_in(view, &insight), insights::stated_share(plan, &insight), "impact", engine);
     same_bytes(hottest(view::hottest_step_in(view)), hottest(view::hottest_step(plan)), "hottest step", engine);
     same_bytes(view::plan_type_schema_in(view), view::plan_type_schema(plan), "type schema", engine);
     same_bytes(view::plan_view_resolved(view), view::plan_view_standalone(plan), "standalone view", engine);
@@ -416,7 +410,7 @@ fn admitted_mysql_uncosted_sort_withholds_shares_with_the_saved_wording() {
         let admitted = PlanView::resolve(&plan, &roster).unwrap();
         let expected = "`Sort` (using filesort) has no cost of its own in the plan, so no share is given.";
         assert_eq!(export::shares_note_standalone(&plan).as_deref(), Some(expected));
-        assert_eq!(export::shares_note_in(PlanInput::Resolved(admitted), None).as_deref(), Some(expected));
+        assert_eq!(export::shares_note_in(admitted, None).as_deref(), Some(expected));
         let displayed = view::plan_view_resolved(admitted);
         assert!(!displayed.states_shares);
         assert!(displayed.nodes[1].uncosted);

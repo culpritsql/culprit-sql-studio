@@ -398,7 +398,7 @@ pub fn plan_insights_in(view: PlanView<'_>) -> Value {
             "severity": i.severity,
             // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": insights::stated_share_in(PlanInput::Resolved(view), i).map(|s| round(s, 3)),
+            "impact": insights::stated_share_in(view, i).map(|s| round(s, 3)),
             "operators": i.nodes,
             "title": i.title,
             "detail": i.detail,

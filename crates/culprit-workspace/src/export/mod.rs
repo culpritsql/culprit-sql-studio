@@ -109,10 +109,9 @@ fn finding_no_share_reason(
     view.map_or_else(
         || culprit_plans::export::finding_no_share_reason(plan, node, Some(query)),
         |view| {
-            use culprit_plans::insights::{PlanInput, PlanRunContext};
-            let input = PlanInput::Resolved(view);
-            let runs = PlanRunContext::for_input(input, query);
-            culprit_plans::export::finding_no_share_reason_in(input, node, Some(&runs))
+            use culprit_plans::insights::PlanRunContext;
+            let runs = PlanRunContext::for_input(view, query);
+            culprit_plans::export::finding_no_share_reason_in(view, node, Some(&runs))
         },
     )
 }

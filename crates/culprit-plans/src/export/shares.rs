@@ -1,7 +1,7 @@
 //! One cost-share explanation for plan views, brief findings, native exports and portable exports.
 #[cfg(feature = "telemetry")]
 use culprit_core::QueryStat;
-use culprit_core::{Plan, PlanNode, format, t};
+use culprit_core::{Plan, PlanNode, engines::PlanView, format, t};
 
 use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, cheap_plan_runs_in};
 
@@ -19,11 +19,26 @@ pub fn no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> O
 }
 
 pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    no_share_reason_in(PlanInput::Saved(plan), node, runs)
+    no_share_reason_for(PlanInput::Saved(plan), node, runs)
 }
 
 /// Explain an operator's missing share using the admitted plan and any capture-matched run context.
-pub fn no_share_reason_in(input: PlanInput<'_>, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
+///
+/// ```compile_fail,E0308
+/// # fn example(plan: &culprit_core::Plan) {
+/// use culprit_plans::{export::no_share_reason_in, insights::PlanInput};
+/// no_share_reason_in(PlanInput::Saved(plan), &plan.root, None);
+/// # }
+/// ```
+pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
+    no_share_reason_for(PlanInput::Resolved(view), node, runs)
+}
+
+pub(crate) fn no_share_reason_for(
+    input: PlanInput<'_>,
+    node: &PlanNode,
+    runs: Option<&PlanRunContext>,
+) -> Option<String> {
     let plan = input.wire();
     if !plan.weighed() || input.step_share(node).is_some() {
         return None;
@@ -58,17 +73,32 @@ pub fn finding_no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QuerySta
 }
 
 pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    finding_no_share_reason_in(PlanInput::Saved(plan), node, runs)
+    finding_no_share_reason_for(PlanInput::Saved(plan), node, runs)
 }
 
 /// Explain a finding's missing share using the admitted plan and any capture-matched run context.
+///
+/// ```compile_fail,E0308
+/// # fn example(plan: &culprit_core::Plan) {
+/// use culprit_plans::{export::finding_no_share_reason_in, insights::PlanInput};
+/// finding_no_share_reason_in(PlanInput::Saved(plan), &plan.root, None);
+/// # }
+/// ```
 pub fn finding_no_share_reason_in(
+    view: PlanView<'_>,
+    node: &PlanNode,
+    runs: Option<&PlanRunContext>,
+) -> Option<String> {
+    finding_no_share_reason_for(PlanInput::Resolved(view), node, runs)
+}
+
+pub(crate) fn finding_no_share_reason_for(
     input: PlanInput<'_>,
     node: &PlanNode,
     runs: Option<&PlanRunContext>,
 ) -> Option<String> {
     let plan = input.wire();
-    let why = no_share_reason_in(input, node, runs)?;
+    let why = no_share_reason_for(input, node, runs)?;
     let cheap = input.uncosted_steps().is_empty()
         && !plan.has_guess()
         && !input.does_real_work()
@@ -117,17 +147,28 @@ pub fn shares_note(plan: &Plan, q: Option<&QueryStat>) -> Option<String> {
 }
 
 pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<String> {
-    shares_note_in(PlanInput::Saved(plan), runs)
+    shares_note_for(PlanInput::Saved(plan), runs)
 }
 
 /// Explain why the admitted plan withholds shares of its cost.
-pub fn shares_note_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+///
+/// ```compile_fail,E0308
+/// # fn example(plan: &culprit_core::Plan) {
+/// use culprit_plans::{export::shares_note_in, insights::PlanInput};
+/// shares_note_in(PlanInput::Saved(plan), None);
+/// # }
+/// ```
+pub fn shares_note_in(view: PlanView<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+    shares_note_for(PlanInput::Resolved(view), runs)
+}
+
+pub(crate) fn shares_note_for(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
     let plan = input.wire();
     if !plan.weighed() {
         return None;
     }
     if !input.uncosted_steps().is_empty() {
-        return no_share_reason_in(input, &plan.root, runs);
+        return no_share_reason_for(input, &plan.root, runs);
     }
     if !input.does_real_work() {
         return Some(cheap_plan_reason(input, runs));

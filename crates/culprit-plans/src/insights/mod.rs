@@ -711,11 +711,22 @@ impl Draft {
 /// and costs every step doing work), and none of the insight's steps has a cost that rests on a guess
 /// ([`Plan::guess`]). The same rule as [`Plan::step_share`], and the one the insight's own text follows.
 pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
-    stated_share_in(PlanInput::Saved(plan), insight)
+    stated_share_for(PlanInput::Saved(plan), insight)
 }
 
 /// The share the admitted plan can state for this insight, excluding fixed weights and guessed costs.
-pub fn stated_share_in(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
+///
+/// ```compile_fail,E0308
+/// # fn example(plan: &culprit_core::Plan, insight: &culprit_core::PlanInsight) {
+/// use culprit_plans::insights::{PlanInput, stated_share_in};
+/// stated_share_in(PlanInput::Saved(plan), insight);
+/// # }
+/// ```
+pub fn stated_share_in(view: culprit_core::engines::PlanView<'_>, insight: &PlanInsight) -> Option<f64> {
+    stated_share_for(PlanInput::Resolved(view), insight)
+}
+
+pub(crate) fn stated_share_for(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
     let guessed = input.wire().guesses();
     let rests_on_guess = insight.nodes.iter().any(|id| guessed.iter().any(|(g, _)| g == id));
     (!insight.fixed_weight && input.states_shares() && !rests_on_guess).then_some(insight.impact)
@@ -827,7 +838,7 @@ pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
 
 #[cfg(feature = "telemetry")]
 pub fn runs_cheaply_in(input: PlanInput<'_>, q: &culprit_core::QueryStat) -> bool {
-    let runs = PlanRunContext::for_input(input, q);
+    let runs = PlanRunContext::for_plan_input(input, q);
     cheap_plan_runs_in(input, Some(&runs)) == CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
 }

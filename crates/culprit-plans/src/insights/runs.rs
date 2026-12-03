@@ -27,10 +27,21 @@ impl PlanRunContext {
     }
 
     /// Project the qualifying query's counters using the admitted plan's read unit.
-    pub fn for_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
+    ///
+    /// ```compile_fail,E0308
+    /// # fn example(plan: &culprit_core::Plan, query: &culprit_core::QueryStat) {
+    /// use culprit_plans::insights::{PlanInput, PlanRunContext};
+    /// PlanRunContext::for_input(PlanInput::Saved(plan), query);
+    /// # }
+    /// ```
+    pub fn for_input(view: culprit_core::engines::PlanView<'_>, query: &QueryStat) -> Self {
+        Self::from_query_with_read_unit(query, view.policy().read_unit())
+    }
+
+    pub(crate) fn for_plan_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
         match input {
             super::PlanInput::Saved(plan) => Self::from_query(plan, query),
-            super::PlanInput::Resolved(view) => Self::from_query_with_read_unit(query, view.policy().read_unit()),
+            super::PlanInput::Resolved(view) => Self::for_input(view, query),
         }
     }
 

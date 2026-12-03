@@ -109,11 +109,11 @@ impl Out {
         }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
-            && let Some(note) = culprit_plans::export::shares_note_in(input, None)
+            && let Some(note) = culprit_plans::export::shares_note_in(view, None)
         {
             println!("{}", self.paint(DIM, &format!("   —  {note}")));
         }
-        self.plan_insights(&found, input);
+        self.plan_insights(&found, view);
         if let Some(schema) = culprit_plans::view::plan_type_schema_in(view) {
             println!("\n{}", self.paint(BOLD, &schema.title));
             println!("{}", schema.summary);
@@ -124,7 +124,7 @@ impl Out {
     }
 
     /// Insights under the tree: what's wrong, how to fix it, how to check, most important first.
-    fn plan_insights(&self, found: &culprit_plans::insights::PlanInsights, input: PlanInput<'_>) {
+    fn plan_insights(&self, found: &culprit_plans::insights::PlanInsights, view: culprit_core::engines::PlanView<'_>) {
         println!();
         if found.items.is_empty() {
             println!("{}", self.paint(BOLD, &t!("cli.plan.no_problems")));
@@ -140,7 +140,7 @@ impl Out {
             let operator = t!("cli.plan.operator", id = i.nodes.first().copied().unwrap_or(0).to_string());
             // A share of the work only where the plan states one (`insights::stated_share`): not a rule's own weight,
             // nor on a plan without costs, a cheap plan or a step whose cost rests on a guess.
-            let share = match insights::stated_share_in(input, i) {
+            let share = match insights::stated_share_in(view, i) {
                 Some(share) => format!("{} · ", t!("cli.plan.share_of_work", share = format::percent(share))),
                 None => String::new(),
             };
