@@ -72,6 +72,8 @@ pub struct ConnectionSecuritySpec {
     pub mode_aliases: Vec<String>,
     pub ca_option: String,
     pub ca_aliases: Vec<String>,
+    /// A configured CA supplies the connector's entire trust set.
+    pub ca_is_exclusive: bool,
     pub trust_certificate_option: Option<String>,
     pub hostname_option: Option<String>,
 }

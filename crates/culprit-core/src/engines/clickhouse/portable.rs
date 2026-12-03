@@ -138,6 +138,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
         mode_aliases: &["sslmode"],
         ca_option: "sslrootcert",
         ca_aliases: &["sslrootcert", "sslca"],
+        ca_is_exclusive: true,
         trust_certificate_option: None,
         hostname_option: None,
     }),

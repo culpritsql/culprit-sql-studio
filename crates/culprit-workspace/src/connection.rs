@@ -571,12 +571,14 @@ impl Connections<'_> {
 
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
     fn materialize_certificates(&self, spec: &mut ConnectionSpec) -> Result<()> {
+        let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else {
+            return Ok(());
+        };
         let keys: Vec<String> = spec
             .options
             .iter()
             .filter(|(k, v)| {
-                matches!(k.to_ascii_lowercase().as_str(), "sslrootcert" | "ssl-ca" | "trustservercertificateca")
-                    && v.as_str() == aws::RDS_CA
+                v.as_str() == aws::RDS_CA && security.ca_aliases.iter().any(|alias| alias.eq_ignore_ascii_case(k))
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -1109,6 +1111,55 @@ mod tests {
 
     use super::*;
     use crate::Workspace;
+
+    #[cfg(feature = "auth-aws")]
+    #[tokio::test]
+    async fn omitted_security_probe_materializes_the_mysql_ca_alias_only_in_the_draft() {
+        use culprit_core::ProviderReadKind;
+        use std::{path::Path, sync::Arc};
+
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+            Engine::Mysql,
+            ProviderRegistration::new(
+                Arc::new(|spec, _| {
+                    let ca = Path::new(spec.option("SSL_CA").unwrap());
+                    assert!(ca.is_absolute(), "{ca:?}");
+                    assert!(std::fs::read_to_string(ca).unwrap().contains("BEGIN CERTIFICATE"));
+                    assert_eq!(spec.option("region"), Some("rds"));
+                    Err(Error::new(ErrorCode::ConnectionFailed, "probe reached the fixture"))
+                }),
+                crate::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        ws.add_connection(NewConnection {
+            name: "saved".into(),
+            input: "mysql://reader@orders.example/orders?sslmode=VERIFY_IDENTITY".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        ws.store
+            .update("saved", |stored| {
+                stored.options.insert("SSL_CA".into(), "rds".into());
+                stored.options.insert("region".into(), "rds".into());
+            })
+            .unwrap();
+        let config = ws.paths().connections_file();
+        let before = std::fs::read(&config).unwrap();
+        let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+        let result = ws
+            .test_connection_settings(
+                "saved",
+                &ConnectionSettings { environment: Environment::Staging, security: None },
+                owner.operation().unwrap(),
+            )
+            .await;
+        let error = owner.finish_call(result).into_result().unwrap_err();
+        assert_eq!(error.message, "probe reached the fixture");
+        assert_eq!(std::fs::read(config).unwrap(), before);
+    }
 
     #[test]
     fn ssh_loopback_defaults_are_remote_and_never_inferred_from_passwords() {

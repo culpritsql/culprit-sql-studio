@@ -137,6 +137,7 @@
       "ca_aliases": [
         "trustServerCertificateCA"
       ],
+      "ca_is_exclusive": false,
       "trust_certificate_option": "trustServerCertificate",
       "hostname_option": "hostNameInCertificate"
     },
@@ -321,6 +322,7 @@
       "ca_aliases": [
         "sslrootcert"
       ],
+      "ca_is_exclusive": true,
       "trust_certificate_option": null,
       "hostname_option": null
     },
@@ -503,6 +505,7 @@
       "ca_aliases": [
         "sslrootcert"
       ],
+      "ca_is_exclusive": true,
       "trust_certificate_option": null,
       "hostname_option": null
     },
@@ -700,6 +703,7 @@
         "ssl-ca",
         "ssl_ca"
       ],
+      "ca_is_exclusive": true,
       "trust_certificate_option": null,
       "hostname_option": null
     },
@@ -981,6 +985,7 @@
         "sslrootcert",
         "sslca"
       ],
+      "ca_is_exclusive": true,
       "trust_certificate_option": null,
       "hostname_option": null
     },

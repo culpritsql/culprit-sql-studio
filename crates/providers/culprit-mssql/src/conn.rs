@@ -84,23 +84,7 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
     config.handshake_timeout(Some(HANDSHAKE_TIMEOUT));
     config.command_timeout(Some(COMMAND_TIMEOUT));
     config.authentication(auth_method(spec)?);
-    let entra = spec.auth == AuthKind::Entra;
-    let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
-    if entra && trust_any_certificate {
-        return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
-            .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
-    }
-    let level = encryption_level(spec);
-    config.encryption(if entra && level == EncryptionLevel::Off { EncryptionLevel::Required } else { level });
-    if trust_any_certificate {
-        config.trust_cert();
-    }
-    if let Some(path) = spec.option("trustServerCertificateCA").filter(|p| !p.is_empty()) {
-        config.trust_cert_ca(path);
-    }
-    if let Some(name) = spec.option("hostNameInCertificate") {
-        config.hostname_in_certificate(name);
-    }
+    configure_tls(&mut config, spec)?;
     if spec.option("applicationIntent").is_some_and(|v| v.eq_ignore_ascii_case("readonly")) {
         config.readonly(true);
     }
@@ -137,14 +121,44 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
     }
 }
 
-fn encryption_level(spec: &ConnectionSpec) -> EncryptionLevel {
+fn configure_tls(config: &mut Config, spec: &ConnectionSpec) -> Result<EncryptionLevel> {
+    let (level, trust_any_certificate) = encryption_policy(spec)?;
+    config.encryption(level);
+    if trust_any_certificate {
+        config.trust_cert();
+    }
+    if let Some(path) = spec.option("trustServerCertificateCA").filter(|p| !p.is_empty()) {
+        config.trust_cert_ca(path);
+    }
+    if let Some(name) = spec.option("hostNameInCertificate") {
+        config.hostname_in_certificate(name);
+    }
+    Ok(level)
+}
+
+fn encryption_policy(spec: &ConnectionSpec) -> Result<(EncryptionLevel, bool)> {
+    let entra = spec.auth == AuthKind::Entra;
+    let trust_any_certificate = spec.flag("trustServerCertificate").unwrap_or(false);
+    if entra && trust_any_certificate {
+        return Err(Error::invalid(t!("provider.mssql.connect.entra_certificate"))
+            .with_hint(t!("provider.mssql.connect.entra_certificate.hint")));
+    }
     let security = Engine::Mssql.spec().connection_security().expect("SQL Server has network security settings");
     let value = spec.option("encrypt").unwrap_or(&security.default_mode);
-    match value.trim().to_ascii_lowercase().as_str() {
+    let level = match value.trim().to_ascii_lowercase().as_str() {
         "strict" => EncryptionLevel::Strict,
-        "false" | "no" | "0" | "optional" => EncryptionLevel::Off,
+        "false" | "no" | "0" | "optional" if !entra => EncryptionLevel::Off,
         _ => EncryptionLevel::Required,
-    }
+    };
+    Ok((level, trust_any_certificate))
+}
+
+#[cfg(test)]
+fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool> {
+    let mut config = Config::new();
+    configure_tls(&mut config, spec)?;
+    // Tiberius exposes TrustConfig through its curated Debug representation.
+    Ok(format!("{config:?}").contains("trust: TrustConfig { source: Native, extra_cas: [File("))
 }
 
 /// Azure SQL gateways redirect to worker hosts in the same domain; a redirect that leaves it would carry the login (password or
@@ -599,13 +613,25 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_ca_extends_the_system_roots_on_sql_server() {
+        let path = "fixture-ca.pem";
+        for mode in ["false", "true", "strict"] {
+            let mut input = spec();
+            input.options.insert("encrypt".into(), mode.into());
+            assert!(!configured_ca_extends_system_roots(&input).unwrap());
+            input.options.insert("trustServerCertificateCA".into(), path.into());
+            assert!(configured_ca_extends_system_roots(&input).unwrap(), "{mode}");
+        }
+    }
+
+    #[test]
     fn encryption_defaults_to_required() {
-        assert!(matches!(encryption_level(&spec()), EncryptionLevel::Required));
+        assert!(matches!(configure_tls(&mut Config::new(), &spec()).unwrap(), EncryptionLevel::Required));
         let mut s = spec();
         s.options.insert("Encrypt".into(), "false".into());
-        assert!(matches!(encryption_level(&s), EncryptionLevel::Off));
+        assert!(matches!(configure_tls(&mut Config::new(), &s).unwrap(), EncryptionLevel::Off));
         s.options.insert("Encrypt".into(), "strict".into());
-        assert!(matches!(encryption_level(&s), EncryptionLevel::Strict));
+        assert!(matches!(configure_tls(&mut Config::new(), &s).unwrap(), EncryptionLevel::Strict));
     }
 
     #[test]

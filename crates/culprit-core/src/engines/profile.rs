@@ -319,6 +319,7 @@ pub struct TlsValues {
     pub mode_aliases: &'static [&'static str],
     pub ca_option: &'static str,
     pub ca_aliases: &'static [&'static str],
+    pub ca_is_exclusive: bool,
     pub trust_certificate_option: Option<&'static str>,
     pub hostname_option: Option<&'static str>,
 }
@@ -333,6 +334,7 @@ impl TlsValues {
             mode_aliases: self.mode_aliases.iter().map(|value| (*value).to_owned()).collect(),
             ca_option: self.ca_option.to_owned(),
             ca_aliases: self.ca_aliases.iter().map(|value| (*value).to_owned()).collect(),
+            ca_is_exclusive: self.ca_is_exclusive,
             trust_certificate_option: self.trust_certificate_option.map(str::to_owned),
             hostname_option: self.hostname_option.map(str::to_owned),
         }

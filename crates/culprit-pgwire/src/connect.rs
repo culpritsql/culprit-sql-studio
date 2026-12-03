@@ -301,8 +301,7 @@ pub fn session_setup(limits: SessionLimits) -> String {
     setup.iter().map(|statement| crate::rows::tagged(statement)).collect::<Vec<_>>().join("; ")
 }
 
-fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&str>)> {
     // Entra and IAM tokens are bearer credentials: never send them over unverified TLS.
     let security =
         culprit_core::Engine::Postgres.spec().connection_security().expect("PostgreSQL has network security settings");
@@ -326,6 +325,12 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
                 .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint")));
         }
     };
+    Ok((ssl_mode, verification, root_cert))
+}
+
+fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let (ssl_mode, verification, root_cert) = tls_policy(spec)?;
     let builder =
         ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| {
             Error::database(ErrorCode::Internal, DatabaseFailure::Other, None)
@@ -352,15 +357,18 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
     Ok((ssl_mode, MakeRustlsConnect::new(config)))
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Verification {
     None,
     Chain,
     Full,
 }
 
-fn roots(extra_pem: Option<&str>) -> Result<RootCertStore> {
-    let mut store = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let Some(path) = extra_pem else { return Ok(store) };
+fn roots(configured_pem: Option<&str>) -> Result<RootCertStore> {
+    let Some(path) = configured_pem else {
+        return Ok(RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()));
+    };
+    let mut store = RootCertStore::empty();
     let certs = CertificateDer::pem_file_iter(path).map_err(|e| {
         Error::database(ErrorCode::InvalidInput, DatabaseFailure::Other, None)
             .with_message(message!("provider.postgres.connect.unreadable_root_cert", path = path))
@@ -374,6 +382,9 @@ fn roots(extra_pem: Option<&str>) -> Result<RootCertStore> {
     for cert in certs {
         let cert = cert.map_err(|e| invalid(e.to_string()))?;
         store.add(cert).map_err(|e| invalid(e.to_string()))?;
+    }
+    if store.is_empty() {
+        return Err(invalid("no certificates found".into()));
     }
     Ok(store)
 }
@@ -601,8 +612,21 @@ pub fn sql_state(error: &tokio_postgres::Error) -> Option<&str> {
 }
 
 #[cfg(test)]
+mod trust_anchor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_configured_system_selector_keeps_bundled_verification() {
+        let spec = ConnectionSpec {
+            host: "db.example".into(),
+            options: [("sslmode".into(), "verify-full".into()), ("sslrootcert".into(), "system".into())].into(),
+            ..Default::default()
+        };
+        assert_eq!(tls_policy(&spec).unwrap(), (SslMode::Require, Verification::Full, None));
+    }
 
     #[test]
     fn ambiguous_sqlstates_keep_the_neutral_class() {
@@ -657,6 +681,21 @@ mod tests {
         assert!(matches!(tls_for(&spec(Some("require"))).unwrap().0, SslMode::Require));
         assert!(matches!(tls_for(&spec(Some("verify-full"))).unwrap().0, SslMode::Require));
         assert!(tls_for(&spec(Some("bogus"))).is_err());
+    }
+
+    #[test]
+    fn canonical_wire_modes_choose_the_expected_verification() {
+        for (value, check) in [
+            ("disable", (SslMode::Disable, Verification::None)),
+            ("prefer", (SslMode::Prefer, Verification::None)),
+            ("require", (SslMode::Require, Verification::None)),
+            ("verify-ca", (SslMode::Require, Verification::Chain)),
+            ("verify-full", (SslMode::Require, Verification::Full)),
+        ] {
+            let (mode, verification, _) = tls_policy(&spec(Some(value))).unwrap();
+            assert_eq!(mode, check.0);
+            assert_eq!(verification, check.1);
+        }
     }
 
     #[test]

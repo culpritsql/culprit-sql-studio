@@ -250,7 +250,7 @@ impl Connector {
     }
     fn ssl_opts(&self, tls: Tls) -> Option<SslOpts> {
         let roots = |opts: SslOpts| match &self.root_cert {
-            Some(path) => opts.with_root_certs(vec![path.clone().into()]),
+            Some(path) => opts.with_root_certs(vec![path.clone().into()]).with_disable_built_in_roots(true),
             None => opts,
         };
         match tls {
@@ -558,6 +558,28 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_ca_excludes_bundled_roots_in_mysql_tls_options() {
+        let mut input = spec();
+        let normal = Connector::new(&input).unwrap();
+        let defaults = normal.ssl_opts(Tls::VerifyIdentity).unwrap();
+        assert!(!defaults.disable_built_in_roots());
+        assert!(defaults.root_certs().is_empty());
+
+        input.options.insert("ssl-ca".into(), "fixture-ca.pem".into());
+        let configured = Connector::new(&input).unwrap();
+        for mode in [Tls::VerifyCa, Tls::VerifyIdentity] {
+            let options = configured.ssl_opts(mode).unwrap();
+            assert!(options.disable_built_in_roots(), "{mode:?}");
+            assert_eq!(options.root_certs(), &[PathBuf::from("fixture-ca.pem").into()]);
+        }
+        for mode in [Tls::Preferred, Tls::Required] {
+            let options = configured.ssl_opts(mode).unwrap();
+            assert!(!options.disable_built_in_roots(), "{mode:?}");
+            assert!(options.root_certs().is_empty());
+        }
+    }
 
     #[test]
     fn server_error_fields_cannot_copy_a_statement_value_into_public_diagnostics() {

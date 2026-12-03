@@ -223,6 +223,30 @@ struct Rows<T> {
     data: Vec<T>,
 }
 
+#[cfg(test)]
+#[test]
+fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
+    use ureq::tls::RootCerts;
+
+    let mut spec = ConnectionSpec { host: "db.example".into(), engine: Some(Engine::Clickhouse), ..Default::default() };
+    let default = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
+    assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
+
+    let path =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+    spec.options.insert("sslrootcert".into(), path.into());
+    let configured = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
+    let RootCerts::Specific(certs) = configured.endpoint.agent.config().tls_config().root_certs() else {
+        panic!("a configured CA must select specific roots");
+    };
+    let expected = load_ca_certificates(std::path::Path::new(path)).unwrap();
+    assert!(!expected.is_empty());
+    assert_eq!(
+        certs.iter().map(|cert| cert.der()).collect::<Vec<_>>(),
+        expected.iter().map(|cert| cert.der()).collect::<Vec<_>>()
+    );
+}
+
 fn authority(host: &str) -> Option<String> {
     let unwrapped = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
     if let Ok(ip) = unwrapped.parse::<Ipv6Addr>() {

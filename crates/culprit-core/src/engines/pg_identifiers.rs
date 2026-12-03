@@ -346,6 +346,7 @@ pub(super) mod family {
         mode_aliases: &["sslmode"],
         ca_option: "sslrootcert",
         ca_aliases: &["sslrootcert"],
+        ca_is_exclusive: true,
         trust_certificate_option: None,
         hostname_option: None,
     };
