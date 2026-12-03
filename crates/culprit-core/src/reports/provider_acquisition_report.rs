@@ -82,6 +82,7 @@ pub struct ObservedProbeAttempt {
 #[derive(Serialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ObservedScanAttempt {
     Complete { report: Box<crate::Report> },
     Failed { error: Error, acquisition: ProviderAcquisitionReport },

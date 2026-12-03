@@ -7,6 +7,7 @@ use crate::model::{Engine, Environment};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Drift {
     pub a: DriftSide,
     pub b: DriftSide,
@@ -18,6 +19,7 @@ pub struct Drift {
 /// One of the compared databases, as of its scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DriftSide {
     pub connection: String,
     pub environment: Environment,
@@ -51,6 +53,7 @@ pub fn server_label(product: &str, version: &str) -> String {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DriftKind {
     Index,
     Table,
@@ -62,6 +65,7 @@ pub enum DriftKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DriftPresence {
     OnlyA,
     OnlyB,
@@ -72,6 +76,7 @@ pub enum DriftPresence {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DriftItem {
     pub kind: DriftKind,
     pub presence: DriftPresence,

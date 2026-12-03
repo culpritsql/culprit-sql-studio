@@ -98,6 +98,7 @@ impl EventsRequest {
 /// What changed around a connection over a period.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct EventLog {
     pub connection: String,
     pub start: String,

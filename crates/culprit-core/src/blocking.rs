@@ -40,6 +40,7 @@ pub struct LockWait {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum HeadKind {
     /// Holds a transaction open and sends nothing: the classic cause.
     IdleInTransaction,
@@ -54,6 +55,7 @@ pub enum HeadKind {
 /// One blocked session (or the head) and who waits behind it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BlockNode {
     /// Stable graph identity for algorithms and consumer keys. `session` is display data and is not unique across
     /// unresolved/known generations or session/transaction owner roles in one retained frame.
@@ -76,6 +78,7 @@ pub struct BlockNode {
 /// Everyone waiting, directly or through others, on one head blocker.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BlockingChain {
     pub head: String,
     pub head_kind: HeadKind,
@@ -99,6 +102,7 @@ pub struct BlockingChain {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Blocking {
     /// Biggest chain first.
     pub chains: Vec<BlockingChain>,

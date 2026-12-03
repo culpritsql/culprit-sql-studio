@@ -5,6 +5,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitScope {
     /// The scan's window (Query Store intervals).
     Window,

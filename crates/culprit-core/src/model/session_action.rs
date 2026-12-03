@@ -6,6 +6,7 @@ use crate::telemetry::{ActivityKey, NativeIdentity, NativeReadContext};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionActionTarget {
     pub context: NativeReadContext,
     pub activity: ActivityKey,
@@ -60,6 +61,7 @@ impl SessionActionTarget {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionActionRoute {
     pub connection: String,
     pub revision: String,
@@ -148,6 +150,7 @@ impl LiveState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SessionActionOutcome {
     SignalSent,
 }

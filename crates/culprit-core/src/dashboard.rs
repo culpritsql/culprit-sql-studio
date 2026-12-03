@@ -10,6 +10,7 @@ use crate::model::{Engine, Environment};
 /// One database at a glance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Dashboard {
     pub connection: String,
     pub engine: Engine,
@@ -38,6 +39,7 @@ impl Dashboard {
 /// A live refresh of an existing dashboard. The scan's identity, window and other tiles stay together.
 #[derive(Serialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DashboardLive {
     pub dashboard: Dashboard,
     pub live: Option<crate::LiveState>,
@@ -47,6 +49,7 @@ pub struct DashboardLive {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TileKey {
     /// Database time across the window, its trend and the plan changes in it.
     DbTime,
@@ -104,6 +107,7 @@ impl TileKey {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TileStatus {
     Good,
     Info,
@@ -114,6 +118,7 @@ pub enum TileStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Tile {
     pub key: TileKey,
     pub title: String,
@@ -153,6 +158,7 @@ impl Tile {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TileMetric {
     /// Stable key, e.g. `per-day`, `blocked`, `high`.
     pub key: String,
@@ -171,6 +177,7 @@ impl TileMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ItemKind {
     Query,
     Finding,
@@ -189,6 +196,7 @@ pub enum ItemKind {
 /// and `finding_id` say where it leads.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TileItem {
     pub kind: ItemKind,
     pub id: String,

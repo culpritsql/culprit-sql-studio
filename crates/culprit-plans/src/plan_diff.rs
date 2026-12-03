@@ -28,6 +28,7 @@ const MAX_HEADLINES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub enum ChangeKind {
     /// The same table is read a different way (Index Seek → Index Scan, another index).
     Access,
@@ -47,6 +48,7 @@ pub enum ChangeKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct PlanChange {
     pub kind: ChangeKind,
     /// Node id in plan A, when the change involves a node there.
@@ -62,6 +64,7 @@ pub struct PlanChange {
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct NodeMatch {
     pub a: u32,
     pub b: u32,
@@ -71,6 +74,7 @@ pub struct NodeMatch {
 /// Diagrams tint each region alike on both sides, the way SSMS highlights similar operations.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct PlanRegion {
     pub a: Vec<u32>,
     pub b: Vec<u32>,
@@ -81,6 +85,7 @@ pub struct PlanRegion {
 /// `regions` groups identical parts, and `scenarios` explains conditions that may account for structural differences.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct PlanDiff {
     // One to three plain-language sentences, most important first.
     pub headlines: Vec<String>,
@@ -115,6 +120,7 @@ pub struct PlanDiff {
 /// indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct HypotheticalIndexVerification {
     pub baseline: Plan,
     pub hypothetical: Plan,
@@ -1571,5 +1577,29 @@ uses Bitmap Heap Scan on orders"#
         let matched = verify_hypothetical_index(base_idx, hyp_qualified);
         assert!(matched.uses_virtual_index);
         assert_eq!(matched.used_virtual_indexes, vec!["public.\"ix_orders_status\""]);
+    }
+}
+
+#[cfg(test)]
+mod reply_admission_tests {
+    use super::*;
+    use culprit_core::engines::builtin_roster;
+
+    #[test]
+    fn comparison_reply_from_fixture_plans_can_be_walked() {
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/plan-view.sample.json")).unwrap();
+        let first: Plan = serde_json::from_value(fixtures[0]["plan"].clone()).unwrap();
+        let second: Plan = serde_json::from_value(fixtures[1]["plan"].clone()).unwrap();
+        let roster = builtin_roster();
+        let diff = crate::compare_plans_in(
+            PlanView::resolve(&first, &roster).unwrap(),
+            "before",
+            PlanView::resolve(&second, &roster).unwrap(),
+            "after",
+            &CompareContext::default(),
+        );
+
+        assert_eq!(roster.admit_value(&diff), Ok(()));
     }
 }

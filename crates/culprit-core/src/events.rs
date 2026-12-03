@@ -276,6 +276,7 @@ fn clock(iso: &str) -> String {
 /// An event that may explain a query's change, and why.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct EventLink {
     /// The event's id in `Changes::events`.
     pub event: String,

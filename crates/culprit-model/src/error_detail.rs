@@ -7,6 +7,8 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum StatementProblem {
     Lexical(LexError),
     Empty,
@@ -26,6 +28,8 @@ impl StatementProblem {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum LexError {
     /// A quoted string or name never closes: the one lexing error that depends on the server's settings.
     UnclosedQuote,
@@ -61,6 +65,8 @@ impl From<LexError> for Error {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum OutboxProblem {
     Locked,
     Capacity,
@@ -126,6 +132,8 @@ impl CollectionStop {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum DeliveryProblem {
     InvalidContract,
     DestinationChanged,

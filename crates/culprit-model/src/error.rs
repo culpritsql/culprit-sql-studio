@@ -33,6 +33,8 @@ pub enum ErrorCode {
 #[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum ErrorDetail {
     Statement(crate::error_detail::StatementProblem),
     ActualPlanStatisticsUnavailable,
@@ -50,6 +52,8 @@ pub enum ErrorDetail {
 /// Safe diagnostic fields that a caller can explicitly expose on operator surfaces.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub struct ErrorDiagnostic {
     #[serde(default, deserialize_with = "locator::deserialize_reported", skip_serializing_if = "Option::is_none")]
     #[ts(type = "string", optional)]
@@ -99,6 +103,8 @@ macro_rules! locate_error {
 #[derive(Serialize, TS, Clone, Debug, thiserror::Error)]
 #[error("{message}")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub struct Error {
     pub code: ErrorCode,
     pub message: String,
@@ -118,7 +124,8 @@ pub struct Error {
 const _: () = assert!(size_of::<Error>() == 9 * size_of::<usize>());
 
 // Keep diagnostics and presentation data behind Error's two existing pointers.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 struct ErrorLocalization {
     message: Option<Message>,
     hint: Option<Message>,
@@ -131,9 +138,15 @@ impl Clone for ErrorLocalization {
     }
 }
 
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 enum NativeErrorDetail {
     Database(String),
-    Storage { sentence: String, path: Option<PathBuf> },
+    Storage {
+        sentence: String,
+        #[engine_owners(ignore = "diagnostic filesystem path is display data")]
+        path: Option<PathBuf>,
+    },
 }
 
 impl std::fmt::Debug for NativeErrorDetail {

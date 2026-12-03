@@ -36,6 +36,7 @@ pub struct TablePreviewOptions {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TablePreview {
     pub sql: String,
     pub result: ResultSet,

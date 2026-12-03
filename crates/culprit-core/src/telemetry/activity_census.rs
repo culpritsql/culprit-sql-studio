@@ -4,6 +4,8 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct ActivityCensusRead {
     pub source: CollectionDescription,
     pub observations: Vec<ActivityObservation>,
@@ -11,6 +13,10 @@ pub struct ActivityCensusRead {
 }
 
 impl ActivityCensusRead {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.source.target.engine())
+    }
+
     pub fn new(
         source: CollectionDescription,
         observations: Vec<ActivityObservation>,
@@ -33,5 +39,66 @@ impl ActivityCensusRead {
     }
     pub fn is_valid(&self) -> bool {
         self.frame().is_ok()
+    }
+}
+
+#[cfg(test)]
+mod reply_admission_tests {
+    use super::*;
+    use crate::engines::{Roster, ValueAdmissionError};
+
+    fn census(name: &str) -> ActivityCensusRead {
+        let fixtures: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+        serde_json::from_value(fixtures[name]["read"].clone()).unwrap()
+    }
+
+    #[test]
+    fn activity_census_binds_native_context_to_its_source() {
+        let mut postgres = census("postgres-worker");
+        let mssql = census("mars");
+        let roster = Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
+
+        assert_eq!(roster.admit_value(&postgres), Ok(()));
+        assert_eq!(roster.admit_value(&mssql), Ok(()));
+        let mssql_native = mssql.observations[0].session_context.as_ref().unwrap().native.clone().unwrap();
+        postgres.observations[0].session_context.as_mut().unwrap().native = Some(mssql_native);
+        assert_eq!(roster.admit_value(&postgres), Err(ValueAdmissionError::InvalidValue));
+    }
+
+    #[test]
+    fn yugabyte_activity_supplies_the_owner_of_its_postgres_format() {
+        let mut read = census("postgres-worker");
+        let CollectionTarget::Database(target) = &mut read.source.target else {
+            panic!("expected a database-scoped fixture");
+        };
+        target.engine = crate::Engine::Yugabyte;
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut read.source.partition else {
+            panic!("expected an instance-owned fixture");
+        };
+        member.engine = target.engine;
+        let roster = Roster::new([crate::Engine::Yugabyte]).unwrap();
+        assert_eq!(roster.admit_value(&read), Ok(()));
+    }
+
+    #[test]
+    fn progress_admission_reaches_the_independent_session_context() {
+        let postgres = census("postgres-worker");
+        let roster = Roster::new([crate::Engine::Mssql]).unwrap();
+        let mut progress = crate::QueryProgress::unobserved("51", crate::Engine::Mssql, String::new());
+        assert_eq!(roster.admit_value(&progress), Ok(()));
+
+        let context = NativeReadContext::from_activity(&postgres.source).unwrap();
+        progress.session_context = Some(Box::new(crate::actual::SessionProgressContext {
+            source: "fixture".into(),
+            observed_at: context.observed_until.clone(),
+            context,
+            session: "51".into(),
+            database: "db".into(),
+        }));
+        assert_eq!(
+            roster.admit_value(&progress),
+            Err(ValueAdmissionError::Refused(roster.resolve(&crate::Engine::Postgres).unwrap_err()))
+        );
     }
 }

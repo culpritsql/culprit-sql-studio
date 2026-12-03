@@ -756,6 +756,7 @@ mod telemetry_model {
     /// Measurements for this active request, as observed at the instant of the poll.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct SessionResourceUsage {
         pub memory_bytes: u64,
         pub read_bytes: u64,
@@ -764,6 +765,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Session {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -812,6 +814,7 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum SessionStatementContext {
         CurrentRequest,
         PriorSessionBatch,
@@ -819,6 +822,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct LiveState {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -855,8 +859,10 @@ pub use telemetry_model::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ResultSet {
     pub columns: Vec<String>,
+    #[engine_owners(ignore = "opaque query result cells supply no engine authority")]
     pub rows: Vec<Vec<serde_json::Value>>,
     pub truncated: bool,
     pub elapsed_ms: f64,

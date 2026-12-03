@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusField {
     pub key: String,
     pub label: String,
@@ -13,6 +14,7 @@ pub struct SessionCensusField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusEntry {
     pub activity: ActivityKey,
     pub reference: Option<DiagnosticEvidenceRef>,
@@ -25,6 +27,7 @@ pub struct SessionCensusEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusReport {
     pub context: NativeReadContext,
     pub observed_at: String,
@@ -52,6 +55,7 @@ pub struct SessionCensusReport {
 /// Exact labels from one native session population. Equality is grouping, never authenticated application ownership.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionClientGroupKey {
     pub database: SessionClientDatabase,
     pub host: Option<String>,
@@ -61,6 +65,7 @@ pub struct SessionClientGroupKey {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusClientGroup {
     pub key: SessionClientGroupKey,
     pub observed_sessions: u32,
@@ -71,6 +76,7 @@ pub struct SessionCensusClientGroup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusClientGroups {
     pub title: String,
     pub summary: String,
@@ -86,6 +92,7 @@ pub struct SessionCensusClientGroups {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SessionClientDatabase {
     CurrentSession { native_id: String, name: Option<String> },
     Backend { native_id: String, name: Option<String> },
@@ -110,6 +117,7 @@ impl SessionClientDatabase {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecentClientPopulationCoverage {
     CompleteOriginalCensus,
     PartialOriginalCensus,
@@ -121,6 +129,7 @@ pub enum RecentClientPopulationCoverage {
 /// A named filter of this same original census. Selected sessions keep their lifetime totals and native clocks.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionCensusRecentClients {
     pub window_ms: u32,
     pub reported_label_policy: String,

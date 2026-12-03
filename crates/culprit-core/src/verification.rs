@@ -10,6 +10,7 @@ use crate::{format, t};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum VerifyStatus {
     /// In the earlier scan, gone from the new one, and the check ran.
     Fixed,
@@ -23,6 +24,7 @@ pub enum VerifyStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct VerifiedFinding {
     pub id: String,
     pub title: String,
@@ -37,6 +39,7 @@ pub struct VerifiedFinding {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Verification {
     pub connection: String,
     /// Exact saved inputs, when they have report IDs. Clients must not substitute a newer cache entry.

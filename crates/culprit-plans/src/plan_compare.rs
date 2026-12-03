@@ -97,6 +97,7 @@ const MAX_ESTIMATES: usize = 3;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub enum ScenarioKind {
     /// The plans are for different statement text.
     Statement,
@@ -121,6 +122,7 @@ pub enum ScenarioKind {
 /// One condition that differs between the plans, with what it does to the plan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(culprit_core::EngineOwners)]
 pub struct Scenario {
     pub kind: ScenarioKind,
     pub title: String,

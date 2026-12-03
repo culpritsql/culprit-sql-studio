@@ -16,6 +16,7 @@ pub fn session_number(session: &str) -> crate::error::Result<u64> {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SessionAction {
     /// Stop the statement the session is running; the session stays connected.
     Cancel,

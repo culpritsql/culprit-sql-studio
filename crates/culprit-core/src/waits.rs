@@ -84,6 +84,7 @@ pub use scopes::{SignalScope, WaitScope};
 /// One query's part in a wait category.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitQuery {
     pub id: String,
     /// The statement on one line, shortened.
@@ -101,6 +102,7 @@ pub struct WaitQuery {
 /// a historical counter does not identify a current named component or a current application incident.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitMechanismSummary {
     pub mechanism: crate::telemetry::WaitMechanism,
     pub label: String,
@@ -111,6 +113,7 @@ pub struct WaitMechanismSummary {
 /// One category of waiting, explained in plain words.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitCategory {
     pub mechanisms: Vec<WaitMechanismSummary>,
     /// Stable analytical key from [`WaitClass::key`].
@@ -135,6 +138,7 @@ pub struct WaitCategory {
 /// millisecond total; their weights must not be interpreted as query elapsed time or CPU utilization.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitsReport {
     pub engine: Engine,
     pub scope: WaitScope,
@@ -195,6 +199,7 @@ pub struct ActivityEvent {
 /// Sample shares, never shares of a statement's elapsed time. Queries may span several concurrent native components.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityReport {
     pub period: ActivityPeriod,
     pub categories: Vec<ActivityCategory>,
@@ -202,6 +207,7 @@ pub struct ActivityReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityCategory {
     pub key: String,
     pub label: String,
@@ -214,6 +220,7 @@ pub struct ActivityCategory {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityQuery {
     pub id: String,
     pub text: Option<String>,
@@ -225,6 +232,7 @@ pub struct ActivityQuery {
 /// A short "right now" sample: the difference between two readings, or sessions sampled every second.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitSample {
     pub engine: Engine,
     pub taken_at: String,

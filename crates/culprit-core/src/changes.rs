@@ -144,6 +144,7 @@ mod telemetry_changes {
     /// What ran in one period: execution-weighted, so the average is the average run, not the average interval.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct PeriodStats {
         pub executions: f64,
         pub total_ms: f64,
@@ -236,6 +237,7 @@ mod telemetry_changes {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum ChangeStatus {
         Regressed,
         New,
@@ -263,6 +265,7 @@ mod telemetry_changes {
     /// The plan a query used most changed between the periods.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct PlanSwitch {
         pub from: String,
         pub to: String,
@@ -276,6 +279,7 @@ mod telemetry_changes {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct QueryChange {
         pub query_id: String,
         pub text: String,
@@ -303,6 +307,7 @@ mod telemetry_changes {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Changes {
         pub connection: String,
         pub engine: Engine,

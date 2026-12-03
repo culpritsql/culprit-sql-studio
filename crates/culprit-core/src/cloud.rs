@@ -24,6 +24,7 @@ mod telemetry_cloud {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CloudPoint {
         /// Start of the period (UTC, ISO 8601).
         pub at: String,
@@ -33,6 +34,7 @@ mod telemetry_cloud {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "lowercase")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum CloudUnit {
         Percent,
         Credits,
@@ -45,6 +47,7 @@ mod telemetry_cloud {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "lowercase")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum CloudLimitKind {
         Capacity,
         Baseline,
@@ -53,6 +56,7 @@ mod telemetry_cloud {
     /// One metric over the period, with the limit it is judged against when there is one.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CloudSeries {
         /// The provider's metric name (`CPUUtilization`, `cpu_percent`).
         pub metric: String,
@@ -106,6 +110,7 @@ mod telemetry_cloud {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum ThrottleKind {
         /// Burstable instance out of CPU credits: held to its baseline (or billed for surplus credits).
         CpuCredits,
@@ -130,6 +135,7 @@ mod telemetry_cloud {
     /// A stretch of time the cloud held the server back.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ThrottleEpisode {
         pub kind: ThrottleKind,
         pub start: String,
@@ -160,6 +166,7 @@ mod telemetry_cloud {
     /// What the cloud measured for a server over a period, and when it held the server back.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CloudSignals {
         pub provider: CloudProvider,
         /// "Amazon RDS for PostgreSQL", "Azure SQL Database".

@@ -7,6 +7,8 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum IoFailure {
     NotFound,
     Permission,
@@ -68,6 +70,8 @@ impl IoFailure {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum StorageCode {
     Os(i32),
     Sqlite(i32),
@@ -116,6 +120,8 @@ fn deserialize_storage_failure<'de, D: Deserializer<'de>>(
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum HttpFailure {
     Authentication,
     Throttled {
@@ -194,6 +200,8 @@ fn retry_delay(value: &str, received_at: DateTime<Utc>) -> Option<u32> {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum DatabaseFailure {
     Permission,
     MissingObject,
@@ -236,6 +244,8 @@ impl DatabaseFailure {
 /// A validated server code. SQLSTATE and numeric codes stay distinct even when a SQLSTATE uses only digits.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(untagged)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum DatabaseCode {
     #[non_exhaustive]
     SqlState(#[serde(with = "sql_state")] [u8; 5]),
@@ -282,6 +292,8 @@ mod sql_state {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum FailureClass {
     #[serde(deserialize_with = "deserialize_storage_failure")]
     Io {

@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CurrentRequestWorkEntry {
     pub observation_key: String,
     pub observed_at: String,
@@ -22,6 +23,7 @@ pub struct CurrentRequestWorkEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CurrentRequestWorkReport {
     pub source: String,
     pub context: NativeReadContext,

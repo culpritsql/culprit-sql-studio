@@ -41,6 +41,7 @@ impl NodeRuntime {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NodeState {
     Pending,
     Running,
@@ -50,6 +51,7 @@ pub enum NodeState {
 /// One operator of a running statement, so far.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NodeProgress {
     pub node_id: u32,
     pub state: NodeState,
@@ -78,6 +80,7 @@ impl NodeProgress {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryProgress {
     pub session: String,
     pub engine: Engine,
@@ -127,6 +130,7 @@ pub struct QueryProgress {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionProgressContext {
     pub source: String,
     pub context: crate::telemetry::NativeReadContext,

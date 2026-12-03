@@ -40,7 +40,7 @@ pub struct ActivitySessionContext {
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_context)]
+#[engine_owners(validate = Self::validate_admission_context)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(PostgresSessionContext),
@@ -198,19 +198,18 @@ impl SessionNativeContext {
         &self,
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
     ) -> crate::OwnerWalkResult {
-        match self {
-            Self::Postgres(_) => visitor.check_context(|id| {
-                matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
-            }),
-            Self::Mssql(_) | Self::Mysql(_) => Ok(()),
-        }
-    }
-
-    fn admission_owner(&self) -> Option<crate::EngineId> {
-        match self {
-            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
-            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::Postgres(_) => None,
+        let fixed = match self {
+            Self::Postgres(_) => {
+                return visitor.check_context(|id| {
+                    matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
+                });
+            }
+            Self::Mssql(_) => crate::engines::admission_ids::MSSQL,
+            Self::Mysql(_) => crate::engines::admission_ids::MYSQL,
+        };
+        match visitor.owner() {
+            Some(_) => visitor.check_context(|id| *id == fixed),
+            None => visitor.claim(&fixed),
         }
     }
 }

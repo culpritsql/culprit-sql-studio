@@ -45,6 +45,7 @@ pub struct PlanCacheUse {
 /// whose shape costs reads or writes. Every item points at the finding that explains it, when there is one.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexAdvice {
     pub connection: String,
     pub engine: Option<Engine>,
@@ -61,6 +62,7 @@ pub struct IndexAdvice {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CandidateSource {
     /// SQL Server's optimizer recorded a missing-index request.
     Optimizer,
@@ -75,6 +77,7 @@ pub enum CandidateSource {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexCandidate {
     pub schema: String,
     pub table: String,
@@ -107,6 +110,7 @@ pub struct IndexCandidate {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AdviceQuery {
     pub id: String,
     pub text: String,
@@ -116,6 +120,7 @@ pub struct AdviceQuery {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MergedRequest {
     pub equality: Vec<String>,
     pub inequality: Vec<String>,
@@ -127,6 +132,7 @@ pub struct MergedRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CleanupKind {
     /// Same keys as another index.
     Duplicate,
@@ -140,6 +146,7 @@ pub enum CleanupKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexCleanup {
     pub kind: CleanupKind,
     pub schema: String,
@@ -161,6 +168,7 @@ pub struct IndexCleanup {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TableAdviceKind {
     /// Read in full over and over, with no index on what the queries filter by.
     ScanHeavy,
@@ -172,6 +180,7 @@ pub enum TableAdviceKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableAdvice {
     pub kind: TableAdviceKind,
     pub schema: String,

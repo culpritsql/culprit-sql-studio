@@ -56,10 +56,12 @@ const MAX_LOCATOR_BYTES: usize = 128;
 const UNKNOWN: &str = "unknown";
 
 /// A rule locator constructed by the source macro or validated at the fleet wire boundary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub struct RuleLocator(Spelling);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 enum Spelling {
     Code(&'static str),
     Reported(Box<str>),
