@@ -727,8 +727,11 @@ mod tests {
         let mut specification = spec(None);
         assert!(Connector::new_in(ResolvedConnection::open(&specification, postgres).unwrap()).is_ok());
         specification.engine = None;
-        let missing = ResolvedConnection::open(&specification, postgres).err().unwrap();
-        assert_eq!(missing.message, t!("collection.invalid_source"));
+        for owner in [postgres, yugabyte] {
+            let missing = ResolvedConnection::open(&specification, owner).err().unwrap();
+            assert_eq!(missing.code, ErrorCode::InvalidInput);
+            assert_eq!(missing.message, t!("collection.invalid_source"));
+        }
         specification.engine = Some(Engine::Yugabyte);
         let foreign = ResolvedConnection::open(&specification, postgres).err().unwrap();
         assert_eq!(foreign.message, t!("collection.invalid_source"));

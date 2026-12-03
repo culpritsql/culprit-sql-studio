@@ -393,29 +393,31 @@ mod tests {
 
     #[test]
     fn extension_sql_uses_the_connectors_wire_dialect() {
-        let roster = culprit_core::builtin_roster();
-        let spec = ConnectionSpec { engine: Some(Engine::Mysql), host: "offline.invalid".into(), ..Default::default() };
-        let executor = SqlExecutor::new(&spec).unwrap();
+        let roster = culprit_core::Roster::new([Engine::Postgres, Engine::Yugabyte, Engine::Mysql]).unwrap();
+        let make_spec =
+            |engine| ConnectionSpec { engine: Some(engine), host: "offline.invalid".into(), ..Default::default() };
+        let connector = |spec: &ConnectionSpec| {
+            let owner = roster.require(&spec.engine.unwrap()).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
+        };
+        let postgres = make_spec(Engine::Postgres);
+        let executor = SqlExecutor::with_connector(&postgres, connector(&postgres).unwrap());
         assert_eq!(executor.hypopg_statements("public").0, "SELECT public.hypopg_reset()");
         assert_eq!(
             executor.hypopg_statements("system_user").1,
             r#"SELECT * FROM "system_user".hypopg_create_index($1)"#
         );
 
-        let ysql =
-            ConnectionSpec { engine: Some(Engine::Yugabyte), host: "offline.invalid".into(), ..Default::default() };
-        let executor = SqlExecutor::with_connector(
-            &spec,
-            {
-                let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
-                Connector::new_in(culprit_core::ResolvedConnection::open(&ysql, owner).unwrap())
-            }
-            .unwrap(),
-        );
+        let ysql = make_spec(Engine::Yugabyte);
+        let executor = SqlExecutor::with_connector(&ysql, connector(&ysql).unwrap());
         assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
         assert_eq!(
             executor.hypopg_statements("nonconcurrently").1,
             r#"SELECT * FROM "nonconcurrently".hypopg_create_index($1)"#
         );
+
+        let error = connector(&make_spec(Engine::Mysql)).err().unwrap();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     }
 }
