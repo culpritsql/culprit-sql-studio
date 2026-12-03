@@ -552,6 +552,22 @@ Reopening a connection renders its last report from disk immediately; a fresh SQ
 - **TLS settings.** New connections show a Connection security section. TLS options in a pasted string populate the controls; an explicit selection overrides them. For an existing connection, use **Edit connection settings** on its card, including connections imported from other tools or discovered through Azure/AWS. Test uses saved credentials without changing the connection; Save changes persists the policy. PostgreSQL/YugabyteDB and MySQL/MariaDB offer their native TLS modes and a CA certificate; SQL Server offers encryption and certificate-trust settings. Token-based authentication requires verified TLS. SQLite uses a local file and has no TLS setting. For a MariaDB server without TLS, select **Disabled · no encryption**, or use `mariadb://user@host:3306/database?ssl-mode=DISABLED` when adding it. Saved settings also live in that connection's `[connections.<name>.options]` table in `connections.toml`; update its existing TLS key rather than adding a second spelling.
 - Connection metadata (`~/.config/culprit/connections.toml`) and reports (`~/.local/share/culprit/reports/`) are readable by your user only. `CULPRIT_HOME` puts both in one directory.
 
+#### Declarative connection defaults
+
+Each `[connections.<alias>]` row requires `engine`, `host`, and `environment`. A file without a `connections` table declares no connections. An omitted or empty `id` uses the alias converted to a safe report directory component. Give a row an explicit ID if an external editor needs to rename its alias while keeping the same saved identity.
+
+| Field | Default when omitted |
+| --- | --- |
+| `port`, `database`, `user` | Leave the value unspecified for the selected connector. |
+| `auth` | Password authentication. |
+| `password_env`, `password_account` | No password from that source. Culprit writes an account reference after saving a password in the keychain. |
+| `options` | Empty. Connection security uses the applicable defaults. |
+| `ssh` | Direct connection, without a jump host. |
+| `agent` | `stats` access. |
+| `query_log`, `no_query_log` | No explicit log. Automatic log discovery is enabled where supported. |
+
+Culprit may record a `new_connection_reservation` while saving a new connection's password. It is absent when there is no reservation. Route generations and keychain ownership are private workspace state. An explicit `password_saved` field is refused.
+
 ## Building
 
 Requirements: Rust (stable), Bun.

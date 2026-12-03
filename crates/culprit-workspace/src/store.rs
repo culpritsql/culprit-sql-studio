@@ -18,7 +18,7 @@ use password_accounts::PasswordAccounts;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct StoredConnection {
-    /// Immutable connection identity used for report directories and saved-route checks.
+    /// Connection identity for report directories and saved-route checks. Declarative rows can omit it to use the alias.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub id: String,
     /// Assigned by the workspace's authority state, separate from the declarative connection file.
@@ -795,6 +795,63 @@ mod identity_tests {
             assert_eq!(store.list().unwrap_err().code, ErrorCode::InvalidInput);
             assert_eq!(fs::read_to_string(&store.file).unwrap(), conflicting);
         }
+    }
+
+    #[test]
+    fn hidden_and_visible_rows_cannot_share_a_report_directory() {
+        use std::cell::Cell;
+
+        for (hidden, visible) in [("orders.", "orders._"), ("Shared-id", "shared-id")] {
+            let home = tempfile::tempdir().unwrap();
+            let store = Store { file: home.path().join("connections.toml") };
+            let conflicting = format!(
+                "[connections.hidden]\n{}agent = 'off'\n[connections.visible]\n{}agent = 'stats'\n",
+                ROW.replace("shared-id", hidden),
+                ROW.replace("shared-id", visible),
+            );
+            fs::write(&store.file, &conflicting).unwrap();
+            let reached = Cell::new(false);
+            let error = store
+                .capture_agent_rows(|_| {
+                    reached.set(true);
+                    vec!["visible".into()]
+                })
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert!(!reached.get(), "visibility cannot exempt a row from store ownership checks");
+            assert_eq!(fs::read_to_string(&store.file).unwrap(), conflicting);
+        }
+    }
+
+    #[test]
+    fn declarative_connection_defaults_and_retired_password_field_are_explicit() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store { file: home.path().join("connections.toml") };
+        fs::write(&store.file, "# An empty declaration\n").unwrap();
+        assert!(store.list().unwrap().is_empty());
+
+        let minimal = "[connections.sample]\nengine = 'postgres'\nhost = 'fixture.invalid'\nenvironment = 'local'\n";
+        fs::write(&store.file, minimal).unwrap();
+        let row = store.get("sample").unwrap();
+        assert_eq!(row.id, "sample");
+        assert_eq!(row.environment, Environment::Local);
+        assert_eq!(row.auth, AuthKind::Password);
+        assert_eq!(row.agent.unwrap_or_default(), crate::AgentAccess::Stats);
+        assert_eq!((row.port, row.database, row.user), (None, None, None));
+        assert_eq!((row.password_env, row.password_account), (None, None));
+        assert!(row.options.is_empty());
+        assert!(row.ssh.is_none());
+        assert!(row.query_log.is_none());
+        assert!(!row.no_query_log);
+        assert!(store.load_declaration().unwrap().0.new_connection_reservation.is_none());
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), minimal);
+
+        let retired = format!("{minimal}password_saved = true\n");
+        fs::write(&store.file, &retired).unwrap();
+        let refusal = store.check_integrity().unwrap_err();
+        assert_eq!(refusal.code, ErrorCode::InvalidInput);
+        assert!(refusal.message.contains("unknown field `password_saved`"));
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), retired);
     }
     #[test]
     fn a_disputed_identity_tells_the_local_owner_how_to_recover() {
