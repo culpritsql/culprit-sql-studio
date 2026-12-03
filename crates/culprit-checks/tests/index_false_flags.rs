@@ -1,7 +1,6 @@
 //! Index advice that has to hold: each test plants, on a demo snapshot, a case where an index check or the index
 //! advisor used to say something the database contradicts, and checks what is said now.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{
     CandidateSource, CleanupKind, Confidence, ConstraintIssue, ConstraintKind, Finding, IndexStat, MissingIndex,
     NodeKind, PlanNode, QueryStat, Report, Severity, Snapshot, TableStorage,
@@ -92,7 +91,12 @@ fn widening_a_unique_index_keeps_it_unique_with_its_keys_and_includes() {
     ux.include = names(&["priority"]);
     s.indexes.push(ux);
     request(&mut s, &["customer_id"], &["created_at"], &["status"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id,created_at)").expect("the request");
     assert_eq!(
         sql(f),
@@ -101,7 +105,17 @@ fn widening_a_unique_index_keeps_it_unique_with_its_keys_and_includes() {
     let summary = &f.fix.as_ref().unwrap().summary;
     assert!(summary.contains("It stays unique."), "{summary}");
     // The advisor gives the same statement and names the index it widens.
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
     assert_eq!(c.sql.as_deref(), Some(sql(f)));
     assert_eq!(c.widens.as_deref(), Some("ux_support_tickets_customer"));
@@ -117,7 +131,12 @@ fn a_primary_key_is_never_rebuilt_to_include_columns() {
     pk.is_unique = true;
     s.indexes.push(pk);
     request(&mut s, &["customer_id"], &["created_at"], &["status"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id,created_at)").expect("the request");
     assert!(!sql(f).contains("DROP_EXISTING"), "{}", sql(f));
     assert!(sql(f).starts_with("CREATE NONCLUSTERED INDEX [IX_support_tickets_customer_id_created_at]"), "{}", sql(f));
@@ -134,7 +153,12 @@ fn an_index_that_already_covers_the_request_is_not_built_twice() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_customer_id").unwrap().include = names(&["status"]);
     request(&mut s, &["customer_id"], &[], &["status"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id)").expect("the request");
     assert!(f.fix.as_ref().unwrap().sql.is_none(), "{}", sql(f));
     assert!(
@@ -150,7 +174,12 @@ fn a_disabled_index_with_the_keys_is_brought_back() {
         let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
         s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_customer_id").unwrap().is_disabled = true;
         request(&mut s, &["customer_id"], &[], include);
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     let report = disabled(&[]);
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id)").expect("the request");
@@ -161,7 +190,17 @@ fn a_disabled_index_with_the_keys_is_brought_back() {
     let summary = &f.fix.as_ref().unwrap().summary;
     assert!(summary.contains("is disabled"), "{summary}");
     assert!(!summary.contains("type mismatches"), "{summary}");
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
     assert_eq!((c.sql.as_deref(), c.widens.as_deref()), (Some(sql(f)), Some("ix_support_tickets_customer_id")));
 
@@ -183,7 +222,12 @@ fn a_scan_past_an_invalid_index_rebuilds_it() {
     let mut invalid = index_like(&s, "orders_status_idx", "orders_customer_idx", &["customer_id"]);
     invalid.is_disabled = true;
     s.indexes.push(invalid);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "filtered-scan:public.orders(customer_id)").expect("the scan");
     assert_eq!(sql(f), "REINDEX INDEX CONCURRENTLY public.orders_customer_idx;");
     assert!(
@@ -191,7 +235,17 @@ fn a_scan_past_an_invalid_index_rebuilds_it() {
         "{}",
         f.summary
     );
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(f.id.as_str())).expect("advised");
     assert_eq!((c.sql.as_deref(), c.widens.as_deref()), (Some(sql(f)), Some("orders_customer_idx")));
 }
@@ -219,7 +273,12 @@ fn requests_merge_only_into_an_index_that_leads_with_their_columns() {
         ask(&["status"], 300.0),
         ask(&["customer_id"], 200.0),
     ]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let lookups = |id: &str| {
         let f = finding(&report, id).unwrap_or_else(|| panic!("{id}: {:?}", ids(&report)));
         f.metrics.iter().find(|m| m.label == "Lookups that wanted it").map(|m| m.value).unwrap()
@@ -236,9 +295,24 @@ fn the_advisor_adds_one_index_for_a_scan_and_the_request_that_serves_it() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     let m = s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap();
     m.equality = names(&["order_id", "product_id"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!ids(&report).iter().any(|id| id.starts_with("filtered-scan:shop.order_items")), "{:?}", ids(&report));
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let on_items: Vec<_> = advice.candidates.iter().filter(|c| c.table == "order_items").collect();
     assert_eq!(on_items.len(), 1, "{:?}", on_items.iter().map(|c| &c.keys).collect::<Vec<_>>());
     assert_eq!(on_items[0].keys, ["order_id", "product_id"]);
@@ -249,9 +323,24 @@ fn the_advisor_adds_one_index_for_a_scan_and_the_request_that_serves_it() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     let m = s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap();
     m.equality = names(&["product_id", "order_id"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, "filtered-scan:shop.order_items(order_id)").is_some(), "{:?}", ids(&report));
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let scan = advice.candidates.iter().find(|c| c.source == CandidateSource::PlanScan).expect("the scan's index");
     assert_eq!(scan.keys, ["order_id"]);
     assert_eq!(scan.finding_id.as_deref(), Some("filtered-scan:shop.order_items(order_id)"));
@@ -267,10 +356,25 @@ fn the_advisor_adds_no_index_for_a_scan_a_rewrite_fixes() {
     let scan = scan_node(q).expect("the scan");
     scan.predicate = Some("(date_trunc('day'::text, orders.created_at) = $1)".into());
     scan.table_rows = Some(1_999_995.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, "filtered-scan:public.orders(customer_id)").is_none(), "{:?}", ids(&report));
     assert!(ids(&report).iter().any(|id| id.starts_with("plan-insights:non-sargable:")), "{:?}", ids(&report));
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(
         !advice.candidates.iter().any(|c| c.table == "orders" && c.source == CandidateSource::PlanScan),
         "{:?}",
@@ -316,7 +420,12 @@ fn full_reads_are_charged_to_the_statements_that_scan() {
     insert.plan = None;
     w.queries.extend([seek, insert]);
     w.total_time_ms += 800_000.0;
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "scan-heavy:public.events").expect("scan-heavy");
     assert_eq!(f.severity, Severity::Low);
     assert!(f.queries.is_empty(), "{:?}", f.queries);
@@ -330,7 +439,12 @@ fn full_reads_come_from_rows_read_when_the_scan_count_is_higher() {
     let mut s = counted_for_ten_days(snapshot("postgres-demo.json"));
     // 1,000 full reads in ten days, counted 3,000 times by a leader and two workers each.
     events_read_in_full(&mut s, 3000.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "scan-heavy:public.events").expect("scan-heavy");
     assert!(f.title.contains("read in full about 100 times a day"), "{}", f.title);
 }
@@ -353,7 +467,12 @@ fn rows_returned_by_an_aggregate_say_nothing_about_the_filter() {
         node.predicate = Some("(shop.orders.created_at >= TIMESTAMP'2026-01-01 00:00:00')".into());
         node.rows_read = Some(498_573.0);
         node.est_rows = 448_716.0;
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     let id = "filtered-scan:shop.orders(created_at)";
     let report = plant("SELECT COUNT ( * ) FROM `orders` WHERE `created_at` >= ?", 1.0);
@@ -372,10 +491,28 @@ fn a_filter_with_or_gets_no_index_on_one_branch() {
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "5308963031944094559").unwrap();
     scan_node(q).unwrap().predicate =
         Some("((orders.customer_id = $1) OR ((orders.status)::text = 'open'::text))".into());
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!ids(&report).iter().any(|id| id.starts_with("filtered-scan:public.orders")), "{:?}", ids(&report));
     assert!(
-        !index_advice(&report).candidates.iter().any(|c| c.table == "orders" && c.source == CandidateSource::PlanScan)
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .any(|c| c.table == "orders" && c.source == CandidateSource::PlanScan)
     );
 }
 
@@ -400,7 +537,12 @@ fn hot_updates_are_not_index_upkeep() {
         t.inserts = Some(100_000.0);
         t.updates = Some(9_900_000.0);
         t.storage = Some(TableStorage { hot_updates: hot, ..Default::default() });
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     let report = write(None);
     let f = finding(&report, "over-indexed:public.orders").expect("over-indexed");
@@ -410,7 +552,20 @@ fn hot_updates_are_not_index_upkeep() {
     let report = write(Some(9_800_000.0));
     assert!(finding(&report, "over-indexed:public.orders").is_none(), "{:?}", ids(&report));
     assert!(
-        !index_advice(&report).tables.iter().any(|t| t.table == "orders" && t.reason.contains("secondary indexes"))
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .tables
+        .iter()
+        .any(|t| t.table == "orders" && t.reason.contains("secondary indexes"))
     );
 }
 
@@ -437,7 +592,12 @@ fn invisible_and_invalid_but_ready_indexes_still_have_write_cost() {
         for i in s.indexes.iter_mut().filter(|i| i.table == "orders" && (i.is_primary_key || i.is_clustered)) {
             i.writes = Some(10_000_000.0);
         }
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(
             report.findings.iter().any(|f| f.check == "over-indexed"),
             "{name}: hidden or invalid-ready indexes are maintained"
@@ -451,7 +611,12 @@ fn sql_server_writes_are_counted_as_statements() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     many_indexes(&mut s, "orders", "ix_orders_channel");
     s.indexes.iter_mut().find(|i| i.name == "pk_orders").unwrap().writes = Some(1_000_000.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "over-indexed:shop.orders").expect("over-indexed");
     assert!(f.title.contains("write statements a day"), "{}", f.title);
     assert!(f.metrics.iter().any(|m| m.label == "Write statements per day"), "{:?}", f.metrics);
@@ -466,7 +631,12 @@ fn a_small_gain_on_a_small_query_is_low() {
     m.avg_impact_pct = 11.0;
     let w = s.workload.as_mut().unwrap();
     w.queries.last_mut().unwrap().total_time_ms = 2.0;
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.support_tickets(customer_id,opened_at)").expect("the request");
     assert_eq!(f.severity, Severity::Low);
 }
@@ -475,7 +645,12 @@ fn a_small_gain_on_a_small_query_is_low() {
 // minute of it a day: Low. The orders scan takes minutes a day: Medium.
 #[test]
 fn a_scan_needs_time_a_day_as_well_as_a_share() {
-    let report = analyze(snapshot("postgres-demo.json"));
+    let report = {
+        let snapshot = snapshot("postgres-demo.json");
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let small = finding(&report, "filtered-scan:public.order_items(product_id)").expect("order_items");
     assert!(small.impact.db_time_share.unwrap() >= 0.03);
     assert_eq!(small.severity, Severity::Low);
@@ -493,7 +668,15 @@ fn unused_index_upkeep_is_a_rate() {
         for i in s.indexes.iter_mut().filter(|i| i.table == "order_items") {
             i.writes = Some(2_000_000.0);
         }
-        analyze(s).findings.into_iter().find(|f| f.id == "unused-index:shop.order_items")
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .into_iter()
+        .find(|f| f.id == "unused-index:shop.order_items")
     };
     assert_eq!(unused("2025-10-11T12:00:00Z", Some(365.0)).expect("a year of counters").severity, Severity::Low);
     assert_eq!(unused("2026-10-01T12:00:00Z", Some(10.0)).expect("ten days of counters").severity, Severity::Medium);
@@ -505,12 +688,22 @@ fn unused_index_upkeep_is_a_rate() {
 #[test]
 fn sql_server_index_writes_are_said_as_the_indexs() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "unused-index:shop.order_items").expect("unused");
     assert!(f.summary.contains("and no write has had to update it either"), "{}", f.summary);
     assert!(!f.summary.contains("hasn't been written to"), "{}", f.summary);
     s.indexes.iter_mut().find(|i| i.name == "ix_order_items_product_id").unwrap().writes = Some(5_198.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "unused-index:shop.order_items").expect("unused");
     assert!(f.summary.contains("while writes had to update it 5.2K times"), "{}", f.summary);
     assert!(!f.summary.contains("was written"), "{}", f.summary);
@@ -526,7 +719,18 @@ fn sql_server_index_writes_are_said_as_the_indexs() {
 #[test]
 fn a_big_child_table_alone_is_not_medium() {
     let id = "unindexed-fk:public.order_items(order_id)";
-    let key = |s: Snapshot| analyze(s).findings.into_iter().find(|f| f.id == id).expect("the key");
+    let key = |s: Snapshot| {
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .into_iter()
+        .find(|f| f.id == id)
+        .expect("the key")
+    };
     assert_eq!(key(snapshot("postgres-demo.json")).severity, Severity::Low);
     // 50 deletes a day from orders are no amount yet.
     let mut s = counted_for_ten_days(snapshot("postgres-demo.json"));
@@ -551,13 +755,33 @@ fn a_request_last_made_before_the_window_is_history() {
     let mut s = snapshot("mssql-demo.json");
     s.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap().last_used =
         Some("2026-08-01T09:00:00Z".into());
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
     assert_eq!(f.actionability, culprit_core::Actionability::History);
     assert!(!f.inactive, "an old request does not prove that its associated statements stopped");
     assert_eq!(f.severity, Severity::Low);
     assert!(f.caveats[0].starts_with("SQL Server's optimizer last asked for this index on Aug 1"), "{}", f.caveats[0]);
-    assert!(!index_advice(&report).candidates.iter().any(|c| c.finding_id.as_deref() == Some(f.id.as_str())));
+    assert!(
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .any(|c| c.finding_id.as_deref() == Some(f.id.as_str()))
+    );
     // Historical requests get no DDL without new evidence in the selected period.
     let fix = f.fix.as_ref().unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
@@ -574,7 +798,12 @@ fn a_request_last_made_before_the_window_is_history() {
     newer.scans = 0.0;
     newer.last_used = Some("2026-10-11T06:00:00Z".into());
     same_key.missing_indexes.push(newer);
-    let report = analyze(same_key);
+    let report = {
+        let snapshot = same_key;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").unwrap();
     assert!(!f.inactive, "a newer request on the same keys keeps it active: {:?}", f.caveats);
 
@@ -584,7 +813,12 @@ fn a_request_last_made_before_the_window_is_history() {
     let mut recent = s.clone();
     recent.missing_indexes.iter_mut().find(|m| m.table == "order_items").unwrap().last_used =
         Some("2026-10-11T06:00:00Z".into());
-    let report = analyze(recent);
+    let report = {
+        let snapshot = recent;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
     assert!(!f.inactive, "{:?}", f.caveats);
     assert!(f.title.contains("previously requested an index"), "{}", f.title);
@@ -599,7 +833,12 @@ fn a_request_last_made_before_the_window_is_history() {
 
     // Without query history, a request nobody made in the last week is history too.
     s.workload = None;
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, "missing-index:shop.order_items(order_id)").expect("the request");
     assert_eq!(f.actionability, culprit_core::Actionability::History);
     assert!(!f.inactive, "an old request does not prove that its associated statements stopped");
@@ -626,7 +865,15 @@ fn an_overlap_needs_an_unfiltered_index_with_the_columns_as_keys() {
         let mut busy = add("ix_busy", &["zz_tenant", "zz_created", "zz_status"], 900_000.0);
         change(&mut busy);
         s.indexes.extend([rare, busy]);
-        analyze(s).findings.iter().any(|f| f.id.starts_with("overlapping-index:") && f.id.ends_with("ix_rare"))
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.id.starts_with("overlapping-index:") && f.id.ends_with("ix_rare"))
     };
     for name in ["mssql-demo.json", "postgres-demo.json", "mysql-demo.json"] {
         assert!(overlap(name, &|_| {}), "{name}: the plain case");
@@ -652,7 +899,18 @@ fn an_overlap_needs_an_unfiltered_index_with_the_columns_as_keys() {
 fn a_disabled_foreign_key_needs_no_index() {
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     let id = "unindexed-fk:shop.ticket_events(ticket_id)";
-    assert!(finding(&analyze(s.clone()), id).is_some());
+    assert!(
+        finding(
+            &{
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            id
+        )
+        .is_some()
+    );
     s.constraints.push(ConstraintIssue {
         schema: "shop".into(),
         table: "ticket_events".into(),
@@ -661,9 +919,29 @@ fn a_disabled_foreign_key_needs_no_index() {
         disabled: true,
         inheritance_child: false,
     });
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, id).is_none());
-    assert!(!index_advice(&report).candidates.iter().any(|c| c.table == "ticket_events"));
+    assert!(
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .any(|c| c.table == "ticket_events")
+    );
 }
 
 // I14: the check that needs the index runs when a parent row is deleted; a parent that deleted nothing in ten days
@@ -672,21 +950,54 @@ fn a_disabled_foreign_key_needs_no_index() {
 fn a_foreign_key_whose_parent_never_deletes_is_low() {
     let mut s = counted_for_ten_days(snapshot("postgres-demo.json"));
     let id = "unindexed-fk:public.order_items(order_id)";
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report, id).expect("the key");
     assert_eq!((f.severity, f.confidence), (Severity::Low, Confidence::Low));
     assert!(f.summary.contains("public.orders has had no deletes in the 10 days"), "{}", f.summary);
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.finding_id.as_deref() == Some(id)).expect("advised");
     assert!(c.reason.contains("has had no deletes"), "{}", c.reason);
 
     s.tables.iter_mut().find(|t| t.name == "orders").unwrap().deletes = Some(40_000.0);
-    let f = analyze(s).findings.into_iter().find(|f| f.id == id).expect("the key");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == id)
+    .expect("the key");
     assert_eq!((f.severity, f.confidence), (Severity::Medium, Confidence::High));
 
     let mut s = counted_for_ten_days(snapshot("mssql-demo.json"));
     s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap().rows = Some(4.0);
-    let f = analyze(s).findings.into_iter().find(|f| f.id == "unindexed-fk:shop.ticket_events(ticket_id)").unwrap();
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == "unindexed-fk:shop.ticket_events(ticket_id)")
+    .unwrap();
     assert!(f.caveats.iter().any(|c| c.contains("has only 4 rows")), "{:?}", f.caveats);
 }
 
@@ -696,13 +1007,28 @@ fn a_secondary_index_is_not_redundant_to_the_clustered_primary_key() {
     let mut s = counted_for_ten_days(snapshot("mysql-demo.json"));
     s.indexes.iter_mut().find(|i| i.table == "orders" && i.name == "PRIMARY").unwrap().columns =
         names(&["customer_id", "id"]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!ids(&report).iter().any(|id| id.starts_with("duplicate-index:") && id.contains("fk_orders_customer")));
     assert!(
-        !index_advice(&report)
-            .cleanups
-            .iter()
-            .any(|c| c.index == "fk_orders_customer" && matches!(c.kind, CleanupKind::Prefix | CleanupKind::Duplicate))
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .cleanups
+        .iter()
+        .any(|c| c.index == "fk_orders_customer" && matches!(c.kind, CleanupKind::Prefix | CleanupKind::Duplicate))
     );
 }
 
@@ -714,7 +1040,12 @@ fn no_writes_is_said_over_the_time_counted() {
         s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
         let t = s.tables.iter_mut().find(|t| t.name == "order_items").unwrap();
         (t.inserts, t.updates, t.deletes) = (Some(0.0), Some(0.0), Some(0.0));
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let f = finding(&report, "unindexed-fk:public.order_items(order_id)").expect("the key");
         f.fix.as_ref().unwrap().cost.clone().unwrap_or_default()
     };
@@ -746,7 +1077,12 @@ fn a_table_that_is_gone_gets_no_index() {
         // The plan says how many rows the table had when it ran; the catalog no longer lists it.
         scan_node(q).expect("the scan").table_rows = Some(1_999_995.0);
         s.tables.retain(|t| t.name != "orders");
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         report.findings.into_iter().find(|f| f.id == "filtered-scan:public.orders(customer_id)")
     };
     let gone = scan(true).expect("the scan's finding");
@@ -795,7 +1131,12 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
         node.props.insert("filtered".into(), "10.00".into());
         node.facts_mut().estimated_filtered_percent = Some(10.0);
         node.est_rows = 49_857.0;
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     let id = "filtered-scan:shop.orders(promo_code)";
     let text = |limit: &str| {
@@ -817,7 +1158,12 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
     // Reopening a prepared snapshot withdraws the old inferred mark once the evidence no longer supports it.
     let mut saved = uncapped.snapshot;
     saved.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "c7b5ac9bb4bcecfe").unwrap().text = text("?");
-    let report = analyze(saved);
+    let report = {
+        let snapshot = saved;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, id).is_none(), "{:?}", ids(&report));
 
     let mut actual = plant(&text("?"), 5.0, Some("50")).snapshot;
@@ -828,7 +1174,12 @@ fn sampled_limits_do_not_turn_returned_rows_into_filter_evidence() {
     let scan = if node.object.is_some() { node } else { &mut node.children[0] };
     scan.act_rows = Some(5.0);
     scan.act_executions = Some(1.0);
-    let report = analyze(actual);
+    let report = {
+        let snapshot = actual;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, id).is_some(), "{:?}", ids(&report));
 }
 
@@ -854,7 +1205,12 @@ fn a_scan_of_a_table_that_is_gone_is_told_from_its_plan_in_the_past() {
             s.tables.retain(|t| t.name != "order_items");
             s.indexes.retain(|i| i.table != "order_items");
         }
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         finding(&report, "filtered-scan:public.order_items(product_id)").expect("the scan").summary.clone()
     };
     let created = "An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON \
@@ -906,17 +1262,32 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
             q.plan = None;
         }
         w.queries.push(q);
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let listed = finding(&report, "unindexed-fk:public.order_items(order_id)")
             .expect("the unindexed foreign key")
             .queries
             .iter()
             .any(|r| r.id == "planted-join");
-        let advised = index_advice(&report)
-            .candidates
-            .iter()
-            .filter(|c| c.source == CandidateSource::ForeignKey)
-            .any(|c| c.queries.iter().any(|a| a.id == "planted-join"));
+        let advised = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .filter(|c| c.source == CandidateSource::ForeignKey)
+        .any(|c| c.queries.iter().any(|a| a.id == "planted-join"));
         (listed, advised)
     };
     assert_eq!(plant(true), (false, false), "its plan reads order_items whole as a hash join's side, not by the key");
@@ -930,14 +1301,24 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
 fn a_plans_own_index_request_is_never_hidden() {
     let hint_finding = "plan-insights:missing-index-hint:shop.orders";
     // With the server's list, the request is the missing-index finding's.
-    let report = analyze(snapshot("mssql-demo.json"));
+    let report = {
+        let snapshot = snapshot("mssql-demo.json");
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, hint_finding).is_none());
     let request = finding(&report, "missing-index:shop.orders(shipped_at)").expect("the server's request");
     assert!(request.queries.iter().any(|r| r.id == "8"));
     // Without it, the scan behind it (a range on a function of parameters and constants) is the finding.
     let mut s = snapshot("mssql-demo.json");
     s.missing_indexes.clear();
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(finding(&report, hint_finding).is_none());
     let scan = finding(&report, "filtered-scan:shop.orders(shipped_at)").expect("the scan the plan's request is about");
     assert!(scan.queries.iter().any(|r| r.id == "8"));
@@ -954,7 +1335,12 @@ fn a_plans_own_index_request_is_never_hidden() {
         n.children.iter_mut().for_each(unfilter);
     }
     unfilter(&mut plan.root);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let own = finding(&report, hint_finding).expect("the plan's own request, shown");
     assert!(own.title.contains("shipped_at"), "{}", own.title);
     assert!(own.fix.as_ref().and_then(|f| f.sql.as_deref()).is_some_and(|sql| sql.contains("[shipped_at]")));

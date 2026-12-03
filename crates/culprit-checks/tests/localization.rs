@@ -38,10 +38,20 @@ fn changing_language_preserves_rank_evidence_and_executable_actions_for_every_pr
             value = value["snapshot"].take();
         }
         let snapshot: Snapshot = serde_json::from_value(value).unwrap();
-        let en = i18n::scope("en", || culprit_checks::analyze(snapshot.clone()));
+        let en = i18n::scope("en", || {
+            let snapshot = snapshot.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        });
         let expected = decisions(&en);
         for language in ["es", "fr", "de"] {
-            let translated = i18n::scope(language, || culprit_checks::analyze(snapshot.clone()));
+            let translated = i18n::scope(language, || {
+                let snapshot = snapshot.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            });
             assert_eq!(decisions(&translated), expected, "{} in {language}", snapshot.server.engine);
             assert_ne!(translated.summary.headline, en.summary.headline, "the catalog was used");
         }

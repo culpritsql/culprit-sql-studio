@@ -2,7 +2,6 @@
 //! invariants compare) don't reach. Their words come from the language catalog (locales/en.json); these tests hold the
 //! English to what the views said when they wrote it in code.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{Drift, IndexAdvice, IndexStat, MissingIndex, PlanNode, Report, Snapshot};
 
 #[test]
@@ -17,13 +16,46 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
     index.definition =
         Some("CREATE INDEX orders_status_idx ON public.orders USING btree (status text_pattern_ops)".into());
 
-    let drift = culprit_checks::drift(&analyze(before.clone()), &analyze(after.clone()));
+    let drift = {
+        let previous: &culprit_core::Report = &{
+            let snapshot = before.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let current: &culprit_core::Report = &{
+            let snapshot = after.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    };
     let changed = drift.items.iter().find(|i| i.kind == DriftKind::Index).expect("drift reports the changed index");
     assert_eq!(changed.presence, DriftPresence::Different);
     assert_eq!(changed.subject, "public.orders.orders_status_idx");
     assert_eq!(changed.b.as_deref(), Some("(status text_pattern_ops)"));
 
-    let events = culprit_checks::history_diff::diff(Some(&before), &after, vec![]);
+    let events = {
+        let snapshot: &culprit_core::Snapshot = &after;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::history_diff::diff_in(
+            Some(&before),
+            snapshot,
+            vec![],
+            culprit_core::EngineAccess::admitted(owner),
+        )
+    };
     let indexes: Vec<_> = events.iter().filter(|e| e.kind == EventKind::Index).collect();
     assert_eq!(indexes.len(), 1, "history index events: {indexes:?}; drift: {}", changed.title);
     assert_eq!(indexes[0].action, Some(EventAction::Changed));
@@ -132,7 +164,27 @@ fn asked(
 
 #[test]
 fn optimizer_requests_say_what_they_said() {
-    let said = |s: Snapshot| advice_words(&index_advice(&analyze(s)), &["support_tickets"]);
+    let said = |s: Snapshot| {
+        advice_words(
+            &{
+                let report: &culprit_core::Report = &{
+                    let snapshot = s;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                };
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            &["support_tickets"],
+        )
+    };
     let mut out = Vec::new();
     // Passed as a parameter, the filtered index finds the rows by part of the request: the rest is an index.
     let partly = |queries| {
@@ -288,7 +340,25 @@ fn cleanups_and_tables_say_what_they_said() {
         if let Some(t) = s.tables.iter_mut().find(|t| !(t.schema == schema && t.name == table)) {
             (t.is_heap, t.rows, t.forwarded_fetches) = (Some(true), Some(500_000.0), Some(3_000_000.0));
         }
-        out.push(advice_words(&index_advice(&analyze(s)), &[]));
+        out.push(advice_words(
+            &{
+                let report: &culprit_core::Report = &{
+                    let snapshot = s;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                };
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            &[],
+        ));
     }
     same(&out.join("\n---\n"), CLEANUPS);
 }
@@ -378,7 +448,25 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
         retarget(&mut q.plan.as_mut().unwrap().root);
         w.queries.push(q);
     }
-    out.push(advice_words(&index_advice(&analyze(s)), &["events"]));
+    out.push(advice_words(
+        &{
+            let report: &culprit_core::Report = &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        },
+        &["events"],
+    ));
     // SQLite builds an index for itself for two statements each: every one is run twice under another id.
     let mut s = ten_days(snapshot("sqlite-demo.json"));
     let w = s.workload.as_mut().unwrap();
@@ -393,7 +481,25 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
         })
         .collect();
     w.queries.extend(copies);
-    out.push(advice_words(&index_advice(&analyze(s)), &[]));
+    out.push(advice_words(
+        &{
+            let report: &culprit_core::Report = &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        },
+        &[],
+    ));
     same(&out.join("\n---\n"), FULL_READS);
 }
 
@@ -448,7 +554,28 @@ fn advisor_notes_say_what_they_said() {
     let mut copy = s.indexes.iter().find(|i| !i.is_primary_key).unwrap().clone();
     (copy.name, copy.partition_of) = ("orders_part_idx".into(), Some("public.orders_idx".into()));
     s.indexes.push(copy);
-    same(&advice_words(&index_advice(&analyze(s)), &[]), NOTES);
+    same(
+        &advice_words(
+            &{
+                let report: &culprit_core::Report = &{
+                    let snapshot = s;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                };
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            &[],
+        ),
+        NOTES,
+    );
 }
 
 const NOTES: &str = r#"counters: in the 10 days since the server last restarted
@@ -481,8 +608,34 @@ fn report(name: &str) -> Report {
 fn drift_says_what_it_said() {
     let mut out = Vec::new();
     let (prod, staging) = (report("mssql-demo.report.json"), report("mssql-demo-staging.report.json"));
-    out.push(drift_words(&culprit_checks::drift(&prod, &staging)));
-    out.push(drift_words(&culprit_checks::drift(&staging, &prod)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &prod;
+        let current: &culprit_core::Report = &staging;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &staging;
+        let current: &culprit_core::Report = &prod;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     // Every kind of difference, each way round.
     let a = report("pg-demo.report.json");
     let mut b = a.clone();
@@ -534,25 +687,116 @@ fn drift_says_what_it_said() {
     s.server.version = "17.1".into();
     let mut c = a.clone();
     c.snapshot.tables[1].storage.get_or_insert_with(Default::default).options.push("trigger=trg_touch:D".into());
-    out.push(drift_words(&culprit_checks::drift(&c, &b)));
-    out.push(drift_words(&culprit_checks::drift(&b, &c)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &c;
+        let current: &culprit_core::Report = &b;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &b;
+        let current: &culprit_core::Report = &c;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     // One index apart; a side without column or index data; engines that differ.
     let mut one = a.clone();
     one.snapshot.connection = "one".into();
     let at = one.snapshot.indexes.iter().position(|i| !i.is_primary_key && !i.is_unique).unwrap();
     one.snapshot.indexes.remove(at);
-    out.push(drift_words(&culprit_checks::drift(&a, &one)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &a;
+        let current: &culprit_core::Report = &one;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     let mut bare = a.clone();
     bare.snapshot.connection = "bare".into();
     bare.snapshot.columns.clear();
-    out.push(drift_words(&culprit_checks::drift(&a, &bare)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &a;
+        let current: &culprit_core::Report = &bare;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     bare.snapshot.indexes.clear();
-    out.push(drift_words(&culprit_checks::drift(&a, &bare)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &a;
+        let current: &culprit_core::Report = &bare;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     let mut no_indexes = a.clone();
     no_indexes.snapshot.connection = "no-indexes".into();
     no_indexes.snapshot.indexes.clear();
-    out.push(drift_words(&culprit_checks::drift(&no_indexes, &bare)));
-    out.push(drift_words(&culprit_checks::drift(&a, &prod)));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &no_indexes;
+        let current: &culprit_core::Report = &bare;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
+    out.push(drift_words(&{
+        let previous: &culprit_core::Report = &a;
+        let current: &culprit_core::Report = &prod;
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    }));
     same(&out.join("\n---\n"), DRIFT);
 }
 

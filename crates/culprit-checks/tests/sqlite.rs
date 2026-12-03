@@ -2,7 +2,6 @@
 //! `dev/sqlite/app-log.py` writes). The index SQLite builds for itself on every run becomes index advice, weighed by
 //! the statements that need it; nothing the plan doesn't have (costs, a hottest step) is invented.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{CandidateSource, Severity, Snapshot};
 
 fn demo() -> Snapshot {
@@ -21,7 +20,11 @@ fn a_file_at_an_unknown_location_keeps_its_workload() {
     snapshot.bind_identity(identity);
     assert!(!snapshot.same_database(&snapshot.clone()), "an unknown location compares with nothing");
     let queries = demo().workload.expect("the log's statements").queries.len();
-    let report = analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         report.snapshot.workload.as_ref().map(|w| w.queries.len()),
         Some(queries),
@@ -42,8 +45,23 @@ fn the_log_covers_its_own_period() {
 
 #[test]
 fn an_index_sqlite_builds_on_every_run_is_advice() {
-    let report = analyze(demo());
-    let advice = index_advice(&report);
+    let report = {
+        let snapshot = demo();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice
         .candidates
         .iter()
@@ -99,13 +117,28 @@ fn an_index_sqlite_builds_on_every_run_is_advice() {
 fn without_a_foreign_key_the_engine_built_index_is_its_own_finding() {
     let mut s = demo();
     s.foreign_keys.retain(|fk| fk.table != "orders");
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     // Weighed by the statement, and never above Medium: the plan doesn't say how much of each run the throwaway index
     // costs, nor what share of the plan it is.
     let f = report.findings.iter().find(|f| f.id == "plan-insights:automatic-index:orders").expect("the finding");
     assert!(f.severity <= Severity::Medium);
     assert!(!f.metrics.iter().any(|m| m.label == "Share of the plan's work"), "{:?}", f.metrics);
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.table == "orders" && c.keys == ["customer_id"]).expect("advice");
     assert_eq!(c.source, CandidateSource::EngineBuilt);
     assert_eq!(c.finding_id.as_deref(), Some("plan-insights:automatic-index:orders"));
@@ -118,7 +151,22 @@ fn an_index_that_exists_is_never_advised() {
     existing.name = "ix_orders_customer".into();
     existing.columns = vec!["customer_id".into()];
     s.indexes.push(existing);
-    let advice = index_advice(&analyze(s));
+    let advice = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(!advice.candidates.iter().any(|c| c.table == "orders" && c.keys == ["customer_id"]));
 }
 
@@ -138,7 +186,12 @@ fn a_statement_that_only_names_the_key_adds_no_weight() {
     for q in s.workload.as_mut().expect("workload").queries.iter_mut() {
         q.plan = None;
     }
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let fk =
         report.findings.iter().find(|f| f.id == "unindexed-fk:main.orders(customer_id)").expect("the key's finding");
     assert_eq!(fk.severity, Severity::Low, "{}", fk.summary);
@@ -149,7 +202,12 @@ fn a_statement_that_only_names_the_key_adds_no_weight() {
 // Row counts appear with or without statistics: what a scan after ANALYZE shows is sqlite_stat1.
 #[test]
 fn the_statistics_finding_is_verified_by_sqlite_stat1() {
-    let report = analyze(demo());
+    let report = {
+        let snapshot = demo();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "config:sqlite-statistics").expect("no statistics");
     assert!(f.verify.iter().any(|v| v.contains("sqlite_stat1")), "{:?}", f.verify);
     assert!(!f.verify.iter().any(|v| v.contains("row count")), "{:?}", f.verify);
@@ -167,7 +225,22 @@ fn definition_based_cleanup_does_not_claim_usage_counters() {
     wide.name = "by_customer_date".into();
     wide.columns.push("created_at".into());
     s.indexes = vec![narrow, wide];
-    let advice = index_advice(&analyze(s));
+    let advice = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert_eq!(advice.cleanups.len(), 1);
     assert_eq!(advice.cleanups[0].index, "by_customer");
     assert!(advice.counters.is_empty());
@@ -187,7 +260,17 @@ fn virtual_table_sizes_do_not_turn_a_small_files_statistics_into_a_warning() {
     virtual_table.kind = Some("virtual".into());
     virtual_table.rows = None;
     s.tables.push(virtual_table);
-    assert!(!analyze(s).findings.iter().any(|f| f.id == "config:sqlite-statistics"));
+    assert!(
+        !{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.id == "config:sqlite-statistics")
+    );
 }
 
 // What repeated-request says, word for word, of a statement repeated within logged requests, with the sample whole and
@@ -209,7 +292,18 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
             sample_truncated,
         });
         let id = format!("repeated-request:{}", q.id);
-        crate::words(analyze(s).findings.iter().find(|f| f.id == id).expect("a repeated statement"))
+        crate::words(
+            {
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .findings
+            .iter()
+            .find(|f| f.id == id)
+            .expect("a repeated statement"),
+        )
     };
     assert_eq!(
         [said(false), said(true)],

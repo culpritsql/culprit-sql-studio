@@ -213,7 +213,12 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
 
     // Azure SQL Database: its level comes from the service; capture mode ALL with one statement, and with none.
     let mut s = fixture("mssql-demo.json");
-    s.server.set_platform(Some(Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
+    };
     s.server.version = "12.0.2000.8".into();
     set(&mut s, "compatibility_level", "130");
     s.workload.as_mut().unwrap().query_count = 1.0;
@@ -252,12 +257,22 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
 
     // RDS: server options in its parameter group; an old version with no per-database MAXDOP.
     let mut s = fixture("mssql-demo.json");
-    s.server.set_platform(Some(Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
+    };
     s.server.version = "12.0.6024.0".into();
     s.pressure = Some(Pressure { cpus: Some(16.0), numa_nodes: Some(1.0), ..Pressure::default() });
     let mut all = only(&s, "config:cost-threshold-for-parallelism");
     all.extend(only(&s, "config:maxdop"));
-    s.server.set_platform(None);
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(None, owner).unwrap()
+    };
     all.extend(only(&s, "config:maxdop"));
     pin(
         "config_mssql_server_options",
@@ -641,7 +656,12 @@ SELECT pg_reload_conf();
 verify: Re-scan once the change has taken effect: this finding is gone."#,
     );
     // The same on a managed service.
-    s.server.set_platform(Some(Platform::AzureDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AzureDatabase), owner).unwrap()
+    };
     pin(
         "config_postgres_off_managed",
         &config(&s),
@@ -741,7 +761,12 @@ fn postgres_memory_settings_say_what_they_hold() {
     s.settings.retain(|x| x.name != "wal_buffers");
     all.extend(only(&s, "config:wal_buffers"));
     set(&mut s, "wal_buffers", "16MB");
-    s.server.set_platform(Some(Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
+    };
     all.extend(only(&s, "config:wal_buffers"));
     pin(
         "config_postgres_memory",
@@ -1052,7 +1077,12 @@ caveat: The entries are estimated at today's limit: rounds counted while the lim
 
 fn buffer_pool(hit: f64, reads: Option<f64>, platform: Option<Platform>) -> Snapshot {
     let mut s = fixture("mysql-demo.json");
-    s.server.set_platform(platform);
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(platform, owner).unwrap()
+    };
     for t in &mut s.tables {
         t.total_bytes = Some(40.0 * 1024.0 * 1024.0 * 1024.0);
     }
@@ -1100,7 +1130,12 @@ verify: Re-scan once the change has taken effect: this finding is gone."#,
     s.server.product = "MariaDB".into();
     all.extend(only(&s, "config:slow_query_log"));
     s.server.product = "MySQL".into();
-    s.server.set_platform(Some(Platform::GoogleCloudSql));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::GoogleCloudSql), owner).unwrap()
+    };
     all.extend(only(&s, "config:slow_query_log"));
     pin(
         "config_mysql_settings",
@@ -1162,9 +1197,19 @@ fn mysql_performance_schema_says_what_is_missing() {
     set(&mut s, "userstat", "OFF");
     set(&mut s, "log_output", "FILE");
     all.extend(only(&s, "config:performance_schema"));
-    s.server.set_platform(Some(Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
+    };
     all.extend(only(&s, "config:performance_schema"));
-    s.server.set_platform(None);
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(None, owner).unwrap()
+    };
     set(&mut s, "slow_query_log", "ON");
     set(&mut s, "log_output", "TABLE");
     set(&mut s, "long_query_time", "0.1");
@@ -1251,7 +1296,12 @@ fn mysql_digests_say_what_they_lose() {
     let total = s.workload.as_ref().unwrap().total_time_ms;
     set(&mut s, "performance_schema.untracked_ms", &format!("{}", total * 0.5));
     set(&mut s, "performance_schema_digests_size", "-1");
-    s.server.set_platform(Some(Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
+    };
     all.extend(only(&s, "config:performance_schema_digests_size"));
     all.extend(only(&s, "config:max_digest_length"));
     pin(

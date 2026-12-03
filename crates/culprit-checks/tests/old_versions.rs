@@ -1,7 +1,6 @@
 //! Older servers get advice they can run: MySQL 5.7 has no invisible indexes (8.0) and MariaDB before 10.6 can't
 //! ignore one, so both get the definition-saving drop instead.
 
-use culprit_checks::analyze;
 use culprit_core::{Report, Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
@@ -22,7 +21,12 @@ fn counted_for_ten_days(mut s: Snapshot) -> Snapshot {
 }
 
 fn unused_index_fix(s: Snapshot) -> (String, String) {
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id.starts_with("unused-index:")).expect("unused index finding");
     let fix = f.fix.as_ref().expect("fix");
     (fix.summary.clone(), fix.sql.clone().unwrap_or_default())

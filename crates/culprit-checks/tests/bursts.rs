@@ -3,7 +3,6 @@
 //! stretches on two of six days), a minute-long burst in two hours of counters, and reads that waited on locks one
 //! afternoon and stopped.
 
-use culprit_checks::analyze;
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
 use culprit_core::{QueryTrend, Severity, Snapshot, Timeline, TimelineSource, WaitStat};
 
@@ -68,18 +67,33 @@ fn six_days(burst: &str, ran: &[(usize, f64)]) -> Snapshot {
 fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
     // Buckets 0, 3 and 4 (Oct 11) and 72 (Oct 17).
     let s = six_days("6", &[(0, 30_000.0), (3, 30_000.0), (4, 30_000.0), (72, 30_000.0)]);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "chatty-query:6").expect("the N+1 is found");
     assert!(f.title.contains("ran 120K times on Oct 11 and Oct 17"), "{}", f.title);
     // 60K round trips a day on the two days it ran: the minute a day Medium asks for.
     assert_eq!(f.severity, Severity::Medium, "{}", f.title);
     assert!(!f.metrics.iter().any(|m| m.label == "Runs per day"), "{:?}", f.metrics);
-    let brief = culprit_checks::agent_brief(&report, f);
+    let brief = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+    };
     let line = brief.lines().find(|l| l.starts_with("Query `6`")).expect("its line");
     assert!(line.contains(" of DB time, 120K runs on Oct 11 and Oct 17, "), "{line}");
     // The same count spread over every bucket is 19.4K a day: not busy.
     let steady: Vec<(usize, f64)> = (0..74).map(|i| (i, 120_000.0 / 74.0)).collect();
-    let report = analyze(six_days("6", &steady));
+    let report = {
+        let snapshot = six_days("6", &steady);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!report.findings.iter().any(|f| f.id == "chatty-query:6"), "steady 19.4K a day is under the bar");
 }
 
@@ -104,7 +118,12 @@ fn a_minute_in_two_hours() -> Snapshot {
 // round trips a day"; 4,000 in six seconds "busy" at 57.8K a day.
 #[test]
 fn a_burst_in_two_hours_of_counters_is_graded_on_its_total() {
-    let report = analyze(a_minute_in_two_hours());
+    let report = {
+        let snapshot = a_minute_in_two_hours();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let by_check = |check: &'static str| report.findings.iter().filter(move |f| f.check == check);
     let spills: Vec<_> = by_check("temp-spill").collect();
     assert!(!spills.is_empty(), "the demo's spill");
@@ -145,7 +164,12 @@ fn reads_that_waited_one_afternoon_and_stopped_are_said_by_when() {
     q.waits =
         vec![WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: 71_600.0, tasks: None }];
     w.total_time_ms = w.queries.iter().map(|q| q.total_time_ms).sum();
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "config:read-committed-snapshot").expect("RCSI");
     assert_eq!(f.severity, Severity::Low, "{}", f.summary);
     assert!(

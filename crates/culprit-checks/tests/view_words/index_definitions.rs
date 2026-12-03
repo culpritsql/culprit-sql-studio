@@ -1,6 +1,6 @@
 use culprit_core::{ChangeEvent, DriftItem, DriftKind, DriftPresence, EventAction, EventKind, IndexStat, Snapshot};
 
-use super::{analyze, names, snapshot};
+use super::{names, snapshot};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Change {
@@ -63,8 +63,41 @@ fn assert_index_change(
 }
 
 fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<ChangeEvent>) {
-    let drift = culprit_checks::drift(&analyze(before.clone()), &analyze(after.clone()));
-    let history = culprit_checks::history_diff::diff(Some(before), after, vec![]);
+    let drift = {
+        let previous: &culprit_core::Report = &{
+            let snapshot = before.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let current: &culprit_core::Report = &{
+            let snapshot = after.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+        let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+        let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+        let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+        culprit_checks::drift_in(
+            previous,
+            current,
+            culprit_core::EngineAccess::admitted(previous_owner),
+            culprit_core::EngineAccess::admitted(current_owner),
+        )
+    };
+    let history = {
+        let snapshot: &culprit_core::Snapshot = after;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::history_diff::diff_in(
+            Some(before),
+            snapshot,
+            vec![],
+            culprit_core::EngineAccess::admitted(owner),
+        )
+    };
     (
         drift.items.into_iter().filter(|item| item.kind == DriftKind::Index).collect(),
         history.into_iter().filter(|event| event.kind == EventKind::Index).collect(),
@@ -231,7 +264,11 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     after.taken_at = "2026-10-12T12:00:00Z".into();
     before.indexes[0].filter = Some("amount>1".into());
     after.indexes[0].filter = Some(" (( AMOUNT > 1 )) ".into());
-    let [shared_before, shared_after] = [&before, &after].map(culprit_core::redact::redact_snapshot);
+    let roster = culprit_core::Roster::new([before.server.engine]).unwrap();
+    let [shared_before, shared_after] = [&before, &after].map(|snapshot| {
+        let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
+    });
     let (drift, history) = index_changes(&shared_before, &shared_after);
     assert!(drift.is_empty(), "{drift:?}");
     assert_eq!(history.len(), 1);
@@ -239,7 +276,12 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
 
     before.indexes[0].filter = Some("amount > 1".into());
     after.indexes[0].filter = Some("amount < 1".into());
-    let mut shared_after = culprit_core::redact::redact_snapshot(&after);
+    let mut shared_after = {
+        let snapshot: &culprit_core::Snapshot = &after;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert_eq!(shared_after.indexes[0].filter.as_deref(), Some("amount < ?"));
     let (drift, history) = index_changes(&before, &shared_after);
     assert_eq!(drift.len(), 1);

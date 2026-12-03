@@ -1,6 +1,5 @@
 //! MariaDB rides on the MySQL engine: the same checks, in MariaDB's words and syntax, on the MariaDB demo scan.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{
     Capability, DeadlockReport, Finding, MeasurementScope, Report, Setting, Severity, Snapshot, WaitStat,
 };
@@ -33,17 +32,42 @@ fn findings_use_mariadb_words_and_syntax() {
     // MariaDB estimates that a filter on an unindexed column keeps every row. The demo's statement ends in `LIMIT ?`,
     // so the rows it returns say nothing about how many the filter kept: no evidence, no index.
     let scan = "filtered-scan:shop.orders(promo_code)";
-    assert!(!analyze(s.clone()).findings.iter().any(|f| f.id == scan));
+    assert!(
+        !{
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.id == scan)
+    );
     // The same statement returning every row it keeps: rows examined against rows returned say the filter keeps few,
     // so the scan is found.
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.text.contains("promo_code")).unwrap();
     q.text = q.text.split(" ORDER BY").next().unwrap().to_string();
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.findings.iter().any(|f| f.id == scan));
     let unused = report.findings.iter().find(|f| f.id.starts_with("unused-index:")).expect("unused index");
     let sql = unused.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
     assert!(sql.contains("IGNORED") && !sql.contains("INVISIBLE"), "{sql}");
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(advice.notes.iter().any(|n| n.starts_with("MariaDB doesn't record missing-index requests")));
 }
 
@@ -52,7 +76,12 @@ fn findings_use_mariadb_words_and_syntax() {
 // the start. Counters that may have started over are named for what they are, with no length and no rate a day.
 #[test]
 fn performance_schema_counters_reset_with_the_statements_are_named_so() {
-    let report = analyze(snapshot());
+    let report = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = find(&report, "scan-heavy:shop.orders").expect("scan-heavy");
     let since = "80 times since the server started or its performance_schema counters were last reset";
     assert!(f.title.contains(since) && f.summary.contains(since), "{}\n{}", f.title, f.summary);
@@ -62,7 +91,12 @@ fn performance_schema_counters_reset_with_the_statements_are_named_so() {
     // A server whose statements' counters began with it is dated by its start.
     let mut s = snapshot();
     s.server.started_at = s.workload.as_ref().and_then(|w| w.window_start.clone());
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = find(&report, "scan-heavy:shop.orders").expect("scan-heavy");
     assert!(f.title.contains("since the server last restarted"), "{}", f.title);
 }
@@ -77,7 +111,12 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
     set(&mut s, "long_query_time", "10.000000");
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     s.workload = None;
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "config:performance_schema").expect("finding");
     assert_eq!(f.severity, Severity::High);
     assert!(f.summary.starts_with("Without it MariaDB keeps"), "{}", f.summary);
@@ -106,7 +145,12 @@ fn without_performance_schema_the_slow_log_is_offered_first() {
     // Neither a nonzero threshold nor its current zero value establishes complete historical capture.
     for threshold in ["10.000000", "0.000000"] {
         set(&mut logged, "long_query_time", threshold);
-        let report = analyze(logged.clone());
+        let report = {
+            let snapshot = logged.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(!report.snapshot.queries().is_empty(), "retained runs still provide positive evidence");
         assert!(!report.snapshot.server.capabilities.contains(&Capability::PerformanceSchema));
         let f = report.findings.iter().find(|f| f.id == "config:performance_schema").expect("finding");
@@ -147,7 +191,12 @@ fn as_scanned() -> Snapshot {
 
 #[test]
 fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
-    let report = analyze(as_scanned());
+    let report = {
+        let snapshot = as_scanned();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(
         report
             .snapshot
@@ -168,13 +217,28 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
     // write that waited is the one named.
     let mut file = as_scanned();
     set(&mut file, "log_output", "FILE");
-    let report = analyze(file.clone());
+    let report = {
+        let snapshot = file.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(find(&report, "lock-time:375c64398248650e").is_some());
     assert!(!find(&report, "row-lock-waits:server").unwrap().summary.contains("waited longest"));
     let q = file.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "375c64398248650e").unwrap();
     q.text = "UPDATE `orders` SET `total` = `total` + ? WHERE `customer_id` = ?".into();
     q.plan = None;
-    let waits = find(&analyze(file), "row-lock-waits:server").cloned().unwrap();
+    let waits = find(
+        &{
+            let snapshot = file;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        },
+        "row-lock-waits:server",
+    )
+    .cloned()
+    .unwrap();
     assert!(
         waits.summary.contains("In this database, an update of orders waited longest on locks"),
         "{}",
@@ -187,7 +251,12 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
 // said "explain the statements below" where the statements are listed above the fix.
 #[test]
 fn a_statement_with_no_where_is_not_told_to_index_its_filter() {
-    let report = analyze(snapshot());
+    let report = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = find(&report, "scan-heavy:shop.orders").expect("finding");
     assert_eq!(f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), vec!["258e3c9b580f1ecc"]);
     assert!(
@@ -207,7 +276,18 @@ fn a_statement_with_no_where_is_not_told_to_index_its_filter() {
     let w = s.workload.as_mut().unwrap();
     w.queries.retain(|q| q.id != "258e3c9b580f1ecc");
     w.queries.iter_mut().find(|q| q.id == "375c64398248650e").unwrap().executions = 80.0;
-    assert!(find(&analyze(s), "scan-heavy:shop.orders").is_none());
+    assert!(
+        find(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "scan-heavy:shop.orders"
+        )
+        .is_none()
+    );
 }
 
 // MY-3: a scan with no captured plans (MariaDB's fresh demo) counted every SELECT that names the table as maybe reading
@@ -219,7 +299,12 @@ fn rows_examined_say_which_statements_read_the_table_in_full() {
     for q in s.workload.as_mut().unwrap().queries.iter_mut() {
         q.plan = None;
     }
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = find(&report, "scan-heavy:shop.orders").expect("finding");
     // 258e examines 500K of 499K rows a run; decf 11K (2%) and 46db 5: through an index.
     assert_eq!(f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), vec!["258e3c9b580f1ecc"]);
@@ -250,7 +335,12 @@ fn a_full_read_does_not_prove_that_an_index_would_help() {
         }
         // The captured plan's filter keeps every row by its estimate, and the parameterized LIMIT prevents the
         // statement's rows returned from proving otherwise. Without the plan, all we know is a full read too.
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(find(&report, "filtered-scan:shop.orders(promo_code)").is_none());
         let f = find(&report, "scan-heavy:shop.orders").expect("full reads still need a look");
         let fix = f.fix.as_ref().unwrap();
@@ -289,7 +379,11 @@ fn shared_innodb_history_stays_inspectable_without_a_database_finding() {
     assert_eq!(original.scope, Some(MeasurementScope::Server));
     assert_eq!(original.deadlocks.len(), 1);
     assert!(!original.has_database_scope());
-    let report = analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(report.snapshot.deadlocks.as_ref(), Some(&original));
     assert!(report.findings.iter().all(|finding| finding.check != "deadlocks"));
 }
@@ -297,7 +391,12 @@ fn shared_innodb_history_stays_inspectable_without_a_database_finding() {
 // InnoDB keeps only its most recent deadlock: "deadlocked once in the last day" counted what it doesn't count.
 #[test]
 fn innodbs_latest_deadlock_is_at_least_one() {
-    let report = analyze(database_scoped_deadlock_words());
+    let report = {
+        let snapshot = database_scoped_deadlock_words();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.check == "deadlocks").expect("finding");
     assert_eq!(
         f.title,
@@ -309,11 +408,21 @@ fn innodbs_latest_deadlock_is_at_least_one() {
 // victim itself.
 #[test]
 fn a_deadlocks_brief_names_both_tables_and_its_victim_is_a_session() {
-    let report = analyze(database_scoped_deadlock_words());
+    let report = {
+        let snapshot = database_scoped_deadlock_words();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.check == "deadlocks").expect("finding");
     let victim = f.metrics.iter().find(|m| m.label == "Rolled back").and_then(|m| m.text.as_deref());
     assert_eq!(victim, Some("session 202 (login root)"));
-    let brief = culprit_checks::agent_brief(&report, f);
+    let brief = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+    };
     let code = brief.split("## What to do in the codebase").nth(1).expect("codebase section");
     assert!(
         code.contains(

@@ -1,13 +1,17 @@
 //! The single-use plan finding's fix is something the reader can run where the server lives.
 
-use culprit_checks::analyze;
 use culprit_core::{PlanCacheUse, Platform, Snapshot};
 
 fn snapshot(platform: Option<Platform>) -> Snapshot {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
-    s.server.set_platform(platform);
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(platform, owner).unwrap()
+    };
     s.settings.retain(|x| x.name != "optimize for ad hoc workloads");
     let gb = 1024.0 * 1024.0 * 1024.0;
     s.plan_cache = Some(PlanCacheUse {
@@ -20,7 +24,12 @@ fn snapshot(platform: Option<Platform>) -> Snapshot {
 }
 
 fn fix(platform: Option<Platform>) -> (String, Option<String>) {
-    let report = analyze(snapshot(platform));
+    let report = {
+        let snapshot = snapshot(platform);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "query-family:plan-cache").expect("the plan-cache finding");
     let fix = f.fix.clone().expect("a fix");
     (fix.summary, fix.sql)
@@ -69,7 +78,12 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     w.total_time_ms = 1_000_000.0;
     // What the collector records: each plan's time an hour of its own life, summed.
     w.hourly_time_ms = Some(900_000.0 / 720.0 + 100_000.0 / 1.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let share = |id: &str| {
         report
             .findings
@@ -103,7 +117,12 @@ fn a_family_fix_points_at_the_statement_it_quotes() {
         cached_bytes: None,
         query_ids: vec!["1".into(), "2".into()],
     }];
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.check == "query-family").expect("the family");
     let fix = &f.fix.as_ref().unwrap().summary;
     assert!(

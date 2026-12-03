@@ -200,7 +200,12 @@ verify: After a deploy, no new copies should appear: pg_stat_statements keeps an
 
 fn plan_cache(platform: Option<Platform>, ad_hoc: Option<&str>, single_use_gb: f64) -> Snapshot {
     let mut s = fixture("mssql-demo.json");
-    s.server.set_platform(platform);
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(platform, owner).unwrap()
+    };
     s.settings.retain(|x| x.name != "optimize for ad hoc workloads");
     if let Some(v) = ad_hoc {
         set(&mut s, "optimize for ad hoc workloads", v);

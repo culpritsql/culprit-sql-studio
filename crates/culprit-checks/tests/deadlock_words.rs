@@ -2,7 +2,6 @@
 //! from locales/en.json.
 
 use crate::pins::{fixture, info, pin, pin_text, run};
-use culprit_core::deadlock::classify;
 use culprit_core::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, Engine, LockHolder, Snapshot};
 
 fn process(id: &str, victim: bool, statement: &str) -> DeadlockProcess {
@@ -48,7 +47,12 @@ fn key_lookup(at: Option<&str>) -> Deadlock {
             },
         ],
     );
-    classify(Engine::Mssql, &mut d);
+    {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::deadlock::classify_in(owner.spec(), &mut d)
+    };
     d
 }
 
@@ -67,7 +71,12 @@ fn cycle(engine: Engine, at: Option<&str>, tables: &[Option<&str>], processes: u
             .map(|(i, id)| resource(tables[i % tables.len()], &format!("PK_{i}"), id, &ids[(i + 1) % ids.len()]))
             .collect(),
     );
-    classify(engine, &mut d);
+    {
+        let engine_id = engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::deadlock::classify_in(owner.spec(), &mut d)
+    };
     d
 }
 

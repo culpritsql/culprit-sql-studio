@@ -1,7 +1,6 @@
 //! Signals that used to raise false flags, through the whole pipeline: each test is one claim a finding made that the
 //! engine's numbers didn't support, and what Culprit says now.
 
-use culprit_checks::analyze;
 use culprit_core::{
     ColumnInfo, ConstraintIssue, ConstraintKind, FileIo, FileKind, Finding, IndexContention, Pressure, QueryCosts,
     Replica, ReplicaRole, Report, Setting, Severity, Signal, SignalScope, SignalUnit, Snapshot, TableStorage, WaitStat,
@@ -38,7 +37,12 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 fn replicas(engine: &str, list: Vec<Replica>) -> Report {
     let mut s = fixture(engine);
     pressure(&mut s).replicas = list;
-    analyze(s)
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
 }
 
 /// A replica as the engine words its state (streaming, a WAL receiver's status).
@@ -122,7 +126,11 @@ fn stopped_threads_without_a_recorded_error_do_not_establish_intent_or_promotion
         set(&mut snapshot, "read_only", read_only);
         pressure(&mut snapshot).replicas =
             vec![stood("from 10.0.0.5", ReplicaRole::ThisServer, culprit_core::ReplicaCondition::ThreadsStopped)];
-        let report = analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let findings = of(&report, "replica-lag");
         assert_eq!(findings.len(), 1);
         let finding = findings[0];
@@ -299,12 +307,29 @@ fn updated(s: &mut Snapshot, table: &str, updates: f64, counter_hours: Option<f6
 fn hot_updates_rise_only_on_a_measured_rate() {
     let mut s = fixture("postgres-demo");
     updated(&mut s, "public.orders", 5_000_000.0, None);
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "hot-updates")[0];
     assert_eq!(f.severity, Severity::Low);
     assert!(f.caveats.iter().any(|c| c.contains("isn't known")), "{:?}", f.caveats);
     updated(&mut s, "public.orders", 5_000_000.0, Some(48.0));
-    assert_eq!(of(&analyze(s), "hot-updates")[0].severity, Severity::Medium);
+    assert_eq!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "hot-updates"
+        )[0]
+        .severity,
+        Severity::Medium
+    );
 }
 
 // ── 7. connection churn ────────────────────────────────────────────────────────────────────────────
@@ -314,7 +339,12 @@ fn churn(engine: &str, rate: f64, setup: impl FnOnce(&mut Snapshot)) -> Report {
     pressure(&mut s).signals =
         vec![Signal::new("new-connections", "New connections", rate, SignalUnit::PerSecond, SignalScope::SinceStartup)];
     setup(&mut s);
-    analyze(s)
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
 }
 
 #[test]
@@ -326,13 +356,23 @@ fn server_wide_connection_counts_say_the_server_and_a_pools_are_not_graded() {
     assert_eq!(of(&r, "connection-churn")[0].severity, Severity::Low);
     assert!(of(&r, "connection-churn")[0].caveats.iter().any(|c| c.contains("whole server")));
     // Azure SQL Database: the counter is the server process's, shared by the elastic pool.
-    let r = churn("mssql-demo", 400.0, |s| s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase)));
+    let r = churn("mssql-demo", 400.0, |s| {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    });
     assert!(of(&r, "connection-churn").is_empty());
     // MySQL: a thread cache already this big isn't made smaller; on RDS the platform's control, not SQL.
     let r = churn("mysql-demo", 40.0, |s| set(s, "thread_cache_size", "128"));
     let fix = of(&r, "connection-churn")[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("already keeps 128 threads"), "{}", fix.summary);
-    let r = churn("mysql-demo", 40.0, |s| s.server.set_platform(Some(culprit_core::Platform::AmazonRds)));
+    let r = churn("mysql-demo", 40.0, |s| {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+    });
     let fix = of(&r, "connection-churn")[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 }
@@ -343,7 +383,12 @@ fn server_wide_connection_counts_say_the_server_and_a_pools_are_not_graded() {
 // explain. Four findings were one table's two problems.
 #[test]
 fn the_demos_wide_table_is_two_findings_not_four() {
-    let r = analyze(demo("pg-demo"));
+    let r = {
+        let snapshot = demo("pg-demo");
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let on_wide: Vec<&str> = r
         .findings
         .iter()
@@ -368,7 +413,12 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
         let t = s.tables.iter_mut().find(|t| t.name == "orders").unwrap();
         (t.data_bytes, t.rows, t.dead_rows) = (Some(4.0 * GB), Some(rows), Some(dead));
         t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     // Too few dead rows for dead-rows to speak (under 10K), but 90% of the versions: the space is theirs.
     let r = bloated(1_000.0, 9_000.0);
@@ -387,7 +437,12 @@ fn bloat_made_of_dead_rows_is_vacuumed_not_rewritten() {
 // Index counters and statements that reference the table do not identify a native blocking chain.
 #[test]
 fn table_lock_counters_do_not_identify_a_query_blocking_chain() {
-    let r = analyze(demo("mssql-demo"));
+    let r = {
+        let snapshot = demo("mssql-demo");
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let locks = of(&r, "lock-time");
     assert!(!locks.is_empty(), "query lock evidence must remain visible");
     assert!(locks.iter().all(|finding| finding.queries.len() == 1));
@@ -413,7 +468,12 @@ fn hot_rows_are_one_finding_per_table() {
             n += 1;
         }
     }
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let hot = of(&r, "hot-rows");
     assert_eq!(hot.len(), 1, "{:?}", hot.iter().map(|f| &f.id).collect::<Vec<_>>());
     assert!(
@@ -461,7 +521,12 @@ fn the_log_of_large_values_belongs_to_large_rows() {
     q.costs =
         Some(QueryCosts { log_bytes: Some(2_000.0 * 300.0 * 1024.0), log_share: Some(0.9), ..Default::default() });
     let id = q.id.clone();
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(of(&r, "log-volume").iter().all(|f| f.queries[0].id != id), "folded into large-rows");
     let large = of(&r, "large-rows")[0];
     assert!(large.queries.iter().any(|q| q.id == id));
@@ -482,16 +547,45 @@ fn a_not_valid_check_is_about_the_data_unless_the_planner_reads_it() {
     };
     let mut s = fixture("postgres-demo");
     s.constraints = vec![check(false)];
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "untrusted-constraint")[0];
     assert!(f.summary.contains("often deliberate") && f.summary.contains("SET NOT NULL"), "{}", f.summary);
     assert!(!f.summary.contains("can't use it to skip"), "{}", f.summary);
     assert_eq!(f.severity, Severity::Low);
     s.constraints = vec![check(true)];
-    assert!(of(&analyze(s.clone()), "untrusted-constraint")[0].summary.contains("inheritance child"));
+    assert!(
+        of(
+            &{
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "untrusted-constraint"
+        )[0]
+        .summary
+        .contains("inheritance child")
+    );
     s.constraints = vec![check(false)];
     set(&mut s, "constraint_exclusion", "on");
-    assert!(of(&analyze(s), "untrusted-constraint")[0].summary.contains("can't use it to skip"));
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "untrusted-constraint"
+        )[0]
+        .summary
+        .contains("can't use it to skip")
+    );
 }
 
 // ── 11. storage latency ────────────────────────────────────────────────────────────────────────────
@@ -533,7 +627,12 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
         file("shop", &database, FileKind::Data, (100_000.0, 200_000.0, 100_000.0 * 8_192.0), (0.0, 0.0)),
         file("shop_archive", &database, FileKind::Data, (2_000.0, 600_000.0, 2_000.0 * MB), (0.0, 0.0)),
     ];
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let findings = of(&r, "slow-storage");
     assert_eq!(
         findings.len(),
@@ -553,7 +652,12 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
     // Large requests remain a Low recorded observation, without identifying a backup or an issuing query.
     pressure(&mut s).files =
         vec![file("shop_archive", &database, FileKind::Data, (2_000.0, 600_000.0, 2_000.0 * MB), (0.0, 0.0))];
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "slow-storage")[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.metrics.iter().find(|metric| metric.is("check.slow_storage.metric.read_size")).unwrap().value, MB);
@@ -561,8 +665,28 @@ fn storage_latency_is_weighted_per_kind_and_tempdbs_log_holds_no_commit() {
     assert!(f.impact.db_time_share.is_none());
     assert!(f.fix.as_ref().unwrap().sql.is_none(), "request size alone cannot authorize a storage change");
     // A Managed Instance still needs its actual storage policy; platform identity cannot pick a file size.
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlManagedInstance));
-    assert!(of(&analyze(s), "slow-storage")[0].fix.as_ref().unwrap().sql.is_none());
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
+    };
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "slow-storage"
+        )[0]
+        .fix
+        .as_ref()
+        .unwrap()
+        .sql
+        .is_none()
+    );
 }
 
 // ── 12. large rows ─────────────────────────────────────────────────────────────────────────────────
@@ -578,16 +702,50 @@ fn tickets(engine: &str) -> Snapshot {
 
 #[test]
 fn large_rows_need_live_large_rows() {
-    assert_eq!(of(&analyze(tickets("postgres-demo")), "large-rows").len(), 1);
+    assert_eq!(
+        of(
+            &{
+                let snapshot = tickets("postgres-demo");
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "large-rows"
+        )
+        .len(),
+        1
+    );
     // A statistics reset zeroed the live-row count; the planner still counts a million rows: 3 KB a row.
     let mut s = tickets("postgres-demo");
     let t = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
     t.storage = Some(TableStorage { planner_rows: Some(1_000_000.0), ..Default::default() });
-    assert!(of(&analyze(s), "large-rows").is_empty());
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "large-rows"
+        )
+        .is_empty()
+    );
     // A queue whose deleted payloads wait for VACUUM: dead versions, not large rows.
     let mut s = tickets("postgres-demo");
     s.tables.iter_mut().find(|t| t.name == "events").unwrap().dead_rows = Some(990_000.0);
-    assert!(of(&analyze(s), "large-rows").is_empty());
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "large-rows"
+        )
+        .is_empty()
+    );
 }
 
 // A count(*) or a filter on an unindexed column reads the rows' own pages, not their large values.
@@ -602,7 +760,12 @@ fn a_scan_of_the_in_row_pages_is_not_a_whole_row_read() {
     q.rows = Some(5_000.0);
     // 31 MB in-row is 3,968 pages: a scan reads about that many.
     q.logical_reads = Some(4_000.0 * 5_000.0);
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let large = of(&r, "large-rows")[0];
     assert!(large.queries.is_empty());
     // With no statements listed, the verify doesn't point at "the statements below".
@@ -611,7 +774,12 @@ fn a_scan_of_the_in_row_pages_is_not_a_whole_row_read() {
     let q = heaviest(&mut s);
     q.text = "SELECT * FROM shop.support_tickets WHERE id = @P1".into();
     q.logical_reads = Some(280.0 * 5_000.0);
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let large = of(&r, "large-rows")[0];
     assert_eq!(large.queries.len(), 1);
     assert!(large.verify[0].contains("measure how much data the application receives"), "{:?}", large.verify);
@@ -626,7 +794,12 @@ fn large_row_verification_separates_projection_from_storage_changes() {
     q.text = "SELECT * FROM shop.support_tickets WHERE id = @P1".into();
     q.plan = None;
     (q.executions, q.rows, q.logical_reads) = (5_000.0, Some(5_000.0), Some(280.0 * 5_000.0));
-    let before = analyze(s.clone());
+    let before = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let stored = |f: &Finding| {
         f.metrics
             .iter()
@@ -639,7 +812,12 @@ fn large_row_verification_separates_projection_from_storage_changes() {
     let q = heaviest(&mut s);
     q.text = "SELECT id FROM shop.support_tickets WHERE id = @P1".into();
     q.logical_reads = Some(3.0 * 5_000.0);
-    let after = analyze(s.clone());
+    let after = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let large = of(&after, "large-rows")[0];
     assert_eq!(stored(large), before_size);
     assert!(large.verify[0].contains("in-row pages read"), "{:?}", large.verify);
@@ -648,7 +826,18 @@ fn large_row_verification_separates_projection_from_storage_changes() {
     // Only changing the stored values can remove this table-size finding.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.lob_bytes, t.data_bytes) = (Some(16.0 * MB), Some(47.0 * MB));
-    assert!(of(&analyze(s), "large-rows").is_empty());
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "large-rows"
+        )
+        .is_empty()
+    );
 
     // PostgreSQL keeps running totals: a rewrite has a new entry, and elapsed time is compared over scans.
     let mut s = tickets("postgres-demo");
@@ -656,7 +845,12 @@ fn large_row_verification_separates_projection_from_storage_changes() {
     q.text = "SELECT * FROM public.events WHERE id = $1".into();
     q.plan = None;
     (q.executions, q.rows, q.logical_reads) = (5_000.0, Some(5_000.0), Some(280.0 * 5_000.0));
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let large = of(&r, "large-rows")[0];
     assert!(large.verify[0].contains("What changed"), "{:?}", large.verify);
     assert!(large.verify[0].contains("A rewritten statement has a new entry"), "{:?}", large.verify);
@@ -681,7 +875,11 @@ fn aggregate_page_latches_do_not_authorize_a_cause_specific_change_or_hide_paced
                 contention.sequential_key = sequential;
                 contention.leaf_inserts = inserts;
                 contention.optimize_for_sequential_key = paced;
-                let report = analyze(snapshot);
+                let report = {
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                };
                 let finding = report
                     .findings
                     .iter()
@@ -712,7 +910,12 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
         ..Default::default()
     });
     (c.plan_ms, c.plans) = (Some(6900.0), Some(300.0));
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.id == id).expect("demo's explicit RECOMPILE");
     assert!(f.summary.contains("hint explicitly asks SQL Server for a new plan"), "{}", f.summary);
     let fix = f.fix.as_ref().unwrap();
@@ -722,7 +925,12 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     // Hint text in a comment/literal is not evidence of a compile request. Aggregate counts authorize no policy SQL.
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "249").unwrap();
     q.text = q.text.replace("OPTION (RECOMPILE)", "/* OPTION (RECOMPILE) */ AND N'OPTION (RECOMPILE)' <> N''");
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.id == id).unwrap();
     let fix = f.fix.as_ref().unwrap();
     assert!(fix.sql.is_none());
@@ -742,7 +950,12 @@ fn big_read(text: &str, executions: f64, window_hours: f64) -> Report {
     q.rows = Some(executions * 200_000.0);
     // Runs over the whole window, not the fixture's four hours: a burst would be judged on its own day.
     (q.first_seen, q.last_seen) = (None, None);
-    analyze(s)
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
 }
 
 #[test]
@@ -791,7 +1004,12 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
         optimize_for_sequential_key: Some(false),
         ..Default::default()
     });
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     for check in ["hot-rows", "last-page-insert"] {
         let f = of(&r, check)[0];
         assert_eq!(f.severity, Severity::Low, "{check}");
@@ -799,7 +1017,12 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
     }
     // Twelve hours of counting: 15 minutes of waiting is 30 a day.
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(of(&r, "hot-rows")[0].actionability, culprit_core::Actionability::Information);
     assert_eq!(of(&r, "last-page-insert")[0].actionability, culprit_core::Actionability::Information);
     // Only explicitly observed native reset evidence establishes twelve hours of counting.
@@ -808,7 +1031,12 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
             counts.reset = culprit_core::ResetMarker::At("2026-10-11T00:13:03Z".into());
         }
     }
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(of(&r, "last-page-insert")[0].severity, Severity::High);
 }
 
@@ -823,7 +1051,12 @@ fn old_mysql_failures_are_history_and_nowait_is_not_a_failure() {
         q.executions = 1_000.0;
         q.costs =
             Some(QueryCosts { failed: Some(300.0), top_error: top_error.map(str::to_string), ..Default::default() });
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     let recent = failing(Some("1062 duplicate key"));
     let f = of(&recent, "failing-query")[0];
@@ -860,7 +1093,12 @@ fn a_short_lock_incident_in_a_quiet_database_is_not_high() {
         }];
         // Runs over the whole window, not the fixture's two minutes: a burst would be graded on its total.
         (q.first_seen, q.last_seen) = (None, None);
-        analyze(s)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     };
     assert_eq!(of(&lock(24.0), "lock-time")[0].severity, Severity::Low, "2 minutes in a day");
     assert_eq!(of(&lock(4.0), "lock-time")[0].severity, Severity::Medium, "12 minutes a day");
@@ -893,7 +1131,12 @@ fn aggregate_read_lock_waits_require_resource_proof_before_row_versioning() {
             tasks: None,
         }];
         let id = format!("lock-time:{}", q.id);
-        let r = analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let f = r.findings.iter().find(|f| f.id == id).expect("the measured lock wait remains a finding");
         let fix = f.fix.as_ref().expect("investigation guidance");
         assert!(fix.sql.as_deref().is_none_or(|sql| !sql.contains("READ_COMMITTED_SNAPSHOT")));
@@ -969,7 +1212,12 @@ fn overlapping_lock_totals_keep_each_query_without_a_native_episode() {
         "2026-10-11T08:00:00Z",
         "2026-10-11T08:01:00Z",
     );
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let locks: Vec<&Finding> = report.findings.iter().filter(|f| f.check == "lock-time").collect();
     for (id, ms) in [("7", 115_000.0), ("9", 72_000.0), ("10", 20_000.0)] {
         let finding =
@@ -997,7 +1245,16 @@ fn jit_finding(setup: impl FnOnce(&mut Snapshot)) -> Finding {
     q.mean_time_ms = 40.0;
     q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
     setup(&mut s);
-    of(&analyze(s), "jit-overhead")[0].clone()
+    of(
+        &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        },
+        "jit-overhead",
+    )[0]
+    .clone()
 }
 
 fn jit(setup: impl FnOnce(&mut Snapshot)) -> culprit_core::Fix {
@@ -1019,7 +1276,12 @@ fn jit_advice_raises_the_current_threshold_where_the_server_is_configured() {
     assert!(raised.contains("jit_above_cost = 50000000;"), "{raised}");
     // RDS refuses ALTER SYSTEM: the parameter group.
     let rds = jit(|s| {
-        s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
+        {
+            let server = &mut s.server;
+            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let owner = roster.require(&server.engine).unwrap();
+            server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+        };
         set(s, "jit_above_cost", "100000");
     });
     assert!(!rds.sql.unwrap().contains("ALTER SYSTEM") && rds.summary.contains("DB parameter group"));
@@ -1068,7 +1330,12 @@ fn mariadb_without_column_statistics_assumes_no_filtering() {
     plan.root.props.insert("filtered".into(), "100".into());
     plan.root.facts_mut().estimated_filtered_percent = Some(100.0);
     s.histograms = Some(vec![]);
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "missing-histogram").into_iter().find(|f| f.title.contains("flavor")).expect("finding");
     assert!(f.summary.contains("assumes the condition keeps every row") && !f.summary.contains("10%"), "{}", f.summary);
 }
@@ -1081,14 +1348,30 @@ fn mariadb_without_column_statistics_assumes_no_filtering() {
 fn a_histogram_is_advised_only_for_a_guess_the_optimizer_chooses_with() {
     let mut s = fixture("mysql-demo");
     s.histograms = Some(vec![]);
-    assert!(of(&analyze(s.clone()), "missing-histogram").is_empty());
+    assert!(
+        of(
+            &{
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "missing-histogram"
+        )
+        .is_empty()
+    );
     // With an index on the column it sorts by, MySQL chooses between reading that index in order until the LIMIT and
     // scanning and sorting, and the guessed share of rows that match promo_code weighs that choice.
     let mut by_total = s.indexes.iter().find(|i| i.name == "ix_orders_status").expect("index").clone();
     by_total.name = "ix_orders_total".into();
     by_total.columns = vec!["total".into()];
     s.indexes.push(by_total);
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "missing-histogram");
     assert_eq!(f.len(), 1, "{:?}", f.iter().map(|f| &f.title).collect::<Vec<_>>());
     assert_eq!(f[0].title, "MySQL guesses how many orders rows match promo_code: no histogram");
@@ -1102,7 +1385,18 @@ fn updates_to_a_table_without_indexes_rewrite_no_index() {
     let mut s = fixture("postgres-demo");
     updated(&mut s, "public.orders", 5_000_000.0, Some(48.0));
     s.indexes.retain(|i| i.table != "orders");
-    assert!(of(&analyze(s), "hot-updates").is_empty());
+    assert!(
+        of(
+            &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            },
+            "hot-updates"
+        )
+        .is_empty()
+    );
 }
 
 // ── 20. log volume ─────────────────────────────────────────────────────────────────────────────────
@@ -1125,16 +1419,31 @@ fn wal(bytes: f64, rows: f64, hours: f64) -> Snapshot {
 // fired on the total and ranked second on the statement's share of database time.
 #[test]
 fn a_few_megabytes_of_wal_a_day_is_no_log_finding() {
-    let r = analyze(wal(2.9 * GB, 450_000.0, 1_277.0 * 24.0));
+    let r = {
+        let snapshot = wal(2.9 * GB, 450_000.0, 1_277.0 * 24.0);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(of(&r, "log-volume").is_empty(), "{:?}", of(&r, "log-volume").iter().map(|f| &f.title).collect::<Vec<_>>());
     // 290 MB a day of 6.8 KB rows is one, ranked by the log it writes a day, not its time: Low, below any Medium.
-    let r = analyze(wal(2.9 * GB, 450_000.0, 240.0));
+    let r = {
+        let snapshot = wal(2.9 * GB, 450_000.0, 240.0);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "log-volume")[0];
     assert_eq!(f.severity, Severity::Low);
     assert!(f.impact.score < 22.0, "{}", f.impact.score);
     assert!(f.summary.contains("since its statistics began 10 days ago"), "{}", f.summary);
     // Over years, the window is said in days, never "1277.0 days".
-    let r = analyze(wal(1_277.0 * 200.0 * MB, 1_277.0 * 200.0 * MB / 6_900.0, 1_277.0 * 24.0));
+    let r = {
+        let snapshot = wal(1_277.0 * 200.0 * MB, 1_277.0 * 200.0 * MB / 6_900.0, 1_277.0 * 24.0);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "log-volume")[0];
     assert!(f.summary.contains("since its statistics began 1277 days ago"), "{}", f.summary);
 }
@@ -1143,7 +1452,18 @@ fn a_few_megabytes_of_wal_a_day_is_no_log_finding() {
 #[test]
 fn log_advice_drops_an_index_only_where_one_is_unread() {
     let mut s = wal(2.9 * GB, 450_000.0, 240.0);
-    let fix = of(&analyze(s.clone()), "log-volume")[0].fix.clone().unwrap();
+    let fix = of(
+        &{
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        },
+        "log-volume",
+    )[0]
+    .fix
+    .clone()
+    .unwrap();
     assert!(!fix.summary.contains("nobody reads"), "{}", fix.summary);
     s.pressure.get_or_insert_with(Pressure::default).uptime_hours = Some(240.0);
     let mut idle = s.indexes.iter().find(|i| i.name == "events_customer_idx").expect("an index on events").clone();
@@ -1152,7 +1472,18 @@ fn log_advice_drops_an_index_only_where_one_is_unread() {
     idle.reads = Some(0.0);
     idle.size_bytes = Some(8.0 * MB);
     s.indexes.push(idle);
-    let fix = of(&analyze(s), "log-volume")[0].fix.clone().unwrap();
+    let fix = of(
+        &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        },
+        "log-volume",
+    )[0]
+    .fix
+    .clone()
+    .unwrap();
     assert!(fix.summary.contains("events has one nobody reads: drop it (see Indexes)"), "{}", fix.summary);
 }
 
@@ -1171,17 +1502,32 @@ fn a_write_to_a_gone_table_gets_no_log_fix_but_an_active_or_unknown_table_does()
     q.last_seen = Some("2026-10-01T13:00:00Z".into());
     q.plan = None;
     let id = q.id.clone();
-    let before = analyze(s.clone());
+    let before = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&before, "log-volume").into_iter().find(|f| f.queries.iter().any(|r| r.id == id)).unwrap();
     assert!(!f.fix.as_ref().unwrap().summary.starts_with("Nothing to change"));
     s.tables.retain(|t| t.name != "events");
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&report, "log-volume").into_iter().find(|f| f.queries.iter().any(|r| r.id == id)).unwrap();
     assert!(f.fix.as_ref().unwrap().summary.contains("isn't in the database's catalog"), "{:?}", f.fix);
     assert!(f.fix.as_ref().unwrap().sql.is_none());
     assert!(f.verify[0].starts_with("Nothing to check"));
     s.tables.clear();
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&report, "log-volume").into_iter().find(|f| f.queries.iter().any(|r| r.id == id)).unwrap();
     assert!(
         !f.fix.as_ref().unwrap().summary.contains("isn't in the database's catalog"),
@@ -1202,7 +1548,12 @@ fn a_few_inserts_of_large_values_log_the_values() {
     q.rows = Some(192.0);
     q.costs = Some(QueryCosts { log_bytes: Some(192.0 * 412.0 * 1024.0), log_share: Some(0.6), ..Default::default() });
     let id = q.id.clone();
-    let r = analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(of(&r, "log-volume").iter().all(|f| f.queries[0].id != id), "one cause, one finding: large-rows");
     let large = of(&r, "large-rows")[0];
     let note = large.queries.iter().find(|q| q.id == id).and_then(|q| q.note.clone());
@@ -1210,7 +1561,12 @@ fn a_few_inserts_of_large_values_log_the_values() {
     // A table too small for a large-rows finding of its own: log-volume stays, with large-rows' fix.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.rows, t.in_row_bytes, t.lob_bytes, t.data_bytes) = (Some(500.0), Some(MB), Some(150.0 * MB), Some(151.0 * MB));
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "log-volume").into_iter().find(|f| f.queries[0].id == id).expect("log-volume");
     assert_eq!(f.title, "An insert into support_tickets writes 412 KB of transaction log per row it changes");
     let fix = f.fix.clone().unwrap();
@@ -1237,7 +1593,12 @@ fn an_update_of_some_large_values_is_the_large_rows_finding_too() {
     (writer.executions, writer.rows, writer.logical_reads) = (1_000.0, Some(1_000.0), Some(3_000.0));
     writer.costs =
         Some(QueryCosts { log_bytes: Some(1_000.0 * 90.0 * 1024.0), log_share: Some(0.5), ..Default::default() });
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(of(&r, "log-volume").iter().all(|f| f.queries[0].id != "7"), "one cause, one finding: large-rows");
     let large = of(&r, "large-rows")[0];
     let note = large.queries.iter().find(|q| q.id == "7").and_then(|q| q.note.clone());
@@ -1287,7 +1648,12 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
     own.plan = None;
     // 252 rows in 257 runs reads as a row a run, as a statement that changes exactly one does ("1.0 rows" did).
     own.rows = Some(own.executions * 252.0 / 257.0);
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f =
         of(&r, "lock-escalations").into_iter().find(|f| f.id == "lock-escalations:shop.order_items").expect("finding");
     let listed: Vec<(&str, Option<&str>)> = f.queries.iter().map(|q| (q.id.as_str(), q.note.as_deref())).collect();
@@ -1314,7 +1680,12 @@ fn an_escalation_with_no_write_names_the_read_that_keeps_its_locks() {
     s.indexes.iter_mut().for_each(|i| i.contention = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_priority").unwrap();
     i.contention = Some(IndexContention { lock_escalations: 5.0, ..Default::default() });
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = of(&r, "lock-escalations")
         .into_iter()
         .find(|f| f.id == "lock-escalations:shop.support_tickets")
@@ -1365,7 +1736,12 @@ fn a_total_wait_is_said_to_the_second() {
     s.indexes.iter_mut().for_each(|i| i.contention = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "pk_orders").unwrap();
     i.contention = Some(IndexContention { row_lock_waits: 3_901.0, row_lock_wait_ms: 88_960.0, ..Default::default() });
-    let r = analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let hot = of(&r, "hot-rows")[0];
     // A staging scan's brief named the index as if it were a column: it is said as the table's index.
     assert!(

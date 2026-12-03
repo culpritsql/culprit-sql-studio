@@ -2,8 +2,7 @@
 //! don't reach. Their words come from the language catalog (locales/en.json); these tests hold the English to what the
 //! tiles said when they wrote it in code.
 
-use culprit_checks::analyze;
-use culprit_checks::dashboard::{dashboard, refresh, with_now};
+use culprit_checks::dashboard::{refresh, with_now};
 use culprit_core::{
     Dashboard, DeadlockReport, Engine, LiveState, Report, Session, Signal, SignalStatus, Snapshot, Tile, TileKey,
     Timeline,
@@ -42,7 +41,25 @@ fn tile(d: &Dashboard, key: TileKey) -> String {
 
 /// The tile `key` of the dashboard of `s`, analyzed.
 fn said(s: Snapshot, key: TileKey) -> String {
-    tile(&dashboard(&analyze(s)), key)
+    tile(
+        &{
+            let report: &culprit_core::Report = &{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        },
+        key,
+    )
 }
 
 /// The tile `key` of the dashboard of the saved report `name` with its snapshot replaced by `s`, as saved: its findings
@@ -50,7 +67,20 @@ fn said(s: Snapshot, key: TileKey) -> String {
 fn as_saved(name: &str, s: Snapshot, key: TileKey) -> String {
     let mut r = report(name);
     r.snapshot = s;
-    tile(&dashboard(&r), key)
+    tile(
+        &{
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        },
+        key,
+    )
 }
 
 /// A snapshot saved as it was collected, not a report.
@@ -309,7 +339,22 @@ fn findings_say_what_they_said() {
     assert_eq!(deadlocks.scope, Some(culprit_core::MeasurementScope::Server));
     assert!(!deadlocks.deadlocks.is_empty());
     assert!(base.findings.iter().all(|finding| finding.check != "deadlocks"));
-    let board = |r: &Report| tile(&dashboard(r), TileKey::Findings);
+    let board = |r: &Report| {
+        tile(
+            &{
+                let report: &culprit_core::Report = r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::dashboard_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            TileKey::Findings,
+        )
+    };
     // Nothing actionable, over a window and without one.
     let mut r = base.clone();
     r.findings.retain(|f| !f.is_actionable());
@@ -606,8 +651,23 @@ fn indexes_and_plans_say_what_they_said() {
         s.workload = None;
         out.push(said(s, TileKey::Indexes));
         // One candidate left: the others' findings stopped.
-        let r = analyze(base.clone());
-        let advice = culprit_checks::index_advice(&r);
+        let r = {
+            let snapshot = base.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let advice = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let mut r = r.clone();
         let first: Vec<String> = advice.candidates.iter().take(1).filter_map(|c| c.finding_id.clone()).collect();
         for f in r.findings.iter_mut() {
@@ -617,7 +677,20 @@ fn indexes_and_plans_say_what_they_said() {
                 f.inactive = true;
             }
         }
-        out.push(tile(&dashboard(&r), TileKey::Indexes));
+        out.push(tile(
+            &{
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::dashboard_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            TileKey::Indexes,
+        ));
         // One index to clean up and no query history.
         if let Some(cleanup) = advice.cleanups.first() {
             let mut s = base.clone();
@@ -910,7 +983,14 @@ fn session(id: &str, state: &str) -> Session {
 }
 
 fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
-    let blocking = chains.then(|| culprit_core::blocking::analyze(Engine::Postgres, &sessions, &[], &[])).flatten();
+    let blocking = chains
+        .then(|| {
+            let engine_id = Engine::Postgres;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
+        })
+        .flatten();
     LiveState {
         activity_census: None,
         session_census: None,
@@ -928,7 +1008,17 @@ fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
 #[test]
 fn sessions_and_the_headline_say_what_they_said() {
     let mut out = Vec::new();
-    let board = dashboard(&report("pg-demo.report.json"));
+    let board = {
+        let report: &culprit_core::Report = &report("pg-demo.report.json");
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let mut quick = session("51", "active");
     quick.elapsed_ms = Some(200.0);
     quick.command = Some("SELECT".into());
@@ -1159,7 +1249,20 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         let mut r = report("mysql-demo.report.json");
         r.snapshot = s;
         r.findings.retain(|f| f.check != "failing-query");
-        out.push(tile(&dashboard(&r), TileKey::Failures));
+        out.push(tile(
+            &{
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::dashboard_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            TileKey::Failures,
+        ));
     }
     let slow_log = edited(&mysql, |v| {
         v["workload"]["kind"] = json!("slow-log");
@@ -1219,7 +1322,20 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     crate::last_hours(w, 0.5);
     out.push(said(s, TileKey::Statistics));
     for name in ["mssql-demo-staging.report.json", "sqlite-demo.report.json", "yugabyte-demo.report.json"] {
-        out.push(tile(&dashboard(&report(name)), TileKey::Statistics));
+        out.push(tile(
+            &{
+                let report: &culprit_core::Report = &report(name);
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::dashboard_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            },
+            TileKey::Statistics,
+        ));
     }
     same(&out.join("\n"), SIGNALS);
 }
@@ -1527,15 +1643,44 @@ Waits Unavailable Where time goes: MariaDB recorded no waits in this scan.
 /// One tile that names its engine for every engine, with what that engine lacks.
 #[test]
 fn every_engine_says_what_it_lacks() {
+    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedSnapshot, Roster};
     let mut out = Vec::new();
-    for engine in Engine::ALL {
-        let mut s = snapshot("pg-demo.report.json");
+    let base = snapshot("pg-demo.report.json");
+    for engine in [Engine::Mssql, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse] {
+        let mut relabelled = base.clone();
+        relabelled.server.engine = engine;
+        relabelled.server.version = "13.4".into();
+        relabelled.pressure = None;
+        relabelled.deadlocks = None;
+        relabelled.notes.clear();
+        let roster = Roster::new([engine]).unwrap();
+        assert_eq!(
+            ResolvedSnapshot::resolve(&relabelled, &roster).err(),
+            Some(EngineRefusal::InvalidSource),
+            "{engine:?}"
+        );
+    }
+
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+        let mut s = base.clone();
         s.server.engine = engine;
         s.server.version = "13.4".into();
+        s.identity = None;
+        s.workload = None;
+        s.observations.clear();
         s.pressure = None;
         s.deadlocks = None;
         s.notes.clear();
-        let d = dashboard(&analyze(s));
+        let roster = Roster::new([engine]).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        assert_eq!(ResolvedSnapshot::resolve(&s, &roster).unwrap().engine(), owner);
+        let report = culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap();
+        let d = culprit_checks::dashboard_in(
+            &report,
+            EngineAccess::admitted(owner),
+            CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap();
         for key in [TileKey::Now, TileKey::Health, TileKey::Deadlocks, TileKey::Connections, TileKey::Replication] {
             out.push(tile(&d, key));
         }

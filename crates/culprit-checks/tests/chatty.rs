@@ -2,7 +2,6 @@
 //! the rows a write changed apart from rows returned, and returns none for a write, so a busy INSERT must not read as a
 //! poll.
 
-use culprit_checks::analyze;
 use culprit_core::Snapshot;
 
 fn snapshot() -> Snapshot {
@@ -37,7 +36,16 @@ fn with_insert(rows_sent: f64, rows_affected: Option<f64>) -> Snapshot {
 /// The chatty finding about the demo's first statement (the one these tests make an INSERT).
 fn chatty_title(s: Snapshot) -> Option<String> {
     let id = s.workload.as_ref().expect("workload").queries[0].id.clone();
-    analyze(s).findings.into_iter().find(|f| f.id == format!("chatty-query:{id}")).map(|f| f.title)
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == format!("chatty-query:{id}"))
+    .map(|f| f.title)
 }
 
 #[test]
@@ -84,7 +92,16 @@ fn a_read_in_a_loop_costs_round_trips_and_is_verified_over_the_window_it_was_cou
     (q.rows, q.rows_affected) = (Some(30_000.0), None);
     let id = q.id.clone();
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
-    let f = analyze(s).findings.into_iter().find(|f| f.id == format!("chatty-query:{id}")).expect("a chatty read");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == format!("chatty-query:{id}"))
+    .expect("a chatty read");
     assert!(f.title.ends_with("runs 30K times in 2 minutes, one key at a time"), "{}", f.title);
     assert!(f.summary.contains("Its runs are "), "{}", f.summary);
     assert!(f.summary.contains(" of all statement runs, and each run returns about 1 row."), "{}", f.summary);
@@ -110,7 +127,16 @@ fn a_chatty_title_says_one_key_a_call_and_the_rows_each_run_handles() {
     (q.rows, q.rows_affected) = (Some(48_000.0), None);
     let id = q.id.clone();
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
-    let f = analyze(s).findings.into_iter().find(|f| f.id == format!("chatty-query:{id}")).expect("a chatty read");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == format!("chatty-query:{id}"))
+    .expect("a chatty read");
     assert!(f.title.ends_with(", one key at a time"), "{}", f.title);
     // In the tense the statement's history says (it may have stopped in the fixture's window).
     assert!(f.summary.contains(" of all statement runs, and each run ret"), "{}", f.summary);
@@ -143,7 +169,16 @@ fn chatty_write(mut s: Snapshot, id: &str, text: &str, rows_affected: Option<f64
     (q.rows, q.rows_affected, q.plan) = (Some(30_000.0), rows_affected, None);
     workload.total_executions = workload.queries.iter().map(|q| q.executions).sum();
     let id = format!("chatty-query:{id}");
-    analyze(s).findings.into_iter().find(|f| f.id == id).expect("a chatty write")
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == id)
+    .expect("a chatty write")
 }
 
 fn mssql() -> Snapshot {

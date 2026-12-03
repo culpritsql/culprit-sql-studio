@@ -1,7 +1,6 @@
 //! PostgreSQL partitions and operator classes: what the index checks judge at the parent, and which indexes on the same
 //! column serve different queries.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{ForeignKey, IndexStat, Snapshot, TableStat};
 
 fn snapshot() -> Snapshot {
@@ -43,7 +42,16 @@ fn partition(s: &Snapshot, name: &str) -> TableStat {
 }
 
 fn ids(s: Snapshot) -> Vec<String> {
-    analyze(s).findings.into_iter().map(|f| f.id).collect()
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .map(|f| f.id)
+    .collect()
 }
 
 #[test]
@@ -53,7 +61,12 @@ fn unused_hypertable_index_advice_describes_the_generated_locking_behavior() {
     s.tables.iter_mut().find(|t| t.name == "orders").unwrap().kind = Some("hypertable".into());
     let i = index(&s, "orders", "events_unused", &["total"]);
     s.indexes.push(i);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "unused-index:public.orders").unwrap();
     let fix = f.fix.as_ref().unwrap();
     assert!(!fix.sql.as_deref().unwrap().contains("CONCURRENTLY"));
@@ -90,14 +103,29 @@ fn a_partitions_copy_of_an_index_is_judged_at_its_parent() {
         twin.partition_of = Some("public.events_tenant_idx1".into());
         s.indexes.push(twin);
     }
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let on_partitions = |id: &String| id.contains("events_2026_");
     assert!(
         !report.findings.iter().any(|f| on_partitions(&f.id)),
         "{:?}",
         report.findings.iter().map(|f| &f.id).collect::<Vec<_>>()
     );
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(advice.notes.iter().any(|n| n.contains("4 indexes on partitions are left out")), "{:?}", advice.notes);
 }
 

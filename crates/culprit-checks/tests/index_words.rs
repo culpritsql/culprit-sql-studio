@@ -26,7 +26,12 @@ fn ten_hours(mut s: Snapshot) -> Snapshot {
 
 /// One check's findings on a snapshot, as the check makes them (before the pipeline refines them).
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    culprit_checks::all().into_iter().find(|c| c.info().id == check).expect("a check").run(s)
+    {
+        let snapshot: &culprit_core::Snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+    }
 }
 
 /// Everything a finding says, one line a part.
@@ -63,7 +68,11 @@ fn words(f: &Finding) -> String {
 /// `check`'s finding `id` on `s` says `expected`, word for word.
 #[track_caller]
 fn pin(check: &str, s: &Snapshot, id: &str, expected: &str) {
-    let findings = run(check, s);
+    pin_finding(&run(check, s), id, expected);
+}
+
+#[track_caller]
+fn pin_finding(findings: &[Finding], id: &str, expected: &str) {
     let f = findings
         .iter()
         .find(|f| f.id == id)
@@ -137,23 +146,29 @@ fn scan_node(q: &mut QueryStat) -> Option<&mut PlanNode> {
 
 #[test]
 fn every_index_check_describes_itself() {
-    let infos: Vec<String> = culprit_checks::infos()
-        .into_iter()
-        .filter(|i| {
-            [
-                "missing-index",
-                "filtered-scan",
-                "unused-index",
-                "duplicate-index",
-                "unindexed-fk",
-                "overlapping-index",
-                "over-indexed",
-                "scan-heavy",
-            ]
-            .contains(&i.id.as_str())
-        })
-        .map(|i| format!("{}: {} — {}", i.id, i.title, i.description))
-        .collect();
+    let infos: Vec<String> = {
+        let roster = culprit_core::builtin_roster();
+        culprit_checks::all()
+            .into_iter()
+            .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
+            .collect::<Vec<_>>()
+    }
+    .into_iter()
+    .filter(|i| {
+        [
+            "missing-index",
+            "filtered-scan",
+            "unused-index",
+            "duplicate-index",
+            "unindexed-fk",
+            "overlapping-index",
+            "over-indexed",
+            "scan-heavy",
+        ]
+        .contains(&i.id.as_str())
+    })
+    .map(|i| format!("{}: {} — {}", i.id, i.title, i.description))
+    .collect();
     same(
         &infos.join("\n"),
         r#"missing-index: Missing indexes — Index suggestions recorded by SQL Server's optimizer, merged with each other and checked against existing indexes.
@@ -1224,11 +1239,67 @@ verify: Re-scan after representative runs and compare reads and time per run wit
 // YSQL: a new ordered index may start on one tablet.
 #[test]
 fn a_scan_on_yugabyte() {
-    let mut s = snapshot("postgres-demo.json");
-    s.server.engine = culprit_core::Engine::Yugabyte;
-    pin(
-        "filtered-scan",
-        &s,
+    use culprit_core::{CheckEngines, DatabaseIdentity, Engine, EngineAccess, EngineRefusal, ResolvedSnapshot, Roster};
+    use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
+
+    let mut relabelled = snapshot("postgres-demo.json");
+    relabelled.server.engine = Engine::Yugabyte;
+    let mixed = Roster::new([Engine::Postgres, Engine::Yugabyte]).unwrap();
+    assert_eq!(ResolvedSnapshot::resolve(&relabelled, &mixed).err(), Some(EngineRefusal::InvalidSource));
+    relabelled.bind_identity(DatabaseIdentity::server(
+        Engine::Yugabyte,
+        &relabelled.server.database,
+        "fixture.invalid",
+        5433,
+        None,
+    ));
+    let roster = Roster::new([Engine::Yugabyte]).unwrap();
+    assert_eq!(
+        ResolvedSnapshot::resolve(&relabelled, &roster).err(),
+        Some(EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+    );
+
+    let mut s = snapshot("yugabyte-demo.json");
+    let owner = roster.require(&Engine::Yugabyte).unwrap();
+    // Keep the earlier wording's measured share and catalog size in a synthetic YSQL scan.
+    // No PostgreSQL payload supplies the plan or the retained workload.
+    let order_table = s.tables.iter_mut().find(|table| table.schema == "public" && table.name == "orders").unwrap();
+    order_table.rows = Some(1_999_995.0);
+    s.indexes.retain(|index| !index.columns.first().is_some_and(|column| column == "customer_id"));
+    let workload = s.workload.as_mut().unwrap();
+    // Display the native view name for the synthetic sample. The YSQL counter-set identity stays intact.
+    workload.set_source_label("pg_stat_statements");
+    workload.window_hours = 4.87542468;
+    workload.total_time_ms = 157151.39308999997;
+    let mut query = workload.queries[0].clone();
+    query.native_identity = None;
+    query.native_plan_identity = None;
+    query.id = "fixture-order-selection".into();
+    query.text = "SELECT id, status, total, created_at FROM public.orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2".into();
+    query.executions = 852.0;
+    query.total_time_ms = 37678.48510800003;
+    query.mean_time_ms = query.total_time_ms / query.executions;
+    query.rows = Some(8_638.0);
+    query.costs = None;
+    query.plans.clear();
+    query.plan_id = None;
+    query.plan_history = None;
+    let plan = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS)
+        .parse_retained(
+            r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Alias":"orders","Total Cost":43201.64,"Plan Rows":12,"Storage Filter":"(orders.customer_id = $1)"}}]"#,
+            owner,
+            |_, _| {},
+        )
+        .unwrap();
+    assert_eq!(plan.engine, Engine::Yugabyte);
+    query.plan = Some(plan);
+    workload.queries = vec![query];
+    let admitted = ResolvedSnapshot::resolve(&s, &roster).unwrap();
+    let engines = CheckEngines::Admitted(&roster);
+    let check = culprit_checks::all().into_iter().find(|c| c.info_in(engines).id == "filtered-scan").unwrap();
+    let findings = check.run_in(admitted.wire(), EngineAccess::admitted(admitted.engine()), engines.plans());
+    pin_finding(
+        &findings,
         "filtered-scan:public.orders(customer_id)",
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id

@@ -10,8 +10,17 @@ fn fixture(name: &str) -> Snapshot {
 
 /// What one check finds on `s`, on its own.
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    let c = culprit_checks::all().into_iter().find(|c| c.info().id == check).expect("a check");
-    c.run(s)
+    let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
+    {
+        let snapshot: &culprit_core::Snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        c.run_in(
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// Everything a finding says, a field a line.
@@ -86,7 +95,13 @@ fn every_signal_check_describes_itself() {
         "connection-churn",
         "replica-lag",
     ];
-    let infos = culprit_checks::infos();
+    let infos = {
+        let roster = culprit_core::builtin_roster();
+        culprit_checks::all()
+            .into_iter()
+            .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
+            .collect::<Vec<_>>()
+    };
     let actual = ids
         .iter()
         .map(|id| {
@@ -532,7 +547,12 @@ verify: Once the application's connections use the change, its JIT time per run 
 fn jit_that_stopped_on_a_managed_server() {
     let mut s = jit(1_200.0);
     set(&mut s, "jit_above_cost", "500000");
-    s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+    };
     stopped(&mut s);
     says(
         &run("jit-overhead", &s),
@@ -1407,7 +1427,12 @@ fn failing_runs_on_sql_server() {
     stopped(&mut s);
     findings.extend(run("failing-query", &s));
     let mut s = failing("mssql-demo", read, 200.0, QueryCosts { failed: Some(50.0), ..Default::default() });
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     findings.extend(run("failing-query", &s));
     says(
         &findings,
@@ -1974,9 +1999,19 @@ fn slow_storage_on_sql_server() {
             ..file("shop_log", db, FileKind::Log, (0.0, 0.0, 0.0), (20_000.0, 400_000.0))
         }],
     );
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     findings.extend(run("slow-storage", &s));
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlManagedInstance));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
+    };
     findings.extend(run("slow-storage", &s));
     says(
         &findings,

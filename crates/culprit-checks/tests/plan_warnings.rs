@@ -7,12 +7,16 @@ fn snapshot() -> Snapshot {
 }
 
 fn conversion_findings(snapshot: Snapshot) -> Vec<String> {
-    culprit_checks::analyze(snapshot)
-        .findings
-        .into_iter()
-        .map(|f| f.id)
-        .filter(|id| id.starts_with("plan-warnings:") && id.contains("implicit-conversion"))
-        .collect()
+    {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .map(|f| f.id)
+    .filter(|id| id.starts_with("plan-warnings:") && id.contains("implicit-conversion"))
+    .collect()
 }
 
 /// Query 7 of the demo compares `customers.email` (varchar) with an nvarchar parameter.
@@ -66,7 +70,12 @@ fn conversions_the_query_asks_for_are_not_a_mismatch() {
 #[test]
 fn a_mismatch_sql_server_says_stops_a_seek_is_titled_as_a_seek_not_any_use() {
     // Query 7's plan still reads ix_customers_email, by scanning it: the conversion stops a seek, not every use.
-    let report = culprit_checks::analyze(snapshot());
+    let report = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report
         .findings
         .iter()
@@ -99,7 +108,12 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
     stats.rows = Some(1.0);
     stats.modifications = Some(95.0);
 
-    let report = culprit_checks::analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = report.findings.iter().find(|f| f.id == "plan-warnings:10:missing-statistics").expect("the warning");
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
     assert!(f.title.contains("captured plan") && f.title.ends_with("statistics warning on priority"), "{}", f.title);
@@ -647,11 +661,20 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         .plan
         .as_ref()
         .unwrap();
-    let insight = culprit_plans::insights::insights(plan)
-        .into_iter()
-        .find(|insight| insight.rule == "implicit-conversion")
-        .unwrap();
-    let report = culprit_checks::analyze(snapshot);
+    let insight = {
+        let plan: &culprit_core::Plan = plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+    }
+    .into_iter()
+    .find(|insight| insight.rule == "implicit-conversion")
+    .unwrap();
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = report
         .findings
         .iter()
@@ -661,14 +684,20 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
     assert_eq!(fix.summary, insight.fix);
     assert!(fix.sql.is_none());
     assert_eq!(finding.verify, vec![insight.verify]);
-    assert!(finding.summary.contains(&culprit_core::t!(
-        "insight.implicit_conversion.summary_tvp",
-        input = "@Rows",
-        column = "r.email",
-        target = "nvarchar(64)"
-    )));
+    assert_eq!(fix.summary, TVP_CONTRACT_FIX);
+    assert_eq!(finding.verify, [TVP_CONTRACT_VERIFY]);
+    assert!(finding.summary.contains(
+        "SQL Server implicitly converts r.email in TVP @Rows to nvarchar(64) for this comparison. \
+         Check the TVP declaration and compared operand to establish the source type and collation."
+    ));
     assert!(finding.queries.iter().any(|query| query.id == "7"));
 }
+
+const TVP_CONTRACT_FIX: &str = "Check r.email in TVP @Rows against the compared value or column: SQL type, length, precision/scale and collation. \
+     Align the table type and the caller's structured column metadata, coordinating dependent routines and preserving \
+     Unicode, NULL and comparison semantics.";
+const TVP_CONTRACT_VERIFY: &str = "Inspect a fresh plan for the same statement with representative TVP inputs. Check the conversion warning and \
+     access path, compare estimates with actual rows and measured work, and verify unchanged results and comparison semantics.";
 
 #[test]
 fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_english() {
@@ -681,7 +710,12 @@ fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_engli
         Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved }),
         Some(RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativePlan }),
     ] {
-        let report = culprit_checks::analyze(tvp_conversion_snapshot(input));
+        let report = {
+            let snapshot = tvp_conversion_snapshot(input);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding =
             report.findings.iter().find(|finding| finding.id == "plan-warnings:implicit-conversion:r.email").unwrap();
         assert_eq!(
@@ -712,7 +746,11 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
         plan.root.facts_mut().relational_input = other_is_tvp.then_some(tvp);
         plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::SeekPlan;
         snapshot.workload.as_mut().unwrap().queries.push(other);
-        let report = culprit_checks::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let findings: Vec<_> = report
             .findings
             .iter()
@@ -827,12 +865,21 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             }
             _ => unreachable!(),
         }
-        let evidence = culprit_plans::insights::conversion_evidence(plan);
+        let evidence = {
+            let plan: &culprit_core::Plan = plan;
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::Resolved(view))
+        };
         let expected = evidence
             .as_ref()
             .filter(|evidence| evidence.has_native_warning())
             .map(|evidence| (evidence.node().map(|node| node.id), evidence.blocks_seek()));
-        let report = culprit_checks::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let findings: Vec<_> = report
             .findings
             .iter()
@@ -893,7 +940,11 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
                 expression: expression.into(),
             };
             workload.queries = if strong_first { vec![strong, neutral] } else { vec![neutral, strong] };
-            let report = culprit_checks::analyze(snapshot);
+            let report = {
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
             let findings: Vec<_> = report
                 .findings
                 .iter()
@@ -979,7 +1030,13 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 plan.root.children[1].kind = culprit_core::NodeKind::Seek;
                 plan.root.children[1].op = "Index Seek".into();
             }
-            let evidence = culprit_plans::insights::conversion_evidence(plan).unwrap();
+            let evidence = {
+                let plan: &culprit_core::Plan = plan;
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::Resolved(view))
+            }
+            .unwrap();
             let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
             (
                 advice.fix(Some(evidence.column()), Some(evidence.target())),
@@ -988,13 +1045,18 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 evidence.effect().consequence(),
             )
         };
-        let report = culprit_checks::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = report
             .findings
             .iter()
             .find(|finding| finding.id.starts_with("plan-warnings:implicit-conversion:tvp-counterpart:"))
             .unwrap();
         assert_eq!(finding.fix.as_ref().unwrap().summary, fix);
+        assert_eq!(finding.fix.as_ref().unwrap().summary, TVP_CONTRACT_FIX);
         assert!(finding.fix.as_ref().unwrap().sql.is_none());
         assert!(
             finding
@@ -1009,6 +1071,11 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
             finding.summary
         );
         assert_eq!(finding.verify, vec![verify]);
+        assert_eq!(finding.verify, [TVP_CONTRACT_VERIFY]);
+        assert!(finding.summary.contains(
+            "SQL Server converts i.email to nvarchar(64) for a comparison with r.email from TVP @Rows. \
+             Check the TVP declaration and the caller's structured column metadata against the compared column."
+        ));
         assert_eq!(finding.queries.len(), 1);
         assert_eq!(finding.queries[0].id, "7");
         assert_eq!(finding.queries[0].plan_node, Some(2));
@@ -1027,7 +1094,12 @@ fn counterpart_identity_preserves_roles_across_native_alias_format_and_equality_
         "[r].[email]=CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)",
         "CONVERT_IMPLICIT(nvarchar(64),[shop].[customers].[email] AS [i].[email],0)=[@Rows].[email] AS [r].[email]",
     ] {
-        let report = culprit_checks::analyze(counterpart_conversion_snapshot(expression));
+        let report = {
+            let snapshot = counterpart_conversion_snapshot(expression);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = report
             .findings
             .iter()
@@ -1041,7 +1113,12 @@ fn counterpart_identity_preserves_roles_across_native_alias_format_and_equality_
         "CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)=[r].[name]",
         "CONVERT_IMPLICIT(nvarchar(64),[i].[segment],0)=[r].[email]",
     ] {
-        let report = culprit_checks::analyze(counterpart_conversion_snapshot(expression));
+        let report = {
+            let snapshot = counterpart_conversion_snapshot(expression);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = report
             .findings
             .iter()
@@ -1064,7 +1141,11 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
     plan.root.children[1].op = "Index Seek".into();
     plan.facts_mut().conversions[0].issue = culprit_core::PlanConversionIssue::SeekPlan;
     snapshot.workload.as_mut().unwrap().queries.push(peer);
-    let report = culprit_checks::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let findings: Vec<_> = report
         .findings
         .iter()
@@ -1083,9 +1164,12 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
             assert_eq!(finding.actionability, culprit_core::Actionability::Information);
         }
     }
-    let report = culprit_checks::analyze(counterpart_conversion_snapshot(
-        "CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)=[@needle]",
-    ));
+    let report = {
+        let snapshot = counterpart_conversion_snapshot("CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)=[@needle]");
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(
         !report
             .findings

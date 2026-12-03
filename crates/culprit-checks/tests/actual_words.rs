@@ -26,7 +26,12 @@ verify: Let the workload run, re-scan, then open a complex or resource-intensive
     );
     // Azure SQL Database has no trace flags; live progress turned off too.
     let mut s = fixture("mssql-demo.json");
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     set(&mut s, "LIGHTWEIGHT_QUERY_PROFILING", "OFF");
     pin(
         "last_actual_plans_azure",

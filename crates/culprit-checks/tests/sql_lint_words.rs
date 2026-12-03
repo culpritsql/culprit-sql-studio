@@ -2,7 +2,6 @@
 //! the language catalog (locales/en.json); these tests hold the English to what the linter said when it wrote it in
 //! code.
 
-use culprit_checks::lint_sql;
 use culprit_core::{ColumnInfo, Engine, Finding, Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
@@ -77,7 +76,18 @@ fn postgres_migrations_say_what_they_block_in_english() {
                ALTER TABLE orders RENAME COLUMN status TO state;\n\
                ALTER TABLE orders RENAME TO orders_old;";
     same(
-        &words(&lint_sql(&s, sql)),
+        &words(&{
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::lint_sql_in(
+                snapshot,
+                sql,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }),
         r#"== sql-lint:blocking-index:public.orders · High
 title: CREATE INDEX on orders (2.0M rows, 380 MB) without CONCURRENTLY blocks writes until the build finishes
 summary: The statement `CREATE INDEX idx_orders_created ON orders (created_at)` builds an index on public.orders (2.0M rows, 380 MB) without `CONCURRENTLY`. Standard `CREATE INDEX` in PostgreSQL acquires a `SHARE` lock on the table for the entire index build, blocking all `INSERT`, `UPDATE` and `DELETE` statements.
@@ -260,7 +270,18 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
                ALTER TABLE orders ADD CONSTRAINT fk_customer FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID;\n\
                COMMIT;";
     same(
-        &words(&lint_sql(&s, sql)),
+        &words(&{
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::lint_sql_in(
+                snapshot,
+                sql,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }),
         r#"== sql-lint:concurrent-in-tx:idx_tx · High
 title: CREATE INDEX CONCURRENTLY (idx_tx) cannot run inside a transaction block
 summary: The statement `CREATE INDEX CONCURRENTLY idx_tx ON orders (created_at)` uses `CONCURRENTLY` inside an explicit `BEGIN ... COMMIT` transaction block. PostgreSQL immediately aborts `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY` and `REINDEX CONCURRENTLY` when executed inside a transaction block.
@@ -329,7 +350,18 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
     }
     let sql = "VACUUM FULL customers;\nVACUUM FULL order_items;";
     same(
-        &words(&lint_sql(&s, sql)),
+        &words(&{
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::lint_sql_in(
+                snapshot,
+                sql,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }),
         r#"== sql-lint:vacuum-full:public.customers · High
 title: VACUUM FULL on customers (200K rows) rewrites the entire table under an ACCESS EXCLUSIVE lock
 summary: The statement `VACUUM FULL customers` runs `VACUUM FULL` on public.customers (200K rows). Unlike standard `VACUUM`, `VACUUM FULL` rewrites every row and index into new disk files while holding an `ACCESS EXCLUSIVE` lock, blocking all concurrent reads and writes.
@@ -359,7 +391,18 @@ fn mysql_migrations_say_what_they_block_in_english() {
                ALTER TABLE orders MODIFY COLUMN total decimal(14,4);\n\
                ALTER TABLE customers ADD COLUMN code varchar(10) NOT NULL;";
     same(
-        &words(&lint_sql(&s, sql)),
+        &words(&{
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::lint_sql_in(
+                snapshot,
+                sql,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }),
         r#"== sql-lint:blocking-index:shop.orders · Medium
 title: CREATE INDEX on orders (499K rows, 66.1 MB) without LOCK=NONE can fall back to a table lock
 summary: The statement `CREATE INDEX idx_orders_created ON orders (created_at)` builds an index on shop.orders (499K rows, 66.1 MB) without `ALGORITHM=INPLACE LOCK=NONE`. Without explicit `LOCK=NONE`, MySQL/MariaDB can fall back to `LOCK=SHARED` or `ALGORITHM=COPY` if an online build is not supported, blocking concurrent writes until the build finishes.
@@ -422,7 +465,18 @@ fn sql_server_migrations_say_what_they_block_in_english() {
     let sql = "CREATE INDEX ix_orders_created ON shop.orders (created_at);\n\
                ALTER TABLE shop.orders ALTER COLUMN status varchar(40);";
     same(
-        &words(&lint_sql(&s, sql)),
+        &words(&{
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::lint_sql_in(
+                snapshot,
+                sql,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }),
         r#"== sql-lint:blocking-index:shop.orders · High
 title: CREATE INDEX on orders (1.0M rows, 163 MB) without ONLINE = ON blocks writes during the build
 summary: The statement `CREATE INDEX ix_orders_created ON shop.orders (created_at)` builds an index on shop.orders (1.0M rows, 163 MB) without `WITH (ONLINE = ON)`, which this SQL Server edition supports. Offline index builds hold shared or schema-modification locks that block writers.

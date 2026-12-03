@@ -2,7 +2,6 @@
 //! every index, polling workers, document columns and a week of history spanning several deploys. Each test plants one
 //! condition on the SQL Server demo snapshot.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{
     CandidateSource, Finding, MissingIndex, Pressure, Severity, Signal, SignalScope, SignalUnit, Snapshot,
     TuningAdvice, TuningRecommendation,
@@ -49,7 +48,12 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
         ..Default::default()
     });
     let tuning = s.tuning.clone();
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, &format!("tuning-advice:force:{id}")).expect("tuning advice");
     assert!(!f.inactive, "{:?}", f.caveats);
     assert!(
@@ -65,7 +69,12 @@ fn advice_about_a_query_that_stopped_running_is_marked_inactive() {
     w.window_hours += 48.0;
     w.queries[0].first_seen = Some("2026-10-09T07:30:00Z".into());
     w.queries[0].last_seen = Some("2026-10-10T08:00:00Z".into());
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, &format!("tuning-advice:force:{id}")).expect("tuning advice");
     assert!(f.inactive, "{:?}", f.caveats);
     assert!(f.caveats[0].contains("not run since"), "{:?}", f.caveats);
@@ -95,7 +104,12 @@ fn a_burst_inside_the_window_is_not_a_query_that_stopped() {
         }],
         ..Default::default()
     });
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, &format!("tuning-advice:force:{id}")).expect("tuning advice");
     assert!(!f.inactive, "{:?}", f.caveats);
 }
@@ -103,12 +117,17 @@ fn a_burst_inside_the_window_is_not_a_query_that_stopped() {
 #[test]
 fn a_filtered_index_does_not_serve_a_foreign_key() {
     let s = snapshot();
-    let id = analyze(s.clone())
-        .findings
-        .into_iter()
-        .find(|f| f.check == "unindexed-fk")
-        .map(|f| f.id)
-        .expect("the demo has an unindexed foreign key");
+    let id = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.check == "unindexed-fk")
+    .map(|f| f.id)
+    .expect("the demo has an unindexed foreign key");
     let fk = s
         .foreign_keys
         .iter()
@@ -126,7 +145,15 @@ fn a_filtered_index_does_not_serve_a_foreign_key() {
         i.is_unique = false;
         i.is_clustered = false;
         s.indexes.push(i);
-        analyze(s).findings.iter().any(|f| f.id == id)
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.id == id)
     };
     assert!(with_index(Some("([is_deleted]=(0))")), "a filtered index can't find soft-deleted children");
     assert!(!with_index(None));
@@ -152,7 +179,12 @@ fn an_unread_filtered_index_is_unused_but_a_filtered_unique_one_is_a_constraint(
         i.size_bytes = Some(8.0 * 1024.0 * 1024.0);
         s.indexes.push(i);
     }
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "unused-index:shop.support_tickets").expect("unused index");
     assert!(f.summary.contains("ix_tickets_open"), "{}", f.summary);
     assert!(!f.summary.contains("ux_tickets_open_number"), "{}", f.summary);
@@ -171,8 +203,26 @@ fn an_index_added_this_week_is_not_unused_yet() {
         s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_customer_id").unwrap()
     }
     let unused = |s: &Snapshot| {
-        let report = analyze(s.clone());
-        let cleaned = index_advice(&report).cleanups.iter().any(|c| c.index == "ix_support_tickets_customer_id");
+        let report = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let cleaned = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .cleanups
+        .iter()
+        .any(|c| c.index == "ix_support_tickets_customer_id");
         (finding(&report.findings, "unused-index:shop.support_tickets").cloned(), cleaned)
     };
 
@@ -225,7 +275,12 @@ fn a_poll_and_a_heartbeat_are_not_called_n_plus_one() {
     };
     plant(&mut w.queries[1], "SELECT TOP (10) id FROM shop.jobs WHERE status = 'pending' ORDER BY id", 0.0);
     plant(&mut w.queries[2], "UPDATE shop.worker_lease SET expires_at = @p1 WHERE name = @p2", 30_000.0);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let p = finding(&report.findings, &format!("chatty-query:{poll}")).expect("poll");
     assert!(p.title.contains("most runs find nothing"), "{}", p.title);
     assert!(p.fix.as_ref().unwrap().summary.contains("back off"));
@@ -245,7 +300,12 @@ fn a_filtered_statistic_is_measured_against_the_whole_table() {
         }))
         .unwrap(),
     );
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let wrong = report
         .findings
         .iter()
@@ -293,21 +353,61 @@ fn document_columns_stay_out_of_suggested_includes() {
     q.mean_time_ms = 20.0;
     w.queries.push(q);
     s.missing_indexes.last_mut().unwrap().query_hashes = vec!["0xD0C001".into()];
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "missing-index:shop.ticket_events(zz_channel)").expect("missing index");
     let sql = f.fix.as_ref().unwrap().sql.as_deref().unwrap();
     assert!(sql.contains("zz_note") && !sql.contains("zz_payload"), "{sql}");
     assert!(f.caveats.iter().any(|c| c.contains("zz_payload")), "{:?}", f.caveats);
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let c = advice.candidates.iter().find(|c| c.table == "ticket_events" && c.keys == ["zz_channel"]).unwrap();
     assert_eq!(c.include, ["zz_note"]);
 }
 
 #[test]
 fn a_foreign_key_index_does_not_claim_the_database_time_of_queries_that_name_the_key() {
-    let report = analyze(snapshot());
-    let advice = index_advice(&report);
-    let dashboard = culprit_checks::dashboard(&report);
+    let report = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let dashboard = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let measured: f64 = advice
         .candidates
         .iter()
@@ -334,14 +434,24 @@ fn one_request_seen_waiting_for_a_worker_is_worth_watching_not_high() {
         )
     };
     s.pressure = Some(Pressure { uptime_hours: Some(120.0), signals: vec![signal(1.0)], ..Default::default() });
-    let report = analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "worker-pressure:server")
         .or_else(|| report.findings.iter().find(|f| f.check == "worker-pressure"));
     let f = f.expect("worker pressure");
     // Seen once with nothing on record: Low, the same single-sighting rule as a pending memory grant.
     assert_eq!(f.severity, Severity::Low);
     s.pressure.as_mut().unwrap().signals = vec![signal(6.0)];
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(report.findings.iter().find(|f| f.check == "worker-pressure").unwrap().severity, Severity::Medium);
 }
 
@@ -370,7 +480,12 @@ fn a_query_that_runs_in_bursts_is_not_taken_for_one_that_stopped() {
             }],
             ..Default::default()
         });
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         finding(&report.findings, &format!("tuning-advice:force:{id}")).expect("tuning advice").inactive
     };
     // Paused 2¼ hours (07:45–10:15) and came back: 1.9 hours of quiet since is its rhythm.
@@ -395,7 +510,12 @@ fn advice_for_a_query_outside_the_window_that_has_not_run_for_days_is_marked_ina
         }],
         ..Default::default()
     });
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "tuning-advice:force:90001").expect("tuning advice");
     assert!(f.inactive && f.caveats[0].contains("Query 90001 has not run since 2026-10-08 17:20"), "{:?}", f.caveats);
 }
@@ -439,7 +559,12 @@ fn with_small_children(count: usize) -> Snapshot {
 
 #[test]
 fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
-    let report = analyze(with_small_children(4));
+    let report = {
+        let snapshot = with_small_children(4);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "unindexed-fk:schema").expect("schema-wide finding");
     // The demo's two large unindexed keys plus the four small ones, of its five keys plus the four new ones.
     assert_eq!(f.title, "6 of 9 foreign keys have no index that can serve them");
@@ -455,7 +580,17 @@ fn most_foreign_keys_without_an_index_are_reported_as_a_habit() {
     assert!((0..4).all(|n| sql.contains(&format!("[customer_note_{n}]"))), "{sql}");
     // Small tables get no finding of their own; the advisor points at the one that lists them.
     assert!(!report.findings.iter().any(|f| f.id.starts_with("unindexed-fk:shop.customer_note")));
-    let advice = index_advice(&report);
+    let advice = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(
         advice.notes.iter().any(|n| n.starts_with("4 more foreign keys") && n.contains(&f.title)),
         "{:?}",
@@ -469,7 +604,12 @@ fn an_index_filtered_on_its_key_being_not_null_serves_the_key() {
     for i in s.indexes.iter_mut().filter(|i| i.name == "ux_customer_note_0_customer_live") {
         i.filter = Some("([customer_id] IS NOT NULL)".into());
     }
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "unindexed-fk:schema").expect("schema-wide finding");
     assert_eq!(f.title, "5 of 9 foreign keys have no index that can serve them");
     assert!(!f.summary.contains("filtered"), "{}", f.summary);
@@ -486,7 +626,12 @@ fn a_key_repeated_or_led_by_another_gets_one_index() {
     wider.columns = vec!["customer_id".into(), "kind".into()];
     s.foreign_keys.push(twin);
     s.foreign_keys.push(wider);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let sql = finding(&report.findings, "unindexed-fk:schema").unwrap().fix.as_ref().unwrap().sql.clone().unwrap();
     assert_eq!(sql.matches("[customer_note_1]").count(), 1, "{sql}");
     assert!(sql.contains("[customer_id], [kind]"), "{sql}");
@@ -496,7 +641,12 @@ fn a_key_repeated_or_led_by_another_gets_one_index() {
 fn a_table_of_unknown_size_is_not_called_small() {
     let mut s = with_small_children(4);
     s.tables.iter_mut().filter(|t| t.name == "customer_note_3").for_each(|t| t.rows = None);
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = finding(&report.findings, "unindexed-fk:schema").expect("schema-wide finding");
     assert!(f.summary.contains("1 is on a table whose size isn't known"), "{}", f.summary);
     assert!(!f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("[customer_note_3]"));
@@ -506,15 +656,48 @@ fn a_table_of_unknown_size_is_not_called_small() {
 fn every_key_unindexed_reads_as_none() {
     let mut s = with_small_children(4);
     s.foreign_keys.retain(|fk| fk.table.starts_with("customer_note"));
-    let f = analyze(s).findings.into_iter().find(|f| f.id == "unindexed-fk:schema").expect("schema-wide finding");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == "unindexed-fk:schema")
+    .expect("schema-wide finding");
     assert_eq!(f.title, "None of the 4 foreign keys has an index that can serve it");
     assert!(f.summary.starts_with("All 4 are on tables under 10K rows; they are"), "{}", f.summary);
 }
 
 #[test]
 fn a_few_unindexed_keys_on_small_tables_are_not_a_habit() {
-    assert!(finding(&analyze(snapshot()).findings, "unindexed-fk:schema").is_none());
-    assert!(finding(&analyze(with_small_children(2)).findings, "unindexed-fk:schema").is_none());
+    assert!(
+        finding(
+            &{
+                let snapshot = snapshot();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .findings,
+            "unindexed-fk:schema"
+        )
+        .is_none()
+    );
+    assert!(
+        finding(
+            &{
+                let snapshot = with_small_children(2);
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .findings,
+            "unindexed-fk:schema"
+        )
+        .is_none()
+    );
 }
 
 // A staging SQL Server reading: once an update's log joined large-rows:workflow_executions, its summary counted 3 of the 4 statements
@@ -552,7 +735,12 @@ fn large_rows_says_every_statement_it_lists_and_the_log_of_each_writer_once() {
     );
     plant("8", "UPDATE shop.support_tickets SET body = @P1, status = @P2 WHERE id = @P3", 69.0, 67.0, 80.0, Some(92.0));
     plant("7", "UPDATE shop.support_tickets SET attachments = @P1 WHERE id = @P2", 1_000.0, 1_000.0, 3.0, Some(90.0));
-    let report = analyze(s);
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.findings.iter().all(|f| f.check != "log-volume"), "one cause, one finding: large-rows");
     let large = report.findings.iter().find(|f| f.check == "large-rows").expect("large-rows");
     let listed = large.queries.len();

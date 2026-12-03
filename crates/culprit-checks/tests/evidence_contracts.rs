@@ -1,4 +1,4 @@
-use culprit_checks::evidence::{QueryMeasure, Requirement, assess};
+use culprit_checks::evidence::{QueryMeasure, Requirement};
 use culprit_core::{
     Category, Check, CheckEvidence, CheckInfo, CheckStatus, CollectorNote, Engine, Finding, Snapshot, SourceOutcome,
     SourceState,
@@ -29,7 +29,19 @@ fn typed_success_is_not_reinterpreted_as_failure_by_informational_notes() {
         message: culprit_core::LocalizedText::raw("Counters cover only this database."),
         table: None,
     });
-    assert!(matches!(assess(&[Requirement::IndexCatalog], &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
 }
 
 #[test]
@@ -47,7 +59,16 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
             state,
             reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
         }];
-        let result = assess(&[Requirement::Source("team.policy")], &s);
+        let result = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Source("team.policy")],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        };
         let actual = match result {
             CheckEvidence::Available => "available",
             CheckEvidence::Insufficient(_) | CheckEvidence::Queries { .. } => "insufficient",
@@ -57,11 +78,43 @@ fn empty_partial_and_unavailable_are_distinct_and_do_not_invent_negative_results
         assert_eq!(actual, expected);
     }
     s.sources.clear();
-    assert!(matches!(assess(&[Requirement::Source("team.policy")], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Source("team.policy")],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     let configured_source = String::from("configured.policy");
     s.sources.push(SourceOutcome { source: configured_source.clone(), state: SourceState::Collected, reason: None });
-    assert!(matches!(assess(&[Requirement::Source(&configured_source)], &s), CheckEvidence::Available));
-    assert!(matches!(assess(&[], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Source(&configured_source)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 struct Policy {
@@ -80,7 +133,16 @@ impl Check for Policy {
         }
     }
     fn evidence_in(&self, s: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
-        assess(&[Requirement::Source("team.policy")], s)
+        {
+            let snapshot: &culprit_core::Snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Source("team.policy")],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        }
     }
     fn run_in(
         &self,
@@ -109,7 +171,18 @@ fn external_checks_declare_requirements_without_a_central_id_registry() {
                 reason: Some(culprit_core::LocalizedText::raw("Source explanation")),
             });
             let calls = Arc::new(AtomicUsize::new(0));
-            let report = culprit_checks::analyze_with(s, &[Arc::new(Policy { id, calls: calls.clone() })]);
+            let report = {
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(
+                    snapshot,
+                    &[Arc::new(Policy { id, calls: calls.clone() })],
+                    &roster,
+                    owner,
+                )
+                .unwrap()
+            };
             assert_eq!(report.assessments.iter().find(|a| a.check == id).unwrap().status, expected);
             assert_eq!(calls.load(Ordering::SeqCst), runs);
         }
@@ -121,29 +194,93 @@ fn requirements_compose_and_missing_measurements_remain_unknown() {
     let mut s = snapshot();
     crate::record(&mut s, "indexes", SourceState::Partial, Some("One catalog part timed out"));
     assert!(matches!(
-        assess(&[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::Work)], &s),
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::Work)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
         CheckEvidence::Unavailable(_)
     ));
     assert!(
         matches!(
-            assess(&[Requirement::Incomplete("Not enough history"), Requirement::IndexCatalog], &s),
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::evidence::assess_in(
+                    &[Requirement::Incomplete("Not enough history"), Requirement::IndexCatalog],
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
             CheckEvidence::Unavailable(_)
         ),
         "a missing mandatory source wins regardless of declaration order"
     );
     s.sources = snapshot().sources;
     s.workload.as_mut().unwrap().queries.iter_mut().for_each(|q| q.costs = None);
-    assert!(matches!(assess(&[Requirement::Query(QueryMeasure::Planning)], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Query(QueryMeasure::Planning)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     s.workload = None;
-    assert!(matches!(assess(&[Requirement::Query(QueryMeasure::Work)], &s), CheckEvidence::Unavailable(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Query(QueryMeasure::Work)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Unavailable(_)
+    ));
 }
 
 #[test]
 fn partial_workload_keeps_positive_evidence_without_claiming_complete_assessment() {
     let mut s = snapshot();
     crate::record(&mut s, "workload", SourceState::Partial, Some("Other roles are not visible"));
-    assert!(matches!(assess(&[Requirement::Query(QueryMeasure::Work)], &s), CheckEvidence::Insufficient(_)));
-    assert!(culprit_checks::analyze(s).findings.iter().any(|f| f.check == "heavy-query"));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Query(QueryMeasure::Work)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Insufficient(_)
+    ));
+    assert!(
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.check == "heavy-query")
+    );
 }
 
 #[test]
@@ -158,7 +295,19 @@ fn successful_fallback_is_not_blocked_by_an_unused_source_failure() {
         },
         SourceOutcome { source: "plan_cache".into(), state: SourceState::Collected, reason: None },
     ];
-    assert!(matches!(assess(&[Requirement::Query(QueryMeasure::Work)], &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Query(QueryMeasure::Work)],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
 }
 
 #[test]
@@ -167,17 +316,44 @@ fn an_unrecorded_empty_catalog_is_not_proof_that_foreign_keys_do_not_exist() {
     s.foreign_keys.clear();
     s.sources.retain(|o| o.source != "foreign_keys");
     assert!(matches!(
-        assess(&[Requirement::IndexCatalog, Requirement::ForeignKeys], &s),
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog, Requirement::ForeignKeys],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
         CheckEvidence::Insufficient(_)
     ));
     crate::record(&mut s, "foreign_keys", SourceState::Empty, None);
     assert!(matches!(
-        assess(&[Requirement::IndexCatalog, Requirement::ForeignKeys], &s),
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog, Requirement::ForeignKeys],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
         CheckEvidence::NotApplicable(_)
     ));
     crate::record(&mut s, "foreign_keys", SourceState::Unavailable, Some("Catalog read failed"));
     assert!(matches!(
-        assess(&[Requirement::ForeignKeys, Requirement::IndexCatalog], &s),
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::ForeignKeys, Requirement::IndexCatalog],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
         CheckEvidence::Unavailable(_)
     ));
 }
@@ -195,11 +371,35 @@ fn ungraded_or_invalid_pressure_is_not_a_healthy_negative_assessment() {
     ));
     s.pressure = Some(pressure);
     let needs = [Requirement::Pressure { signal: Some("measured"), timed_files: false, complete: true }];
-    assert!(matches!(assess(&needs, &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     s.pressure.as_mut().unwrap().signals[0].status = culprit_core::SignalStatus::Good;
-    assert!(matches!(assess(&needs, &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
     s.pressure.as_mut().unwrap().signals[0].value = f64::NAN;
-    assert!(matches!(assess(&needs, &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&needs, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 #[test]
@@ -207,10 +407,40 @@ fn every_failed_schema_source_blocks_advice_that_needs_a_complete_catalog() {
     for source in ["tables", "indexes", "columns", "foreign_keys", "catalog"] {
         let mut s = snapshot();
         crate::record(&mut s, source, SourceState::Unavailable, Some("Catalog read failed"));
-        assert!(matches!(assess(&[Requirement::IndexCatalog], &s), CheckEvidence::Unavailable(_)));
-        let report = culprit_checks::analyze(s);
+        assert!(matches!(
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::evidence::assess_in(
+                    &[Requirement::IndexCatalog],
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
+            CheckEvidence::Unavailable(_)
+        ));
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(
-            culprit_checks::index_advice(&report).candidates.iter().all(|c| c.sql.is_none()),
+            {
+                let report: &culprit_core::Report = &report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .candidates
+            .iter()
+            .all(|c| c.sql.is_none()),
             "{source} is unavailable"
         );
     }
@@ -219,36 +449,133 @@ fn every_failed_schema_source_blocks_advice_that_needs_a_complete_catalog() {
 #[test]
 fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
-    assert!(matches!(assess(&[Requirement::IndexCatalog], &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
     s.indexes[0].docdb = None;
-    assert!(matches!(assess(&[Requirement::IndexCatalog], &s), CheckEvidence::Unavailable(_)));
-    let report = culprit_checks::analyze(s);
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::IndexCatalog],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Unavailable(_)
+    ));
+    let report = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(
         !report
             .findings
             .iter()
             .any(|f| matches!(f.check.as_str(), "unindexed-fk" | "filtered-scan" | "duplicate-index"))
     );
-    assert!(culprit_checks::index_advice(&report).candidates.iter().all(|candidate| candidate.sql.is_none()));
+    assert!(
+        {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .all(|candidate| candidate.sql.is_none())
+    );
 }
 
 #[test]
 fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix() {
-    let before = culprit_checks::analyze(snapshot());
+    let before = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = before.findings.iter().find(|f| f.check == "duplicate-index").unwrap();
-    let previous = culprit_checks::digest(&before, None, 100, 0);
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let mut s = snapshot();
     // Columns carry no capability lock, but the index checks require this source to be complete.
     crate::record(&mut s, "columns", SourceState::Unavailable, Some("Catalog request timed out."));
-    let after = culprit_checks::analyze(later(s));
+    let after = {
+        let snapshot = later(s);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!after.locked.iter().any(|l| l.check.id == finding.check));
     assert!(!after.findings.iter().any(|f| f.id == finding.id));
     let verification = culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id));
     assert_eq!(verification.findings[0].status, culprit_core::VerifyStatus::Unknown);
     assert!(verification.findings[0].note.as_deref().unwrap().contains("timed out"));
     for changes in [
-        culprit_checks::digest(&after, Some(&before), 100, 0).since.unwrap(),
-        culprit_checks::digest_since(&after, &previous, 100, 0).since.unwrap(),
+        {
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_in(
+                report,
+                Some(&before),
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .unwrap(),
+        {
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .unwrap(),
     ] {
         assert!(!changes.fixed.iter().any(|f| f.id == finding.id));
     }
@@ -257,15 +584,38 @@ fn an_unavailable_catalog_cannot_turn_a_disappearing_finding_into_a_verified_fix
 #[test]
 fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
     use culprit_core::{RefinementDecision, RefinementOutcome, VerifyStatus, verification::compare_reports};
-    let before = culprit_checks::analyze(snapshot());
+    let before = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = before.findings.iter().find(|f| f.check == "duplicate-index").unwrap();
     let retained = before.findings.iter().find(|f| f.id != finding.id && f.is_actionable()).unwrap();
-    let previous = culprit_checks::digest(&before, None, 100, 0);
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     for outcome in [
         RefinementOutcome::Absorbed { into: retained.id.clone() },
         RefinementOutcome::Covered { by: vec![retained.id.clone()] },
     ] {
-        let mut after = culprit_checks::analyze(later(snapshot()));
+        let mut after = {
+            let snapshot = later(snapshot());
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         after.findings.retain(|f| f.id != finding.id);
         let assessment = after.assessments.iter_mut().find(|a| a.check == finding.check).unwrap();
         assessment.status = CheckStatus::Findings;
@@ -283,8 +633,38 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
         assert_eq!(verification.findings[0].status, VerifyStatus::Unknown);
         assert!(verification.findings[0].note.as_deref().unwrap().contains("combined"));
         for changes in [
-            culprit_checks::digest(&after, Some(&before), 100, 0).since.unwrap(),
-            culprit_checks::digest_since(&after, &previous, 100, 0).since.unwrap(),
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::digest_in(
+                    report,
+                    Some(&before),
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap(),
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::digest_since_in(
+                    report,
+                    &previous,
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap(),
         ] {
             assert!(!changes.fixed.iter().any(|f| f.id == finding.id));
         }
@@ -293,12 +673,35 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
 
 #[test]
 fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
-    let before = culprit_checks::analyze(snapshot());
+    let before = {
+        let snapshot = snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = before.findings.iter().find(|f| f.check == "duplicate-index").unwrap();
-    let previous = culprit_checks::digest(&before, None, 100, 0);
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let mut s = snapshot();
     s.indexes.retain(|i| format!("{}.{}.{}", i.schema, i.table, i.name) != finding.subject.name);
-    let after = culprit_checks::analyze(later(s));
+    let after = {
+        let snapshot = later(s);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(after.assessments.iter().find(|a| a.check == finding.check).unwrap().reason.is_none());
     assert_eq!(
         culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id)).findings[0]
@@ -306,7 +709,25 @@ fn removing_a_duplicate_is_verified_by_the_real_catalog_assessment() {
         culprit_core::VerifyStatus::Fixed
     );
     assert!(
-        culprit_checks::digest_since(&after, &previous, 100, 0).since.unwrap().fixed.iter().any(|f| f.id == finding.id)
+        {
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .unwrap()
+        .fixed
+        .iter()
+        .any(|f| f.id == finding.id)
     );
 }
 
@@ -327,36 +748,103 @@ fn a_measured_query_can_be_verified_without_borrowing_evidence_from_other_querie
     unrelated.executions = 1.0;
     unrelated.stddev_time_ms = None;
     w.queries.push(unrelated);
-    let before = culprit_checks::analyze(s.clone());
+    let before = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = before.findings.iter().find(|f| f.check == "unstable-query").expect("a real unstable statement");
-    let previous = culprit_checks::digest(&before, None, 100, 0);
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     s.workload.as_mut().unwrap().queries[0].stddev_time_ms = Some(1.0);
-    let after = culprit_checks::analyze(later(s.clone()));
+    let after = {
+        let snapshot = later(s.clone());
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let verify = |after: &culprit_core::Report| {
         culprit_core::verification::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0]
             .status
     };
     assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed);
     assert!(
-        culprit_checks::digest_since(&after, &previous, 100, 0).since.unwrap().fixed.iter().any(|f| f.id == finding.id)
+        {
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .unwrap()
+        .fixed
+        .iter()
+        .any(|f| f.id == finding.id)
     );
     // A known unrelated query must never stand in for the affected statement's missing measurements.
     s.workload.as_mut().unwrap().queries[0].stddev_time_ms = None;
     s.workload.as_mut().unwrap().queries[1].executions = 1000.0;
     s.workload.as_mut().unwrap().queries[1].stddev_time_ms = Some(1.0);
-    let after = culprit_checks::analyze(later(s.clone()));
+    let after = {
+        let snapshot = later(s.clone());
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(verify(&after), culprit_core::VerifyStatus::Unknown);
     assert!(
-        !culprit_checks::digest_since(&after, &previous, 100, 0)
-            .since
+        !{
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
             .unwrap()
-            .fixed
-            .iter()
-            .any(|f| f.id == finding.id)
+        }
+        .since
+        .unwrap()
+        .fixed
+        .iter()
+        .any(|f| f.id == finding.id)
     );
     s.workload.as_mut().unwrap().queries[0].stddev_time_ms = Some(1.0);
     crate::record(&mut s, "workload", SourceState::Partial, Some("Not every role was visible"));
-    assert_eq!(verify(&culprit_checks::analyze(s)), culprit_core::VerifyStatus::Unknown);
+    assert_eq!(
+        verify(&{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }),
+        culprit_core::VerifyStatus::Unknown
+    );
 }
 
 #[test]
@@ -394,7 +882,12 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
     }
     let affected = workload.queries[0].id.clone();
     let measured = workload.queries[1].id.clone();
-    let before = culprit_checks::analyze(snapshot.clone());
+    let before = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let targets = [format!("regression:{affected}"), format!("regression:{measured}")];
     assert!(targets.iter().all(|id| before.findings.iter().any(|finding| finding.id == *id)));
 
@@ -410,7 +903,12 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
                 queries.remove(0);
             }
         }
-        let after = culprit_checks::analyze(next);
+        let after = {
+            let snapshot = next;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(targets.iter().all(|id| after.findings.iter().all(|finding| finding.id != *id)));
         let verification = compare_reports(&before, &after, &targets);
         assert_eq!(verification.findings[0].status, VerifyStatus::Unknown, "{missing:?}");
@@ -430,16 +928,45 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
 fn complete_settings_and_catalogs_are_assessed_without_overriding_the_report() {
     let mut s = snapshot();
     crate::record(&mut s, "settings", SourceState::Collected, None);
-    assert!(matches!(assess(&[Requirement::Settings], &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Settings],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
     crate::record(&mut s, "settings", SourceState::Partial, Some("Some settings were not visible"));
-    assert!(!matches!(assess(&[Requirement::Settings], &s), CheckEvidence::Available));
+    assert!(!matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(
+                &[Requirement::Settings],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
+        CheckEvidence::Available
+    ));
     let mut complete = snapshot();
     // An overlap assessment also needs a week of usage from every member that serves reads.
     complete.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
     complete.server.started_at = Some("2026-10-01T12:00:00Z".into());
     complete.taken_at = "2026-10-11T12:00:00Z".into();
     complete.pressure.get_or_insert_with(Default::default).uptime_hours = Some(240.0);
-    let report = culprit_checks::analyze(complete);
+    let report = {
+        let snapshot = complete;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     for check in ["duplicate-index", "unindexed-fk", "overlapping-index"] {
         assert!(report.assessments.iter().find(|a| a.check == check).unwrap().reason.is_none(), "{check}");
     }
@@ -450,7 +977,12 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
     let mut original: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     original.tables[0].is_heap = Some(true);
     for check in ["heap-table", "config"] {
-        let before = culprit_checks::analyze(original.clone());
+        let before = {
+            let snapshot = original.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = before
             .findings
             .iter()
@@ -462,7 +994,12 @@ fn schema_and_setting_changes_really_verify_with_natural_assessments() {
         } else {
             s.settings.iter_mut().find(|s| s.name == "cost threshold for parallelism").unwrap().value = "50".into();
         }
-        let after = culprit_checks::analyze(s);
+        let after = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let verification =
             culprit_core::verification::compare_reports(&before, &after, std::slice::from_ref(&finding.id));
         assert_eq!(
@@ -496,10 +1033,25 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         maximum_size: None,
         write_operation: None,
     }];
-    let original = culprit_checks::analyze(s.clone());
+    let original = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = original.findings.iter().find(|f| f.check == "slow-storage").unwrap();
-    let redacted = culprit_core::redact::redact_snapshot(&s);
-    let shared = culprit_checks::analyze(redacted.clone());
+    let redacted = {
+        let snapshot: &culprit_core::Snapshot = &s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
+    let shared = {
+        let snapshot = redacted.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let linked =
         shared.findings.iter().find(|f| f.id == finding.id).expect("shared links still open the original finding");
     let reference = shared.snapshot.pressure.as_ref().unwrap().files[0].reference();
@@ -508,7 +1060,19 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         "shared finding evidence still refers to its displayed source row"
     );
     assert_eq!(reference.key().unwrap(), s.pressure.as_ref().unwrap().files[0].reference().key().unwrap());
-    let shared_again = culprit_checks::analyze(culprit_core::redact::redact_snapshot(&redacted));
+    let shared_again = {
+        let snapshot = {
+            let snapshot: &culprit_core::Snapshot = &redacted;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            culprit_core::redact::redact_snapshot_in(
+                &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
+            )
+            .unwrap()
+        };
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(shared_again.findings.iter().any(|f| f.id == finding.id), "repeated sharing preserves the link");
     assert!(!serde_json::to_string(&shared).unwrap().contains("file-path-canary"));
     assert!(!serde_json::to_string(&shared_again).unwrap().contains("file-path-canary"));
@@ -533,31 +1097,76 @@ fn measured_zero_jit_and_wal_verify_but_missing_costs_do_not() {
             log_share: Some(0.8),
             ..Default::default()
         });
-        let before = culprit_checks::analyze(s.clone());
+        let before = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = before.findings.iter().find(|f| f.check == check).expect(check);
-        let previous = culprit_checks::digest(&before, None, 100, 0);
+        let previous = {
+            let report: &culprit_core::Report = &before;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_in(
+                report,
+                None,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let costs = s.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap();
         costs.jit_ms = Some(0.0);
         costs.jit_functions = Some(0.0);
         costs.log_bytes = Some(0.0);
         costs.log_share = Some(0.0);
-        let after = culprit_checks::analyze(later(s.clone()));
+        let after = {
+            let snapshot = later(s.clone());
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let verify = |after: &culprit_core::Report| {
             culprit_core::verification::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0]
                 .status
         };
         assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed, "{check}");
         assert!(
-            culprit_checks::digest_since(&after, &previous, 100, 0)
-                .since
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::digest_since_in(
+                    report,
+                    &previous,
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
                 .unwrap()
-                .fixed
-                .iter()
-                .any(|f| f.id == finding.id),
+            }
+            .since
+            .unwrap()
+            .fixed
+            .iter()
+            .any(|f| f.id == finding.id),
             "{check}"
         );
         s.workload.as_mut().unwrap().queries[0].costs = None;
-        assert_eq!(verify(&culprit_checks::analyze(s)), culprit_core::VerifyStatus::Unknown, "{check}");
+        assert_eq!(
+            verify(&{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }),
+            culprit_core::VerifyStatus::Unknown,
+            "{check}"
+        );
     }
 }
 
@@ -584,39 +1193,96 @@ fn zero_waits_verify_only_the_category_actually_measured() {
             tasks: None,
         }];
         w.total_time_ms = q.total_time_ms;
-        let before = culprit_checks::analyze(s.clone());
+        let before = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding = before.findings.iter().find(|f| f.check == check).expect(check);
-        let previous = culprit_checks::digest(&before, None, 100, 0);
+        let previous = {
+            let report: &culprit_core::Report = &before;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_in(
+                report,
+                None,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let verify = |after: &culprit_core::Report| {
             culprit_core::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0].status
         };
         s.workload.as_mut().unwrap().queries[0].waits[0].wait_ms = 0.0;
         assert_eq!(
-            verify(&culprit_checks::analyze(s.clone())),
+            verify(&{
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }),
             culprit_core::VerifyStatus::Unknown,
             "an unqualified zero row does not prove a fix"
         );
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
             Some(QueryWaitCoverage { classes: vec![class], complete: true });
-        let after = culprit_checks::analyze(s.clone());
+        let after = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert_eq!(verify(&after), culprit_core::VerifyStatus::Fixed, "{check}");
         assert!(
-            culprit_checks::digest_since(&after, &previous, 100, 0)
-                .since
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::digest_since_in(
+                    report,
+                    &previous,
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
                 .unwrap()
-                .fixed
-                .iter()
-                .any(|f| f.id == finding.id)
+            }
+            .since
+            .unwrap()
+            .fixed
+            .iter()
+            .any(|f| f.id == finding.id)
         );
         s.workload.as_mut().unwrap().queries[0].waits[0].category = "IO".into();
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
             Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
-        assert_eq!(verify(&culprit_checks::analyze(s.clone())), culprit_core::VerifyStatus::Unknown);
+        assert_eq!(
+            verify(&{
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }),
+            culprit_core::VerifyStatus::Unknown
+        );
         s.workload.as_mut().unwrap().queries[0].waits[0].category = category.into();
         s.workload.as_mut().unwrap().queries[0].waits_coverage =
             Some(QueryWaitCoverage { classes: vec![class], complete: true });
         crate::record(&mut s, "query_waits", SourceState::Partial, Some("Capture was disabled"));
-        assert_eq!(verify(&culprit_checks::analyze(s)), culprit_core::VerifyStatus::Unknown);
+        assert_eq!(
+            verify(&{
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }),
+            culprit_core::VerifyStatus::Unknown
+        );
     }
 }
 
@@ -624,11 +1290,29 @@ fn zero_waits_verify_only_the_category_actually_measured() {
 fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     crate::statement_grant_fixture::install(&mut snapshot);
-    let before = culprit_checks::analyze(snapshot.clone());
+    let before = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = before.findings.iter().find(|finding| finding.check == "memory-grant").unwrap();
     assert_eq!(finding.actionability, culprit_core::Actionability::Information);
     assert!(finding.queries.is_empty());
-    let previous = culprit_checks::digest(&before, None, 100, 0);
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let verify = |after: &culprit_core::Report| {
         culprit_core::compare_reports(&before, after, std::slice::from_ref(&finding.id)).findings[0].status
     };
@@ -638,7 +1322,12 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     row.min_grant_kibibytes = Some("0".into());
     row.min_used_kibibytes = Some("0".into());
     assert_eq!(
-        verify(&culprit_checks::analyze(snapshot.clone())),
+        verify(&{
+            let snapshot = snapshot.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }),
         culprit_core::VerifyStatus::StillPresent,
         "one balanced last execution cannot erase native lifetime imbalance"
     );
@@ -647,30 +1336,65 @@ fn cached_grant_changes_and_eviction_do_not_prove_current_pressure_recovery() {
     row.total_used_kibibytes = Some("0".into());
     row.max_grant_kibibytes = Some("0".into());
     row.max_used_kibibytes = Some("0".into());
-    let after = culprit_checks::analyze(snapshot.clone());
+    let after = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         verify(&after),
         culprit_core::VerifyStatus::Unknown,
         "changed native lifetime totals need identity/reset qualification and contemporary pressure evidence"
     );
     assert!(
-        !culprit_checks::digest_since(&after, &previous, 100, 0)
-            .since
+        !{
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
             .unwrap()
-            .fixed
-            .iter()
-            .any(|entry| entry.id == finding.id)
+        }
+        .since
+        .unwrap()
+        .fixed
+        .iter()
+        .any(|entry| entry.id == finding.id)
     );
     snapshot.pressure.as_mut().unwrap().grants.clear();
-    let after = culprit_checks::analyze(snapshot);
+    let after = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(verify(&after), culprit_core::VerifyStatus::Unknown);
     assert!(
-        !culprit_checks::digest_since(&after, &previous, 100, 0)
-            .since
+        !{
+            let report: &culprit_core::Report = &after;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::digest_since_in(
+                report,
+                &previous,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
             .unwrap()
-            .fixed
-            .iter()
-            .any(|entry| entry.id == finding.id)
+        }
+        .since
+        .unwrap()
+        .fixed
+        .iter()
+        .any(|entry| entry.id == finding.id)
     );
 }
 
@@ -679,8 +1403,24 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     let (missing, tuning) = (Requirement::Source("missing_indexes"), Requirement::Source("tuning"));
     // The demo read its missing-index suggestions; it recorded no tuning read.
-    assert!(matches!(assess(&[missing], &s), CheckEvidence::Available));
-    assert!(matches!(assess(&[tuning], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[missing], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[tuning], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     // A payload doesn't say it was read in full, and a note is prose, not a failure.
     s.tuning = Some(Default::default());
     s.notes.push(CollectorNote {
@@ -688,7 +1428,15 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
         message: culprit_core::LocalizedText::raw("Read 3 recommendations."),
         table: None,
     });
-    assert!(matches!(assess(&[tuning], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[tuning], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     let outcome = |state, reason: Option<&str>| SourceOutcome {
         source: "missing_indexes".into(),
         state,
@@ -696,15 +1444,39 @@ fn a_read_is_established_by_its_recorded_outcome_never_by_a_payload_or_a_note() 
     };
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Partial, Some("Some requests could not be read")));
-    assert!(matches!(assess(&[missing], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[missing], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Unavailable, Some("VIEW SERVER STATE was denied")));
-    assert!(matches!(assess(&[missing], &s), CheckEvidence::Unavailable(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[missing], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Unavailable(_)
+    ));
     // Read and empty: nothing to suggest is a clean result.
     s.missing_indexes.clear();
     s.sources.retain(|o| o.source != "missing_indexes");
     s.sources.push(outcome(SourceState::Empty, None));
-    assert!(matches!(assess(&[missing], &s), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[missing], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
 }
 
 #[test]
@@ -726,7 +1498,19 @@ fn failed_statement_detail_sources_prevent_clean_assessments() {
             reason: Some(culprit_core::LocalizedText::raw("Statement detail query timed out.")),
         }];
         assert!(
-            matches!(assess(&[Requirement::Query(measure)], &s), CheckEvidence::Insufficient(_)),
+            matches!(
+                {
+                    let snapshot: &culprit_core::Snapshot = &s;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_checks::evidence::assess_in(
+                        &[Requirement::Query(measure)],
+                        snapshot,
+                        culprit_core::EngineAccess::admitted(owner),
+                    )
+                },
+                CheckEvidence::Insufficient(_)
+            ),
             "{measure:?} with failed {source}"
         );
     }
@@ -745,13 +1529,33 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
         vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 100.0, tasks: None }];
     queries[0].waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
     let requirement = Requirement::Query(QueryMeasure::Waits(WaitClass::Lock));
-    assert!(matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
 
     let query = &mut s.workload.as_mut().unwrap().queries[0];
     query.waits.push(WaitStat { mechanism: None, category: "Lock".into(), wait_type: None, wait_ms: 5.0, tasks: None });
     query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false });
     assert!(
-        matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)),
+        matches!(
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::evidence::assess_in(
+                    &[requirement],
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
+            CheckEvidence::Insufficient(_)
+        ),
         "a lower bound cannot clear a threshold"
     );
 
@@ -759,19 +1563,39 @@ fn negative_wait_assessments_require_the_requested_class_even_when_positive_wait
     query.waits.clear();
     query.waits_coverage.as_mut().unwrap().complete = true;
     assert!(
-        matches!(assess(&[requirement], &s), CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
+        matches!({ let snapshot: &culprit_core::Snapshot = &s; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
     );
 
     let query = &mut s.workload.as_mut().unwrap().queries[0];
     query.waits_coverage = None;
     query.spread = Some(Spread { lock_ms: Some(0.0), ..Default::default() });
     assert!(
-        matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)),
+        matches!(
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::evidence::assess_in(
+                    &[requirement],
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
+            CheckEvidence::Insufficient(_)
+        ),
         "a native timer can cover a subset of the lock class"
     );
 
     crate::record(&mut s, source_id::QUERY_WAITS, SourceState::Partial, Some("Wait source is partial"));
-    assert!(matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 #[test]
@@ -787,14 +1611,30 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
     queries[0].plans.clear();
     queries[0].spread = Some(Spread { lock_ms: Some(100.0), ..Default::default() });
     let requirement = Requirement::Query(QueryMeasure::ParameterSpread);
-    assert!(matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     let spread = s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap();
     spread.distributions.push(RuntimeDistribution::unavailable(
         "native.histogram",
         RuntimeDistributionOrigin::NativeHistogram,
         RuntimeDistributionIssue::ReadUnavailable,
     ));
-    assert!(matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Insufficient(_)
+    ));
     let observed = RuntimeDistribution {
         source: "retained.runs".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
@@ -807,7 +1647,7 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
     };
     s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap().distributions.push(observed);
     assert!(
-        matches!(assess(&[requirement], &s), CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
+        matches!({ let snapshot: &culprit_core::Snapshot = &s; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_checks::evidence::assess_in(&[requirement], snapshot, culprit_core::EngineAccess::admitted(owner)) }, CheckEvidence::Queries { assessed, reason: None } if assessed.len() == 1)
     );
     let distribution = &mut s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap().distributions[1];
     distribution.p50 = None;
@@ -817,7 +1657,19 @@ fn missing_unavailable_and_independent_quantile_populations_never_become_clean_v
     separate.p99 = None;
     s.workload.as_mut().unwrap().queries[0].spread.as_mut().unwrap().distributions.push(separate);
     assert!(
-        matches!(assess(&[requirement], &s), CheckEvidence::Insufficient(_)),
+        matches!(
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::evidence::assess_in(
+                    &[requirement],
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
+            CheckEvidence::Insufficient(_)
+        ),
         "quantiles may not be joined across observations"
     );
 }

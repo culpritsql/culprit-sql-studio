@@ -3,7 +3,6 @@
 //! matches where the fix lives (the statements, the schema, a setting, the database's upkeep, the connection pool),
 //! never a promise that the finding goes away where a later scan can't show it.
 
-use culprit_checks::{agent_brief, analyze};
 use culprit_core::{Category, Finding, Fix, Metric, QueryRef, Report, Snapshot, SubjectKind, Unit};
 
 fn snapshot(name: &str) -> Snapshot {
@@ -13,7 +12,12 @@ fn snapshot(name: &str) -> Snapshot {
 }
 
 fn report(name: &str) -> Report {
-    analyze(snapshot(name))
+    {
+        let snapshot = snapshot(name);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
 }
 
 /// Native JIT time establishes the diagnosis; an unavailable threshold permits only the role-scoped option.
@@ -32,7 +36,11 @@ fn postgres_with_jit_role_advice() -> Report {
     let costs = query.costs.get_or_insert_default();
     costs.jit_ms = Some(40_000.0);
     costs.jit_functions = Some(800.0);
-    analyze(snapshot)
+    {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
 }
 
 /// The first finding whose id starts with `prefix`.
@@ -79,7 +87,12 @@ fn no_brief_promises_that_its_finding_disappears() {
     for name in ["mssql-demo.json", "postgres-demo.json", "mysql-demo.json", "sqlite-demo.json"] {
         let report = report(name);
         for f in &report.findings {
-            let section = codebase(&agent_brief(&report, f));
+            let section = codebase(&{
+                let report: &culprit_core::Report = &report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+                culprit_checks::agent_brief_in(&admitted, f).unwrap()
+            });
             assert!(!section.contains("no longer appears"), "{name} {}: {section}", f.id);
             assert!(section.contains("culprit scan"), "{name} {}: {section}", f.id);
             if !f.verify.is_empty() {
@@ -100,7 +113,12 @@ fn a_setting_is_changed_where_the_server_is_managed_not_found_in_the_code() {
     // A server option, and one the platform's control sets (no SQL): the server's configuration.
     for sql in [Some("EXEC sp_configure 'cost threshold for parallelism', 50;\nRECONFIGURE;"), None] {
         let f = with_fix(setting, "Raise it.", sql);
-        let section = codebase(&agent_brief(&report, &f));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        });
         assert!(section.contains("The fix is a setting of the database server"), "{section}");
         assert!(section.contains("the platform's parameter group"), "{section}");
         assert!(!section.contains("search for their table"), "{section}");
@@ -120,9 +138,19 @@ fn a_setting_is_changed_where_the_server_is_managed_not_found_in_the_code() {
 fn a_log_throughput_brief_keeps_batching_before_capacity_changes() {
     let path = format!("{}/../../fixtures/mssql-demo-staging.report.json", env!("CARGO_MANIFEST_DIR"));
     let saved: Report = serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("report");
-    let report = analyze(saved.snapshot);
+    let report = {
+        let snapshot = saved.snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let finding = finding(&report, "tier-limit:log-write");
-    let section = codebase(&agent_brief(&report, finding));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, finding).unwrap()
+    });
     let batch = section.find("batch small writes into fewer transactions").expect("application batching");
     let capacity = section.find("change the service tier or capacity").expect("capacity fallback");
     assert!(batch < capacity, "{section}");
@@ -140,7 +168,12 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
     ] {
         let mut f = with_fix(heavy, diagnostic, None);
         f.facts.advice.disposition = culprit_core::AdviceDisposition::GatherRuntimeEvidence;
-        let section = codebase(&agent_brief(&report, &f));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        });
         assert!(section.contains("Gather the runtime evidence the fix asks for first"), "{section}");
         assert!(section.contains("before choosing a change"), "{section}");
         assert!(!section.contains("apply the fix in that calling code"), "{section}");
@@ -150,19 +183,36 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
 
 #[test]
 fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
-    let path = format!("{}/../../fixtures/mariadb-demo.report.json", env!("CARGO_MANIFEST_DIR"));
-    let saved: Report = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for engine in [culprit_core::Engine::Mysql, culprit_core::Engine::Postgres] {
-        let mut snapshot = saved.snapshot.clone();
-        snapshot.server.engine = engine;
-        let report = analyze(snapshot);
+    use culprit_core::{Engine, EngineRefusal, ResolvedSnapshot, Roster};
+    let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mariadb-demo.report.json")).unwrap();
+    let mut relabelled = saved.snapshot.clone();
+    relabelled.server.engine = Engine::Postgres;
+    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    assert_eq!(ResolvedSnapshot::resolve(&relabelled, &postgres).err(), Some(EngineRefusal::InvalidSource));
+
+    let mut pg = snapshot("postgres-demo.json");
+    // Use a measured counter period. Removing the plans keeps this in the scan-heavy path.
+    pg.pressure.get_or_insert_default().uptime_hours = Some(24.0);
+    for query in &mut pg.workload.as_mut().unwrap().queries {
+        query.plan = None;
+        query.plans.clear();
+    }
+    for (engine, snapshot) in [(Engine::Mysql, saved.snapshot), (Engine::Postgres, pg)] {
+        let roster = Roster::new([engine]).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let diagnostic = finding(&report, "scan-heavy:");
         let fix = diagnostic.fix.as_ref().unwrap();
         assert!(fix.sql.is_none() && fix.summary.contains("capture an actual plan with representative values"));
         if engine == culprit_core::Engine::Postgres {
             assert!(fix.summary.contains("Culprit can show a generic plan, which does not measure actual rows"));
         }
-        let section = codebase(&agent_brief(&report, diagnostic));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, diagnostic).unwrap()
+        });
         assert!(section.contains("Gather the runtime evidence the fix asks for first"), "{section}");
         assert!(section.contains("before choosing a change"), "{section}");
         assert!(!section.contains("apply the fix in that calling code"), "{section}");
@@ -176,7 +226,12 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
     let postgres = postgres_with_jit_role_advice();
     let query = finding(&postgres, "jit-overhead:");
     assert!(query.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("ALTER ROLE <app_role> SET jit = off"));
-    let section = codebase(&agent_brief(&postgres, query));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, query).unwrap()
+    });
     assert!(section.contains("The role setting in the fix's SQL"), "{section}");
     assert!(!section.contains("apply the fix in that calling code"), "{section}");
 
@@ -185,7 +240,12 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
         "Turn JIT off for the application's role or just for this transaction.",
         Some("ALTER ROLE <app_role> SET jit = off;\nSET LOCAL jit = off;"),
     );
-    let section = codebase(&agent_brief(&postgres, &local));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &local).unwrap()
+    });
     assert!(section.contains("The role setting in the fix's SQL"), "{section}");
     assert!(section.contains("apply the fix in that calling code"), "{section}");
     assert!(section.contains("`SET LOCAL` is the exception"), "{section}");
@@ -197,7 +257,12 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
     let mysql = report("mysql-demo.json");
     let path = format!("{}/../../fixtures/mariadb-demo.report.json", env!("CARGO_MANIFEST_DIR"));
     let saved: Report = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let mariadb = analyze(saved.snapshot);
+    let mariadb = {
+        let snapshot = saved.snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     for report in [&mysql, &mariadb] {
         let spill = finding(report, "temp-spill:");
         assert_eq!(spill.actionability, culprit_core::Actionability::Information);
@@ -205,13 +270,27 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
         assert!(spill.fix.as_ref().unwrap().sql.is_none());
         assert!(spill.queries.iter().all(|query| query.plan_node.is_none()));
         assert!(spill.metrics.iter().any(|metric| metric.key == "view.temporary_work.disk_tables"));
-        let section = codebase(&agent_brief(report, spill));
+        let section = codebase(&{
+            let report: &culprit_core::Report = report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, spill).unwrap()
+        });
         assert!(section.contains("This observation requests no immediate database change"), "{section}");
         assert!(section.contains("follow its verification guidance"), "{section}");
         assert!(!section.contains("schema migrations"), "{section}");
         assert!(!section.contains("The setting in the fix's SQL"), "{section}");
         assert!(!section.contains("apply the fix in that calling code"), "{section}");
-        assert!(!agent_brief(report, spill).lines().any(|line| line.starts_with("Plan:")));
+        assert!(
+            !{
+                let report: &culprit_core::Report = report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+                culprit_checks::agent_brief_in(&admitted, spill).unwrap()
+            }
+            .lines()
+            .any(|line| line.starts_with("Plan:"))
+        );
     }
 }
 
@@ -225,7 +304,12 @@ fn explicit_query_and_index_alternatives_keep_their_separate_ownership() {
     );
     let mut alternative = with_fix(index, "Test the index or change the application's query.", Some(&sql));
     alternative.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
-    let section = codebase(&agent_brief(&postgres, &alternative));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &alternative).unwrap()
+    });
     assert!(section.contains("Ship the fix's index change"), "{section}");
     assert!(section.contains("schema changes (a migration)"), "{section}");
     assert!(section.contains("The fix's other option is a change in the application's code"), "{section}");
@@ -250,7 +334,12 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
         "ALTER DATABASE SCOPED CONFIGURATION SET LAST_QUERY_PLAN_STATS = ON;",
     ] {
         let f = with_fix(setting, "Set it for this database only.", Some(sql));
-        let section = codebase(&agent_brief(&report, &f));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        });
         assert!(section.contains("The fix is a setting kept in this database alone"), "{sql}: {section}");
         assert!(section.contains("run its SQL once against the database as its owner"), "{sql}: {section}");
         assert!(section.contains("shipped as a migration"), "{sql}: {section}");
@@ -266,7 +355,12 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
         "Turn JIT off for the application's role or only inside this transaction.",
         Some("ALTER ROLE <app_role> SET jit = off;\nSET LOCAL jit = off;"),
     );
-    let section = codebase(&agent_brief(&postgres, &local));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &local).unwrap()
+    });
     assert!(section.contains("The role setting in the fix's SQL (`ALTER ROLE … SET`)"), "{section}");
     assert!(section.contains("in place of `<app_role>`"), "{section}");
     assert!(!section.contains("belongs to the database server"), "{section}");
@@ -288,7 +382,12 @@ fn a_setting_the_fix_calls_a_fallback_comes_after_the_application_change() {
     );
     f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
     f.queries.clear();
-    let section = codebase(&agent_brief(&mssql, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.trim_start().starts_with("The change the fix prefers is in the application's code"), "{section}");
     assert!(section.contains("only the fallback it names"), "{section}");
     assert!(section.contains("The database setting in the fix's SQL (`ALTER DATABASE`)"), "{section}");
@@ -310,7 +409,12 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
     );
     optional.facts.advice.disposition = culprit_core::AdviceDisposition::OptionalUpkeep;
     optional.queries.clear();
-    let section = codebase(&agent_brief(&mssql, &optional));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &optional).unwrap()
+    });
     assert!(section.trim_start().starts_with("The fix's upkeep is optional, as it says"), "{section}");
     assert!(!section.contains("The fix is upkeep of the database"), "{section}");
     let mut hinted = with_fix(
@@ -321,7 +425,12 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
         ),
     );
     hinted.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
-    let section = codebase(&agent_brief(&mssql, &hinted));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &hinted).unwrap()
+    });
     assert!(
         !section.contains("The fix is upkeep of the database, not a change to the application's code"),
         "{section}"
@@ -341,7 +450,12 @@ fn statements_a_pool_sends_are_not_looked_for_in_the_code() {
     let mut f = finding(&report, "heavy-query:").clone();
     f.queries = vec![QueryRef { id: "discard".into(), plan_node: None, note: None }];
     f.actionability = culprit_core::Actionability::OptionalImprovement;
-    let section = codebase(&agent_brief(&report, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.contains("the driver or the connection pool"), "{section}");
     assert!(!section.contains("search for their table"), "{section}");
 }
@@ -350,12 +464,30 @@ fn statements_a_pool_sends_are_not_looked_for_in_the_code() {
 fn statements_that_stopped_running_may_need_nothing() {
     let report = report("postgres-demo.json");
     let mut f = finding(&report, "chatty-query:").clone();
-    let running = codebase(&agent_brief(&report, &f));
+    let running = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(running.contains("Find where the application sends the statements above"), "{running}");
-    assert!(!agent_brief(&report, &f).contains("it no longer runs"));
+    assert!(
+        !{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        }
+        .contains("it no longer runs")
+    );
     f.inactive = true;
     // Its rates are what it ran before it stopped, not what it runs now.
-    let brief = agent_brief(&report, &f);
+    let brief = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    };
     assert!(brief.contains(" average (it no longer runs):"), "{brief}");
     let stopped = codebase(&brief);
     assert!(stopped.contains("stopped running"), "{stopped}");
@@ -377,7 +509,12 @@ fn statements_that_stopped_running_may_need_nothing() {
             .into(),
     ];
     f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
-    let stopped = codebase(&agent_brief(&report, &f));
+    let stopped = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(!stopped.to_lowercase().contains("nothing to check"), "{stopped}");
     assert!(stopped.trim_end().ends_with("there is nothing to do."), "{stopped}");
 }
@@ -401,7 +538,12 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
     );
     let mut f = finding(&report, "chatty-query:").clone();
     (f.inactive, f.last_seen) = (true, Some(first.into()));
-    let section = codebase(&agent_brief(&report, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(
         section.contains("haven't run since Culprit's first scan, and may have stopped long before it"),
         "{section}"
@@ -411,12 +553,27 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
 
     // Seen later than the first scan, it ran until about then.
     f.last_seen = Some("2026-10-12T14:31:51Z".into());
-    let section = codebase(&agent_brief(&report, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.contains("stopped running before the scan's data ends"), "{section}");
 
     // The dashboard's findings tile says it the same way.
     let detail = |report: &Report| {
-        let d = culprit_checks::dashboard::dashboard(report);
+        let d = {
+            let report: &culprit_core::Report = report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         d.tile(culprit_core::TileKey::Findings).and_then(|t| t.detail.clone()).expect("a detail")
     };
     let stop = |report: &mut Report, last: &str| {
@@ -436,7 +593,12 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
 #[test]
 fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
     let mssql = report("mssql-demo.json");
-    let section = codebase(&agent_brief(&mssql, finding(&mssql, "duplicate-index:")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, finding(&mssql, "duplicate-index:")).unwrap()
+    });
     assert!(section.contains("the way this project ships schema changes (a migration)"), "{section}");
     assert!(section.contains("keeping the options the fix's SQL already has"), "{section}");
     assert!(!section.contains("CONCURRENTLY"), "{section}");
@@ -451,7 +613,12 @@ fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
                 && f.fix.as_ref().is_some_and(|x| x.sql.is_some())
         })
         .expect("upkeep to run");
-    let section = codebase(&agent_brief(&sqlite, upkeep));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &sqlite;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, upkeep).unwrap()
+    });
     assert!(section.contains("upkeep of the database"), "{section}");
     assert!(!section.contains("migration"), "{section}");
 }
@@ -461,7 +628,12 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     // MySQL costs the scan and nothing above it: the temporary table and the filesort carry no cost, so "100% of
     // estimated cost" on the scan says nothing about where the statement's time goes.
     let mysql = report("mysql-demo.json");
-    let grouped = plan_line(&agent_brief(&mysql, &about(&mysql, "04cd7be9c366fadc", Some(2))));
+    let grouped = plan_line(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about(&mysql, "04cd7be9c366fadc", Some(2))).unwrap()
+    });
     assert!(!grouped.contains("of estimated cost"), "{grouped}");
     assert!(!grouped.contains("most expensive"), "{grouped}");
     assert!(grouped.contains("The database leaves some of this plan's work without a cost estimate"), "{grouped}");
@@ -470,16 +642,31 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
     let mut unnamed = about(&mysql, "04cd7be9c366fadc", None);
     unnamed.check = "heavy-query".into();
     unnamed.facts.focuses_plan_view = true;
-    let brief = agent_brief(&mysql, &unnamed);
+    let brief = {
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &unnamed).unwrap()
+    };
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
-    let scan = plan_line(&agent_brief(&mysql, &about(&mysql, "19bd4ff468839ea3", Some(2))));
+    let scan = plan_line(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about(&mysql, "19bd4ff468839ea3", Some(2))).unwrap()
+    });
     assert!(scan.contains("the step this finding is about is `Table scan` on `shop.orders`"), "{scan}");
     assert!(scan.contains("The database leaves some of this plan's work without a cost estimate"), "{scan}");
     assert!(!scan.contains("100%"), "{scan}");
 
     // A plan that costs every step keeps its share.
     let postgres = report("postgres-demo.json");
-    let costed = plan_line(&agent_brief(&postgres, &about(&postgres, "5308963031944094559", Some(3))));
+    let costed = plan_line(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about(&postgres, "5308963031944094559", Some(3))).unwrap()
+    });
     assert!(costed.contains("the most expensive step ("), "{costed}");
     assert!(costed.contains("of estimated cost) is `Seq Scan` on `public.orders`"), "{costed}");
     assert!(!costed.contains("no cost of"), "{costed}");
@@ -489,7 +676,12 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
 fn a_sqlite_step_says_what_it_does() {
     // SQLite's plan has no costs; the step's text is its point: it builds an index for itself on every run.
     let sqlite = report("sqlite-demo.json");
-    let line = plan_line(&agent_brief(&sqlite, &about(&sqlite, "500217f7b40055be", Some(22))));
+    let line = plan_line(&{
+        let report: &culprit_core::Report = &sqlite;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about(&sqlite, "500217f7b40055be", Some(22))).unwrap()
+    });
     assert!(line.contains("the step to look at is `Search` on `orders`"), "{line}");
     assert!(line.contains("USING AUTOMATIC COVERING INDEX"), "{line}");
     assert!(!line.contains("of estimated cost"), "{line}");
@@ -503,7 +695,12 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     let mut postgres = report("postgres-demo.json");
     // An explicitly referenced native Sort tests cost presentation; temporary counters identify no operator.
     let sort = about(&postgres, "9065391607317686058", Some(1));
-    let guessed = plan_line(&agent_brief(&postgres, &sort));
+    let guessed = plan_line(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
+    });
     assert!(guessed.contains("the step this finding is about is `Sort`"), "{guessed}");
     assert!(!guessed.contains("of estimated cost"), "{guessed}");
     assert!(guessed.contains("rest on the planner's default guess for a parameter"), "{guessed}");
@@ -513,7 +710,12 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
     let scan = &mut q.plan.as_mut().expect("its plan").root.children[0].children[0];
     scan.facts_mut().selectivity_guess = None;
     scan.props.remove(culprit_core::GUESSED_SELECTIVITY);
-    let measured = plan_line(&agent_brief(&postgres, &sort));
+    let measured = plan_line(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
+    });
     assert!(measured.contains("the step this finding is about (23% of estimated cost) is `Sort`"), "{measured}");
 }
 
@@ -525,7 +727,12 @@ fn a_finding_about_no_step_names_none() {
     let mut result = about(&postgres, "9065391607317686058", None);
     result.check = "big-result".into();
     result.facts.focuses_plan_view = false;
-    let big = agent_brief(&postgres, &result);
+    let big = {
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &result).unwrap()
+    };
     assert!(!big.lines().any(|l| l.starts_with("Plan:")), "{big}");
 
     // Nor for a plan insight about the whole plan (it runs on one CPU), which names no step of it.
@@ -538,7 +745,12 @@ fn a_finding_about_no_step_names_none() {
     let mut whole = about(&mssql, "263", None);
     whole.check = "plan-insights".into();
     whole.facts.focuses_plan_view = false;
-    let brief = agent_brief(&mssql, &whole);
+    let brief = {
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &whole).unwrap()
+    };
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
 }
 
@@ -550,7 +762,12 @@ fn a_cheap_plan_puts_no_share_on_its_step() {
     let mut cheap = about(&postgres, "2885972271926804069", Some(2));
     cheap.check = "heavy-query".into();
     cheap.facts.focuses_plan_view = true;
-    let line = plan_line(&agent_brief(&postgres, &cheap));
+    let line = plan_line(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &cheap).unwrap()
+    });
     assert!(line.contains("the step this finding is about is `Index Scan` on `public.events`"), "{line}");
     assert!(!line.contains("of estimated cost"), "{line}");
     assert!(line.contains("The plan as a whole is cheap, so no share of its cost is put on one step."), "{line}");
@@ -573,14 +790,31 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     let plan = q.plan.as_mut().expect("its plan");
     let scan = node(&mut plan.root, 2).expect("step 2");
     (scan.kind, scan.op, scan.table_rows) = (culprit_core::NodeKind::Scan, "Seq Scan".into(), Some(3_900.0));
-    let postgres = analyze(snapshot);
+    let postgres = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let mut f = about(&postgres, "2885972271926804069", Some(2));
     f.check = "heavy-query".into();
-    let line = plan_line(&agent_brief(&postgres, &f));
+    let line = plan_line(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(line.contains("but `Seq Scan` reads all 3.9K rows of public.events on every run."), "{line}");
     let q =
         postgres.snapshot.workload.as_ref().unwrap().queries.iter().find(|q| q.id == "2885972271926804069").unwrap();
-    let note = culprit_plans::export::shares_note(q.plan.as_ref().unwrap(), Some(q)).unwrap();
+    let note = {
+        let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        let input = culprit_plans::insights::PlanInput::Resolved(view);
+        let runs = culprit_plans::insights::PlanRunContext::for_input(input, q);
+        culprit_plans::export::shares_note_in(input, Some(&runs))
+    }
+    .unwrap();
     assert_eq!(note, "The plan as a whole is cheap, so no share of its cost is put on one step.");
 }
 
@@ -593,7 +827,12 @@ fn recurring_upkeep_runs_where_it_fits() {
         "Build a histogram on promo_code, and refresh it after the data changes a lot.",
         Some("ANALYZE TABLE `shop`.`orders` UPDATE HISTOGRAM ON `promo_code` WITH 64 BUCKETS;"),
     );
-    let section = codebase(&agent_brief(&mysql, &histogram));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &histogram).unwrap()
+    });
     assert!(section.contains("outside busy hours"), "{section}");
     assert!(section.contains("its recurring database work (a scheduled job)."), "{section}");
     assert!(!section.contains("opens and closes"), "{section}");
@@ -605,7 +844,12 @@ fn recurring_upkeep_runs_where_it_fits() {
         .iter()
         .find(|f| f.fix.as_ref().is_some_and(|x| x.summary.contains("PRAGMA optimize")))
         .expect("the statistics finding");
-    let section = codebase(&agent_brief(&sqlite, f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &sqlite;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+    });
     assert!(section.contains("where the application opens and closes its connections"), "{section}");
 }
 
@@ -616,12 +860,22 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
     let mut rows = with_fix(finding(&postgres, "chatty-query:"), "Read only the columns a statement needs.", None);
     (rows.category, rows.queries, rows.verify) = (Category::Maintenance, Vec::new(), Vec::new());
     (rows.subject.kind, rows.subject.name) = (SubjectKind::Table, "public.orders".into());
-    let section = codebase(&agent_brief(&postgres, &rows));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
+    });
     assert!(!section.contains("upkeep"), "{section}");
     assert!(section.contains("search the code for the statements that touch it"), "{section}");
     // An index's subject is `table.index`: the application reads and writes its table, not the index (CX-10c).
     (rows.subject.kind, rows.subject.name) = (SubjectKind::Index, "app.job_runs.pk_job_runs".into());
-    let section = codebase(&agent_brief(&postgres, &rows));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
+    });
     assert!(section.contains("reads or writes `app.job_runs`, search the code"), "{section}");
     assert!(!section.contains("pk_job_runs"), "{section}");
 
@@ -631,7 +885,12 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         "Refresh the statistics on orders.",
         Some("ANALYZE public.orders;"),
     );
-    let section = codebase(&agent_brief(&postgres, &stats));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
+    });
     assert!(section.contains("The fix is upkeep of the database"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
 
@@ -642,7 +901,12 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         "Update the statistics on customers, so its index statistics describe the rows it holds.",
         Some("UPDATE STATISTICS [shop].[customers];"),
     );
-    let section = codebase(&agent_brief(&mssql, &stats));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
+    });
     assert!(section.contains("The fix is upkeep of the database"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
 }
@@ -659,7 +923,12 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
         sql.as_deref(),
     );
     low.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
-    let section = codebase(&agent_brief(&mssql, &low));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &low).unwrap()
+    });
     assert!(section.contains("The fix doesn't recommend this change as things stand"), "{section}");
     assert!(!section.contains("Ship the fix's index change"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
@@ -669,12 +938,22 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
 
     let mut nothing = with_fix(index, "Nothing to create: an index already finds these rows.", None);
     nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
-    let section = codebase(&agent_brief(&mssql, &nothing));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
+    });
     assert!(section.contains("there is nothing to do in the codebase"), "{section}");
     assert!(!section.contains("After any change is live"), "{section}");
     nothing.verify.clear();
     nothing.facts.advice.disposition = culprit_core::AdviceDisposition::NoChange;
-    let section = codebase(&agent_brief(&mssql, &nothing));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
+    });
     assert!(section.contains(&format!("shows whether `{}` still applies", nothing.id)), "{section}");
 }
 
@@ -687,7 +966,12 @@ fn a_setting_in_a_statement_fix_is_applied_where_the_server_is_managed() {
     // The same native setting may be offered with a statement as context; that does not change its owner.
     setting.category = Category::Queries;
     setting.queries = finding(&mysql, "heavy-query:04cd7be9c366fadc").queries.clone();
-    let section = codebase(&agent_brief(&mysql, &setting));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &setting).unwrap()
+    });
     assert!(section.contains("The setting in the fix's SQL belongs to the database server"), "{section}");
     assert!(
         section.contains(
@@ -703,7 +987,12 @@ fn a_setting_in_a_statement_fix_is_applied_where_the_server_is_managed() {
 fn an_index_change_keeps_what_its_engine_needs() {
     // PostgreSQL's CONCURRENTLY can't run in the transaction a migration tool wraps each migration in.
     let postgres = report("postgres-demo.json");
-    let section = codebase(&agent_brief(&postgres, finding(&postgres, "duplicate-index:")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, finding(&postgres, "duplicate-index:")).unwrap()
+    });
     assert!(section.contains("keeping the options the fix's SQL already has"), "{section}");
     assert!(section.contains("`CONCURRENTLY` can't run inside a transaction"), "{section}");
     assert!(section.contains("disable_ddl_transaction!"), "{section}");
@@ -711,7 +1000,12 @@ fn an_index_change_keeps_what_its_engine_needs() {
 
     // SQLite builds an index under the write lock: when writes are quiet.
     let sqlite = report("sqlite-demo.json");
-    let section = codebase(&agent_brief(&sqlite, finding(&sqlite, "unindexed-fk:")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &sqlite;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, finding(&sqlite, "unindexed-fk:")).unwrap()
+    });
     assert!(section.contains("run it when writes are quiet"), "{section}");
     assert!(!section.contains("CONCURRENTLY"), "{section}");
 }
@@ -724,7 +1018,12 @@ fn a_statement_that_ran_once_is_scanned_again_only_if_it_runs_again() {
     for r in &f.queries {
         workload.queries.iter_mut().filter(|q| q.id == r.id).for_each(|q| q.executions = 1.0);
     }
-    let section = codebase(&agent_brief(&postgres, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.contains("Change nothing unless it keeps running."), "{section}");
     assert!(section.contains("If it runs again, run `culprit scan"), "{section}");
     assert!(!section.contains("After any change is live"), "{section}");
@@ -736,7 +1035,12 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
     let mssql = report("mssql-demo.json");
     let mut dropped = finding(&mssql, "duplicate-index:").clone();
     dropped.verify.clear();
-    let section = codebase(&agent_brief(&mssql, &dropped));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &dropped).unwrap()
+    });
     assert!(section.contains(&format!("`{}` should be gone", dropped.id)), "{section}");
     assert!(!section.contains("with this scan"), "{section}");
 
@@ -746,7 +1050,12 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
     let mut chatty = finding(&postgres, "chatty-query:").clone();
     chatty.verify.clear();
     chatty.facts.advice.running_totals_explained = false;
-    let section = codebase(&agent_brief(&postgres, &chatty));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &chatty).unwrap()
+    });
     assert!(
         section.contains(&format!("compare `{}`'s numbers under *Evidence* with this scan's", chatty.id)),
         "{section}"
@@ -765,7 +1074,12 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     let mysql = report("mysql-demo.json");
     let chatty = finding(&mysql, "chatty-query:");
     assert!(chatty.verify.iter().any(|v| v.contains("performance_schema keeps running totals")), "{:?}", chatty.verify);
-    let brief = agent_brief(&mysql, chatty);
+    let brief = {
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, chatty).unwrap()
+    };
     let section = codebase(&brief);
     assert!(section.trim_end().ends_with("the way *How to verify* says."), "{section}");
     assert_eq!(brief.matches("keeps running totals").count(), 1, "{brief}");
@@ -773,7 +1087,12 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     let mut quiet = chatty.clone();
     quiet.facts.advice.running_totals_explained = false;
     quiet.verify = vec!["Re-scan: it should run fewer times.".into()];
-    let section = codebase(&agent_brief(&mysql, &quiet));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &quiet).unwrap()
+    });
     assert!(
         section.contains("the way *How to verify* says: performance_schema keeps running totals, so the runs from before the change stay in them"),
         "{section}"
@@ -782,7 +1101,12 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
     // Query Store's window can leave the old runs out: no such clause.
     let mssql = report("mssql-demo.json");
     let heavy = finding(&mssql, "heavy-query:");
-    let section = codebase(&agent_brief(&mssql, heavy));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, heavy).unwrap()
+    });
     assert!(!section.contains("since its last reset"), "{section}");
 }
 
@@ -805,7 +1129,12 @@ fn slow_runs_that_waited_change_no_statement() {
     (waited.check, waited.verify) = ("unstable-query".into(), Vec::new());
     waited.facts.refine_role = Some(culprit_core::FindingRole::UnstableQuery);
     waited.queries = vec![QueryRef { id: "insert".into(), plan_node: None, note: None }];
-    let section = codebase(&agent_brief(&postgres, &waited));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+    });
     assert!(section.contains("The fix changes no statement"), "{section}");
     // The summary offers the wait as a possibility; the brief doesn't settle it.
     assert!(section.contains("the slow runs may have waited rather than worked"), "{section}");
@@ -826,7 +1155,12 @@ fn slow_runs_that_waited_change_no_statement() {
     assert!(section.contains("Catch the next slow runs instead, the way the fix says"), "{section}");
     // A statement that stopped running has nothing to catch.
     waited.inactive = true;
-    let section = codebase(&agent_brief(&postgres, &waited));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+    });
     assert!(section.contains("There is nothing to check unless it runs again"), "{section}");
     assert!(section.contains("even then a later `culprit scan pg-demo` can't show a change"), "{section}");
     assert!(!section.contains("Catch the next slow runs") && !section.contains("culprit live"), "{section}");
@@ -836,7 +1170,12 @@ fn slow_runs_that_waited_change_no_statement() {
             .into(),
     ];
     waited.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
-    let section = codebase(&agent_brief(&postgres, &waited));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+    });
     assert!(!section.to_lowercase().contains("nothing to check"), "{section}");
     assert!(section.contains("If it runs again, even a later `culprit scan pg-demo` can't show a change"), "{section}");
 }
@@ -858,10 +1197,20 @@ fn a_statement_that_waited_is_not_rewritten() {
         f.actionability = culprit_core::Actionability::OptionalImprovement;
         f
     };
-    let section = codebase(&agent_brief(&postgres, &about_query(&postgres, "sleep")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "sleep")).unwrap()
+    });
     assert!(section.contains("Its time is a pause the statement asks for"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
-    let section = codebase(&agent_brief(&postgres, &about_query(&postgres, "lock")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "lock")).unwrap()
+    });
     assert!(section.contains("waiting for an application lock another session holds"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
 
@@ -882,7 +1231,12 @@ fn a_statement_that_waited_is_not_rewritten() {
     update.cpu_time_ms = None;
     update.waits_coverage = None;
     workload.queries.push(update);
-    let section = codebase(&agent_brief(&mysql, &about_query(&mysql, "update")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
+    });
     assert!(section.contains("Find where the application sends the statements above"), "{section}");
     assert!(!section.contains("so no rewrite or index of it shortens it"), "{section}");
 
@@ -890,22 +1244,43 @@ fn a_statement_that_waited_is_not_rewritten() {
     let update = mysql.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "update").unwrap();
     update.waits.clear();
     update.spread = Some(culprit_core::Spread { lock_ms: Some(4500.0), ..Default::default() });
-    let section = codebase(&agent_brief(&mysql, &about_query(&mysql, "update")));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
+    });
     assert!(section.contains("records lock waiting without identifying its resource or holder"), "{section}");
     assert!(section.contains("Keep investigating the waiting query's own work"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
 
     // The same statement doing work is changed in the application.
-    let section = codebase(&agent_brief(&mysql, &with_fix(finding(&mysql, "heavy-query:"), "Read less.", None)));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mysql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &with_fix(finding(&mysql, "heavy-query:"), "Read less.", None))
+            .unwrap()
+    });
     assert!(section.contains("Find where the application sends the statements above"), "{section}");
 
     // Recorded lock totals route the agent to native evidence gathering without excluding the query's own work.
     let saved =
         std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.report.json", env!("CARGO_MANIFEST_DIR")))
             .expect("fixture");
-    let demo = analyze(serde_json::from_str::<Report>(&saved).expect("report").snapshot);
+    let demo = {
+        let snapshot = serde_json::from_str::<Report>(&saved).expect("report").snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     for f in demo.findings.iter().filter(|f| f.check == "lock-time") {
-        let section = codebase(&agent_brief(&demo, f));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &demo;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, f).unwrap()
+        });
         assert!(!section.contains("an ORM change or a query rewrite"), "{}: {section}", f.id);
         assert!(section.contains("Capture the native lock resource"), "{}: {section}", f.id);
     }
@@ -915,7 +1290,12 @@ fn a_statement_that_waited_is_not_rewritten() {
     for sql in ["ALTER SYSTEM SET log_lock_waits = 'on';\nSELECT pg_reload_conf();", "SET GLOBAL slow_query_log = ON;"]
     {
         f.fix.as_mut().unwrap().sql = Some(sql.into());
-        let section = codebase(&agent_brief(&demo, &f));
+        let section = codebase(&{
+            let report: &culprit_core::Report = &demo;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        });
         assert!(section.contains("Capture the native lock resource"), "{section}");
         assert!(!section.contains("an ORM change or a query rewrite"), "{section}");
         assert!(section.contains("setting in the fix's SQL belongs to the database server"), "{section}");
@@ -940,7 +1320,15 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
     q.executions = 1.0;
     q.rows = Some(1.0);
     q.logical_reads = Some(72.0);
-    let note = culprit_plans::export::shares_note(&plan, Some(&q)).unwrap();
+    let note = {
+        let plan: &culprit_core::Plan = &plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        let input = culprit_plans::insights::PlanInput::Resolved(view);
+        let runs = culprit_plans::insights::PlanRunContext::for_input(input, &q);
+        culprit_plans::export::shares_note_in(input, Some(&runs))
+    }
+    .unwrap();
     assert!(note.contains("72 pages a run"), "{note}");
     assert!(!note.contains("costs rest on an estimate of 1 row"), "{note}");
     q.executions = 4.0;
@@ -949,7 +1337,15 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
     q.total_time_ms = 2404.0;
     q.mean_time_ms = 601.0;
     q.max_time_ms = Some(2400.0);
-    let note = culprit_plans::export::shares_note(&plan, Some(&q)).unwrap();
+    let note = {
+        let plan: &culprit_core::Plan = &plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        let input = culprit_plans::insights::PlanInput::Resolved(view);
+        let runs = culprit_plans::insights::PlanRunContext::for_input(input, &q);
+        culprit_plans::export::shares_note_in(input, Some(&runs))
+    }
+    .unwrap();
     assert!(note.contains("4 runs took 2.4 s in all, with the slowest taking 2.4 s"), "{note}");
     assert!(!note.contains("601 ms"), "{note}");
 }
@@ -971,7 +1367,12 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
         "To learn which statement it is, start the event session.",
         Some(session),
     );
-    let section = codebase(&agent_brief(&mssql, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
     assert!(section.contains("starts an event session on the database"), "{section}");
     assert!(section.contains("The statement to change is the one it catches"), "{section}");
@@ -983,7 +1384,12 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
                    -- Once it has caught what you need, stop and remove it: DROP EVENT SESSION culprit_x ON DATABASE;";
     let mut f = with_fix(finding(&mssql, "heavy-query:"), "Start the event session.", Some(guarded));
     f.facts.advice.diagnostic_cleanup = true;
-    let section = codebase(&agent_brief(&mssql, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.contains("The fix's SQL starts an event session on the database: run it there"), "{section}");
     assert!(section.contains("remove it with the DROP in the SQL's last line"), "{section}");
     assert!(!section.contains("reads what it catches"), "{section}");
@@ -995,7 +1401,12 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
         Some("CREATE NONCLUSTERED INDEX [ix] ON [shop].[orders] ([status]) WITH (ONLINE = ON)"),
     );
     index.category = Category::Indexes;
-    let section = codebase(&agent_brief(&mssql, &index));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &index).unwrap()
+    });
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
     assert!(section.contains("Ship the fix's index change"), "{section}");
 }
@@ -1016,7 +1427,12 @@ fn an_option_in_the_application_is_kept_beside_the_query_store_one() {
         ),
     );
     f.facts.advice.application = culprit_core::ApplicationAdvice::Alternative;
-    let section = codebase(&agent_brief(&mssql, &f));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &mssql;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     assert!(section.contains("The fix's Query Store procedure runs against the database"), "{section}");
     assert!(section.contains("The fix's other option is a change in the application's code"), "{section}");
 }
@@ -1026,7 +1442,15 @@ fn the_brief_preserves_advice_text_verbatim() {
     let report = report("postgres-demo.json");
     let text = "Find this statement in the application and check its row counts.";
     let f = with_fix(finding(&report, "chatty-query:"), text, None);
-    assert!(agent_brief(&report, &f).contains(text));
+    assert!(
+        {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        }
+        .contains(text)
+    );
 }
 
 #[test]
@@ -1039,7 +1463,12 @@ fn a_total_wait_in_the_evidence_reads_as_its_title_says_it() {
         Metric::said(culprit_core::key!("check.last_page_insert.metric.time"), 88_960.0, Unit::Ms),
         Metric::new("Average duration", 152_000.0, Unit::Ms),
     ];
-    let brief = agent_brief(&postgres, &f);
+    let brief = {
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    };
     assert!(brief.contains("- Time waiting since start: 2 min 32 s"), "{brief}");
     assert!(brief.contains("- Time waiting: 1 min 29 s"), "{brief}");
     // Other times keep their usual rounding.
@@ -1060,7 +1489,12 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
     (family.check, family.queries, family.verify) = ("query-family".into(), Vec::new(), Vec::new());
     family.facts.advice.statement_quote = Some(culprit_core::StatementQuote::Caveat);
     family.caveats = vec!["One of them, as recorded:\nSELECT count(*) FROM (VALUES ($1),($2)) v(x)".into()];
-    let section = codebase(&agent_brief(&postgres, &family));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &family).unwrap()
+    });
     assert!(section.contains("The statement to look for is quoted under *Caveats*, as recorded"), "{section}");
     assert!(!section.contains("No statement"), "{section}");
     // With the fix's SQL as a fallback, the application change points at the quoted statement too.
@@ -1073,7 +1507,12 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
     );
     fallback.caveats = family.caveats.clone();
     fallback.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
-    let section = codebase(&agent_brief(&postgres, &fallback));
+    let section = codebase(&{
+        let report: &culprit_core::Report = &postgres;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &fallback).unwrap()
+    });
     assert!(
         section.contains(
             "find where it sends the statement quoted under *Caveats* (search for its table and column names) and \
@@ -1097,7 +1536,12 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
     heavy.impact.db_time_share = Some(0.42);
     for check in ["heavy-query", "unstable-query"] {
         heavy.check = check.into();
-        let brief = agent_brief(&postgres, &heavy);
+        let brief = {
+            let report: &culprit_core::Report = &postgres;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &heavy).unwrap()
+        };
         let line = brief.lines().find(|l| l.starts_with("Query `")).expect("a query line");
         assert!(line.contains(&said) && !line.contains(" — 42% of DB time, "), "{line}");
     }
@@ -1115,10 +1559,23 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
         let mut f =
             with_fix(base, "No update is needed: not worth changing", Some("UPDATE STATISTICS [shop].[products];"));
         f.facts.advice.disposition = intent;
-        let expected = codebase(&agent_brief(&report, &f));
+        let expected = codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        });
         f.summary = "Descripción independiente".into();
         f.fix.as_mut().unwrap().summary = "Conseil traduit sans mots anglais".into();
-        assert_eq!(codebase(&agent_brief(&report, &f)), expected);
+        assert_eq!(
+            codebase(&{
+                let report: &culprit_core::Report = &report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+                culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            }),
+            expected
+        );
     }
     let mut f = with_fix(
         base,
@@ -1129,11 +1586,24 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
         ),
     );
     f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
-    let expected = codebase(&agent_brief(&report, &f));
+    let expected = codebase(&{
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+    });
     f.fix.as_mut().unwrap().sql = Some(
         "-- commentaire traduit
 ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;"
             .into(),
     );
-    assert_eq!(codebase(&agent_brief(&report, &f)), expected);
+    assert_eq!(
+        codebase(&{
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        }),
+        expected
+    );
 }

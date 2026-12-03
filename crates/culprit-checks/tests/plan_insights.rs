@@ -13,7 +13,12 @@ fn report(name: &str) -> Snapshot {
 
 /// What the `plan-insights` check finds in `s`, before the report refines it.
 fn plan_insights(s: &Snapshot) -> Vec<Finding> {
-    culprit_checks::all().into_iter().find(|c| c.info().id == "plan-insights").expect("the check").run(s)
+    {
+        let snapshot: &culprit_core::Snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == "plan-insights").expect("the check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+    }
 }
 
 /// `s` with each statement that has a plan sent a second time under another id: the same plan problems, in twice the

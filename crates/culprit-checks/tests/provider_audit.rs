@@ -31,14 +31,29 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
             data_type.into();
     }
     let id = format!("unindexed-fk:type-mismatch:{}.{}({})", fk.schema, fk.table, fk.columns[0]);
-    let report = culprit_checks::analyze(s.clone());
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!report.findings.iter().any(|f| f.id == id));
     s.columns
         .iter_mut()
         .find(|c| c.schema == fk.schema && c.table == fk.table && c.name == fk.columns[0])
         .unwrap()
         .data_type = "bigint".into();
-    assert!(culprit_checks::analyze(s).findings.iter().any(|f| f.id == id));
+    assert!(
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.id == id)
+    );
 }
 
 #[test]
@@ -51,24 +66,64 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
         culprit_core::SourceState::Unavailable,
         Some("Reading indexes failed: permission denied"),
     );
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!r.findings.iter().any(|f| f.check == "unindexed-fk"));
     assert_eq!(r.assessments.iter().find(|c| c.check == "unindexed-fk").unwrap().status, CheckStatus::Unavailable);
-    assert!(culprit_checks::index_advice(&r).candidates.iter().all(|c| c.sql.is_none()));
+    assert!(
+        {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .candidates
+        .iter()
+        .all(|c| c.sql.is_none())
+    );
 }
 
 #[test]
 fn missing_query_data_is_not_assessed_healthy() {
     let mut s = snapshot(Engine::Postgres);
     s.workload = None;
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(r.assessments.iter().find(|c| c.check == "regression").unwrap().status, CheckStatus::Unavailable);
 }
 
 #[test]
 fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reporting_zero() {
-    let report = culprit_checks::analyze(snapshot(Engine::Yugabyte));
-    let dashboard = culprit_checks::dashboard(&report);
+    let report = {
+        let snapshot = snapshot(Engine::Yugabyte);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let dashboard = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tile(culprit_core::TileKey::Deadlocks).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Unavailable);
     assert!(tile.takeaway.contains("unavailable"));
@@ -79,7 +134,22 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
 
     let mut available_engine = snapshot(Engine::Postgres);
     available_engine.deadlocks = None;
-    let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(available_engine));
+    let dashboard = {
+        let report: &culprit_core::Report = &{
+            let snapshot = available_engine;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(dashboard.tile(culprit_core::TileKey::Deadlocks).unwrap().takeaway.contains("didn't read"));
 }
 
@@ -99,19 +169,34 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
     };
     s.push_space(space);
-    let r = culprit_checks::analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
         Actionability::Information
     );
     s.spaces_mut().next().unwrap().growth_enabled = Some(false);
-    let r = culprit_checks::analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
         Actionability::NeedsAttention
     );
     s.spaces_mut().next().unwrap().scope = FileScope::Server;
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
         Actionability::Information
@@ -133,10 +218,30 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
     };
     assert_eq!(seq.remaining().unwrap().0, 1);
     s.push_sequence(seq.clone());
-    assert!(culprit_checks::analyze(s.clone()).findings.iter().any(|f| f.check == "sequence-capacity"));
+    assert!(
+        {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.check == "sequence-capacity")
+    );
     seq.cycles = true;
     s.set_sequences(vec![seq]);
-    assert!(!culprit_checks::analyze(s).findings.iter().any(|f| f.check == "sequence-capacity"));
+    assert!(
+        !{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.check == "sequence-capacity")
+    );
 }
 
 #[test]
@@ -146,7 +251,12 @@ fn multixact_age_is_independent_of_ordinary_xid_age() {
         &mut s,
         FreezeAge { subject: "public.events".into(), age: 1_500_000_000.0, freeze_max_age: Some(400_000_000.0) },
     );
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(r.findings.iter().any(|f| f.check == "multixact-age"));
 }
 
@@ -166,7 +276,12 @@ fn retained_errors_and_shared_redo_waits_are_information() {
             last_event_at: None,
             before: None,
         });
-        let r = culprit_checks::analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let f = r.findings.iter().find(|f| f.check == "operational-errors").unwrap();
         assert_eq!(f.actionability, Actionability::Information);
         assert!(f.summary.contains("historical information") || f.summary.contains("whole server"));
@@ -213,13 +328,23 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
             flow_control_paused: Some(0.5),
         }),
     );
-    let r = culprit_checks::analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
         Actionability::Information
     );
     culprit_core::facts::mysql::cluster_health_mut(&mut s).unwrap().ready = Some(false);
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
         Actionability::NeedsAttention
@@ -233,7 +358,12 @@ fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
         &mut s,
         Some(SqliteFileHealth { wal_bytes: Some(512.0 * 1024.0 * 1024.0), before: None }),
     );
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "sqlite-wal").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
     assert!(f.fix.as_ref().unwrap().sql.is_none());
@@ -253,9 +383,29 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
         cycles: false,
         allocated: true,
     });
-    assert!(!culprit_checks::analyze(s.clone()).findings.iter().any(|f| f.check == "sequence-capacity"));
+    assert!(
+        !{
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.check == "sequence-capacity")
+    );
     s.sequences_mut().next().unwrap().current = "250".into();
-    assert!(culprit_checks::analyze(s).findings.iter().any(|f| f.check == "sequence-capacity"));
+    assert!(
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .iter()
+        .any(|f| f.check == "sequence-capacity")
+    );
 }
 
 #[test]
@@ -271,8 +421,23 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
         cycles: false,
         allocated: true,
     });
-    let r = culprit_checks::analyze(s);
-    let d = culprit_checks::dashboard(&r);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let d = {
+        let report: &culprit_core::Report = &r;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = d.tile(culprit_core::TileKey::Health).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Watch);
     assert!(tile.takeaway.contains("numeric limit"));
@@ -308,14 +473,44 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
             }],
         }),
     );
-    let report = culprit_checks::analyze(s.clone());
-    let dashboard = culprit_checks::dashboard(&report);
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let dashboard = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("do not grade"));
     assert!(report.snapshot.pressure.as_ref().unwrap().signals.is_empty());
     culprit_core::facts::yugabyte::node_resources_mut(&mut s).unwrap().nodes[0].available = false;
-    let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s));
+    let dashboard = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert_eq!(
         dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Health).unwrap().status,
         culprit_core::TileStatus::Unavailable
@@ -346,15 +541,45 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
             }],
         }),
     );
-    let report = culprit_checks::analyze(s.clone());
-    let dashboard = culprit_checks::dashboard(&report);
+    let report = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let dashboard = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("not a failure rate"));
     assert!(tile.detail.as_ref().unwrap().contains("2026-10-01T00:00:00Z"));
     assert!(!report.findings.iter().any(|f| f.check == "failing-query" || f.check == "logged-errors"));
     culprit_core::facts::yugabyte::termination_history_mut(&mut s).unwrap().events.clear();
-    let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s.clone()));
+    let dashboard = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
@@ -365,7 +590,22 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         state: culprit_core::SourceState::Unavailable,
         reason: Some(culprit_core::LocalizedText::raw("The native view was denied")),
     });
-    let dashboard = culprit_checks::dashboard(&culprit_checks::analyze(s));
+    let dashboard = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Failures).unwrap();
     assert_eq!(tile.status, culprit_core::TileStatus::Unavailable);
     assert!(tile.detail.as_ref().unwrap().contains("native view was denied"));
@@ -388,7 +628,12 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
         first_at: None,
         last_at: None,
     });
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "logged-errors").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
     assert!(f.fix.as_ref().unwrap().summary.contains("complete transaction"));
@@ -416,12 +661,30 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
         first_at: Some("2026-10-20T11:59:00Z".into()),
         last_at: Some("2026-10-20T11:59:00Z".into()),
     });
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "logged-errors").unwrap();
     assert_eq!(f.actionability, Actionability::NeedsAttention);
     assert!(!f.inactive);
     assert_eq!(
-        culprit_checks::dashboard(&r).tile(culprit_core::TileKey::Failures).unwrap().status,
+        {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .tile(culprit_core::TileKey::Failures)
+        .unwrap()
+        .status,
         culprit_core::TileStatus::Watch
     );
 }
@@ -446,7 +709,12 @@ fn logged_errors_say_what_each_code_means_in_english() {
             first_at: last_at.map(str::to_string),
             last_at: last_at.map(str::to_string),
         });
-        let r = culprit_checks::analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         crate::words(r.findings.iter().find(|f| f.check == "logged-errors").expect("a logged error"))
     };
     let (recent, old) = (Some("2026-10-20T11:59:00Z"), Some("2026-10-01T08:00:00Z"));
@@ -558,7 +826,12 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
         table.dead_rows = Some(1_000_000.0);
         table.last_vacuum = Some("2026-10-20T11:45:00Z".into());
     }
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "held-cleanup").unwrap();
     assert!(f.title.contains("system-catalog cleanup"));
     for f in r.findings.iter().filter(|f| f.check == "dead-rows") {
@@ -580,13 +853,23 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
         last_event_at: None,
         before: Some(CounterReading { at: "2026-10-20T10:00:00Z".into(), count: 50.0, reference: None }),
     });
-    let r = culprit_checks::analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,
         Actionability::Information
     );
     s.counters_mut().next().unwrap().before.as_mut().unwrap().at = "2026-10-20T11:15:00Z".into();
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,
         Actionability::NeedsAttention

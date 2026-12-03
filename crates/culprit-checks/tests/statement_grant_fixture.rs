@@ -21,7 +21,12 @@ pub(crate) fn read(snapshot: &Snapshot) -> StatementGrantSnapshot {
             source_text_bytes: Some((statement.encode_utf16().count() * 2).to_string()),
             source_text_complete: true,
         },
-        statement: DefinitionPayload::sql(statement, Engine::Mssql),
+        statement: {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(statement, owner.grammar())
+        },
         available_columns: [
             "execution_count",
             "last_execution_time",

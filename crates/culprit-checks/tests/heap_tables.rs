@@ -1,7 +1,6 @@
 //! A heap costs the extra reads it causes, not its size: an insert-only log heap costs nothing. Medium needs forwarded
 //! reads measured as a rate (at least an hour of counters), at 100K a day.
 
-use culprit_checks::analyze;
 use culprit_core::{Severity, Snapshot};
 
 fn snapshot(forwarded: Option<f64>, counter_hours: f64) -> (Snapshot, String) {
@@ -19,7 +18,16 @@ fn snapshot(forwarded: Option<f64>, counter_hours: f64) -> (Snapshot, String) {
 
 fn severity(forwarded: Option<f64>, counter_hours: f64) -> Option<Severity> {
     let (s, id) = snapshot(forwarded, counter_hours);
-    analyze(s).findings.into_iter().find(|f| f.id == id).map(|f| f.severity)
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == id)
+    .map(|f| f.severity)
 }
 
 #[test]
@@ -42,7 +50,16 @@ fn a_total_from_half_an_hour_of_counters_is_no_rate() {
 #[test]
 fn a_heap_says_what_it_costs_in_english() {
     let (s, id) = snapshot(Some(5_000_000.0), 240.0);
-    let f = analyze(s).findings.into_iter().find(|f| f.id == id).expect("a heap finding");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == id)
+    .expect("a heap finding");
     assert_eq!(f.title, "Reads of customers follow forwarding pointers about 500K times a day");
     assert_eq!(
         f.summary,
@@ -62,7 +79,16 @@ fn a_heap_says_what_it_costs_in_english() {
     assert_eq!(f.caveats, ["Staging tables that are bulk-loaded and truncated can be fine as heaps."]);
 
     let (s, id) = snapshot(None, 240.0);
-    let f = analyze(s).findings.into_iter().find(|f| f.id == id).expect("a heap finding");
+    let f = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .find(|f| f.id == id)
+    .expect("a heap finding");
     assert_eq!(f.title, "customers (10.0M rows) has no clustered index");
     assert!(
         f.summary.ends_with("row identifier. It does have a primary key, just not a clustered one."),

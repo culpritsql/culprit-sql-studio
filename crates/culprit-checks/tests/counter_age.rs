@@ -2,7 +2,6 @@
 //! across a clean restart and discards them in a crash recovery that keeps the server's start time, so only the age the
 //! scan measured counts there, never the time since the start.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::Snapshot;
 use culprit_core::format::{epoch_seconds, iso_from_epoch};
 
@@ -51,7 +50,12 @@ fn mysql_with_an_unread_index(digest_days: f64) -> Snapshot {
 #[test]
 fn performance_schema_counters_that_may_be_reset_wait_a_week_of_their_own() {
     let flags = |s: Snapshot| {
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         report
             .findings
             .iter()
@@ -60,7 +64,22 @@ fn performance_schema_counters_that_may_be_reset_wait_a_week_of_their_own() {
     };
     // Ten days up, statements counted for two: the counters may be two days old.
     let s = mysql_with_an_unread_index(2.0);
-    let advice = index_advice(&culprit_checks::analyze(s.clone()));
+    let advice = {
+        let report: &culprit_core::Report = &{
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert_eq!(flags(s), None, "two days of digests say nothing about a week");
     assert!(
         advice.notes.iter().any(|n| n.contains("may have started over with performance_schema's statements")),
@@ -99,7 +118,15 @@ fn snapshot() -> Snapshot {
 }
 
 fn flags_idle_index(s: Snapshot) -> bool {
-    analyze(s).findings.iter().any(|f| {
+    {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .iter()
+    .any(|f| {
         f.id.starts_with("unused-index:")
             && (f.title.contains("orders_idle_idx") || f.summary.contains("orders_idle_idx"))
     })
@@ -128,12 +155,17 @@ fn a_duplicates_reads_are_shown_over_a_week_of_counters() {
     let metrics = |hours: f64| {
         let mut s = snapshot();
         s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
-        analyze(s)
-            .findings
-            .into_iter()
-            .find(|f| f.id == "duplicate-index:public.products.products_sku_idx")
-            .expect("products_sku_idx duplicates products_sku_key")
-            .metrics
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .into_iter()
+        .find(|f| f.id == "duplicate-index:public.products.products_sku_idx")
+        .expect("products_sku_idx duplicates products_sku_key")
+        .metrics
     };
     let fresh = metrics(0.01);
     assert!(!fresh.iter().any(|m| m.label.starts_with("Reads of")), "{fresh:?}");

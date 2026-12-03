@@ -1,7 +1,6 @@
 //! A statement that ran once in the window is what happened, not a pattern to fix: the same on every engine and for
 //! every check that rests on how statements ran.
 
-use culprit_checks::{analyze, index_advice};
 use culprit_core::{Severity, Snapshot};
 
 fn snapshot(name: &str) -> Snapshot {
@@ -24,7 +23,12 @@ fn findings_about_a_single_run_are_low_and_say_so() {
         q.executions = 1.0;
         q.mean_time_ms = q.total_time_ms;
         let once: Vec<String> = workload.queries.iter().filter(|q| q.executions <= 1.0).map(|q| q.id.clone()).collect();
-        let report = analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
 
         let marked: Vec<_> =
             report.findings.iter().filter(|f| f.caveats.first().is_some_and(|c| c.starts_with(ONE_OFF))).collect();
@@ -43,7 +47,17 @@ fn findings_about_a_single_run_are_low_and_say_so() {
             assert!(f.verify.first().is_some_and(|v| v.contains("run again")), "{name}: {}", f.id);
         }
         // An index for a statement that ran once fixes nothing that keeps running.
-        let advice = index_advice(&report);
+        let advice = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            culprit_checks::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert!(
             advice.candidates.iter().all(|c| c.queries.is_empty() || c.queries.iter().any(|r| r.id != id)),
             "{name}: an index is suggested for statement {id} alone"

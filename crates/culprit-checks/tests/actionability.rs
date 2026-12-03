@@ -64,7 +64,16 @@ impl Check for Probe {
 }
 
 fn candidate(s: &Snapshot) -> Finding {
-    let mut f = culprit_checks::analyze(s.clone()).findings.into_iter().next().expect("demo findings");
+    let mut f = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .findings
+    .into_iter()
+    .next()
+    .expect("demo findings");
     f.id = "example.index:shop.orders(customer_id)".into();
     f.check = "example.index".into();
     f.subject.kind = culprit_core::SubjectKind::Query;
@@ -102,7 +111,12 @@ fn measured_index_gate_is_provider_independent_and_keeps_costly_controls() {
             w.total_time_ms = runs * mean;
             w.total_executions = runs;
             let f = candidate(&s);
-            let r = culprit_checks::analyze_with(s, &[Arc::new(Probe(f))]);
+            let r = {
+                let snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[Arc::new(Probe(f))], &roster, owner).unwrap()
+            };
             let f = r.findings.iter().find(|f| f.check == "example.index").unwrap();
             assert_eq!(f.is_actionable(), actionable, "{engine:?}, {runs} x {mean}: {}", f.summary);
             assert_eq!(f.fix.as_ref().unwrap().sql.is_some(), actionable);
@@ -122,14 +136,37 @@ fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
     f.actionability = Actionability::Information;
     f.severity = Severity::High;
     f.fix.as_mut().unwrap().sql = None;
-    let r = culprit_checks::analyze_with(s, &[Arc::new(Probe(f))]);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[Arc::new(Probe(f))], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "example.index").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
     assert!(!f.is_actionable());
-    let digest = culprit_checks::digest(&r, None, 100, 10);
+    let digest = {
+        let report: &culprit_core::Report = &r;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            10,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(!digest.top.iter().any(|f| f.id.starts_with("example.index:")));
     assert!(digest.findings.iter().any(|f| f.id.starts_with("example.index:")));
-    let brief = culprit_checks::agent_brief(&r, f);
+    let brief = {
+        let report: &culprit_core::Report = &r;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
+        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+    };
     assert!(brief.contains("requests no immediate database change"));
 }
 
@@ -143,8 +180,18 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
         Some(IndexContention { row_lock_waits: 1.0, row_lock_wait_ms: 13_000.0, ..native_contention() });
     let mut old = s.clone();
     old.taken_at = "2026-10-18T10:00:00Z".into();
-    let classify =
-        |s: Snapshot| culprit_checks::analyze(s).findings.into_iter().find(|f| f.check == "hot-rows").unwrap();
+    let classify = |s: Snapshot| {
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .into_iter()
+        .find(|f| f.check == "hot-rows")
+        .unwrap()
+    };
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     s.contention_before = culprit_core::ContentionBaseline::from_scan(&old, &s);
     let f = classify(s.clone());
@@ -155,7 +202,12 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     let f = classify(s.clone());
     assert_eq!(f.actionability, Actionability::NeedsAttention);
     assert_eq!(f.severity, Severity::High);
-    let r = culprit_checks::analyze(s.clone());
+    let r = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!culprit_checks::gone_after_rescan(&r, r.findings.iter().find(|f| f.check == "hot-rows").unwrap()));
     for minutes in [1440, 7 * 1440, 30 * 1440] {
         s.options = Some(culprit_core::SnapshotOptions::default().with_window_minutes(minutes));
@@ -240,7 +292,12 @@ fn selected_window_changes_the_amount_behind_index_advice() {
             q.mean_time_ms = 0.5;
             w.total_time_ms = q.total_time_ms;
             w.total_executions = q.executions;
-            let r = culprit_checks::analyze_with(s.clone(), &[Arc::new(Probe(candidate(&s)))]);
+            let r = {
+                let snapshot = s.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[Arc::new(Probe(candidate(&s)))], &roster, owner).unwrap()
+            };
             let f = r.findings.iter().find(|f| f.check == "example.index").unwrap();
             assert_eq!(f.is_actionable(), actionable, "{engine:?}, {hours}h");
         }
@@ -254,7 +311,12 @@ fn schema_policy_without_query_evidence_keeps_its_own_justification() {
     f.subject.kind = culprit_core::SubjectKind::Table;
     f.subject.name = "shop.orders".into();
     f.queries.clear();
-    let r = culprit_checks::analyze_with(s, &[Arc::new(Probe(f))]);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[Arc::new(Probe(f))], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "example.index").unwrap();
     assert!(f.is_actionable());
     assert!(f.fix.as_ref().unwrap().sql.is_some());
@@ -299,7 +361,12 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
         q.mean_time_ms = 20.0;
         w.total_time_ms = q.total_time_ms;
         w.total_executions = q.executions;
-        let r = culprit_checks::analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let f = r
             .findings
             .iter()
@@ -309,7 +376,20 @@ fn an_old_index_request_is_context_even_when_its_query_still_runs() {
         assert!(!f.inactive, "the associated query still runs");
         assert_eq!(f.fix.as_ref().unwrap().sql.is_some(), actionable);
         assert_eq!(
-            culprit_checks::index_advice(&r).candidates.iter().any(|c| c.finding_id.as_deref() == Some(&f.id)),
+            {
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                culprit_checks::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .candidates
+            .iter()
+            .any(|c| c.finding_id.as_deref() == Some(&f.id)),
             actionable
         );
     }
@@ -321,10 +401,46 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
     let mut f = candidate(&s);
     f.fix.as_mut().unwrap().sql = None;
     f.verification_basis = culprit_core::VerificationBasis::CounterChange;
-    let before = culprit_checks::analyze_with(s.clone(), &[Arc::new(Probe(f))]);
-    let after = culprit_checks::analyze(s);
-    let previous = culprit_checks::digest(&before, None, 100, 0);
-    let next = culprit_checks::digest_since(&after, &previous, 100, 0);
+    let before = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[Arc::new(Probe(f))], &roster, owner).unwrap()
+    };
+    let after = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let previous = {
+        let report: &culprit_core::Report = &before;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_in(
+            report,
+            None,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
+    let next = {
+        let report: &culprit_core::Report = &after;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        culprit_checks::digest_since_in(
+            report,
+            &previous,
+            100,
+            0,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(!next.since.unwrap().fixed.iter().any(|f| f.id.starts_with("example.index:")));
 }
 
@@ -364,7 +480,12 @@ fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
     }];
     w.total_time_ms = q.total_time_ms;
     w.total_executions = q.executions;
-    let r = culprit_checks::analyze(s);
+    let r = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let f = r.findings.iter().find(|f| f.check == "hot-rows").expect("native index assessment");
     assert_eq!(f.actionability, Actionability::Information);
     assert!(!f.is_actionable(), "query waits do not qualify the index counter's native window");
