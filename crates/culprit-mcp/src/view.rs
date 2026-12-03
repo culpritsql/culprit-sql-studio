@@ -4,10 +4,12 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use culprit_core::engines::PlanView;
 use culprit_core::{
     BlockNode, Category, Changes, Engine, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result,
     ResultSet, Session, Severity, Workload, format, redact::redact_sql,
 };
+use culprit_plans::insights::{self, PlanInput};
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
@@ -67,9 +69,15 @@ fn scan_header(report: &Report) -> Value {
 
 /// The tool that shows more of what a dashboard tile is about; none for what an engine without a server (SQLite) can't
 /// answer: sessions, waits, deadlocks, periods to compare.
+#[cfg(test)]
 pub fn next_tool(key: culprit_core::TileKey, engine: culprit_core::Engine) -> Option<&'static str> {
+    next_tool_in(key, engine.spec())
+}
+
+pub fn next_tool_in(key: culprit_core::TileKey, profile: &culprit_core::Profile) -> Option<&'static str> {
     use culprit_core::TileKey;
-    if !engine.has_server()
+    let abilities = profile.abilities();
+    if !abilities.sessions
         && matches!(
             key,
             TileKey::DbTime
@@ -84,7 +92,7 @@ pub fn next_tool(key: culprit_core::TileKey, engine: culprit_core::Engine) -> Op
     {
         return None;
     }
-    if key == TileKey::Deadlocks && !engine.abilities().deadlocks {
+    if key == TileKey::Deadlocks && !abilities.deadlocks {
         return None;
     }
     Some(match key {
@@ -165,8 +173,8 @@ pub fn lint_sql(report: &Report, findings: &[Finding]) -> Value {
     })
 }
 
-pub fn finding(report: &Report, f: &Finding) -> Value {
-    json!({
+pub fn finding_in(report: &culprit_core::ResolvedReport<'_>, f: &Finding) -> Result<Value> {
+    Ok(json!({
         "id": f.id,
         "title": f.title,
         "severity": f.severity,
@@ -174,8 +182,8 @@ pub fn finding(report: &Report, f: &Finding) -> Value {
         "category": f.category,
         "query_ids": f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
         "fix_sql": f.fix.as_ref().and_then(|x| x.sql.as_deref()),
-        "brief": culprit_workspace::agent_brief(report, f),
-    })
+        "brief": culprit_workspace::agent_brief_in(report, f)?,
+    }))
 }
 
 fn query_row(w: &Workload, q: &QueryStat) -> Value {
@@ -228,14 +236,32 @@ pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
     })
 }
 
-fn query_sql(text: &str, engine: Engine, access: AgentAccess) -> Cow<'_, str> {
+fn query_sql<'a>(text: &'a str, grammar: &culprit_core::dialect::GrammarProfile, access: AgentAccess) -> Cow<'a, str> {
     match access {
         AgentAccess::Query => Cow::Borrowed(text),
-        AgentAccess::Stats | AgentAccess::Off => Cow::Owned(redact_sql(text, engine)),
+        AgentAccess::Stats | AgentAccess::Off => {
+            Cow::Owned(culprit_core::redact::redact_sql_for_grammar(text, grammar))
+        }
     }
 }
 
+#[cfg(test)]
 pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
+    query_with(report, id, access, || Ok(report.snapshot.server.engine.grammar()))
+}
+
+pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
+    query_with(report, id, access, || {
+        Ok(culprit_workspace::resolve_report(report, roster)?.snapshot().engine().grammar())
+    })
+}
+
+fn query_with(
+    report: &Report,
+    id: &str,
+    access: AgentAccess,
+    grammar: impl FnOnce() -> Result<&'static culprit_core::dialect::GrammarProfile>,
+) -> Result<Value> {
     let w = report
         .snapshot
         .workload
@@ -246,9 +272,9 @@ pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
             .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
     })?;
     let mut row = query_row(w, q);
-    let engine = report.snapshot.server.engine;
-    row["text"] = json!(clip(&query_sql(&q.text, engine, access), TEXT_FULL));
-    row["parameters"] = json!(q.parameters.as_deref().map(|sql| query_sql(sql, engine, access)));
+    let grammar = grammar()?;
+    row["text"] = json!(clip(&query_sql(&q.text, grammar, access), TEXT_FULL));
+    row["parameters"] = json!(q.parameters.as_deref().map(|sql| query_sql(sql, grammar, access)));
     row["executions"] = json!(q.executions);
     row["total_ms"] = json!(round(q.total_time_ms, 1));
     row["stddev_ms"] = json!(q.stddev_time_ms.map(|v| round(v, 3)));
@@ -322,21 +348,27 @@ fn node_label(node: &PlanNode) -> String {
 }
 
 /// The plan as an indented tree, one operator per line: cost share, operator, rows, predicates and warnings.
+#[cfg(test)]
 pub fn plan_tree(plan: &Plan) -> String {
     culprit_workspace::export::format_plan_tree(plan)
 }
 
+fn plan_tree_in(view: PlanView<'_>) -> String {
+    culprit_plans::format_plan_tree_in(view)
+}
+
 /// Insights for a plan, computed if the plan doesn't carry them yet.
-fn insight_set(plan: &Plan) -> culprit_plans::insights::PlanInsights {
-    plan.insights.clone().unwrap_or_else(|| culprit_plans::insights::PlanInsights {
+fn insight_set(view: PlanView<'_>) -> insights::PlanInsights {
+    view.wire().insights.clone().unwrap_or_else(|| insights::PlanInsights {
         scan_context: Some(false),
-        items: culprit_plans::insights::insights(plan),
-        note: culprit_plans::insights::coverage_note(plan),
+        items: insights::insights_in(PlanInput::Resolved(view)),
+        note: insights::coverage_note_in(PlanInput::Resolved(view)),
     })
 }
 
-pub fn plan_insights(plan: &Plan) -> Value {
-    let found = insight_set(plan);
+pub fn plan_insights_in(view: PlanView<'_>) -> Value {
+    let plan = view.wire();
+    let found = insight_set(view);
     json!({
         "engine": plan.engine,
         "kind": plan.kind,
@@ -354,13 +386,14 @@ pub fn plan_insights(plan: &Plan) -> Value {
             "verify": i.verify,
         })).collect::<Vec<_>>(),
         "note": found.note,
-        "tree": plan_tree(plan),
+        "tree": plan_tree_in(view),
     })
 }
 
-pub fn plan(plan: &Plan) -> Value {
-    let mut value = plan_value(plan);
-    if let Some(summary) = culprit_core::actual_summary(plan) {
+pub fn plan_in(view: PlanView<'_>) -> Value {
+    let plan = view.wire();
+    let mut value = plan_value(view);
+    if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
         value["actual"] = json!({
             "elapsed_ms": summary.elapsed_ms.map(|v| round(v, 1)),
             "cpu_ms": summary.cpu_ms.map(|v| round(v, 1)),
@@ -382,7 +415,16 @@ pub fn plan(plan: &Plan) -> Value {
 }
 
 /// A running statement for agents: elapsed, how far along, the busiest operator and per-operator rows so far.
+#[cfg(test)]
 pub fn progress(progress: &culprit_core::QueryProgress) -> Value {
+    progress_with(progress, progress.plan.as_ref().map(plan_tree))
+}
+
+pub fn progress_in(progress: &culprit_core::QueryProgress, plan: Option<PlanView<'_>>) -> Value {
+    progress_with(progress, plan.map(plan_tree_in))
+}
+
+fn progress_with(progress: &culprit_core::QueryProgress, tree: Option<String>) -> Value {
     let label =
         |id: u32| progress.plan.as_ref().and_then(|p| p.nodes().into_iter().find(|n| n.id == id).map(node_label));
     json!({
@@ -413,7 +455,7 @@ pub fn progress(progress: &culprit_core::QueryProgress) -> Value {
             "rows": n.rows,
             "estimated_rows": round(n.est_rows, 0),
         })).collect::<Vec<_>>(),
-        "plan": progress.plan.as_ref().map(plan_tree),
+        "plan": tree,
         "note": progress.note,
         "statement": progress.statement.as_deref().map(|s| clip(s, 2000)),
     })
@@ -427,8 +469,9 @@ fn request_page_server_reads(report: &culprit_core::page_server_read_report::Pag
     })
 }
 
-fn plan_value(plan: &Plan) -> Value {
-    let found = insight_set(plan);
+fn plan_value(view: PlanView<'_>) -> Value {
+    let plan = view.wire();
+    let found = insight_set(view);
     json!({
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,
@@ -450,7 +493,7 @@ fn plan_value(plan: &Plan) -> Value {
             "include": h.include,
             "estimated_improvement_pct": round(h.impact_pct, 1),
         })).collect::<Vec<_>>(),
-        "tree": plan_tree(plan),
+        "tree": plan_tree_in(view),
     })
 }
 
@@ -856,6 +899,25 @@ pub fn cloud(s: &culprit_core::CloudSignals) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_view_admits_the_report_before_rendering_but_after_selection() {
+        let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let id = &report.snapshot.queries()[0].id;
+        let full = culprit_core::builtin_roster();
+        let legacy = query(&report, id, AgentAccess::Stats).unwrap();
+        let admitted = query_in(&report, id, AgentAccess::Stats, &full).unwrap();
+        assert_eq!(legacy, admitted);
+
+        let excluded = culprit_core::Roster::new([]).unwrap();
+        let missing = query(&report, "absent", AgentAccess::Stats).unwrap_err();
+        let scoped_missing = query_in(&report, "absent", AgentAccess::Stats, &excluded).unwrap_err();
+        assert_eq!((missing.code, missing.message), (scoped_missing.code, scoped_missing.message));
+        let error = query_in(&report, id, AgentAccess::Stats, &excluded).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
 
     #[test]
     fn request_page_server_transport_keeps_exact_native_text_and_omits_numeric_placeholders() {

@@ -113,6 +113,9 @@ impl CulpritMcp {
         if report.request != request || report.rows.len() > page_rows as usize {
             return Err(DeliveryProblem::Integrity.error().into());
         }
+        for row in &report.rows {
+            self.roster().require(&row.engine)?;
+        }
         let rows: Vec<Value> = report
             .rows
             .iter()

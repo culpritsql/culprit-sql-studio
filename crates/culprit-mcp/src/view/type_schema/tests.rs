@@ -39,7 +39,9 @@ fn schema() -> MssqlCurrentTypeSchema {
 fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     let mut plan = plan();
     plan.facts_mut().current_type_schema = Some(Box::new(schema()));
-    let output = super::super::plan(&plan);
+    let roster = culprit_core::builtin_roster();
+    let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
+    let output = super::super::plan_in(view);
     let context = &output["current_type_schema"];
     assert_eq!(context["observed_at"], "2026-11-19T12:00:00Z");
     assert_eq!(context["types"][0]["columns"][0]["max_length_bytes"], -1);

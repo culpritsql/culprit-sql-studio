@@ -82,6 +82,9 @@ impl CulpritMcp {
         {
             return Err(DeliveryProblem::Integrity.error().into());
         }
+        for resource in &report.resources {
+            self.roster().require(&resource.engine)?;
+        }
         let value = presentation::value(&report)?;
         check(&cancellation)?;
         delegation.check()?;

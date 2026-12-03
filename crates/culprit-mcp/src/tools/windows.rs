@@ -88,6 +88,24 @@ impl CulpritMcp {
         {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
+        if let Some(workload) = report.workload.analysis() {
+            for section in &workload.sections {
+                if let Some(changes) = &section.comparison.changes {
+                    self.roster().require(&changes.engine)?;
+                }
+                if let Some(workload) = &section.analysis.workload {
+                    for query in &workload.queries {
+                        for plan in query
+                            .plan
+                            .iter()
+                            .chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+                        {
+                            self.ws.plan_view(plan)?;
+                        }
+                    }
+                }
+            }
+        }
         let value = presentation::value(&report)?;
         check(&cancellation)?;
         delegation.check()?;

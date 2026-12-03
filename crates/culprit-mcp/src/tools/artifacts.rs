@@ -88,6 +88,9 @@ impl CulpritMcp {
         if !super::response::admits(&report)? {
             return Err(super::response::presentation_error(DeliveryProblem::Capacity).into());
         }
+        for record in &report.records {
+            self.roster().require(&record.engine)?;
+        }
         let output = super::response::value(report)?;
         let output = super::response::bounded_tool_result(output)?;
         check(&cancellation)?;

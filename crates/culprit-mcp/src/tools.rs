@@ -783,9 +783,9 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
                 self.allowed(&a.connection)?;
                 let mut dashboard = self.ws.dashboard(&a.connection, window, a.live.unwrap_or(true)).await?;
-                let engine = dashboard.engine;
+                let engine = self.roster().require(&dashboard.engine)?;
                 for tile in &mut dashboard.tiles {
-                    tile.next = view::next_tool(tile.key, engine).map(str::to_string);
+                    tile.next = view::next_tool_in(tile.key, engine.spec()).map(str::to_string);
                 }
                 Ok(response::value(&dashboard)?)
             }),
@@ -793,7 +793,7 @@ impl CulpritMcp {
                 let a: QueryPlanArgs = input.decode()?;
                 self.allowed(&a.connection)?;
                 let plan = self.ws.query_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await?;
-                Ok(view::plan(&plan))
+                Ok(view::plan_in(self.ws.plan_view(&plan)?))
             }),
             "plan_insights" => tool_task(move || async move {
                 let ((connection, selector), receipt) = input.prepare(|a: PlanInsightsArgs| {
@@ -821,13 +821,13 @@ impl CulpritMcp {
                         source.explain_admitted(statement, &[]).await?
                     }
                 };
-                Ok(view::plan_insights(&plan))
+                Ok(view::plan_insights_in(self.ws.plan_view(&plan)?))
             }),
             "last_actual_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 self.allowed(&a.connection)?;
                 let plan = self.ws.last_actual_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await?;
-                Ok(view::plan(&plan))
+                Ok(view::plan_in(self.ws.plan_view(&plan)?))
             }),
             "query_progress" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
@@ -835,7 +835,8 @@ impl CulpritMcp {
                 let info = self.allowed(&a.connection)?;
                 admitted.session(&info, &a.session)?;
                 let progress = self.ws.query_progress(&a.connection, &a.session, true).await?;
-                Ok(view::progress(&progress))
+                let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
+                Ok(view::progress_in(&progress, plan))
             }),
             "what_changed" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
@@ -888,7 +889,7 @@ impl CulpritMcp {
                 let indexes = a.with_indexes.unwrap_or_default();
                 let (statement, ()) = admitted.statement(source.engine(), &a.sql, &indexes, |_, _| ())?;
                 let plan = source.explain_admitted(statement, &indexes).await?;
-                Ok(view::plan(&plan))
+                Ok(view::plan_in(self.ws.plan_view(&plan)?))
             }),
             "live" => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
@@ -909,14 +910,15 @@ impl CulpritMcp {
                     receipt.admit()?;
                     self.allowed(&a.connection)?;
                     let sample = self.ws.wait_sample(&a.connection, a.seconds.unwrap_or(10).clamp(1, 30)).await?;
-                    return Ok(crate::waits_view::sample(&sample));
+                    let engine = self.roster().require(&sample.engine)?;
+                    return Ok(crate::waits_view::sample_in(&sample, engine.spec()));
                 }
                 let server = self.clone();
                 culprit_workspace::run_blocking(move || {
                     receipt.admit().map_err(ToolFailure::into_error)?;
                     server.allowed(&a.connection)?;
                     let report = server.report_for(&a.connection, window, a.report_id.as_deref())?;
-                    crate::waits_view::report(&report)
+                    crate::waits_view::report_in(&culprit_workspace::resolve_report(&report, server.roster())?)
                 })
                 .await
                 .map_err(Into::into)
@@ -979,7 +981,8 @@ impl CulpritMcp {
                     Error::not_found(culprit_core::t!("mcp.error.no_finding", id = &a.id, connection = &a.connection))
                         .with_hint(culprit_core::t!("mcp.error.no_finding_hint"))
                 })?;
-                Ok(view::finding(&report, finding))
+                let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
+                Ok(view::finding_in(&admitted, finding)?)
             }
             "top_queries" => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
@@ -994,7 +997,7 @@ impl CulpritMcp {
                 let current = self.publication_connection(&source, &a.connection)?;
                 let mut report = result?.ok_or_else(|| not_scanned(&a.connection))?;
                 report.snapshot.environment = current.environment;
-                Ok(view::query(&report, &a.query_id, current.agent_access)?)
+                Ok(view::query_in(&report, &a.query_id, current.agent_access, self.roster())?)
             }
             "mark" => {
                 let a = input.checked(|a: MarkArgs| {
@@ -1045,7 +1048,8 @@ impl CulpritMcp {
                 let a: SqlArgs = input.decode()?;
                 self.allowed(&a.connection)?;
                 let report = self.report(&a.connection)?;
-                let findings = culprit_workspace::lint_sql(&report.snapshot, &a.sql);
+                let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
+                let findings = culprit_workspace::lint_sql_in(&snapshot, &a.sql)?;
                 Ok(view::lint_sql(&report, &findings))
             }
             "drift" => {
@@ -1058,7 +1062,7 @@ impl CulpritMcp {
                 self.allowed(&a.b)?;
                 let ra = self.report(&a.a)?;
                 let rb = self.report(&a.b)?;
-                let d = culprit_workspace::drift_reports(&ra, &rb)?;
+                let d = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
                 Ok(response::value(&d)?)
             }
             other => Err(unknown_tool(other).into()),

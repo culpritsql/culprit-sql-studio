@@ -87,9 +87,17 @@ fn attach_fragments<T>(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn report(report: &Report) -> culprit_core::Result<Value> {
+    report_with(report, culprit_workspace::explain_waits(&report.snapshot))
+}
+
+pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Result<Value> {
+    report_with(report.wire(), culprit_workspace::explain_waits_in(report.snapshot()))
+}
+
+fn report_with(report: &Report, waits: Option<culprit_core::WaitsReport>) -> culprit_core::Result<Value> {
     let snapshot = &report.snapshot;
-    let waits = culprit_workspace::explain_waits(snapshot);
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
             "period":a.period,
@@ -291,14 +299,19 @@ pub fn report(report: &Report) -> culprit_core::Result<Value> {
     Ok(response)
 }
 
+#[cfg(test)]
 pub fn sample(s: &WaitSample) -> Value {
+    sample_in(s, s.engine.spec())
+}
+
+pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
     json!({
         "seconds": s.seconds.round(),
         "method": s.method,
         "categories": s.categories.iter().map(|c| {
             let key = culprit_core::waits::category_key(&c.category);
             json!({
-                "category": culprit_core::waits::category_info(key, s.engine).0,
+                "category": culprit_core::waits::category_info_in(key, profile).0,
                 "share": format::percent(if s.total_ms > 0.0 { c.wait_ms / s.total_ms } else { 0.0 }),
                 "time": format::duration(c.wait_ms),
                 "top_wait": c.wait_type,
@@ -315,6 +328,14 @@ pub fn sample(s: &WaitSample) -> Value {
 mod tests {
     use super::*;
     use culprit_core::{Engine, SignalScope, SignalUnit};
+
+    #[test]
+    fn admitted_waits_keep_the_legacy_reply_for_the_full_roster() {
+        let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let admitted = culprit_workspace::resolve_report(&saved, &roster).unwrap();
+        assert_eq!(report(&saved).unwrap(), report_in(&admitted).unwrap());
+    }
 
     #[test]
     fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads() {
