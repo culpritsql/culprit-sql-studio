@@ -173,7 +173,7 @@ pub const MISESTIMATE_MIN_ROWS: f64 = 100.0;
 pub const PARALLEL_THREADS: &str = "ParallelThreads";
 
 /// Node prop: the kind of index an operator reads (`btree`, `brin`, `hash`…), from the catalog
-/// ([`crate::insights::mark_snapshot_index_kinds`]): a plan names the index, not what kind it is.
+/// (`culprit_plans::insights::mark_snapshot_index_kinds`): a plan names the index, not what kind it is.
 pub const INDEX_KIND: &str = "Index Kind";
 
 /// Set on an operator whose scalar functions (`UserDefinedFunctions`) are all in its seek keys: they run once per
