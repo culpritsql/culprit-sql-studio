@@ -17,6 +17,9 @@ struct State {
     engine: Option<Engine>,
     factories: AtomicUsize,
     writes: AtomicUsize,
+    pause_write: AtomicBool,
+    write_entered: tokio::sync::Notify,
+    write_release: tokio::sync::Notify,
     reads: AtomicUsize,
     pause_classification: AtomicBool,
     classification_entered: tokio::sync::Notify,
@@ -135,6 +138,17 @@ impl Provider for FixtureProvider {
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.writes.fetch_add(1, Ordering::Relaxed);
+        if self.0.pause_write.load(Ordering::Acquire) {
+            self.0.write_entered.notify_one();
+            self.0.write_release.notified().await;
+            return Ok(ResultSet {
+                columns: vec![],
+                rows: vec![],
+                truncated: false,
+                elapsed_ms: 0.0,
+                messages: vec![],
+            });
+        }
         Err(unused())
     }
     async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
@@ -157,6 +171,81 @@ impl Provider for FixtureProvider {
             notes: Vec::new(),
         })
     }
+}
+
+#[tokio::test]
+async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approval() {
+    for edit in [None, Some(false), Some(true)] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        state.pause_write.store(true, Ordering::Release);
+        let ws = configured(home.path(), &state);
+        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        let sql = "UPDATE orders SET status = 1";
+        let token = ws.prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let mut run = Box::pin(tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+        ));
+        tokio::select! {
+            _ = state.write_entered.notified() => {}
+            _ = &mut run => panic!("the approved write did not reach the provider"),
+        }
+        match edit {
+            Some(false) => {
+                ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+            }
+            Some(true) => {
+                ws.replace_connection_in(NewConnection {
+                    name: "pilot".into(),
+                    input: "postgres://reader@replacement.example.test/orders".into(),
+                    auth: Some(AuthKind::None),
+                    ..Default::default()
+                })
+                .unwrap();
+            }
+            None => {}
+        }
+        state.write_release.notify_one();
+        let result = run.await.expect("the approved write did not settle");
+        if edit.is_some() {
+            let error = result.unwrap_err();
+            assert_ne!(error.message, crate::execution::approval::refused().message);
+            assert_same_refusal(error, &crate::execution::approval::result_withheld(), "approved write");
+        } else {
+            assert!(result.unwrap().1.is_some());
+        }
+        assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+        assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+        assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
+    }
+}
+
+#[tokio::test]
+async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_sent() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    let sql = "UPDATE orders SET status = 1";
+    let token = ws.prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
+    let permit = ws.source_gate.acquire().await.unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    BEFORE_SOURCE_GATE.set(Some(entered.clone()));
+    let mut run = Box::pin(tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        ws.run_editor_statement("pilot", sql, 100, Some(&token)),
+    ));
+    tokio::select! {
+        _ = entered.notified() => {}
+        _ = &mut run => panic!("the write did not reach the held source gate"),
+    }
+    ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+    drop(permit);
+    let error = run.await.expect("the write did not settle").unwrap_err();
+    assert_same_refusal(error, &crate::execution::approval::refused(), "queued production write");
+    assert_eq!(state.writes.load(Ordering::SeqCst), 0);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -1403,4 +1492,64 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
         assert_same_refusal(workspace.lint_sql_for_connection("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
         assert!(workspace.lint_cache.lock().unwrap().is_none());
     }
+}
+
+#[tokio::test]
+async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
+    for saved in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        let ws = configured(home.path(), &state);
+        ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        state.pause_write.store(true, Ordering::Release);
+        let sql = "UPDATE orders SET status = 1";
+        if saved {
+            ws.save_query(crate::saved::SaveQuery {
+                name: "fixture".into(),
+                sql: sql.into(),
+                connection: Some("pilot".into()),
+                description: None,
+                previous_name: None,
+            })
+            .unwrap();
+        }
+        let mut run = Box::pin(tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            if saved { ws.run_saved("fixture", None, 100, true).await } else { ws.run("pilot", sql, 100, true).await }
+        }));
+        tokio::select! {
+            _ = state.write_entered.notified() => {}
+            _ = &mut run => panic!("the production write did not reach the provider"),
+        }
+        ws.remove_connection("pilot").unwrap().report_retirement.unwrap();
+        state.write_release.notify_one();
+        let error = run.await.unwrap().unwrap_err();
+        assert_same_refusal(error, &crate::execution::approval::result_withheld(), "local production write");
+        assert_eq!(state.writes.load(Ordering::SeqCst), 1);
+        assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+        if saved {
+            assert!(ws.saved_query("fixture").unwrap().last_run_at.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+    let sql = "UPDATE orders SET status = 1";
+    let statements = [sql.to_string(), "DELETE FROM orders".into()];
+    let token = ws.prepare_run_approval("pilot", &statements).unwrap().unwrap();
+    state.pause_write.store(true, Ordering::Release);
+    state.write_release.notify_one();
+    crate::execution::approval::FAIL_NEXT_APPROVAL.set(true);
+    let error = ws.run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
+    assert_eq!(
+        error.message,
+        "The statement completed, but approval for the remaining statements could not be issued, so check the database before running the batch again."
+    );
+    assert_ne!(error.message, crate::execution::approval::refused().message);
+    assert!(ws.run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
+    assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }

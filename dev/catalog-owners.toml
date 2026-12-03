@@ -2637,6 +2637,8 @@ keys = [
     "engine.execution.analyze_production",
     "engine.execution.analyze_production_hint",
     "engine.execution.approval_changed",
+    "engine.execution.approval_continuation_failed",
+    "engine.execution.approval_result_withheld",
     "engine.execution.confirm_hint",
     "engine.execution.interrupt_production",
     "engine.execution.interrupt_production_hint",

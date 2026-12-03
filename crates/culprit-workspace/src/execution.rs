@@ -907,18 +907,43 @@ impl Execution<'_> {
     /// Run a statement. Reads (as Culprit's classifier proves them) run in a read-only transaction and never ask.
     /// Anything else commits; on production only when the person confirmed it, otherwise this returns
     /// `ConfirmationRequired` with what the statement does, for the question to ask.
-    pub(crate) async fn run_with_immediate_consent(
+    pub(crate) async fn run_with_immediate_consent<T>(
         &self,
         name: &str,
         sql: &str,
         limit: usize,
         confirmed: bool,
-    ) -> Result<ResultSet> {
+        publish: impl FnOnce(ResultSet) -> Result<T>,
+    ) -> Result<T> {
         let route = self.connections.saved_route(name)?;
-        self.run_on(&route, sql, limit, confirmed).await
+        self.run_and_publish(&route, sql, limit, confirmed, || route.changed_error(), publish).await
     }
 
-    async fn run_on(&self, route: &SavedRoute, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
+    async fn run_and_publish<T>(
+        &self,
+        route: &SavedRoute,
+        sql: &str,
+        limit: usize,
+        confirmed: bool,
+        changed: impl FnOnce() -> Error,
+        publish: impl FnOnce(ResultSet) -> Result<T>,
+    ) -> Result<T> {
+        let mut dispatched = false;
+        let result = self.run_on(route, sql, limit, confirmed, &mut dispatched).await;
+        let routes = self.connections.durable_routes();
+        let _current =
+            routes.lock_current(route).map_err(|_| if dispatched { approval::result_withheld() } else { changed() })?;
+        publish(result?)
+    }
+
+    async fn run_on(
+        &self,
+        route: &SavedRoute,
+        sql: &str,
+        limit: usize,
+        confirmed: bool,
+        dispatched: &mut bool,
+    ) -> Result<ResultSet> {
         let name = &route.name;
         let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
         let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
@@ -938,19 +963,12 @@ impl Execution<'_> {
             return Err(error);
         }
         if check.reads_only {
-            return self.read_on(name, Some(route), sql, limit, false).await;
+            return self.read_on_with_dispatch(name, Some(route), sql, limit, false, dispatched).await;
         }
         // An engine Culprit only reads (a SQLite file, opened read-only) never changes: say so before asking anyone to
         // confirm.
         if !engine.spec().abilities().writes {
-            let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
-            let provider = observed.provider();
-            let result = self.connections.forget_rejected_on(
-                name,
-                Some(route),
-                crate::operation::run(provider.execute(sql, limit)).await,
-            );
-            return observed.finish(result).await;
+            return self.execute_on(route, sql, limit, dispatched).await;
         }
         if info.environment.is_production() && !confirmed {
             // A read-shaped statement Culprit can't prove reads (a locking read, a function call) may write; a verb
@@ -965,12 +983,26 @@ impl Execution<'_> {
             return Err(Error::new(ErrorCode::ConfirmationRequired, message)
                 .with_hint(check.warning.unwrap_or_else(|| t!("engine.execution.confirm_hint"))));
         }
+        self.execute_on(route, sql, limit, dispatched).await
+    }
+
+    async fn execute_on(
+        &self,
+        route: &SavedRoute,
+        sql: &str,
+        limit: usize,
+        dispatched: &mut bool,
+    ) -> Result<ResultSet> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = self.connections.forget_rejected_on(
-            name,
+            &route.name,
             Some(route),
-            crate::operation::run(provider.execute(sql, limit)).await,
+            crate::operation::run(async {
+                *dispatched = true;
+                provider.execute(sql, limit).await
+            })
+            .await,
         );
         observed.finish(result).await
     }
@@ -993,6 +1025,18 @@ impl Execution<'_> {
         sql: &str,
         limit: usize,
         preview: bool,
+    ) -> Result<ResultSet> {
+        self.read_on_with_dispatch(name, route, sql, limit, preview, &mut false).await
+    }
+
+    async fn read_on_with_dispatch(
+        &self,
+        name: &str,
+        route: Option<&SavedRoute>,
+        sql: &str,
+        limit: usize,
+        preview: bool,
+        dispatched: &mut bool,
     ) -> Result<ResultSet> {
         let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
         let route = self.execution_route(name, route)?;
@@ -1021,6 +1065,8 @@ impl Execution<'_> {
                 self.connections.require_current_route(&route)?;
                 // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
                 crate::RequestOperation::begin_commit()?;
+                *dispatched = true;
+                crate::RequestOperation::statement_dispatched();
                 let read = if preview {
                     provider.preview(statement, limit).await
                 } else {
@@ -1196,13 +1242,16 @@ impl crate::Workspace {
     ) -> Result<(ResultSet, Option<String>)> {
         let execution = self.execution_service();
         let Some(token) = token else {
-            let route = execution.connections.saved_route(name)?;
-            return execution.run_on(&route, sql, limit, false).await.map(|result| (result, None));
+            return execution.run_with_immediate_consent(name, sql, limit, false, |result| Ok((result, None))).await;
         };
         let route = execution.connections.saved_route(name).map_err(|_| approval::refused())?;
         let approved = self.run_approvals.consume(&route, token, sql)?;
-        let result = execution.run_on(&route, sql, limit, true).await?;
-        Ok((result, self.run_approvals.next(approved)?))
+        execution
+            .run_and_publish(&route, sql, limit, true, approval::refused, |result| {
+                let next = self.run_approvals.next(approved).map_err(|_| approval::continuation_failed())?;
+                Ok((result, next))
+            })
+            .await
     }
 }
 

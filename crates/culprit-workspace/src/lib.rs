@@ -1099,7 +1099,7 @@ impl Workspace {
     /// Anything else commits; on production only when the person confirmed it, otherwise this returns
     /// `ConfirmationRequired` with what the statement does, for the question to ask.
     pub async fn run(&self, name: &str, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
-        self.execution_service().run_with_immediate_consent(name, sql, limit, confirmed).await
+        self.execution_service().run_with_immediate_consent(name, sql, limit, confirmed, Ok).await
     }
 
     /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier
@@ -1152,9 +1152,12 @@ impl Workspace {
             Error::invalid(culprit_core::t!("engine.workspace.query_without_connection", name = &query.name))
                 .with_hint(culprit_core::t!("engine.workspace.query_without_connection_hint"))
         })?;
-        let result = self.run(&target, &query.sql, limit, confirmed).await?;
-        self.saved.touch(&query.name)?;
-        Ok(result)
+        self.execution_service()
+            .run_with_immediate_consent(&target, &query.sql, limit, confirmed, |result| {
+                self.saved.touch(&query.name)?;
+                Ok(result)
+            })
+            .await
     }
 
     /// Record that a saved query ran (the editor runs the text itself).

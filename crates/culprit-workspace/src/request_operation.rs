@@ -42,6 +42,8 @@ struct Evidence {
     query_log_linked: bool,
     pending_approval: bool,
     presentation_failed: bool,
+    statement_dispatched: bool,
+    statement_result_withheld: bool,
     workers: WorkerAdmission,
 }
 
@@ -58,7 +60,15 @@ pub struct RequestSettlement {
     pub commit_started: bool,
     pub query_log_linked: bool,
     pub presentation_failed: bool,
+    pub statement_result_withheld: bool,
     pub workers_admitted: bool,
+}
+
+impl RequestSettlement {
+    /// Audit evidence is independent of the reply the requester was allowed to see.
+    pub fn withheld_statement_message(&self) -> Option<String> {
+        self.statement_result_withheld.then(|| crate::execution::approval::result_withheld().message)
+    }
 }
 
 struct Owner {
@@ -78,6 +88,7 @@ impl Drop for Owner {
                 pending_approval: evidence.pending_approval,
                 commit_started: *self.effect.borrow() == Effect::Committing,
                 presentation_failed: evidence.presentation_failed,
+                statement_result_withheld: evidence.statement_result_withheld,
                 workers_admitted: evidence.workers_admitted(),
             });
         }
@@ -142,6 +153,17 @@ impl RequestOperation {
             Err(error) => Self::update(|evidence| evidence.failure = Some(error.clone())),
         }
         result
+    }
+
+    pub(crate) fn statement_dispatched() {
+        Self::update(|evidence| evidence.statement_dispatched = true);
+    }
+
+    /// Withhold the result only when this request passed the statement to its provider.
+    pub fn withhold_dispatched_statement() {
+        Self::update(|evidence| {
+            evidence.statement_result_withheld = evidence.statement_dispatched;
+        });
     }
 
     /// A file scan can publish connection metadata before its report. Later report writes remain cancellable.

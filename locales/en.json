@@ -4371,6 +4371,8 @@
   "engine.execution.analyze_production": "'{name}' is a production connection; Explain Analyze would execute a statement that changes data",
   "engine.execution.analyze_production_hint": "Use the estimated plan (Explain), or measure it on a non-production copy.",
   "engine.execution.approval_changed": "This approval no longer applies. Review the current connection and statement before approving again.",
+  "engine.execution.approval_continuation_failed": "The statement completed, but approval for the remaining statements could not be issued, so check the database before running the batch again.",
+  "engine.execution.approval_result_withheld": "The statement was sent before the connection changed and its result is withheld, so check the database before running it again.",
   "engine.execution.confirm.changes": "This {verb} changes data on the production connection '{name}'",
   "engine.execution.confirm.may_change": "This {verb} may change data on the production connection '{name}'",
   "engine.execution.confirm.statement": "This statement changes data on the production connection '{name}'",

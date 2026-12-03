@@ -1269,8 +1269,12 @@ impl CulpritMcp {
                 Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
                     .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
             });
-        if self.publication_connection(&source, name)?.agent_access != AgentAccess::Query {
-            return Err(hidden_connection(name).into());
+        match self.publication_connection(&source, name) {
+            Ok(row) if row.agent_access == AgentAccess::Query => {}
+            _ => {
+                culprit_workspace::RequestOperation::withhold_dispatched_statement();
+                return Err(hidden_connection(name).into());
+            }
         }
         Ok(view::result_set(&result??))
     }

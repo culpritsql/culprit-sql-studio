@@ -33,6 +33,14 @@ impl ResponseState {
         if settlement.pending_approval {
             return (AuditOutcome::Error, Some(t!("mcp.audit.interrupted")));
         }
+        if let Some(withheld) = settlement.withheld_statement_message() {
+            return if settlement.receipt == Some(EffectReceipt::ApprovedReadCompleted) {
+                let completed = t!("mcp.audit.read_completed");
+                (AuditOutcome::Ok, Some(format!("{completed} {withheld}")))
+            } else {
+                (AuditOutcome::Error, Some(withheld))
+            };
+        }
         let completed = matches!(self.operation, Some(Ok(())));
         let receipt = match settlement.receipt {
             Some(EffectReceipt::MarkWritten) => Some(t!("mcp.audit.mark_written")),

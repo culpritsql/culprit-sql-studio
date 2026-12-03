@@ -43,6 +43,14 @@ pub(crate) fn refused() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("engine.execution.approval_changed"))
 }
 
+pub(crate) fn result_withheld() -> Error {
+    Error::new(ErrorCode::PermissionDenied, t!("engine.execution.approval_result_withheld"))
+}
+
+pub(super) fn continuation_failed() -> Error {
+    Error::new(ErrorCode::PermissionDenied, t!("engine.execution.approval_continuation_failed"))
+}
+
 fn random_bytes() -> Result<[u8; 32]> {
     let mut bytes = [0; 32];
     SystemRandom::new().fill(&mut bytes).map_err(|_| refused())?;
@@ -97,8 +105,17 @@ impl Approvals {
         if approval.statements.is_empty() {
             return Ok(None);
         }
+        #[cfg(test)]
+        if FAIL_NEXT_APPROVAL.replace(false) {
+            return Err(refused());
+        }
         self.0.lock().map_err(|_| refused())?.publish(approval).map(Some)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAIL_NEXT_APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Pending {

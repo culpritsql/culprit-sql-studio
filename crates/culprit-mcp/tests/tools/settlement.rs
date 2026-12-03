@@ -163,6 +163,7 @@ struct PausedRead {
     replay: Replay,
     entered: Arc<Notify>,
     release: Arc<Notify>,
+    fail: bool,
 }
 #[async_trait]
 impl Provider for PausedRead {
@@ -184,13 +185,16 @@ impl Provider for PausedRead {
     async fn run(&self, sql: &str, rows: usize) -> Result<ResultSet> {
         self.entered.notify_one();
         self.release.notified().await;
+        if self.fail {
+            return Err(culprit_core::Error::internal("private-provider-error"));
+        }
         let mut result = self.replay.run(sql, rows).await?;
         result.messages.push("private-result".repeat(8192));
         Ok(result)
     }
 }
 
-fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_workspace::ProviderFactory {
+fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>, fail: bool) -> culprit_workspace::ProviderFactory {
     let entered = entered.clone();
     let release = release.clone();
     let source = Arc::new(report());
@@ -199,6 +203,7 @@ fn paused_read_factory(entered: &Arc<Notify>, release: &Arc<Notify>) -> culprit_
             replay: Replay { report: source.clone() },
             entered: entered.clone(),
             release: release.clone(),
+            fail,
         }) as Box<dyn Provider>)
     }) as culprit_workspace::ProviderFactory
 }
@@ -208,7 +213,7 @@ async fn round_four_dropped_and_oversized_approved_reads_keep_their_receipt() {
     for dropped in [false, true] {
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
-        let factory = paused_read_factory(&entered, &release);
+        let factory = paused_read_factory(&entered, &release, false);
         let f = fixture_with_factory("settle-approved-read", Some(factory));
         f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
         f.ws.pending_approvals().unwrap();
@@ -233,52 +238,96 @@ async fn round_four_dropped_and_oversized_approved_reads_keep_their_receipt() {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum QueryGrantLoss {
+    Stats,
+    Off,
+    Deleted,
+    Replaced,
+}
+
 #[tokio::test]
 async fn approved_read_requires_query_at_dispatch() {
-    assert_approved_read_requires_current_query(false).await;
+    assert_approved_read_requires_current_query(None, false).await;
 }
 
 #[tokio::test]
 async fn approved_read_requires_query_at_delivery() {
-    assert_approved_read_requires_current_query(true).await;
+    for loss in [QueryGrantLoss::Stats, QueryGrantLoss::Off, QueryGrantLoss::Deleted, QueryGrantLoss::Replaced] {
+        for provider_failed in [false, true] {
+            assert_approved_read_requires_current_query(Some(loss), provider_failed).await;
+        }
+    }
 }
 
-async fn assert_approved_read_requires_current_query(downgrade_during_read: bool) {
+async fn assert_approved_read_requires_current_query(loss: Option<QueryGrantLoss>, provider_failed: bool) {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let factory = paused_read_factory(&entered, &release);
-    let tag = format!("query-grant-during-read-{downgrade_during_read}");
+    let factory = paused_read_factory(&entered, &release, provider_failed);
+    let tag = format!("query-grant-during-read-{loss:?}-{provider_failed}");
     let fixture = fixture_with_factory(&tag, Some(factory));
-    fixture.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
-    fixture.ws.pending_approvals().unwrap();
+    let ws = &fixture.ws;
+    let alias = "replay-demo";
+    ws.set_agent_access(alias, AgentAccess::Query).unwrap();
+    ws.pending_approvals().unwrap();
     let server = server(&fixture, Options::default());
-    let mut call = Box::pin(call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"})));
-    let request =
-        tokio::select! { reply = &mut call => panic!("{reply:?}"), request = pending(&fixture.ws) => request };
-    if !downgrade_during_read {
-        fixture.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
+    let args = json!({"connection":alias,"sql":"SELECT 1"});
+    let mut call = Box::pin(call(&server, "run_query", args.clone()));
+    let request = tokio::select! { reply = &mut call => panic!("{reply:?}"), request = pending(ws) => request };
+    if loss.is_none() {
+        ws.set_agent_access(alias, AgentAccess::Stats).unwrap();
         release.notify_one();
     }
-    fixture.ws.decide_approval(&request.id, &request.hash, true).unwrap();
-    if downgrade_during_read {
+    ws.decide_approval(&request.id, &request.hash, true).unwrap();
+    if let Some(loss) = loss {
         tokio::select! {
             reply = &mut call => panic!("{reply:?}"),
             ready = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => ready.unwrap(),
         }
-        fixture.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
+        match loss {
+            QueryGrantLoss::Stats => {
+                ws.set_agent_access(alias, AgentAccess::Stats).unwrap();
+            }
+            QueryGrantLoss::Off => {
+                ws.set_agent_access(alias, AgentAccess::Off).unwrap();
+            }
+            QueryGrantLoss::Deleted => {
+                let _ = ws.remove_connection(alias).unwrap();
+            }
+            QueryGrantLoss::Replaced => {
+                ws.rename_connection(alias, "previous").unwrap();
+                ws.add_connection(culprit_workspace::NewConnection {
+                    name: alias.into(),
+                    input: "mssql://reader@replacement.invalid/orders".into(),
+                    auth: Some(culprit_core::AuthKind::None),
+                    ..Default::default()
+                })
+                .unwrap();
+                ws.set_agent_access(alias, AgentAccess::Off).unwrap();
+            }
+        };
         release.notify_one();
     }
-    let (failed, body) = call.await;
-    if !downgrade_during_read {
+    let reply = call.await;
+    assert!(reply.0, "{reply:?}");
+    assert!(!reply.1.to_string().contains("private-"));
+    if loss.is_some() {
+        let expected = "The statement was sent before the connection changed and its result is withheld, so check the database before running it again.";
+        let row = audit_row(ws).await;
+        if provider_failed {
+            assert_eq!(row.outcome, AuditOutcome::Error);
+            assert_eq!(row.message.as_deref(), Some(expected));
+        } else {
+            assert_eq!(row.outcome, AuditOutcome::Ok);
+            assert_eq!(row.message.as_deref(), Some(format!("The approved read completed. {expected}").as_str()));
+        }
+    } else {
         assert!(tokio::time::timeout(Duration::from_millis(10), entered.notified()).await.is_err());
     }
-    assert!(failed, "{body}");
-    let hidden = super::call(&server, "run_query", json!({"connection":"replay-hidden","sql":"SELECT 1"})).await;
-    assert!(hidden.0);
-    let mut expected = hidden.1["error"].clone();
-    expected["message"] = json!(culprit_core::t!("mcp.error.no_connection", name = "replay-demo"));
-    assert_eq!(body["error"], expected);
-    assert!(body["error"].get("native_detail").is_none());
+    if !matches!(loss, Some(QueryGrantLoss::Deleted)) {
+        ws.set_agent_access(alias, AgentAccess::Off).unwrap();
+    }
+    assert_eq!(reply, super::call(&server, "run_query", args).await);
 }
 
 #[test]
@@ -521,7 +570,7 @@ async fn round_four_failed_history_backfill_does_not_change_the_timeline_or_its_
 fn round_four_shutdown_during_an_unsettled_approved_read_records_interruption() {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let f = fixture_with_factory("shutdown-approved-read", Some(paused_read_factory(&entered, &release)));
+    let f = fixture_with_factory("shutdown-approved-read", Some(paused_read_factory(&entered, &release, false)));
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     f.ws.pending_approvals().unwrap();
     let server = server(&f, Options::default());
