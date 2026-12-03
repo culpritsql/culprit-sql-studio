@@ -93,7 +93,12 @@ pub fn table_aliases_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(S
 
 /// Whether suggested SQL creates an index. Identifiers, literals and comments cannot supply the operation.
 pub fn creates_index(text: &str, engine: Engine) -> bool {
-    readings(text, engine)
+    creates_index_for_grammar(text, engine.grammar())
+}
+
+/// Whether suggested SQL creates an index under the supplied grammar.
+pub fn creates_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
+    readings_for_grammar(text, grammar)
         .is_ok_and(|readings| readings.iter().all(|tokens| (0..tokens.len()).any(|at| index_creation(&tokens[at..]))))
 }
 
@@ -117,15 +122,19 @@ fn index_creation(tokens: &[Token<'_>]) -> bool {
 /// A creation script whose indexes include every row. Whitespace, comments and quoted identifiers do not turn a
 /// filtered index into one that can enforce a foreign-key lookup for every parent row.
 pub fn creates_unfiltered_index(text: &str, engine: Engine) -> bool {
-    creates_index(text, engine)
-        && readings(text, engine).is_ok_and(|readings| {
+    creates_unfiltered_index_for_grammar(text, engine.grammar())
+}
+
+/// Whether every index in a creation script includes all rows under the supplied grammar.
+pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
+    creates_index_for_grammar(text, grammar)
+        && readings_for_grammar(text, grammar).is_ok_and(|readings| {
             !readings.is_empty()
                 && readings.iter().all(|tokens| {
                     tokens.split(|t| matches!(t, Token::Semicolon(_))).filter(|statement| !statement.is_empty()).all(
                         |statement| {
                             index_creation(statement)
-                                && engine
-                                    .grammar()
+                                && grammar
                                     .implicit_statement_boundary
                                     .as_ref()
                                     .is_none_or(|boundary| (boundary.second_statement)(statement).is_none())
@@ -906,4 +915,43 @@ pub fn has_compilation_directive(text: &str, grammar: &GrammarProfile, directive
             false
         })
     })
+}
+
+#[cfg(test)]
+mod index_statement_tests {
+    use super::*;
+
+    #[test]
+    fn creates_index_matches_legacy_entry() {
+        for engine in Engine::ALL {
+            for sql in [
+                "CREATE INDEX sample ON orders (id)",
+                "SELECT 'CREATE INDEX'",
+                "/* note */ SELECT 1",
+                "CREATE UNIQUE INDEX sample ON orders (id)",
+                "SELECT 1; CREATE INDEX sample ON orders (id)",
+            ] {
+                assert_eq!(creates_index_for_grammar(sql, engine.grammar()), creates_index(sql, engine));
+            }
+        }
+    }
+
+    #[test]
+    fn creates_unfiltered_index_matches_legacy_entry() {
+        for engine in Engine::ALL {
+            for sql in [
+                "CREATE INDEX sample ON orders ([where])",
+                "CREATE INDEX sample ON orders (id) WHERE id > 0",
+                "CREATE INDEX sample ON orders (id); SELECT 1",
+                "CREATE INDEX sample ON orders (id) CREATE TABLE sample (id int)",
+                "/* WHERE id = 1 */ CREATE INDEX sample ON orders (id)",
+                "CREATE INDEX sample ON orders (id) /* unclosed",
+            ] {
+                assert_eq!(
+                    creates_unfiltered_index_for_grammar(sql, engine.grammar()),
+                    creates_unfiltered_index(sql, engine),
+                );
+            }
+        }
+    }
 }

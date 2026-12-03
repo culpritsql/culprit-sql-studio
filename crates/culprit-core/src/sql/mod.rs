@@ -24,6 +24,7 @@ pub use inspect::{
     has_compilation_directive, has_limit, isolated_counter_update, limit_count, offset_count, offset_count_for_grammar,
     table_aliases, table_aliases_for_grammar, tables_in, tables_in_for_grammar,
 };
+pub use inspect::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 #[cfg(feature = "telemetry")]
 pub use inspect::{resolve_write_targets, resolve_write_targets_for_grammar};
 pub(crate) use lexer::{DoubleQuote, invisible, readings_for_grammar, strip_outer_parens};
@@ -37,6 +38,7 @@ pub use maintenance::maintenance_statement;
 pub use mssql::*;
 pub use predicate::same_predicate;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
+pub use safety::reads_only_for_grammar;
 pub use safety::{
     check, is_session_statement, read_only_statement, reads_only, single_statement, single_statement_for_grammar,
     statement_spans, without_parameter_list,

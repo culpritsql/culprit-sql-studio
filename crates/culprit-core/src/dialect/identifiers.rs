@@ -26,58 +26,66 @@ impl Engine {
     /// One complete identifier token at this position, with the original delimiters.
     /// Keyword classification is left to the grammar that owns the token.
     pub fn statement_identifier_prefix(self, sql: &str) -> Option<&str> {
-        let grammar = self.grammar();
-        if let Some(close) = identifier_delimiter(grammar, sql) {
-            let end = quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok()?;
-            let token = &sql[..end];
-            return (end > 2
-                && !token.contains('\0')
-                && (!grammar.reject_identifier_backslashes_for_catalog_lookup || !token.contains('\\')))
-            .then_some(token);
-        }
-        statement_word(grammar, sql).filter(|token| {
-            let tail = &sql[token.len()..];
-            // A malformed hash is not a delimiter we can use for exact catalog evidence.
-            let invalid_hash = grammar.hash_line_comment == HashLineComment::SpaceOrBang
-                && tail.starts_with('#')
-                && grammar.line_comment(tail, grammar.read_dash_comment).is_none();
-            !invalid_hash && bare_identifier(token) && !token.chars().any(crate::sql::invisible)
-        })
+        statement_identifier_prefix_for_grammar(self.grammar(), sql)
     }
 
     /// Parse a statement's qualified name for catalog lookup. Keep delimiter boundaries and
     /// fold only bare PostgreSQL-family identifiers. Other grammars require exact spelling.
     /// Case-only ambiguity is rejected when a server may allow case-insensitive lookup.
-    pub fn catalog_identifier_parts(self, mut sql: &str) -> Option<Vec<CatalogIdentifier>> {
-        let grammar = self.grammar();
-        let mut parts = Vec::new();
-        loop {
-            let end = identifier_token_end_for_grammar(grammar, sql)?;
-            let token = &sql[..end];
-            let tail = &sql[end..];
-            let spelling = if identifier_delimiter(grammar, token).is_some() {
-                // The linter does not decode ClickHouse's backslash escapes.
-                if grammar.reject_identifier_backslashes_for_catalog_lookup && token.contains('\\') {
-                    return None;
-                }
-                unquote_identifier(token)
-            } else if !bare_identifier(token) || grammar.is_reserved_identifier(token) {
-                return None;
-            } else if grammar.lowercase_bare_catalog_identifiers {
-                token.to_ascii_lowercase()
-            } else {
-                token.to_owned()
-            };
-            if spelling.is_empty() || spelling.contains('\0') {
+    pub fn catalog_identifier_parts(self, sql: &str) -> Option<Vec<CatalogIdentifier>> {
+        catalog_identifier_parts_for_grammar(self.grammar(), sql)
+    }
+}
+
+/// One complete identifier token at this position, with the original delimiters.
+pub fn statement_identifier_prefix_for_grammar<'a>(grammar: &GrammarProfile, sql: &'a str) -> Option<&'a str> {
+    if let Some(close) = identifier_delimiter(grammar, sql) {
+        let end = quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok()?;
+        let token = &sql[..end];
+        return (end > 2
+            && !token.contains('\0')
+            && (!grammar.reject_identifier_backslashes_for_catalog_lookup || !token.contains('\\')))
+        .then_some(token);
+    }
+    statement_word(grammar, sql).filter(|token| {
+        let tail = &sql[token.len()..];
+        // A malformed hash is not a delimiter we can use for exact catalog evidence.
+        let invalid_hash = grammar.hash_line_comment == HashLineComment::SpaceOrBang
+            && tail.starts_with('#')
+            && grammar.line_comment(tail, grammar.read_dash_comment).is_none();
+        !invalid_hash && bare_identifier(token) && !token.chars().any(crate::sql::invisible)
+    })
+}
+
+/// Parse a statement's qualified name for exact catalog lookup in the supplied grammar.
+pub fn catalog_identifier_parts_for_grammar(grammar: &GrammarProfile, mut sql: &str) -> Option<Vec<CatalogIdentifier>> {
+    let mut parts = Vec::new();
+    loop {
+        let end = identifier_token_end_for_grammar(grammar, sql)?;
+        let token = &sql[..end];
+        let tail = &sql[end..];
+        let spelling = if identifier_delimiter(grammar, token).is_some() {
+            // The linter does not decode ClickHouse's backslash escapes.
+            if grammar.reject_identifier_backslashes_for_catalog_lookup && token.contains('\\') {
                 return None;
             }
-            let case_can_be_ambiguous = grammar.catalog_identifier_case_may_be_ambiguous;
-            parts.push(CatalogIdentifier { spelling, case_can_be_ambiguous });
-            if tail.is_empty() {
-                return Some(parts);
-            }
-            sql = tail.strip_prefix('.')?;
+            unquote_identifier(token)
+        } else if !bare_identifier(token) || grammar.is_reserved_identifier(token) {
+            return None;
+        } else if grammar.lowercase_bare_catalog_identifiers {
+            token.to_ascii_lowercase()
+        } else {
+            token.to_owned()
+        };
+        if spelling.is_empty() || spelling.contains('\0') {
+            return None;
         }
+        let case_can_be_ambiguous = grammar.catalog_identifier_case_may_be_ambiguous;
+        parts.push(CatalogIdentifier { spelling, case_can_be_ambiguous });
+        if tail.is_empty() {
+            return Some(parts);
+        }
+        sql = tail.strip_prefix('.')?;
     }
 }
 
@@ -138,4 +146,58 @@ fn statement_word<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<&'a str
         })
         .unwrap_or(bytes.len());
     Some(&text[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statement_identifier_prefix_matches_legacy_entry() {
+        for engine in Engine::ALL {
+            for sql in [
+                "orders#batch,",
+                "orders@batch,",
+                "orders# note",
+                "“sample”",
+                r#""a\"b""#,
+                "Store.Orders",
+                "[order]]items]",
+                "select",
+            ] {
+                assert_eq!(
+                    statement_identifier_prefix_for_grammar(engine.grammar(), sql),
+                    engine.statement_identifier_prefix(sql),
+                    "{engine:?}: {sql:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_identifier_parts_matches_legacy_entry() {
+        let spelling = |parts: Option<Vec<CatalogIdentifier>>| {
+            parts.map(|parts| parts.into_iter().map(|p| (p.spelling, p.case_can_be_ambiguous)).collect::<Vec<_>>())
+        };
+        for engine in Engine::ALL {
+            for sql in [
+                "Store.Orders",
+                "Ärenden",
+                r#"shop."a.b""c""#,
+                "shop.`a.b``c`",
+                "shop.[a.b]]c]",
+                "select",
+                r#"public."orders"#,
+                r#"public."orders"tail"#,
+                "shop.“sample”",
+                "shop.orders.",
+            ] {
+                assert_eq!(
+                    spelling(catalog_identifier_parts_for_grammar(engine.grammar(), sql)),
+                    spelling(engine.catalog_identifier_parts(sql)),
+                    "{engine:?}: {sql:?}",
+                );
+            }
+        }
+    }
 }

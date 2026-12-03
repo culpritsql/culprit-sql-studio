@@ -508,7 +508,11 @@ impl Pressure {
 
 /// The stable key, label and plain meaning of a category, worded for this engine.
 pub fn category_info(key: &str, engine: Engine) -> (String, String) {
-    let name = engine.label();
+    category_info_in(key, engine.spec())
+}
+
+pub fn category_info_in(key: &str, profile: &crate::Profile) -> (String, String) {
+    let name = profile.label();
     let (label, meaning) = match key {
         "rpc" => (t!("core.waits.category.rpc.label"), t!("core.waits.category.rpc.meaning")),
         "storage" => (t!("core.waits.category.storage.label"), t!("core.waits.category.storage.meaning")),
@@ -518,7 +522,7 @@ pub fn category_info(key: &str, engine: Engine) -> (String, String) {
         "rows" => (t!("core.waits.category.rows.label"), t!("core.waits.category.rows.meaning")),
         "lock" => (t!("core.waits.category.lock.label"), t!("core.waits.category.lock.meaning")),
         "latch" => (t!("core.waits.category.latch.label"), t!("core.waits.category.latch.meaning")),
-        "log" => (t!("core.waits.category.log.label"), engine.spec().wait_log_category_meaning()),
+        "log" => (t!("core.waits.category.log.label"), profile.wait_log_category_meaning()),
         "log-governance" => {
             (t!("core.waits.category.log_governance.label"), t!("core.waits.category.log_governance.meaning"))
         }
@@ -530,15 +534,18 @@ pub fn category_info(key: &str, engine: Engine) -> (String, String) {
         "compilation" => (t!("core.waits.category.compilation.label"), t!("core.waits.category.compilation.meaning")),
         _ => (t!("core.waits.category.other.label"), t!("core.waits.category.other.meaning", engine = name)),
     };
-    let meaning =
-        engine.spec().unavailable_wait_categories().map(|reason| crate::i18n::t(reason, &[])).unwrap_or(meaning);
+    let meaning = profile.unavailable_wait_categories().map(|reason| crate::i18n::t(reason, &[])).unwrap_or(meaning);
     (label, meaning)
 }
 
 /// What a category means, in its first sentence alone: [`category_info`]'s meaning, short enough for a tile. Its own
 /// message, never the meaning cut at a full stop.
 pub fn category_gist(key: &str, engine: Engine) -> String {
-    if let Some(reason) = engine.spec().unavailable_wait_categories() {
+    category_gist_in(key, engine.spec())
+}
+
+pub fn category_gist_in(key: &str, profile: &crate::Profile) -> String {
+    if let Some(reason) = profile.unavailable_wait_categories() {
         return crate::i18n::t(reason, &[]);
     }
     match key {
@@ -550,14 +557,14 @@ pub fn category_gist(key: &str, engine: Engine) -> String {
         "rows" => t!("core.waits.category.rows.gist"),
         "lock" => t!("core.waits.category.lock.gist"),
         "latch" => t!("core.waits.category.latch.gist"),
-        "log" => engine.spec().wait_log_category_gist(),
+        "log" => profile.wait_log_category_gist(),
         "log-governance" => t!("core.waits.category.log_governance.gist"),
-        "network" => t!("core.waits.category.network.gist", engine = engine.label()),
+        "network" => t!("core.waits.category.network.gist", engine = profile.label()),
         "parallelism" => t!("core.waits.category.parallelism.gist"),
         "memory" => t!("core.waits.category.memory.gist"),
         "compilation" => t!("core.waits.category.compilation.gist"),
         // Its meaning is one sentence already.
-        _ => category_info(key, engine).1,
+        _ => category_info_in(key, profile).1,
     }
 }
 

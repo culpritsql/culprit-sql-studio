@@ -111,7 +111,13 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 /// User-defined functions can still have side effects, so callers also run reads in a read-only transaction where the
 /// engine has one, and a read-only login is the only complete guarantee.
 pub fn reads_only(text: &str, engine: Engine) -> bool {
-    single_statement(text, engine).is_ok_and(|statement| statement_reads_only(statement, engine))
+    reads_only_for_grammar(text, engine.grammar(), engine.spec())
+}
+
+/// Classify a read using the supplied grammar and the profile that owns its read-safety facts.
+pub fn reads_only_for_grammar(text: &str, grammar: &GrammarProfile, profile: &crate::Profile) -> bool {
+    single_statement_for_grammar(text, grammar)
+        .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, profile.read_safety()))
 }
 
 /// Return the single read as it should be sent, preserving boundary errors and the read-only refusal.
@@ -126,9 +132,12 @@ pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
 }
 
 fn statement_reads_only(statement: &str, engine: Engine) -> bool {
-    let policy = engine.read_safety();
+    statement_reads_only_for_grammar(statement, engine.grammar(), engine.read_safety())
+}
+
+fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, policy: &ReadSafetyProfile) -> bool {
     let advisory = |w: &str| policy.deny_advisory_function_names && w.to_ascii_lowercase().contains("advisory");
-    let Ok(readings) = readings(statement, engine) else { return false };
+    let Ok(readings) = readings_for_grammar(statement, grammar) else { return false };
     readings.iter().all(|tokens| {
         let words: Vec<(usize, String)> = tokens
             .iter()
@@ -301,4 +310,41 @@ pub fn is_session_statement(text: &str) -> bool {
                 || value == "@@version"
                 || value == "version()")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_only_for_grammar_matches_the_admission_corpus() {
+        for engine in Engine::ALL {
+            for sql in [
+                "SELECT ';' /* ; hidden in comment */",
+                "SELECT id INTO archived_orders FROM orders",
+                "SELECT ';'; /* commentary */ SELECT 2",
+                "SELECT 'unclosed; SELECT 2",
+                "SELECT 1 /* never closed ; SELECT 2",
+                "SELECT [a;b] FROM orders PRINT 'notice'",
+                "SELECT id FROM orders FOR UPDATE",
+                r"SELECT 'a\'; SELECT 2; -- '",
+                "SELECT 1 # 2; SELECT 3",
+                "SELECT $$; SELECT 2$$",
+                "SELECT $test$; SELECT 2$test$; SELECT 3",
+                "SELECT $$unclosed; SELECT 2",
+                r#"SELECT "a\"; SELECT 2; -- ""#,
+                "SELECT 1--1; SELECT 2",
+                "SELECT 1 /* outer /* inner */ ; SELECT 2",
+                r"SELECT 'a\'; SELECT 2; SELECT '",
+                "SELECT 1 /*!80000 ; SELECT 2 */",
+                "SELECT 1 /*M!100000 ; SELECT 2 */",
+                "SELECT `a;b` FROM orders; SELECT 2",
+                "EXPLAIN QUERY PLAN PRAGMA query_only",
+            ] {
+                let scoped = reads_only_for_grammar(sql, engine.grammar(), engine.spec());
+                assert_eq!(scoped, reads_only(sql, engine), "{engine:?}: {sql:?}");
+                assert_eq!(scoped, read_only_statement(sql, engine).is_ok(), "{engine:?}: {sql:?}");
+            }
+        }
+    }
 }

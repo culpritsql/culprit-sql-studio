@@ -64,7 +64,7 @@ impl EngineAccess {
     }
 
     #[cfg(feature = "telemetry")]
-    pub(crate) fn refused(self, ability: crate::Ability) -> Error {
+    pub fn refused(self, ability: crate::Ability) -> Error {
         super::refusal_error(self.profile(), ability)
     }
 }
