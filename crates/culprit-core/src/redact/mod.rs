@@ -856,7 +856,34 @@ fn is_iso_date_or_timestamp(s: &str) -> bool {
 /// heuristics and so can't be the only layer. Fix SQL can also quote catalog predicates or plugin-supplied values.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
-    let prose = |t: &str| redact_prose(t, engine);
+    redact_finding_for_grammar(finding, engine.grammar())
+}
+
+/// Redact a finding under its checked snapshot's policy. Admit each referenced plan under its own owner
+/// and refuse the entire finding if the roster excludes any referenced native evidence.
+#[cfg(feature = "telemetry")]
+pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
+    let roster = snapshot.roster();
+    if finding.facts.statement_grant.is_some() {
+        roster.require(&crate::StatementGrantReference::ENGINE)?;
+    }
+    for query in snapshot.wire().queries() {
+        if finding.queries.iter().any(|reference| reference.id == query.id)
+            || finding.facts.plan_baseline.as_ref().is_some_and(|baseline| baseline.query == query.id)
+        {
+            for plan in
+                query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+            {
+                roster.require(&plan.engine)?;
+            }
+        }
+    }
+    Ok(redact_finding_for_grammar(finding, snapshot.engine().grammar()))
+}
+
+#[cfg(feature = "telemetry")]
+fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
+    let prose = |t: &str| redact_prose_in_mode_for_grammar(t, grammar, false);
     let mut f = finding.clone();
     // Original editor locations authorize edits only in the original private document.
     f.facts.statement = None;
@@ -875,7 +902,7 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
     if let Some(fix) = &mut f.fix {
         fix.summary = prose(&fix.summary);
         fix.cost = fix.cost.as_deref().map(prose);
-        fix.sql = fix.sql.as_deref().map(|sql| redact_sql(sql, engine));
+        fix.sql = fix.sql.as_deref().map(|sql| redact_sql_for_grammar(sql, grammar));
     }
     f
 }

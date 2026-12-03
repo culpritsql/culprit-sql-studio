@@ -105,7 +105,8 @@ impl DefinitionPayload {
     pub fn sql(raw: &str, engine: Engine) -> Self {
         Self::sql_with_grammar(raw, engine.grammar())
     }
-    pub(crate) fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
+    /// Redact an observed statement using the admitted grammar of its capture.
+    pub fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
         Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
     }
     pub fn plan(raw: &str, engine: Engine) -> Self {
@@ -324,6 +325,23 @@ mod coverage_tests {
         ] {
             let coverage = ReferenceCoverage { queries, integrity_complete: true, ..Default::default() };
             assert!(!coverage.is_valid());
+        }
+    }
+}
+
+#[cfg(test)]
+mod grammar_payload_tests {
+    use super::*;
+
+    #[test]
+    fn scoped_statement_payload_matches_saved_for_each_engine() {
+        for owner in crate::builtin_roster().engines() {
+            let text = "SELECT 'sample', \"quoted\" FROM orders WHERE id = 42";
+            assert_eq!(
+                DefinitionPayload::sql_with_grammar(text, owner.grammar()),
+                DefinitionPayload::sql(text, owner.id()),
+                "{owner:?}",
+            );
         }
     }
 }

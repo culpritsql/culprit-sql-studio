@@ -13,7 +13,7 @@ mod metadata_queue;
 mod native_lock;
 mod native_output;
 mod output_retention;
-pub use activity::analyze_activity;
+pub use activity::{analyze_activity, analyze_activity_in};
 pub use metadata_queue::*;
 pub use native_lock::*;
 pub use native_output::*;
@@ -132,15 +132,6 @@ pub fn analyze_in(
         }
     }
     graph_in(profile, &children, &contexts, &lock_of)
-}
-
-fn graph<'a>(
-    engine: Engine,
-    children: &BTreeMap<&'a str, BTreeSet<&'a str>>,
-    contexts: &HashMap<&str, &Session>,
-    lock_of: &HashMap<&str, &LockWait>,
-) -> Option<Blocking> {
-    graph_in(engine.spec(), children, contexts, lock_of)
 }
 
 fn graph_in<'a>(
@@ -368,10 +359,6 @@ pub fn lock_phrase(wait_type: Option<&str>, lock: Option<&LockWait>) -> Option<S
     }
 }
 
-fn chain(engine: Engine, head: &str, tree: BlockNode) -> BlockingChain {
-    chain_in(engine.spec(), head, tree)
-}
-
 fn chain_in(profile: &crate::Profile, head: &str, tree: BlockNode) -> BlockingChain {
     let session = tree.context.as_ref();
     let kind = head_kind(session);
@@ -512,6 +499,17 @@ mod tests {
             object: Some("shop.orders".into()),
             index: Some("PK_orders".into()),
             native: None,
+        }
+    }
+
+    #[test]
+    fn scoped_live_blocking_matches_saved_for_each_engine() {
+        let sessions = [session("41", "idle in transaction", None), session("42", "suspended", Some("41"))];
+        let locks = [lock("42")];
+        for owner in crate::builtin_roster().engines() {
+            let saved = analyze(owner.id(), &sessions, &locks, &[]).unwrap();
+            let scoped = analyze_in(owner.spec(), &sessions, &locks, &[]).unwrap();
+            assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(saved).unwrap());
         }
     }
 

@@ -53,8 +53,13 @@ impl ServerInfo {
 
     /// Record the managed service it runs on, with the label `cloud` shows for it, as a provider does.
     pub fn set_platform(&mut self, platform: Option<crate::platform::Platform>) {
+        self.set_platform_in(platform, self.engine.spec());
+    }
+
+    /// Set the platform and its display label using this server's admitted profile.
+    pub fn set_platform_in(&mut self, platform: Option<crate::platform::Platform>, profile: &crate::Profile) {
         self.platform = platform;
-        self.cloud = platform.map(|p| p.label(self.engine).to_string());
+        self.cloud = platform.map(|p| p.label_in(profile).to_string());
     }
 
     /// Whether it runs on `platform`.
@@ -75,5 +80,27 @@ impl ServerInfo {
     /// The server's product name in sentences, from its provider's declared identities.
     pub fn name(&self) -> &'static str {
         self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_platform_label_matches_saved_for_each_engine() {
+        let wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+        let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
+        for owner in crate::builtin_roster().engines() {
+            let mut saved = server.clone();
+            saved.engine = owner.id();
+            let mut scoped = saved.clone();
+            for platform in [Some(crate::Platform::AzureDatabase), Some(crate::Platform::AmazonRds), None] {
+                scoped.set_platform_in(platform, owner.spec());
+                saved.set_platform(platform);
+                assert_eq!(serde_json::to_value(&scoped).unwrap(), serde_json::to_value(&saved).unwrap());
+            }
+        }
     }
 }

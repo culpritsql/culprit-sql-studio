@@ -52,7 +52,11 @@ pub struct DeadlockEvent {
 }
 impl DeadlockEvent {
     pub fn redact(&mut self, engine: crate::Engine) {
-        crate::deadlock::redact_processes(&mut self.processes, engine);
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+        crate::deadlock::redact_processes_for_grammar(&mut self.processes, grammar);
     }
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.position)
@@ -63,5 +67,37 @@ impl DeadlockEvent {
             && !self.processes.is_empty()
             && self.processes.len() <= 4096
             && self.resources.len() <= 4096
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_deadlock_event_redaction_matches_saved_for_each_engine() {
+        let event = DeadlockEvent {
+            position: digest(b"sample-position"),
+            file_id: digest(b"sample-file"),
+            file_offset: "1".into(),
+            graph_ordinal: 0,
+            at: "2026-10-11T12:00:00Z".into(),
+            processes: vec![DeadlockProcess {
+                id: "p1".into(),
+                statement: Some("SELECT 'sample'".into()),
+                login: Some("sample-user".into()),
+                ..Default::default()
+            }],
+            resources: vec![],
+            pattern: DeadlockPattern::Cycle,
+        };
+        for owner in crate::builtin_roster().engines() {
+            let mut saved = event.clone();
+            let mut scoped = event.clone();
+            saved.redact(owner.id());
+            scoped.redact_for_grammar(owner.grammar());
+            assert_eq!(scoped, saved, "{owner:?}");
+            assert!(scoped.processes[0].login.is_none());
+        }
     }
 }

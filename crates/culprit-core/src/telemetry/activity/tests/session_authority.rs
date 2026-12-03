@@ -4,6 +4,28 @@ use crate::{blocking, telemetry::activity_frame::tests as frames};
 const LOGIN: &str = "2020-01-01T07:00:00.1533333";
 
 #[test]
+fn scoped_captured_blocking_matches_saved_for_each_engine() {
+    let head = request("42");
+    let mut waiter = request("43");
+    blocked(&mut waiter, vec![owner("42")]);
+    let rows = [head, waiter];
+    let borrowed = rows.iter().map(|observation| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+    for engine in crate::builtin_roster().engines() {
+        let id = engine.id();
+        let mut source = frames::source(rows.len());
+        source.target = if id == crate::Engine::Sqlite {
+            crate::DatabaseIdentity::file(id, "sample", "/fixtures/sample.sqlite".into()).into()
+        } else {
+            crate::DatabaseIdentity::server(id, "sample", "fixture.invalid", 1433, None).into()
+        };
+        let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
+        let saved = blocking::analyze_activity(&frame).unwrap().unwrap();
+        let scoped = blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(saved).unwrap());
+    }
+}
+
+#[test]
 fn a_supplied_population_projects_only_the_existing_indexs_recorded_generation_refusals() {
     for (lifecycle, refused) in [
         (SessionLifecycle::Running, false),

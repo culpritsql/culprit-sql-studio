@@ -270,6 +270,17 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
     assert!(shared.facts.statement_grant.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
     assert_eq!(shared.metrics.len(), finding.metrics.len());
+
+    let mut snapshot = snapshot;
+    snapshot.server.engine = Engine::Sqlite;
+    let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let error = redact_finding_in(&finding, &checked).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        serde_json::to_value(roster.require(&Engine::Mssql).unwrap_err()).unwrap(),
+    );
+    assert!(!serde_json::to_string(&error).unwrap().to_ascii_lowercase().contains("new-private"));
 }
 
 #[test]

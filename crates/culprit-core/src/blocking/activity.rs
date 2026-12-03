@@ -3,6 +3,21 @@ use super::*;
 use crate::{Result, telemetry::*};
 
 pub fn analyze_activity(frame: &ActivityFrameEvidence<'_>) -> Result<Option<Blocking>> {
+    analyze_activity_with_profile(frame, frame.source().target.engine().spec())
+}
+
+pub fn analyze_activity_in(
+    frame: &ActivityFrameEvidence<'_>,
+    engine: crate::ResolvedEngine,
+) -> Result<Option<Blocking>> {
+    crate::EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
+    analyze_activity_with_profile(frame, engine.spec())
+}
+
+fn analyze_activity_with_profile(
+    frame: &ActivityFrameEvidence<'_>,
+    profile: &crate::Profile,
+) -> Result<Option<Blocking>> {
     let edges = ActivityEvidence::blocking_for_frame(frame);
     let mut owners = BTreeMap::<String, ActivityWaitOwner>::new();
     for edge in &edges {
@@ -40,13 +55,13 @@ pub fn analyze_activity(frame: &ActivityFrameEvidence<'_>) -> Result<Option<Bloc
     }
     let contexts = sessions.iter().map(|(key, session)| (*key, session)).collect();
     let lock_of = locks.iter().map(|(key, lock)| (*key, lock)).collect();
-    let Some(mut blocking) = graph(frame.source().target.engine(), &children, &contexts, &lock_of) else {
+    let Some(mut blocking) = graph_in(profile, &children, &contexts, &lock_of) else {
         return Ok(None);
     };
     for value in &mut blocking.chains {
         decorate(&mut value.tree, &owners);
         let head = value.tree.session.clone();
-        *value = chain(frame.source().target.engine(), &head, value.tree.clone());
+        *value = chain_in(profile, &head, value.tree.clone());
         if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &value.tree.owner {
             value.headline = if *owner == TransactionWaitOwner::Prepared {
                 t!(

@@ -31,6 +31,19 @@ fn current(sql: &str) -> ActivityObservation {
 }
 
 #[test]
+fn scoped_maintenance_classification_matches_saved_for_each_engine() {
+    for engine in crate::builtin_roster().engines() {
+        for sql in ["ANALYZE orders", "ALTER INDEX orders_ix ON dbo.orders REBUILD", "SELECT id FROM orders"] {
+            let observation = current(sql);
+            assert_eq!(
+                classify_maintenance_for_grammar(engine.grammar(), &observation),
+                classify_maintenance(engine.id(), &observation),
+            );
+        }
+    }
+}
+
+#[test]
 fn a_guarded_current_statement_can_identify_a_rebuild_without_a_progress_or_lock_owner_claim() {
     let row = current("ALTER INDEX ix ON dbo.orders REBUILD");
     assert_eq!(

@@ -8,6 +8,13 @@ use crate::{
 pub const MAX_MAINTENANCE_STATEMENT_BYTES: usize = 64 * 1024;
 
 pub fn classify_maintenance(engine: Engine, observation: &ActivityObservation) -> MaintenanceClassification {
+    classify_maintenance_for_grammar(engine.grammar(), observation)
+}
+
+pub fn classify_maintenance_for_grammar(
+    grammar: &crate::dialect::GrammarProfile,
+    observation: &ActivityObservation,
+) -> MaintenanceClassification {
     use MaintenanceClassification::{Maintenance, OtherStatement, Unresolved};
     use MaintenanceClassificationIssue::*;
     if !observation.is_valid() {
@@ -25,7 +32,7 @@ pub fn classify_maintenance(engine: Engine, observation: &ActivityObservation) -
     if text.len() > MAX_MAINTENANCE_STATEMENT_BYTES {
         return Unresolved { reason: StatementTooLarge };
     }
-    match crate::sql::maintenance_statement(text, engine) {
+    match crate::sql::maintenance_statement_for_grammar(text, grammar) {
         Ok(Some(kind)) => Maintenance { kind },
         Ok(None) => OtherStatement,
         Err(_) => Unresolved { reason: InvalidStatement },

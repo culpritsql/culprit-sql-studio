@@ -879,6 +879,21 @@ mod telemetry_changes {
         }
 
         #[test]
+        fn scoped_comparison_and_headline_match_saved_for_each_engine() {
+            let periods = data(vec![query("orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))], 1.0);
+            let options = CompareOptions::default();
+            for owner in crate::builtin_roster().engines() {
+                let saved = compare("shop", owner.id(), periods.clone(), &options);
+                let scoped = compare_in("shop", owner, periods.clone(), &options);
+                assert_eq!(
+                    headline_in(&scoped.queries[0], owner.spec(), scoped.source, scoped.min_executions),
+                    headline(&saved.queries[0], owner.id(), saved.source, saved.min_executions),
+                );
+                assert_eq!(scoped, saved, "{:?}", owner.id());
+            }
+        }
+
+        #[test]
         fn statuses_follow_the_rules() {
             let changes = compare(
                 "shop",

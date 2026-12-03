@@ -171,6 +171,52 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 }
 
 #[test]
+fn scoped_finding_redaction_matches_saved_for_each_engine() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
+    let roster = crate::builtin_roster();
+    let mut snapshot = snapshot_with_foreign_plans();
+    finding.queries = vec![crate::QueryRef { id: snapshot.queries()[0].id.clone(), plan_node: None, note: None }];
+    finding.summary = "Observed `SELECT 'sample'`".into();
+    for engine in roster.engines() {
+        snapshot.server.engine = engine.id();
+        let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
+        let scoped = redact_finding_in(&finding, &checked).unwrap();
+        let saved = redact_finding(&finding, engine.id());
+        assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&saved).unwrap());
+    }
+}
+
+#[test]
+fn scoped_finding_redaction_refuses_referenced_plans_excluded_by_the_roster() {
+    let report: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
+    finding.summary = "Observed `SELECT 'finding-sample'`".into();
+    let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let expected = serde_json::to_value(roster.require(&Engine::Mysql).unwrap_err()).unwrap();
+    for (include_current, include_retained) in [(true, false), (false, true)] {
+        let mut snapshot = snapshot_with_foreign_plans();
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
+        if !include_current {
+            query.plan = None;
+        }
+        if !include_retained {
+            query.plan_history = None;
+        }
+        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let error = redact_finding_in(&finding, &checked).unwrap_err();
+        assert_eq!(serde_json::to_value(&error).unwrap(), expected);
+        let bytes = serde_json::to_string(&error).unwrap();
+        for marker in ["finding-sample", CURRENT_PLAN_SAMPLE, RETAINED_PLAN_SAMPLE] {
+            assert!(!bytes.contains(marker));
+        }
+    }
+}
+
+#[test]
 fn scoped_snapshot_redaction_refuses_excluded_plans() {
     let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
     let expected = serde_json::to_value(roster.require(&Engine::Mysql).unwrap_err()).unwrap();

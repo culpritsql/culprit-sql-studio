@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 mod classification;
 pub use crate::dialect::maintenance_kind::MaintenanceKind;
-pub use classification::{MAX_MAINTENANCE_STATEMENT_BYTES, classify_maintenance};
+pub use classification::{MAX_MAINTENANCE_STATEMENT_BYTES, classify_maintenance, classify_maintenance_for_grammar};
 
 pub const MAX_MAINTENANCE_OBSERVATIONS: usize = crate::telemetry::MAX_ACTIVITY_FRAME_OBSERVATIONS;
 pub const MAX_MAINTENANCE_ENTRIES: usize = 256;

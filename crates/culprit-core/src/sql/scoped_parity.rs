@@ -102,7 +102,8 @@ fn scoped_statement_inspection_matches_saved_entries() {
 
 #[test]
 fn scoped_preview_matches_saved_entry() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for owner in roster.engines() {
         for filter in [None, Some("status = 'open'"), Some("id > 1 -- note"), Some("id = 'unfinished")] {
             let options = TablePreviewOptions {
                 schema: "app".into(),
@@ -112,11 +113,34 @@ fn scoped_preview_matches_saved_entry() {
                 limit: 100,
             };
             assert_eq!(
-                comparable(table_preview_sql_for_grammar(engine.grammar(), &options)),
-                comparable(table_preview_sql(engine, &options)),
-                "{engine:?}: {filter:?}",
+                comparable(table_preview_sql_for_grammar(owner.grammar(), &options)),
+                comparable(table_preview_sql(owner.id(), &options)),
+                "{owner:?}: {filter:?}",
             );
         }
+    }
+}
+
+#[test]
+fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
+    let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let route = crate::ConnectionSpec { engine: Some(Engine::Mysql), ..Default::default() };
+    let options = TablePreviewOptions {
+        schema: "shop".into(),
+        table: "preview-sample".into(),
+        filter: None,
+        order: None,
+        limit: 1,
+    };
+    let from_route = |owner: crate::ResolvedEngine| {
+        let checked = crate::ResolvedConnection::open(&route, owner)?;
+        table_preview_sql_for_grammar(checked.engine().grammar(), &options)
+    };
+    let excluded = roster.require(&Engine::Mysql).and_then(from_route).unwrap_err();
+    let mismatched = from_route(roster.require(&Engine::Sqlite).unwrap()).unwrap_err();
+    assert_eq!(excluded.code, crate::ErrorCode::InvalidInput);
+    for error in [excluded, mismatched] {
+        assert!(!serde_json::to_string(&error).unwrap().contains("preview-sample"));
     }
 }
 

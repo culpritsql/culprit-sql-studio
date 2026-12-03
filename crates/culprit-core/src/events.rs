@@ -339,6 +339,22 @@ impl EventSelection {
 /// Tie events to the queries that changed around them, append the strongest one to each query's headline, list the
 /// events in `changes.events` and mention them in the summary.
 pub fn correlate(changes: &mut Changes, events: Vec<ChangeEvent>) {
+    let grammar = changes.engine.grammar();
+    correlate_for_grammar(changes, events, grammar);
+}
+
+/// Correlate with the admitted grammar of this comparison's measured source.
+pub fn correlate_in(
+    changes: &mut Changes,
+    events: Vec<ChangeEvent>,
+    engine: crate::ResolvedEngine,
+) -> crate::Result<()> {
+    crate::EngineAccess::admitted(engine).require_owner(changes.engine)?;
+    correlate_for_grammar(changes, events, engine.grammar());
+    Ok(())
+}
+
+fn correlate_for_grammar(changes: &mut Changes, events: Vec<ChangeEvent>, grammar: &crate::dialect::GrammarProfile) {
     let (Some(b0), Some(r0), Some(r1)) =
         (epoch(&changes.baseline.start), epoch(&changes.recent.start), epoch(&changes.recent.end))
     else {
@@ -353,7 +369,7 @@ pub fn correlate(changes: &mut Changes, events: Vec<ChangeEvent>) {
         ) {
             continue;
         }
-        let tables = crate::sql::tables_in(&q.text, changes.engine);
+        let tables = crate::sql::tables_in_for_grammar(&q.text, grammar);
         // When the query changed, if anything says so exactly: the moment its new plan first ran.
         let exact = q.plan_switch.as_ref().and_then(|s| s.at.as_deref()).and_then(epoch);
         let mut links: Vec<(f64, &ChangeEvent, EventLink)> = events
@@ -564,6 +580,26 @@ mod tests {
         .action(EventAction::Dropped)
         .table(table)
         .between("2026-10-11T11:00:00Z")
+    }
+
+    #[test]
+    fn scoped_event_correlation_matches_saved_for_each_engine() {
+        let roster = crate::builtin_roster();
+        for owner in roster.engines() {
+            let mut saved = changes(vec![query(
+                "orders",
+                "SELECT id FROM shop.orders",
+                Some(stats(100.0, 2.0)),
+                Some(stats(100.0, 80.0)),
+            )]);
+            saved.engine = owner.id();
+            let mut scoped = saved.clone();
+            let event = dropped("shop.orders", "2026-10-11T12:15:00Z");
+            correlate(&mut saved, vec![event.clone()]);
+            correlate_in(&mut scoped, vec![event], owner).unwrap();
+            assert!(!scoped.queries[0].context.is_empty());
+            assert_eq!(scoped, saved, "{:?}", owner.id());
+        }
     }
 
     #[test]

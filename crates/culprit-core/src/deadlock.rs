@@ -526,11 +526,6 @@ fn rcsi(d: &Deadlock) -> DeadlockFix {
     }
 }
 
-#[cfg(feature = "telemetry")]
-pub(crate) fn redact_processes(processes: &mut [DeadlockProcess], engine: Engine) {
-    redact_processes_for_grammar(processes, engine.grammar());
-}
-
 pub(crate) fn redact_processes_for_grammar(
     processes: &mut [DeadlockProcess],
     grammar: &crate::dialect::GrammarProfile,
