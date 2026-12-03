@@ -239,12 +239,22 @@ impl Store {
     fn load_declaration(&self) -> Result<(ConnectionsFile, String)> {
         let text = match fs::read_to_string(&self.file) {
             Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if !PasswordAccounts::load(self)?.is_empty() {
-                    return Err(self.disputed_id());
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match fs::symlink_metadata(&self.file) {
+                Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+                    if !PasswordAccounts::load(self)?.is_empty() {
+                        return Err(self.disputed_id());
+                    }
+                    return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
                 }
-                return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
-            }
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(Error::invalid(culprit_core::t!(
+                        "engine.store.dangling_symlink",
+                        file = self.file.display().to_string(),
+                    )));
+                }
+                Ok(_) => return Err(io_error(&self.file, error)),
+                Err(error) => return Err(io_error(&self.file, error)),
+            },
             Err(error) => return Err(io_error(&self.file, error)),
         };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
@@ -716,6 +726,22 @@ mod identity_tests {
     use culprit_core::ErrorCode;
 
     const ROW: &str = "id = 'shared-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = ''\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_connections_link_is_refused_and_never_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        assert!(store.list().unwrap().is_empty());
+        let missing = directory.path().join("absent.toml");
+        std::os::unix::fs::symlink(&missing, &store.file).unwrap();
+
+        let expected = culprit_core::t!("engine.store.dangling_symlink", file = store.file.display().to_string());
+        assert_eq!(store.list().unwrap_err().message, expected);
+        assert_eq!(store.put("first", toml::from_str(ROW).unwrap()).unwrap_err().message, expected);
+        assert_eq!(fs::read_link(&store.file).unwrap(), missing);
+        assert!(!missing.exists());
+    }
 
     #[test]
     fn loading_duplicate_connection_ids_refuses_the_file_without_rewriting_it() {

@@ -4780,6 +4780,7 @@
   "engine.ssh.unsupported_options_hint": "Update the OpenSSH client, then retry",
   "engine.store.bad_name": "'{name}' is not a valid connection name",
   "engine.store.bad_name_hint": "Use letters, digits, '-', '_' or '.' (not first), up to 64 characters, e.g. shop-staging",
+  "engine.store.dangling_symlink": "{file} is a symbolic link whose target is missing.",
   "engine.store.disputed_id_hint": "Back up the connections file, then repair or restore it offline. Culprit has left the disputed connection’s reports and passwords untouched.",
   "engine.store.exists": "A connection named '{name}' already exists",
   "engine.store.file_invalid": "{file} is not valid: {why}",
