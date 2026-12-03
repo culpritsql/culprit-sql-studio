@@ -3,6 +3,7 @@ mod conversions;
 mod grants;
 mod memory_feedback;
 mod parameters;
+mod plan_policy;
 mod relational_inputs;
 mod relational_loops;
 mod spills;

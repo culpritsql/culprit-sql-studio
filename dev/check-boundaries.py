@@ -1158,9 +1158,9 @@ PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Res
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
     "Ability", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "Dialect", "EngineAbilities",
+    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "DateCastIndexUse", "Dialect", "EngineAbilities",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "MeasurementScope", "Message", "OnlineIndexDdlKind", "PartitionTail", "QueryFamilyGrouping", "Refusal",
+    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",

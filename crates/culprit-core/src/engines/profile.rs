@@ -51,7 +51,9 @@ pub struct ConnectionProfile {
 
 pub struct PlanProfile {
     pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
-    pub parallel_thread_rows_include_leader: Option<bool>,
+    pub infer_unqualified_catalog_objects: bool,
+    pub date_cast_index_use: DateCastIndexUse,
+    pub parallel_worker_rows: Option<ParallelWorkerRows>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -75,6 +77,26 @@ pub struct PlanProfile {
     pub redact_function_to_two_parts: bool,
     pub redact_parameter_type_schema: bool,
     pub redact_xml_plan: bool,
+}
+
+/// Whether a prefix cast to `date` blocks index use in the shared plan rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateCastIndexUse {
+    MaySeek,
+    TreatAsWrapped,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParallelWorkerRows {
+    pub includes_leader: bool,
+    pub unit: ParallelWorkerUnit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParallelWorkerUnit {
+    Threads,
+    Processes,
 }
 
 pub struct CatalogProfile {
@@ -506,7 +528,7 @@ impl Profile {
     }
 
     pub fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
-        self.plan.parallel_thread_rows_include_leader
+        self.plan.parallel_worker_rows.map(|rows| rows.includes_leader)
     }
 
     pub fn deadlock_retry_detail(&self) -> Option<String> {

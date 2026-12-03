@@ -1,6 +1,7 @@
 //! Portable PostgreSQL policy, proven alongside the legacy trait during staging.
 
 use super::{Postgres, USER_SETTINGS};
+use crate::engines::{DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit};
 use crate::{
     Ability, Dialect, EngineAbilities, Fix, SessionAction, catalog_key,
     dialect::grammar::{
@@ -101,7 +102,9 @@ static TIMESCALE_WITHOUT_PER_CHUNK: Timescale = Timescale { per_chunk: false };
 
 pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     plan_work_threshold,
-    parallel_thread_rows_include_leader: Some(false),
+    infer_unqualified_catalog_objects: false,
+    date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
+    parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: false, unit: ParallelWorkerUnit::Processes }),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,

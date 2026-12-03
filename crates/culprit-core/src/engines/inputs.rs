@@ -287,8 +287,16 @@ impl PlanPolicy {
         self.plan.has_uncosted_plan_sort_and_temp_steps
     }
 
-    pub fn parallel_thread_rows_include_leader(self) -> Option<bool> {
-        self.plan.parallel_thread_rows_include_leader
+    pub fn infer_unqualified_catalog_objects(self) -> bool {
+        self.plan.infer_unqualified_catalog_objects
+    }
+
+    pub fn date_cast_index_use(self) -> super::DateCastIndexUse {
+        self.plan.date_cast_index_use
+    }
+
+    pub fn parallel_worker_rows(self) -> Option<super::ParallelWorkerRows> {
+        self.plan.parallel_worker_rows
     }
 
     pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {

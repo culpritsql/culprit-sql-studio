@@ -24,6 +24,7 @@ use crate::engines::{
         no_storage_latency_samples, validate_numeric_session_id,
     },
 };
+use crate::engines::{DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit};
 #[cfg(feature = "telemetry")]
 use crate::engines::{profile::WaitPolicyPeriod, wait_per_unit};
 #[cfg(feature = "telemetry")]
@@ -144,7 +145,9 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
 
 pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     plan_work_threshold,
-    parallel_thread_rows_include_leader: Some(true),
+    infer_unqualified_catalog_objects: true,
+    date_cast_index_use: DateCastIndexUse::MaySeek,
+    parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1205")],

@@ -4739,4 +4739,23 @@
   {"engine":"clickhouse","method":"wait_report_scope_and_source","case":"mariadb-with-performance-schema days, attributed=true","value":["statements","ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."]},
   {"engine":"clickhouse","method":"wait_report_scope_and_source","case":"mariadb-with-performance-schema independent clocks","value":["statements","ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."]},
   {"engine":"clickhouse","method":"wait_report_scope_and_source","case":"mariadb-with-performance-schema independent clocks unattributed","value":["statements","ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."]}
+,
+  {"engine":"mssql","method":"infer_unqualified_catalog_objects","case":"default","value":true},
+  {"engine":"mssql","method":"date_cast_index_use","case":"default","value":"MaySeek"},
+  {"engine":"mssql","method":"parallel_worker_rows","case":"default","value":{"includes_leader":true,"unit":"Threads"}},
+  {"engine":"postgres","method":"infer_unqualified_catalog_objects","case":"default","value":false},
+  {"engine":"postgres","method":"date_cast_index_use","case":"default","value":"TreatAsWrapped"},
+  {"engine":"postgres","method":"parallel_worker_rows","case":"default","value":{"includes_leader":false,"unit":"Processes"}},
+  {"engine":"yugabyte","method":"infer_unqualified_catalog_objects","case":"default","value":false},
+  {"engine":"yugabyte","method":"date_cast_index_use","case":"default","value":"TreatAsWrapped"},
+  {"engine":"yugabyte","method":"parallel_worker_rows","case":"default","value":null},
+  {"engine":"mysql","method":"infer_unqualified_catalog_objects","case":"default","value":false},
+  {"engine":"mysql","method":"date_cast_index_use","case":"default","value":"TreatAsWrapped"},
+  {"engine":"mysql","method":"parallel_worker_rows","case":"default","value":null},
+  {"engine":"sqlite","method":"infer_unqualified_catalog_objects","case":"default","value":false},
+  {"engine":"sqlite","method":"date_cast_index_use","case":"default","value":"TreatAsWrapped"},
+  {"engine":"sqlite","method":"parallel_worker_rows","case":"default","value":null},
+  {"engine":"clickhouse","method":"infer_unqualified_catalog_objects","case":"default","value":false},
+  {"engine":"clickhouse","method":"date_cast_index_use","case":"default","value":"TreatAsWrapped"},
+  {"engine":"clickhouse","method":"parallel_worker_rows","case":"default","value":null}
 ]

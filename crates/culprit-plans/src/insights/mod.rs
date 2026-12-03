@@ -13,7 +13,11 @@ use culprit_core::format;
 use culprit_core::model::Engine;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_core::{catalog_key, engines::PlanView, t};
+use culprit_core::{
+    catalog_key,
+    engines::{DateCastIndexUse, ParallelWorkerUnit, PlanView},
+    t,
+};
 
 mod catalog;
 mod conversions;
@@ -238,15 +242,43 @@ impl<'a> PlanInput<'a> {
         }
     }
 
-    fn parallel_distribution(self, node: &PlanNode) -> Option<(usize, f64, f64)> {
+    fn infer_unqualified_catalog_objects(self) -> bool {
         match self {
-            Self::Saved(plan) => culprit_core::plan_facts::parallel_distribution(node, plan.engine),
-            Self::Resolved(view) => culprit_core::plan_facts::parallel_distribution_for(
-                node,
-                view.policy().parallel_thread_rows_include_leader(),
-            ),
+            Self::Saved(plan) => plan.engine == Engine::Mssql,
+            Self::Resolved(view) => view.policy().infer_unqualified_catalog_objects(),
         }
     }
+
+    fn date_cast_index_use(self) -> DateCastIndexUse {
+        match self {
+            Self::Saved(plan) => saved_date_cast_index_use(plan.engine),
+            Self::Resolved(view) => view.policy().date_cast_index_use(),
+        }
+    }
+
+    fn parallel_distribution(self, node: &PlanNode) -> Option<(usize, f64, f64, ParallelWorkerUnit)> {
+        match self {
+            Self::Saved(plan) => {
+                let (workers, total, max) = culprit_core::plan_facts::parallel_distribution(node, plan.engine)?;
+                let unit = if plan.engine == Engine::Postgres {
+                    ParallelWorkerUnit::Processes
+                } else {
+                    ParallelWorkerUnit::Threads
+                };
+                Some((workers, total, max, unit))
+            }
+            Self::Resolved(view) => {
+                let rows = view.policy().parallel_worker_rows()?;
+                let (workers, total, max) =
+                    culprit_core::plan_facts::parallel_distribution_for(node, Some(rows.includes_leader))?;
+                Some((workers, total, max, rows.unit))
+            }
+        }
+    }
+}
+
+fn saved_date_cast_index_use(engine: Engine) -> DateCastIndexUse {
+    if engine == Engine::Mssql { DateCastIndexUse::MaySeek } else { DateCastIndexUse::TreatAsWrapped }
 }
 
 pub(crate) fn annotate_resolved(view: PlanView<'_>) -> PlanInsights {
@@ -428,11 +460,10 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
 /// too. Other engines name tables without a schema when the session has none, so only SQL Server, which always names
 /// the schema of an application's table, reads a missing one this way.
 fn reads_only_the_catalog(input: PlanInput<'_>) -> bool {
-    let plan = input.wire();
-    if input.engine() != Engine::Mssql {
+    if !input.infer_unqualified_catalog_objects() {
         return false;
     }
-    let nodes = plan.nodes();
+    let nodes = input.wire().nodes();
     let mut qualified = nodes.iter().filter_map(|n| n.object.as_deref()).filter(|o| o.contains('.')).peekable();
     qualified.peek().is_some() && qualified.all(|o| input.is_system_object(o))
 }
@@ -489,6 +520,7 @@ pub fn is_system_object(object: &str) -> bool {
 
 struct Cx<'a> {
     input: PlanInput<'a>,
+    date_cast_index_use: DateCastIndexUse,
     plan: &'a Plan,
     nodes: Vec<&'a PlanNode>,
     node_ids_unique: bool,
@@ -520,6 +552,7 @@ impl<'a> Cx<'a> {
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
             input,
+            date_cast_index_use: input.date_cast_index_use(),
             plan,
             nodes,
             node_ids_unique: plan.root.has_unique_node_ids(),

@@ -248,7 +248,7 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
 pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in &cx.nodes {
-        let Some((workers, total, max)) = cx.input.parallel_distribution(n) else {
+        let Some((workers, total, max, unit)) = cx.input.parallel_distribution(n) else {
             continue;
         };
         let avg = total / workers as f64;
@@ -259,9 +259,8 @@ pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
         let has_top = cx.nodes.iter().any(|x| x.op == "Top" || x.op == "Limit");
         let mut d = Draft::new("parallel-skew", InsightArea::Parallelism, cx.share(n) * 0.3, vec![n.id]);
         d.cap = if has_top || total < 100_000.0 { Severity::Low } else { Severity::Medium };
-        // PostgreSQL's parallel workers are processes; SQL Server's are threads.
         let (workers, share) = (format::digits(workers.to_string()), format::percent(max / total));
-        if cx.engine() == Engine::Postgres {
+        if unit == ParallelWorkerUnit::Processes {
             d.title = t!("insight.parallel_skew.title_process", workers = workers, share = share, op = &n.op);
             d.detail = t!("insight.parallel_skew.detail_process");
             d.verify = t!("insight.parallel_skew.verify_process");

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use culprit_core::model::Engine;
+use culprit_core::engines::DateCastIndexUse;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, NodeKind, Plan, PlanNode};
 use culprit_core::sql::{balanced_parens as balanced, identifier_parts, split_top_level_and as top_level_and};
 use culprit_core::t;
@@ -338,6 +338,7 @@ pub(super) enum Blocker {
     Conversion,
     Wildcard(usize),
     Function(String, String),
+    UnclassifiedDateCast,
 }
 
 pub(super) fn blocker(cx: &Cx, n: &PlanNode, filter: &str) -> Option<Blocker> {
@@ -347,7 +348,10 @@ pub(super) fn blocker(cx: &Cx, n: &PlanNode, filter: &str) -> Option<Blocker> {
     if let Some(at) = wildcard_at(filter) {
         return Some(Blocker::Wildcard(at));
     }
-    wrapped_column(filter, cx.engine()).map(|(f, c)| Blocker::Function(f, c))
+    match column_wrapping(filter, cx.date_cast_index_use) {
+        Ok(wrapped) => wrapped.map(|(function, column)| Blocker::Function(function, column)),
+        Err(UnclassifiedDateCast) => Some(Blocker::UnclassifiedDateCast),
+    }
 }
 
 /// MySQL's possible keys for a scan that could serve its filter. MySQL lists keys for the WHERE clause and for joins
@@ -895,10 +899,16 @@ const WRAPPERS: &[&str] = &[
     "round",
 ];
 
-/// `(function, column)` for the first function wrapped around a column in a filter, or a cast on a column. SQL Server
-/// seeks through a cast of a date and time column to `date` (a dynamic seek), so that one doesn't count there.
-pub(super) fn wrapped_column(text: &str, engine: Engine) -> Option<(String, String)> {
+#[derive(Debug)]
+pub(super) struct UnclassifiedDateCast;
+
+/// The first known wrapper around a column, or uncertainty when only an unclassified date cast was seen.
+pub(super) fn column_wrapping(
+    text: &str,
+    date_cast: DateCastIndexUse,
+) -> Result<Option<(String, String)>, UnclassifiedDateCast> {
     let lower = text.to_ascii_lowercase();
+    let mut unclassified = false;
     for f in WRAPPERS {
         let mut from = 0;
         while let Some(at) = lower[from..].find(&format!("{f}(")) {
@@ -914,8 +924,9 @@ pub(super) fn wrapped_column(text: &str, engine: Engine) -> Option<(String, Stri
             if args_lower.contains("convert_implicit") {
                 continue;
             }
-            let to_date = args_lower.trim_start().starts_with("date,") || args_lower.trim_end().ends_with(" as date");
-            if engine == Engine::Mssql && matches!(*f, "convert" | "cast") && to_date {
+            let to_date = matches!(*f, "convert" | "cast")
+                && (args_lower.trim_start().starts_with("date,") || args_lower.trim_end().ends_with(" as date"));
+            if to_date && date_cast == DateCastIndexUse::MaySeek {
                 continue;
             }
             // The value converted, not the type it is converted to: CONVERT(datetime, @from, 0) converts a parameter,
@@ -926,7 +937,11 @@ pub(super) fn wrapped_column(text: &str, engine: Engine) -> Option<(String, Stri
                 _ => args,
             };
             if let Some(col) = identifiers(operand).into_iter().next() {
-                return Some((f.to_ascii_uppercase(), col));
+                if to_date && date_cast == DateCastIndexUse::Unknown {
+                    unclassified = true;
+                } else {
+                    return Ok(Some((f.to_ascii_uppercase(), col)));
+                }
             }
         }
     }
@@ -939,13 +954,22 @@ pub(super) fn wrapped_column(text: &str, engine: Engine) -> Option<(String, Stri
         if matches!(ty.as_str(), "text" | "varchar" | "bpchar" | "name" | "character" | "unknown" | "regclass") {
             continue;
         }
-        let open = lower[..end].rfind('(')?;
+        let Some(open) = lower[..end].rfind('(') else { break };
         let inner = &text[open + 1..end];
         if let Some(col) = identifiers(inner).into_iter().next() {
-            return Some((format!("::{ty}"), col));
+            if ty == "date" && date_cast == DateCastIndexUse::Unknown {
+                unclassified = true;
+            } else {
+                return Ok(Some((format!("::{ty}"), col)));
+            }
         }
     }
-    None
+    if unclassified { Err(UnclassifiedDateCast) } else { Ok(None) }
+}
+
+#[cfg(test)]
+pub(super) fn wrapped_column(text: &str, engine: culprit_core::Engine) -> Option<(String, String)> {
+    column_wrapping(text, super::saved_date_cast_index_use(engine)).unwrap()
 }
 
 /// Where a LIKE with a leading wildcard starts in a condition.

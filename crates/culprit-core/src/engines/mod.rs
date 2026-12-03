@@ -66,7 +66,9 @@ pub use products::{HistogramStrategy, ProductDescriptor};
 pub use profile::WaitPolicyPeriod;
 #[cfg(feature = "telemetry")]
 pub(crate) use profile::wait_per_unit;
-pub use profile::{PlanCostInput, Profile, ServerPolicyInput};
+pub use profile::{
+    DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, Profile, ServerPolicyInput,
+};
 pub use roster::{EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, builtin_roster};
 pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;

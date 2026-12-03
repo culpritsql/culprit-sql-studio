@@ -1,6 +1,7 @@
 //! Portable YugabyteDB policy, proven alongside the legacy trait during staging.
 
 use super::Yugabyte;
+use crate::engines::DateCastIndexUse;
 use crate::{
     Ability, Dialect, EngineAbilities, Fix, SessionAction, catalog_key,
     dialect::grammar::{
@@ -73,7 +74,9 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
 
 pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     plan_work_threshold,
-    parallel_thread_rows_include_leader: None,
+    infer_unqualified_catalog_objects: false,
+    date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
+    parallel_worker_rows: None,
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
     dialect: &Yugabyte,

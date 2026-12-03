@@ -74,9 +74,11 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             let cond = conditions(n);
             // Multi-column statistics only describe plain columns; a filter on an expression (id % 4, lower(x)) needs
             // expression statistics instead, so the advice changes.
+            let wrapping = column_wrapping(&cond, cx.date_cast_index_use);
             let on_expression = cond.split([' ', '(', ')']).any(|t| matches!(t, "%" | "+" | "-" | "*" | "/"))
-                || wrapped_column(&cond, cx.engine()).is_some();
-            let cols: Vec<String> = if on_expression { Vec::new() } else { filter_columns(&cond) };
+                || matches!(wrapping, Ok(Some(_)));
+            let unclassified_cast = wrapping.is_err() && !on_expression;
+            let cols: Vec<String> = if on_expression || unclassified_cast { Vec::new() } else { filter_columns(&cond) };
             let input = relational_input_kind(n);
             let access = input.and_then(|_| relational_inputs::AccessComparison::from_node(cx, n));
             let mut detail = vec![if let Some(input) = input {
@@ -104,6 +106,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                 (None, _, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
                 // A copied command cannot refresh session-local inputs; unknown kinds cannot authorize it either.
                 (Some(kind), _, _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
+                (None, _, _) if unclassified_cast => (t!("insight.misestimate.fix.below"), None),
                 (None, Engine::Mssql, Some(t)) => (
                     if cols.len() >= 2 {
                         t!("insight.misestimate.fix.mssql_columns", table = table_leaf(t))

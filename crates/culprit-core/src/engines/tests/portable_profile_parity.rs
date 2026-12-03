@@ -872,14 +872,39 @@ fn setting_parts(change: SettingChange) -> (String, Option<String>) {
 }
 
 fn transcript(locale: &str) -> Vec<Answer> {
-    crate::i18n::scope(locale, || Engine::ALL.into_iter().flat_map(|engine| capture(engine, engine.spec())).collect())
+    crate::i18n::scope(locale, || {
+        let mut rows: Vec<_> = Engine::ALL.into_iter().flat_map(|engine| capture(engine, engine.spec())).collect();
+        for engine in crate::builtin_roster().engines() {
+            let policy = engine.plan_policy();
+            let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
+            recorder.record(
+                "infer_unqualified_catalog_objects",
+                "default",
+                json!(policy.infer_unqualified_catalog_objects()),
+            );
+            recorder.record("date_cast_index_use", "default", json!(format!("{:?}", policy.date_cast_index_use())));
+            recorder.record(
+                "parallel_worker_rows",
+                "default",
+                json!(policy.parallel_worker_rows().map(|workers| {
+                    json!({"includes_leader": workers.includes_leader, "unit": format!("{:?}", workers.unit)})
+                })),
+            );
+        }
+        rows
+    })
 }
 
 fn encode(rows: &[Answer]) -> String {
     let mut json = String::from("[\n");
     for (index, row) in rows.iter().enumerate() {
         if index != 0 {
-            json.push_str(",\n");
+            if row.engine == Engine::ALL[0] && row.method == "infer_unqualified_catalog_objects" {
+                // Append new questions without changing the last line of the standing transcript.
+                json.push_str("\n,\n");
+            } else {
+                json.push_str(",\n");
+            }
         }
         json.push_str("  ");
         json.push_str(&serde_json::to_string(row).unwrap());
