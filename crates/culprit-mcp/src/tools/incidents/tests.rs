@@ -98,8 +98,12 @@ impl Host {
         let delegation = Arc::new(WarehouseDelegation::read_only(reader));
         (self.server.clone().with_warehouse(delegation.clone()), delegation)
     }
+    pub(in crate::tools) fn factory_calls(&self) -> usize {
+        self.native.load(Ordering::SeqCst)
+    }
+
     pub(in crate::tools) fn assert_source_free(&self) {
-        assert_eq!(self.native.load(Ordering::SeqCst), 0);
+        assert_eq!(self.factory_calls(), 0);
         assert_eq!(self.secrets.0.load(Ordering::SeqCst), 0);
     }
 }

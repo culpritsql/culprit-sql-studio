@@ -231,6 +231,64 @@ fn add_shop(server: &CulpritMcp) {
         .unwrap();
 }
 
+async fn assert_replacement_is_never_opened(
+    host: &Host,
+    tool: &str,
+    arguments: Value,
+    prepare_replacement: impl Fn(&culprit_workspace::Workspace) + Send + Sync + 'static,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let args = arguments.as_object().unwrap().clone();
+    let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+    let missing = server.handle("contract", tool, args.clone()).await;
+    assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}));
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    let selected = Arc::new(AtomicUsize::new(0));
+    let calls = selected.clone();
+    let ws = server.ws.clone();
+    let original = ws.connection("shop").unwrap();
+    server.after_agent_route_selected = Some(Arc::new(move || {
+        assert_eq!(calls.fetch_add(1, Ordering::SeqCst), 0);
+        ws.replace_connection(NewConnection {
+            name: "shop".into(),
+            input: "Server=replacement.invalid;Database=culprit_demo".into(),
+            auth: Some(culprit_core::AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+        prepare_replacement(&ws);
+    }));
+    let stale = server.handle("contract", tool, args).await;
+    assert_eq!(body(&stale), body(&missing), "{tool}");
+    assert_eq!(stale.is_error, missing.is_error);
+    assert_eq!(selected.load(Ordering::SeqCst), 1);
+    assert_ne!(server.ws.connection("shop").unwrap().host, original.host);
+    host.assert_source_free();
+}
+
+#[tokio::test]
+async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
+    let host = Host::new();
+    assert_replacement_is_never_opened(&host, "dashboard", json!({"connection":"shop", "live":true}), |ws| {
+        let report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let directory = ws.connection_reports_dir("shop");
+        // Seed the replacement's report outside the running tool's effect scope.
+        std::thread::spawn(move || culprit_workspace::reports::save(&directory, &report).unwrap()).join().unwrap();
+        assert!(ws.latest_report("shop", None).unwrap().is_some());
+    })
+    .await;
+    let workspace = &host.server.ws;
+    assert_eq!(workspace.agent_access("shop").unwrap(), AgentAccess::Off);
+    workspace.dashboard("shop", None, true).await.unwrap();
+    assert_eq!(host.factory_calls(), 1);
+}
+
 #[tokio::test]
 async fn malformed_arguments_precede_connection_lookup_and_authorization() {
     let host = Host::new();

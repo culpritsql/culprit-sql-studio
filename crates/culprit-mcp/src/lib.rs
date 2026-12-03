@@ -97,6 +97,8 @@ pub struct CulpritMcp {
     #[cfg(test)]
     before_progress_publication: Option<Arc<dyn Fn() + Send + Sync>>,
     #[cfg(test)]
+    after_agent_route_selected: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
     mark_probe: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     #[cfg(test)]
     saved_report_probe: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -116,6 +118,8 @@ impl CulpritMcp {
             after_store_snapshot: None,
             #[cfg(test)]
             before_progress_publication: None,
+            #[cfg(test)]
+            after_agent_route_selected: None,
             #[cfg(test)]
             mark_probe: None,
             #[cfg(test)]

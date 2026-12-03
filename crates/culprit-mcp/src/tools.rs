@@ -805,8 +805,7 @@ impl CulpritMcp {
             "dashboard" => tool_task(move || async move {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                // By name until `dashboard` takes a captured route.
-                let result = self.ws.dashboard(&a.connection, window, a.live.unwrap_or(true)).await;
+                let result = source.dashboard(window, a.live.unwrap_or(true)).await;
                 let mut dashboard = self.authorized_result(&source, &a.connection, result)?;
                 let engine = self.roster().require(&dashboard.engine)?;
                 for tile in &mut dashboard.tiles {
@@ -1224,11 +1223,16 @@ impl CulpritMcp {
     }
 
     fn start_agent_read<'a>(&self, connections: &'a AgentConnections, name: &str) -> Result<AgentRead<'a>> {
-        connections
+        let source = connections
             .read_if(name, |access| self.grant_visible(name, access))
             .ok()
             .flatten()
-            .ok_or_else(|| hidden_connection(name))
+            .ok_or_else(|| hidden_connection(name))?;
+        #[cfg(test)]
+        if let Some(after_selection) = &self.after_agent_route_selected {
+            after_selection();
+        }
+        Ok(source)
     }
 
     fn agent_route_error(&self, error: AgentRouteReadError, requested_name: &str) -> Error {
