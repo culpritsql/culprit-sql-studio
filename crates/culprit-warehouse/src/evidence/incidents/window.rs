@@ -99,14 +99,27 @@ async fn read<'a>(
     budget: EvidenceReadBudget,
     session: EvidenceSession<'a>,
 ) -> Result<WarehouseWindowReport> {
-    read_retaining_session(service, request, budget, session).await.map(|(report, _)| report)
+    select(service, request, budget, session).await?.read(service).await
 }
-pub(in crate::evidence) async fn read_retaining_session<'a>(
+
+pub(in crate::evidence) struct SelectedWindow<'a> {
+    assembly: Assembly<'a>,
+    request: WarehouseWindowQuery,
+    incident_request: IncidentRequest,
+    discovery_complete: bool,
+    next: Option<PublishedResourceCursor>,
+    originals: Vec<WindowOriginal>,
+    published: Vec<WindowPublishedAnalysis>,
+    relationships: Vec<IncidentEvidenceRelationship>,
+    gaps: Vec<WarehouseWindowGap>,
+}
+
+pub(in crate::evidence) async fn select<'a>(
     service: &'a EvidenceService,
     request: &WarehouseWindowQuery,
     budget: EvidenceReadBudget,
     session: EvidenceSession<'a>,
-) -> Result<(WarehouseWindowReport, EvidenceSession<'a>)> {
+) -> Result<SelectedWindow<'a>> {
     let mut assembly = Assembly::new(session, &service.contract);
     // This is a local selected-input ceiling. Every actual read still intersects the original action budget.
     assembly.capture_limit = MAX_COLLECTED_WINDOW_INPUTS;
@@ -128,53 +141,108 @@ pub(in crate::evidence) async fn read_retaining_session<'a>(
         .map(|revision| (revision.row.episode.id.clone(), revision.row.controller_version))
         .collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
-    let incidents = assembly.finish(&incident_request).await?;
-    let (workload, telemetry) = match request.view {
-        WarehouseWindowView::PublishedAnswers => (WindowWorkload::NotRequested, None),
-        WarehouseWindowView::CompatibleWorkload => {
-            let captures = assembly.captures.values().cloned().collect::<Vec<_>>();
-            let window = request.window.clone();
-            let roster = service.roster.clone();
-            let pipeline = service.pipeline.clone();
-            let (analysis, telemetry) = assembly
-                .session
-                .analyze(move |fence| {
-                    let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                    let analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
-                        &captures,
-                        &window,
-                        &pipeline,
-                        &roster,
-                        &|| fence.check(),
-                    )?;
-                    let telemetry = telemetry::project(&captures, &roster, &|| fence.check())?;
-                    Ok((analysis, telemetry))
-                })
-                .await?;
-            (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
-        }
-    };
-    let mut report = WarehouseWindowReport {
+    let relationships = assembly.authenticate_ancestry().await?;
+    if assembly.revisions.len() > culprit_core::MAX_INCIDENT_HISTORY_REVISIONS {
+        return Err(capacity());
+    }
+    check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
+    assembly.session.check()?;
+    Ok(SelectedWindow {
+        assembly,
         request: request.clone(),
+        incident_request,
         discovery_complete,
         next,
         originals,
-        workload,
-        incidents,
-        incident_limitations: vec![],
         published,
+        relationships,
         gaps,
-        archive_work: culprit_synthesis::collected_context::read_metrics(assembly.session.completed_metrics()),
-        qualifications: vec![],
-        telemetry,
-    };
-    report.prepare_for_reader();
-    culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
+    })
+}
+
+impl<'a> SelectedWindow<'a> {
+    pub(in crate::evidence) fn incidents(&self) -> impl Iterator<Item = &DerivedIncident> {
+        self.assembly.incidents.values()
+    }
+
+    pub(in crate::evidence) fn published(&self) -> &[WindowPublishedAnalysis] {
+        &self.published
+    }
+
+    pub(in crate::evidence) fn into_session(self) -> EvidenceSession<'a> {
+        self.assembly.session
+    }
+
+    async fn read(mut self, service: &EvidenceService) -> Result<WarehouseWindowReport> {
+        let captures = self.assembly.captures.values().cloned().collect::<Vec<_>>();
+        let (workload, telemetry) = match self.request.view {
+            WarehouseWindowView::CompatibleWorkload => {
+                let window = self.request.window.clone();
+                let roster = service.roster.clone();
+                let pipeline = service.pipeline.clone();
+                let (analysis, telemetry) = self
+                    .assembly
+                    .session
+                    .analyze(move |fence| {
+                        let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
+                        let analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
+                            &captures,
+                            &window,
+                            &pipeline,
+                            &roster,
+                            &|| fence.check(),
+                        )?;
+                        let telemetry = telemetry::project(&captures, &roster, &|| fence.check())?;
+                        Ok((analysis, telemetry))
+                    })
+                    .await?;
+                (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
+            }
+            WarehouseWindowView::PublishedAnswers => {
+                for metadata in self.assembly.metadata.values() {
+                    service.roster.require(&metadata.source().target.engine())?;
+                }
+                for capture in captures {
+                    service.roster.require(&capture.source().target.engine())?;
+                }
+                (WindowWorkload::NotRequested, None)
+            }
+        };
+        service.roster.admit_value(&self.published)?;
+        for incident in self.assembly.incidents.values() {
+            service.roster.admit_value(incident)?;
+        }
+        for revision in self.assembly.revisions.values() {
+            service.roster.admit_value(&revision.row)?;
+        }
+        let incidents = self.assembly.report(&self.incident_request, self.relationships)?;
+        let mut report = WarehouseWindowReport {
+            request: self.request,
+            discovery_complete: self.discovery_complete,
+            next: self.next,
+            originals: self.originals,
+            workload,
+            incidents,
+            incident_limitations: vec![],
+            published: self.published,
+            gaps: self.gaps,
+            archive_work: culprit_synthesis::collected_context::read_metrics(self.assembly.session.completed_metrics()),
+            qualifications: vec![],
+            telemetry,
+        };
+        report.prepare_for_reader();
+        check_size(&report)?;
+        self.assembly.session.check()?;
+        Ok(report)
+    }
+}
+
+fn check_size(value: &impl serde::Serialize) -> Result<()> {
+    culprit_core::serialization::json_size(value, MAX_DERIVED_OUTPUT_BYTES).map_err(|error| match error {
         JsonSizeError::LimitExceeded => capacity(),
         JsonSizeError::Serialization => invalid(),
     })?;
-    assembly.session.check()?;
-    Ok((report, assembly.session))
+    Ok(())
 }
 
 fn reference(capture: &EvidenceCapture) -> Result<DiagnosticCaptureRef> {

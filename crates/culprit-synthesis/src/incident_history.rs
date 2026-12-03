@@ -19,6 +19,21 @@ pub fn from_original(
     rows: &[(&ExportedRecord, u32)],
     read_complete: bool,
 ) -> Result<IncidentHistoryReport> {
+    let revisions = bind_original(source, original, rows, read_complete)?;
+    let selected = revisions
+        .iter()
+        .map(|(revision, reference)| HistoryRevision { revision, original: Some(reference) })
+        .collect::<Vec<_>>();
+    explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, read_complete)
+}
+
+/// Validate the same original selection as history replay, without preparing its presentation.
+pub fn bind_original<'a>(
+    source: &CollectionDescription,
+    original: &DiagnosticCaptureRef,
+    rows: &[(&'a ExportedRecord, u32)],
+    read_complete: bool,
+) -> Result<Vec<(&'a DiagnosticRevision, DiagnosticEvidenceRef)>> {
     let SourceObservation::Diagnostics(header) = &source.observation else { return Err(locate_error!(invalid())) };
     if !header.is_valid()
         || !original.is_valid()
@@ -31,7 +46,6 @@ pub fn from_original(
     }
     let mut positions = std::collections::BTreeSet::new();
     let mut entries = Vec::new();
-    let mut references = Vec::new();
     for (row, ordinal) in rows {
         let revision = revision(row)?;
         if row.capture != original.capture
@@ -43,15 +57,10 @@ pub fn from_original(
         {
             return Err(locate_error!(invalid()));
         }
-        references.push(DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row, *ordinal)?);
-        entries.push(revision);
+        let reference = DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row, *ordinal)?;
+        entries.push((revision, reference));
     }
-    let selected = entries
-        .iter()
-        .zip(&references)
-        .map(|(revision, original)| HistoryRevision { revision, original: Some(original) })
-        .collect::<Vec<_>>();
-    explain(&selected, IncidentHistoryProvenance::AuthenticatedCapture, read_complete)
+    Ok(entries)
 }
 
 fn invalid() -> culprit_core::Error {

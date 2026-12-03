@@ -81,9 +81,8 @@ async fn read(
         let expected = query.expected_sql_sha256.clone();
         let text_read = text::ArtifactTextRead::new(query)?;
         let before = allowance.payloads;
-        let roster = roster.clone();
         let (rows, next) = session
-            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence, &roster))
+            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence))
             .await?;
         allowance = next;
         for row in rows {
@@ -131,6 +130,39 @@ async fn read(
     }
     culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
     session.check()?;
+    let roster = roster.clone();
+    session.analyze(move |fence| interpret(report, allowance, &roster, fence)).await
+}
+
+fn interpret(
+    mut report: WarehouseArtifactReport,
+    mut allowance: ArtifactAllowance,
+    roster: &Roster,
+    fence: &ReadFence,
+) -> Result<WarehouseArtifactReport> {
+    for record in &mut report.records {
+        fence.check()?;
+        let owner = roster.require(&record.engine)?;
+        for artifact in &mut record.artifacts {
+            let WarehouseArtifactText::Complete { payload: DefinitionPayload::Available { text, .. } } =
+                &artifact.payload
+            else {
+                continue;
+            };
+            if artifact.kind != DefinitionContentKind::Plan {
+                continue;
+            }
+            fence.check()?;
+            let before =
+                culprit_core::serialization::json_size(artifact, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+            (artifact.plan, artifact.limitations) = parsed_plan(text, owner, roster)?;
+            let limit = before.checked_add(allowance.bytes).ok_or_else(capacity)?;
+            let after = culprit_core::serialization::json_size(artifact, limit).map_err(|_| capacity())?;
+            allowance.bytes = limit.checked_sub(after).ok_or_else(capacity)?;
+        }
+    }
+    culprit_core::serialization::json_size(&report, MAX_DERIVED_OUTPUT_BYTES).map_err(|_| capacity())?;
+    fence.check()?;
     Ok(report)
 }
 
@@ -255,12 +287,12 @@ struct ArtifactProjection {
     text_read: text::ArtifactTextRead,
 }
 impl ArtifactProjection {
-    fn run(mut self, fence: &ReadFence, roster: &Roster) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
+    fn run(mut self, fence: &ReadFence) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
         let selections = std::mem::take(&mut self.group.admitted);
         let mut output = Vec::with_capacity(selections.len());
         for (reference, linked_from) in selections {
             fence.check()?;
-            output.push(self.record(reference, linked_from, fence, roster)?);
+            output.push(self.record(reference, linked_from, fence)?);
         }
         Ok((output, self.allowance))
     }
@@ -269,7 +301,6 @@ impl ArtifactProjection {
         reference: DiagnosticEvidenceRef,
         linked_from: Vec<DiagnosticEvidenceRef>,
         fence: &ReadFence,
-        roster: &Roster,
     ) -> Result<RowResult> {
         let owner = self.group.owner(&reference)?;
         let Some(row) = owner.selected(&reference)? else {
@@ -293,11 +324,6 @@ impl ArtifactProjection {
             if self.allowance.payloads >= MAX_WAREHOUSE_ARTIFACT_PAYLOADS {
                 return Err(capacity());
             }
-            let (plan, limitations) = if matches!(payload, WarehouseArtifactText::Complete { .. }) {
-                parsed_plan(field.kind, field.payload, metadata.source().target.engine(), roster)?
-            } else {
-                (None, vec![])
-            };
             let matches_requested_sql = field.kind == DefinitionContentKind::Sql
                 && match field.payload {
                     DefinitionPayload::Available { sha256, .. } => self.expected.as_ref() == Some(sha256),
@@ -309,8 +335,8 @@ impl ArtifactProjection {
                 label: field.kind.label(),
                 payload,
                 matches_requested_sql,
-                plan,
-                limitations,
+                plan: None,
+                limitations: vec![],
             };
             self.allowance.admit(&artifact)?;
             artifacts.push(artifact);
@@ -328,19 +354,7 @@ impl ArtifactProjection {
         }))
     }
 }
-fn parsed_plan(
-    kind: DefinitionContentKind,
-    payload: &DefinitionPayload,
-    engine: Engine,
-    roster: &Roster,
-) -> Result<(Option<Box<Plan>>, Vec<String>)> {
-    if kind != DefinitionContentKind::Plan {
-        return Ok((None, vec![]));
-    }
-    let DefinitionPayload::Available { text, .. } = payload else {
-        return Ok((None, vec![]));
-    };
-    let owner = roster.require(&engine)?;
+fn parsed_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<(Option<Box<Plan>>, Vec<String>)> {
     Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse_retained(text, owner, |_, _| {}) {
         Ok(mut plan) => {
             plan.raw = None;

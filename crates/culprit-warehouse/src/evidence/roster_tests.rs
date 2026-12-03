@@ -87,7 +87,10 @@ async fn archive(engine: Engine, plan_text: Option<&str>) -> (EvidenceService, R
         }
         window_fixture::rebind(&source, &mut records);
     }
-    let fixture = ReadOnlyFixture::capture(source, records).await;
+    service_for(ReadOnlyFixture::capture(source, records).await).await
+}
+
+async fn service_for(fixture: ReadOnlyFixture) -> (EvidenceService, RangeManifest) {
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     let range = culprit_evidence::delivery::recovery::reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
     let publication = fixture.store.publication_rows(&range, usize::MAX).await.unwrap().rows;
@@ -232,6 +235,117 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
                 section.analysis.limitations.iter().any(|limit| limit.reason == CollectedAnalysisLimit::PlanUnavailable)
             }));
         }
+    }
+}
+
+#[tokio::test]
+async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
+    let (mut service, manifest) = archive(Engine::Mssql, Some(SHOWPLAN)).await;
+    let (mut artifact, _, capture) = queries(&service, &manifest).await;
+    let query =
+        capture.records().iter().find(|row| matches!(row.row().record, TelemetryRecord::QueryDefinition(_))).unwrap();
+    artifact.references =
+        vec![culprit_synthesis::collected_resources::references::from_record(&capture, query).unwrap()];
+    artifact.text = WarehouseArtifactTextRead::Inventory { chunk_chars: 8 };
+    let token = CollectionCancellation::default();
+    let budget = EvidenceService::artifact_budget(&artifact);
+    let inventory = service.artifacts(&artifact, budget, &token).await.unwrap();
+    let WarehouseArtifactText::Metadata { next: Some(cursor), .. } = &inventory.records[0].artifacts[0].payload else {
+        panic!("expected SQL cursor");
+    };
+    let chunk = WarehouseArtifactTextRead::Chunk { cursor: cursor.clone() };
+    let mut invalid_cursor = cursor.clone();
+    invalid_cursor.binding = digest(b"mismatched cursor");
+    service.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let expected = service.roster.require(&Engine::Mssql).unwrap_err();
+    for text in [artifact.text.clone(), chunk, WarehouseArtifactTextRead::Complete] {
+        artifact.text = text;
+        let error = service.artifacts(&artifact, budget, &token).await.unwrap_err();
+        assert_eq!(error.message, expected.message);
+        assert_eq!(error.hint, expected.hint);
+    }
+    artifact.text = WarehouseArtifactTextRead::Chunk { cursor: invalid_cursor };
+    let error = service.artifacts(&artifact, budget, &token).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::DestinationChanged)));
+}
+
+#[tokio::test]
+async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record() {
+    use culprit_synthesis::collected_evidence::window_fixture;
+    let (mut source, mut records) = window_fixture::case(6, Some("orders-generation"));
+    let CollectionTarget::Database(database) = &mut source.target else { panic!("expected database target") };
+    database.engine = Engine::Mssql;
+    for row in &mut records {
+        if let TelemetryRecord::PlanDefinition(plan) = row {
+            plan.plan = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+        }
+    }
+    window_fixture::rebind(&source, &mut records);
+    let (mut service, manifest) = service_for(ReadOnlyFixture::capture(source, records).await).await;
+    let (artifact, _, _) = queries(&service, &manifest).await;
+    let token = CollectionCancellation::default();
+    let budget = EvidenceService::artifact_budget(&artifact);
+    let report = service.artifacts(&artifact, budget, &token).await.unwrap();
+    let field = &report.records[0].artifacts[0];
+    assert!(matches!(
+        field.payload,
+        WarehouseArtifactText::Complete {
+            payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }
+        }
+    ));
+    assert!(field.plan.is_none());
+    assert!(field.limitations.is_empty());
+    service.roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let expected = service.roster.require(&Engine::Mssql).unwrap_err();
+    let refusal = service.artifacts(&artifact, budget, &token).await.unwrap_err();
+    assert_eq!(refusal.message, expected.message);
+    assert_eq!(refusal.hint, expected.hint);
+}
+
+#[tokio::test]
+async fn published_only_window_admits_the_authenticated_analysis_owner() {
+    let (source, records) = culprit_evidence::analytical::test_support::derived_diagnosis_evidence_cases().remove(0);
+    let engine = source.target.engine();
+    let (mut service, _) = service_for(ReadOnlyFixture::capture(source, records).await).await;
+    let token = CollectionCancellation::default();
+    let budget = EvidenceReadBudget::default();
+    let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
+    let query = WarehouseWindowQuery {
+        resource: material.resources[0].selector.clone(),
+        window: PublishedResourceWindow { from: "2020-01-01T00:00:00Z".into(), until: "2020-01-02T00:00:00Z".into() },
+        as_of: "2030-01-01T00:00:00Z".into(),
+        view: WarehouseWindowView::PublishedAnswers,
+        page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+        after: None,
+    };
+    let report = service.window(&query, budget, &token).await.unwrap();
+    assert!(!report.published[0].findings.is_empty());
+    assert!(matches!(report.workload, WindowWorkload::NotRequested));
+    service.roster = Arc::new(Roster::new([]).unwrap());
+    let expected = service.roster.require(&engine).unwrap_err();
+    let error = service.window(&query, budget, &token).await.unwrap_err();
+    assert_eq!(error.message, expected.message);
+    assert_eq!(error.hint, expected.hint);
+}
+
+#[tokio::test]
+async fn missing_positive_detail_is_refused_before_compatible_workload_admission() {
+    let (mut service, _) = archive(Engine::Mssql, Some(MALFORMED_SHOWPLAN)).await;
+    let token = CollectionCancellation::default();
+    let budget = EvidenceReadBudget { recovery_payloads: Some(Default::default()), ..Default::default() };
+    let material = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
+    let request = NamedWindowQuery {
+        resource_name: &material.resources[0].database_name,
+        window: &culprit_synthesis::collected_evidence::window_fixture::window(6, 7),
+        as_of: "2030-01-01T00:00:00Z",
+        view: WarehouseWindowView::CompatibleWorkload,
+        page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+        after: None,
+    };
+    for roster in [builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+        service.roster = Arc::new(roster);
+        let error = service.window_artifact_named(&request, 1, budget, &token).await.unwrap_err();
+        assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
 }
 

@@ -208,6 +208,11 @@ impl<'a> Assembly<'a> {
         Ok(())
     }
     async fn finish(&mut self, request: &IncidentRequest) -> Result<IncidentReadReport> {
+        let relationships = self.authenticate_ancestry().await?;
+        self.report(request, relationships)
+    }
+
+    async fn authenticate_ancestry(&mut self) -> Result<Vec<IncidentEvidenceRelationship>> {
         let mut ancestry = Ancestry::default();
         for revision in self.revisions.values() {
             ancestry.observe(&revision.row, &revision.reference)?;
@@ -217,6 +222,14 @@ impl<'a> Assembly<'a> {
         }
         let relationships = self.authenticate(ancestry).await?;
         self.predecessor_gaps();
+        Ok(relationships)
+    }
+
+    fn report(
+        &mut self,
+        request: &IncidentRequest,
+        relationships: Vec<IncidentEvidenceRelationship>,
+    ) -> Result<IncidentReadReport> {
         let selected = self
             .revisions
             .values()
@@ -377,24 +390,17 @@ impl<'a> Assembly<'a> {
             });
             return Ok(None);
         };
-        let TelemetryRecord::Operational(observation) = &row.row().record else {
-            return Err(invalid());
-        };
-        let culprit_core::ObservationBody::DiagnosticRevision(revision) = &observation.body else {
-            return Err(invalid());
-        };
         let source = selected.source(&original)?.ok_or_else(invalid)?;
         // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
         // it does not fabricate a complete diagnostic capture from one authenticated revision.
-        let canonical = culprit_synthesis::incident_history::from_original(
+        let canonical = culprit_synthesis::incident_history::bind_original(
             source,
             &original.capture_ref(),
             &[(row.row(), original.row_ordinal)],
             false,
         )?;
-        let entry =
-            canonical.entries.iter().find(|entry| entry.original.as_ref() == Some(&original)).ok_or_else(invalid)?;
-        if !same_revision(entry, &incident.entry) {
+        let [(revision, reference)] = canonical.as_slice() else { return Err(invalid()) };
+        if reference != &original || !same_revision(revision, reference, &incident.entry)? {
             return Err(invalid());
         }
         for input in &description.inputs {
@@ -437,22 +443,27 @@ impl<'a> Assembly<'a> {
         }
     }
 }
-fn same_revision(left: &IncidentHistoryEntry, right: &IncidentHistoryEntry) -> bool {
-    left.controller_version == right.controller_version
-        && left.revision_id == right.revision_id
-        && left.episode_id == right.episode_id
-        && left.target_id == right.target_id
-        && left.target_scope == right.target_scope
-        && left.scope_id == right.scope_id
-        && left.revision == right.revision
-        && left.previous_revision == right.previous_revision
-        && left.lifecycle == right.lifecycle
-        && left.analysis == right.analysis
-        && left.issue == right.issue
-        && left.first_seen_at == right.first_seen_at
-        && left.last_seen_at == right.last_seen_at
-        && left.recorded_at == right.recorded_at
-        && left.original == right.original
+fn same_revision(
+    revision: &DiagnosticRevision,
+    reference: &DiagnosticEvidenceRef,
+    entry: &IncidentHistoryEntry,
+) -> Result<bool> {
+    let episode = &revision.episode;
+    Ok(revision.controller_version == entry.controller_version
+        && revision.id == entry.revision_id
+        && episode.id == entry.episode_id
+        && episode.scope.target.telemetry_id()? == entry.target_id
+        && episode.scope.target.measurement_scope() == entry.target_scope
+        && episode.scope.key()? == entry.scope_id
+        && episode.revision == entry.revision
+        && revision.previous_revision == entry.previous_revision
+        && episode.lifecycle == entry.lifecycle
+        && episode.analysis == entry.analysis
+        && episode.issue == entry.issue
+        && episode.first_seen_at == entry.first_seen_at
+        && episode.last_seen_at == entry.last_seen_at
+        && revision.analyzed_at == entry.recorded_at
+        && entry.original.as_ref() == Some(reference))
 }
 fn invalid() -> Error {
     DeliveryProblem::Integrity.error()

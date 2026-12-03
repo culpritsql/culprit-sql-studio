@@ -28,8 +28,15 @@ impl WindowArtifactChoice<'_> {
     }
 }
 pub fn window_artifact_choices(report: &WarehouseWindowReport) -> Vec<WindowArtifactChoice<'_>> {
+    artifact_choices(report.incidents.incidents.iter(), &report.published)
+}
+
+fn artifact_choices<'a>(
+    incidents: impl Iterator<Item = &'a DerivedIncident>,
+    published: &'a [WindowPublishedAnalysis],
+) -> Vec<WindowArtifactChoice<'a>> {
     let mut choices = vec![];
-    for incident in &report.incidents.incidents {
+    for incident in incidents {
         for query in
             incident.affected_queries.iter().chain(&incident.culprit_queries).chain(&incident.candidate_queries)
         {
@@ -42,7 +49,7 @@ pub fn window_artifact_choices(report: &WarehouseWindowReport) -> Vec<WindowArti
             }
         }
     }
-    for analysis in &report.published {
+    for analysis in published {
         for row in &analysis.findings {
             let finding = &row.finding;
             if let Some(query) = &finding.query {
@@ -92,13 +99,11 @@ impl EvidenceService {
         }
         let mut session = self.session(budget, token)?;
         let query = super::super::incidents::window::resolve_named(&mut session, request).await?;
-        let (report, mut session) =
-            Box::pin(super::super::incidents::window::read_retaining_session(self, &query, budget, session)).await?;
-        let choices = window_artifact_choices(&report);
+        let window = Box::pin(super::super::incidents::window::select(self, &query, budget, session)).await?;
+        let choices = artifact_choices(window.incidents(), window.published());
         let selected =
             choices.get(detail - 1).ok_or_else(|| DeliveryProblem::InvalidContract.error())?.query(&query.resource)?;
-        drop(choices);
-        drop(report);
+        let mut session = window.into_session();
         Box::pin(super::read(&mut session, &selected, &self.roster)).await
     }
 }
