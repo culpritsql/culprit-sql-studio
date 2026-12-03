@@ -5,19 +5,19 @@ use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{ScanSpan, key, t};
 
-pub fn chatty_query_info() -> CheckInfo {
+pub fn chatty_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "chatty-query".into(),
         title: t!("check.chatty_query.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.chatty_query),
+        engines: engines.where_supported(|s| s.chatty_query),
         requires: vec![],
         description: t!("check.chatty_query.info.description"),
     }
 }
 
 check!(
-    ChattyQueryCheck: chatty_query_info,
+    ChattyQueryCheck: chatty_query_info, select = roster,
     decide = chatty_queries,
     render = chatty_query_finding,
     case<'s> = ChattyQuery<'s>,

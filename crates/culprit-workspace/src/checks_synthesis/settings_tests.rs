@@ -101,7 +101,7 @@ impl culprit_checks::pipeline::Prepare for SettingsWitness {
     fn name(&self) -> &str {
         "native settings pipeline witness"
     }
-    fn prepare(&self, snapshot: &mut Snapshot) {
+    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
         assert!(snapshot.workload.is_none());
         assert!(snapshot.tables.is_empty() && snapshot.indexes.is_empty());
         assert!(snapshot.server.capabilities.is_empty());

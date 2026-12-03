@@ -1,7 +1,7 @@
 //! Source-free plan/diff export rendering. The caller supplies the clock; renderers perform no I/O or analysis.
 pub mod html;
 pub mod markdown;
-mod shares;
+pub(crate) mod shares;
 pub mod svg;
 use crate::PlanDiff;
 use crate::redact_plan;

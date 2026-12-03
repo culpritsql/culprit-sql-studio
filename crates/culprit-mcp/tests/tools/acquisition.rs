@@ -32,7 +32,11 @@ impl Provider for ObservedReplay {
         }
         self.inner.snapshot(name, options).await
     }
-    async fn recorded_changes(&self, _: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         if let Some(path) = self.fail_finalization.lock().unwrap().take() {
             std::fs::create_dir(path).unwrap();
         }

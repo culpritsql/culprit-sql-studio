@@ -16,7 +16,7 @@ impl Prepare for CatalogRemoved {
     fn version(&self) -> Option<&str> {
         Some("2")
     }
-    fn prepare(&self, snapshot: &mut Snapshot) {
+    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
         snapshot.tables.clear();
     }
 }
@@ -34,7 +34,7 @@ struct Extra {
     version: Option<&'static str>,
 }
 impl Check for Extra {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         let mut info = crate::all()[0].info();
         info.id = self.id.clone();
         info
@@ -42,7 +42,7 @@ impl Check for Extra {
     fn version(&self) -> Option<&str> {
         self.version
     }
-    fn run(&self, _snapshot: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         Vec::new()
     }
 }

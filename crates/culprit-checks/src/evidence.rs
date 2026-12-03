@@ -193,17 +193,23 @@ fn storage_evidence(snapshot: &Snapshot, files: &[culprit_core::FileIo]) -> Chec
 }
 
 pub fn index_catalog(s: &Snapshot) -> Option<String> {
-    catalog_of(s, |_| true)
+    catalog_of(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine), |_| true)
 }
 
 /// [`index_catalog`] for what one table's indexes can serve: a YugabyteDB index elsewhere without sharding metadata
 /// says nothing about this table's, while a failed source still does.
 pub fn index_catalog_for_table(s: &Snapshot, schema: &str, table: &str) -> Option<String> {
-    catalog_of(s, |i| i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table))
+    catalog_of(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine), |i| {
+        i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table)
+    })
 }
 
-fn catalog_of(s: &Snapshot, judged: impl Fn(&culprit_core::IndexStat) -> bool) -> Option<String> {
-    if s.server.engine.spec().requires_docdb_sharding_for_index_catalog() {
+fn catalog_of(
+    s: &Snapshot,
+    engine: culprit_core::EngineAccess,
+    judged: impl Fn(&culprit_core::IndexStat) -> bool,
+) -> Option<String> {
+    if engine.profile().requires_docdb_sharding_for_index_catalog() {
         if let Some(reason) = source_failed(s, &[source_id::TABLE_STORAGE]) {
             return Some(reason);
         }
@@ -218,12 +224,20 @@ fn catalog_of(s: &Snapshot, judged: impl Fn(&culprit_core::IndexStat) -> bool) -
 }
 
 pub fn assess(requirements: &[Requirement<'_>], s: &Snapshot) -> CheckEvidence {
+    assess_in(requirements, s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
+}
+
+pub(crate) fn assess_in(
+    requirements: &[Requirement<'_>],
+    s: &Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> CheckEvidence {
     if requirements.is_empty() {
         return CheckEvidence::Insufficient(t!("evidence.undeclared"));
     }
     let mut result = CheckEvidence::Available;
     for requirement in requirements {
-        match requirement.assess(s) {
+        match requirement.assess(s, engine) {
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
             evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Available) => {
@@ -249,7 +263,7 @@ pub fn assess(requirements: &[Requirement<'_>], s: &Snapshot) -> CheckEvidence {
 }
 
 impl Requirement<'_> {
-    fn assess(&self, s: &Snapshot) -> CheckEvidence {
+    fn assess(&self, s: &Snapshot, engine: culprit_core::EngineAccess) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: String| Insufficient(why);
         match self {
@@ -288,7 +302,7 @@ impl Requirement<'_> {
                 },
                 None => insufficient(t!("evidence.source_outcome_missing")),
             },
-            Self::IndexCatalog => index_catalog(s)
+            Self::IndexCatalog => catalog_of(s, engine, |_| true)
                 .map(|reason| Unavailable(t!("evidence.schema_incomplete", reason = reason)))
                 .unwrap_or(Available),
             Self::ForeignKeys if s.foreign_keys.is_empty() => {

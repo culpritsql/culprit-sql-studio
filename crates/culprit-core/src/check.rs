@@ -1,5 +1,5 @@
 use crate::finding::{CheckInfo, Finding};
-use crate::model::Snapshot;
+use crate::{Engine, EngineAccess, Roster, engines::CheckSupport, model::Snapshot};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,18 +41,50 @@ pub struct CheckAssessment {
     pub assessed_queries: Vec<String>,
 }
 
+/// The check catalog requested by the caller. Legacy metadata callers explicitly retain the saved engine list.
+#[derive(Clone, Copy)]
+pub enum CheckEngines<'a> {
+    Saved,
+    Admitted(&'a Roster),
+}
+
+impl CheckEngines<'_> {
+    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
+        match self {
+            Self::Saved => Engine::engines_where(predicate),
+            Self::Admitted(roster) => roster.engines_where(predicate),
+        }
+    }
+
+    pub fn restrict(self, mut info: CheckInfo) -> CheckInfo {
+        if let Self::Admitted(roster) = self {
+            info.engines.retain(|id| roster.resolve(id).is_ok());
+        }
+        info
+    }
+}
+
 /// A check is a pure function from a snapshot to findings. It never touches a live connection. Every built-in check is a
 /// [`Diagnosis`], which is a `Check`; an embedder can implement either.
 pub trait Check: Send + Sync {
-    fn info(&self) -> CheckInfo;
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding>;
+    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> Vec<Finding>;
+    fn info(&self) -> CheckInfo {
+        self.info_in(CheckEngines::Saved)
+    }
+    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
+    }
     /// The extension's version, when its author records one. It never inherits Culprit's own package version.
     fn version(&self) -> Option<&str> {
         None
     }
     /// Embedders can declare positive evidence too. Existing plugins still run, without claiming a negative result.
-    fn evidence(&self, _snapshot: &Snapshot) -> CheckEvidence {
+    fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
+    }
+    fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
+        self.evidence_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
     }
 }
 
@@ -65,9 +97,15 @@ pub trait Check: Send + Sync {
 pub trait Diagnosis: Send + Sync {
     /// What the check concludes about one subject. It may borrow from the snapshot it was decided on.
     type Case<'s>;
-    fn info(&self) -> CheckInfo;
+    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
+    fn info(&self) -> CheckInfo {
+        self.info_in(CheckEngines::Saved)
+    }
     /// The cases the snapshot establishes, in the order their findings are listed.
-    fn decide<'s>(&self, snapshot: &'s Snapshot) -> Vec<Self::Case<'s>>;
+    fn decide_in<'s>(&self, snapshot: &'s Snapshot, engine: EngineAccess) -> Vec<Self::Case<'s>>;
+    fn decide<'s>(&self, snapshot: &'s Snapshot) -> Vec<Self::Case<'s>> {
+        self.decide_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
+    }
     /// One case, worded as a finding.
     fn render<'s>(&self, snapshot: &'s Snapshot, case: Self::Case<'s>) -> Finding;
     /// See [`Check::version`].
@@ -75,22 +113,22 @@ pub trait Diagnosis: Send + Sync {
         None
     }
     /// See [`Check::evidence`].
-    fn evidence(&self, _snapshot: &Snapshot) -> CheckEvidence {
+    fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
     }
 }
 
 impl<D: Diagnosis> Check for D {
-    fn info(&self) -> CheckInfo {
-        Diagnosis::info(self)
+    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
+        Diagnosis::info_in(self, engines)
     }
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
-        self.decide(snapshot).into_iter().map(|case| self.render(snapshot, case)).collect()
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> Vec<Finding> {
+        self.decide_in(snapshot, engine).into_iter().map(|case| self.render(snapshot, case)).collect()
     }
     fn version(&self) -> Option<&str> {
         Diagnosis::version(self)
     }
-    fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
-        Diagnosis::evidence(self, snapshot)
+    fn evidence_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> CheckEvidence {
+        Diagnosis::evidence_in(self, snapshot, engine)
     }
 }

@@ -34,7 +34,7 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 struct MaintenanceExtension(Finding);
 
 impl Check for MaintenanceExtension {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: self.0.check.clone(),
             title: self.0.title.clone(),
@@ -45,7 +45,7 @@ impl Check for MaintenanceExtension {
         }
     }
 
-    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         vec![self.0.clone()]
     }
 }

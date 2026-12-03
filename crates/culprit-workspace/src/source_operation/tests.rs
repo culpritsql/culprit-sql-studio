@@ -76,7 +76,11 @@ impl Provider for FixtureProvider {
         self.0.uncertain.store(self.0.poison_snapshot.load(Ordering::Acquire), Ordering::Release);
         Ok(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap())
     }
-    async fn recorded_changes(&self, _: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.enrichments.fetch_add(1, Ordering::Relaxed);
         if self.0.poison_enrichment.load(Ordering::Acquire) {
             self.0.uncertain.store(true, Ordering::Release);
@@ -418,7 +422,7 @@ struct BlockingAnalysis {
     wake: std::sync::Condvar,
 }
 impl culprit_core::Check for BlockingAnalysis {
-    fn info(&self) -> culprit_core::CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
             id: "test.offline-analysis".into(),
             title: "offline fixture".into(),
@@ -428,7 +432,7 @@ impl culprit_core::Check for BlockingAnalysis {
             requires: vec![],
         }
     }
-    fn run(&self, _: &Snapshot) -> Vec<culprit_core::Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
         self.entered.notify_one();
         let release = self.released.lock().unwrap();
         let _ =

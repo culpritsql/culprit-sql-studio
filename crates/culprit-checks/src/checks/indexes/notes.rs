@@ -7,10 +7,14 @@ use culprit_core::{ForeignKeyIndex, IndexNote, IndexState, t};
 use super::*;
 
 /// The notes for every index the scan read, in catalog order.
-pub(crate) fn index_notes(snapshot: &Snapshot, findings: &[Finding]) -> Vec<IndexNote> {
-    let unused = unused_indexes(snapshot);
-    let covered = redundant_indexes(snapshot);
-    let since = since_phrase(snapshot);
+pub(crate) fn index_notes(
+    snapshot: &Snapshot,
+    findings: &[Finding],
+    engine: culprit_core::EngineAccess,
+) -> Vec<IndexNote> {
+    let unused = super::unused_index::unused_indexes_in(snapshot, engine);
+    let covered = redundant_indexes_in(snapshot, engine);
+    let since = crate::support::since_phrase_in(snapshot, engine);
     let finding_id = |id: String| findings.iter().any(|f| f.id == id).then_some(id);
     let mut out = Vec::new();
     for i in &snapshot.indexes {
@@ -127,11 +131,11 @@ fn unread(
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.
-pub(crate) fn index_counting(snapshot: &Snapshot) -> String {
+pub(crate) fn index_counting(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> String {
     if snapshot.indexes.iter().all(|i| i.reads.is_none() && i.writes.is_none()) {
         return String::new();
     }
-    since_phrase(snapshot)
+    crate::support::since_phrase_in(snapshot, engine)
 }
 
 /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it; unknown where the
@@ -245,8 +249,13 @@ mod tests {
         small.size_bytes = Some(16.0 * 1024.0);
         s.indexes = vec![young, unique, pk, small];
         let notes = notes_for(&s);
-        let text =
-            |name: &str| index_notes(&s, &[]).into_iter().find(|n| n.index == name).map(|n| n.text).unwrap_or_default();
+        let text = |name: &str| {
+            index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
+                .into_iter()
+                .find(|n| n.index == name)
+                .map(|n| n.text)
+                .unwrap_or_default()
+        };
         assert!(text("ix_new").contains("too soon to call it unused"), "{notes:?}");
         assert!(text("ux_orders_number").ends_with("it still enforces uniqueness"));
         assert_eq!(text("pk_orders"), "");
@@ -290,7 +299,11 @@ mod tests {
         ));
 
         s.server.engine = Engine::Mysql;
-        assert!(index_notes(&s, &[])[0].text.ends_with("fk_orders_customer: InnoDB requires it"));
+        assert!(
+            index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine))[0]
+                .text
+                .ends_with("fk_orders_customer: InnoDB requires it")
+        );
     }
 
     #[test]
@@ -344,7 +357,7 @@ mod tests {
         };
         let mut out = Vec::new();
         let mut say = |label: &str, s: &Snapshot| {
-            for n in index_notes(s, &[]) {
+            for n in index_notes(s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine)) {
                 out.push(format!("{label} {} {:?}: {}", n.index, n.tone, n.text));
             }
         };
@@ -449,7 +462,7 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             delete_rule: None,
         }];
         s.indexes = vec![index("ix_orders_status", &["status"])];
-        let notes = index_notes(&s, &[]);
+        let notes = index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine));
         assert_eq!(notes[0].tone, Severity::Low);
         assert!(
             notes[0].text.starts_with("No reads recorded over a period the counters don't establish"),

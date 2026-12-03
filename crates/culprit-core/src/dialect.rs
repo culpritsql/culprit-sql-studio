@@ -25,4 +25,4 @@ pub(crate) use identifiers::identifier_token_end_for_grammar;
 pub(crate) use maintenance_kind::MaintenanceKind;
 pub use snapshot_ddl::{TableDdl, TableDdlItem};
 #[cfg(feature = "telemetry")]
-pub use snapshot_ddl::{snapshot_table_ddls, table_ddl};
+pub use snapshot_ddl::{snapshot_table_ddls, snapshot_table_ddls_for, table_ddl};

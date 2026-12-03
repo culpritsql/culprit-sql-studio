@@ -125,7 +125,7 @@ impl<'a> Connections<'a> {
             return Err(CollectionStop::InvalidPage.error());
         }
         if let Some(name) = route.saved_connection() {
-            self.connection(name)?;
+            self.store.get(name)?;
         }
         observation.require_open()?;
         observation.bind_route(route.clone());

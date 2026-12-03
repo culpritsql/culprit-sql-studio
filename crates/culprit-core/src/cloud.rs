@@ -15,6 +15,14 @@ use ts_rs::TS;
 mod provider;
 pub use provider::CloudProvider;
 
+/// Azure resource family selection for an admitted connection.
+#[derive(Clone, Copy, Debug)]
+pub enum AzureDatabaseKind {
+    Sql,
+    PostgresFlexible,
+    MysqlFlexible,
+}
+
 #[cfg(feature = "telemetry")]
 mod telemetry_cloud {
     use super::*;

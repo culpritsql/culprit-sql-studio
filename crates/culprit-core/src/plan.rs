@@ -571,7 +571,11 @@ impl Plan {
     /// theirs: SQL Server and PostgreSQL cost every step, so a step whose own cost works out at nothing there (a Stream
     /// Aggregate whose subtree cost rounds to its input's, a Memoize) costs too little to matter, not nothing.
     pub fn uncosted_steps(&self) -> Vec<&PlanNode> {
-        if !self.weighed() || !self.engine.spec().has_uncosted_plan_sort_and_temp_steps() {
+        self.uncosted_steps_for(|| self.engine.spec().has_uncosted_plan_sort_and_temp_steps())
+    }
+
+    pub fn uncosted_steps_for(&self, engine_has_uncosted_steps: impl FnOnce() -> bool) -> Vec<&PlanNode> {
+        if !self.weighed() || !engine_has_uncosted_steps() {
             return Vec::new();
         }
         let temporary = |n: &PlanNode| {
@@ -684,21 +688,30 @@ fn plan_elapsed_ms(plan: &Plan) -> Option<f64> {
 
 /// Estimated cost of reading ~10,000 rows (`MANY_ROWS`) in each engine's native units, or `None` when uncalibrated.
 pub fn estimated_work_threshold(plan: &Plan) -> Option<f64> {
-    let facts = plan.facts();
-    plan.engine.spec().plan_work_threshold(crate::engines::PlanCostInput {
-        flavor: facts.flavor.as_deref(),
-        server_version: facts.server_version.as_deref(),
-        has_row_cost_basis: facts.cost_basis.is_some(),
-    })
+    plan.engine.spec().plan_work_threshold(plan.cost_input())
+}
+
+impl Plan {
+    pub fn cost_input(&self) -> crate::engines::PlanCostInput<'_> {
+        let facts = self.facts();
+        crate::engines::PlanCostInput {
+            flavor: facts.flavor.as_deref(),
+            server_version: facts.server_version.as_deref(),
+            has_row_cost_basis: facts.cost_basis.is_some(),
+        }
+    }
 }
 
 /// Whether the plan does real work: a measured run of at least [`MATERIAL_MS`], or, unmeasured, an estimated cost of at
 /// least [`estimated_work_threshold`].
 pub fn does_real_work(plan: &Plan) -> bool {
+    does_real_work_for(plan, || estimated_work_threshold(plan))
+}
+
+pub fn does_real_work_for(plan: &Plan, threshold: impl FnOnce() -> Option<f64>) -> bool {
     match plan_elapsed_ms(plan) {
         Some(ms) => ms >= MATERIAL_MS,
-        None => estimated_work_threshold(plan)
-            .is_some_and(|threshold| plan.total_cost.max(plan.root.subtree_cost) >= threshold),
+        None => threshold().is_some_and(|threshold| plan.total_cost.max(plan.root.subtree_cost) >= threshold),
     }
 }
 

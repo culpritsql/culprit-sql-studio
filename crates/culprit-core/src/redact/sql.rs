@@ -3,14 +3,16 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
-use crate::dialect::{HashLineComment, LineCommentEnd, LineCommentKind};
-use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, block_comment_end,
     scanner::{
         RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spans,
         skip_quoted_closed_bytes, skip_quoted_smart_bytes,
     },
+};
+use crate::{
+    dialect::{GrammarProfile, HashLineComment, LineCommentEnd, LineCommentKind},
+    model::Engine,
 };
 
 /// Query hints whose number tunes the plan (`OPTION (MAXDOP 1)`, `FAST 10`), not data: what a plan's reading of the
@@ -38,20 +40,25 @@ pub(super) const SIZED_TYPES: &[&str] = &[
     "interval",
 ];
 
-fn double_quote_for(engine: Engine, ansi_quotes: bool) -> DoubleQuote {
-    let grammar = engine.grammar();
+fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote {
     if grammar.ansi_quotes_sql_mode && ansi_quotes { DoubleQuote::Identifier } else { grammar.default_double_quote }
 }
 
 /// Replace literal values in SQL text (a statement or a plan predicate) with placeholders.
 /// Without session `sql_mode` context, MySQL defaults to treating `"..."` as a string literal (fail-closed privacy).
 pub fn redact_sql(text: &str, engine: Engine) -> String {
-    redact(text, engine, true, double_quote_for(engine, false))
+    redact_sql_with_grammar(text, engine.grammar())
+}
+
+/// Redact an accounted statement using the grammar supplied by the operation.
+pub(crate) fn redact_sql_with_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    redact(text, grammar, true, double_quote_for(grammar, false))
 }
 
 /// Replace literal values in SQL text when the caller knows whether `ANSI_QUOTES` is active on MySQL.
 pub fn redact_sql_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    redact(text, engine, true, double_quote_for(engine, ansi_quotes))
+    let grammar = engine.grammar();
+    redact(text, grammar, true, double_quote_for(grammar, ansi_quotes))
 }
 
 /// Prose that quotes SQL in `code spans` (a finding's summary, caveats, notes): the values inside the spans become
@@ -62,15 +69,16 @@ pub fn redact_prose(text: &str, engine: Engine) -> String {
 }
 
 pub fn redact_prose_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    let dq = double_quote_for(engine, ansi_quotes);
+    let grammar = engine.grammar();
+    let dq = double_quote_for(grammar, ansi_quotes);
     // Values first, wherever they are: a value can hold a backtick, which would end its code span early and leave the
     // values after it looking like prose.
-    mask_prose_values(text, engine, dq)
+    mask_prose_values(text, grammar, dq)
         .split('`')
         .enumerate()
         .map(
             |(i, part)| {
-                if i % 2 == 1 { collapse_parameters(redact(part, engine, true, dq)) } else { part.to_string() }
+                if i % 2 == 1 { collapse_parameters(redact(part, grammar, true, dq)) } else { part.to_string() }
             },
         )
         .collect::<Vec<_>>()
@@ -80,9 +88,8 @@ pub fn redact_prose_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> St
 /// String literals and GUIDs anywhere in prose become placeholders. A quote right after a letter or digit is an
 /// apostrophe (isn't, the plan's), unless that letter stands alone as a string prefix (`N'…'`, `E'…'`, `X'…'`,
 /// `B'…'`). A literal that never closes hides the rest of the text: better a sentence lost than a value leaked.
-fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> String {
+fn mask_prose_values(text: &str, grammar: &GrammarProfile, double_quote: DoubleQuote) -> String {
     let bytes = text.as_bytes();
-    let grammar = engine.grammar();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
     let mut in_code_span = false;
@@ -147,13 +154,12 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             continue;
         }
         if in_code_span && double_quote == DoubleQuote::Identifier && ch == '"' {
-            let (end, _) =
-                skip_quoted_closed_bytes(text, i, b'"', engine.grammar().double_quoted_identifier_backslash_escapes);
+            let (end, _) = skip_quoted_closed_bytes(text, i, b'"', grammar.double_quoted_identifier_backslash_escapes);
             out.push_str(&text[i..end]);
             i = end;
             continue;
         }
-        if in_code_span && engine.grammar().accept_bracket_identifiers && ch == '[' {
+        if in_code_span && grammar.accept_bracket_identifiers && ch == '[' {
             let (end, _) = skip_quoted_closed_bytes(text, i, b']', false);
             out.push_str(&text[i..end]);
             i = end;
@@ -164,7 +170,7 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             let prefix = prev.is_some_and(|p| matches!(p.to_ascii_uppercase(), 'N' | 'E' | 'X' | 'B')) && !word(prev2);
             if !word(prev) || prefix {
                 let is_e_quote = prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E')) && prefix;
-                let backslashes = engine.grammar().default_string_backslash_escapes || is_e_quote;
+                let backslashes = grammar.default_string_backslash_escapes || is_e_quote;
                 let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'\'', backslashes, is_e_quote, true);
                 out.push_str("'?'");
                 if !closed {
@@ -219,7 +225,8 @@ fn collapse_parameters(span: String) -> String {
 
 /// Strings only: for text where bare numbers are measurements (costs, row counts), not data.
 pub fn redact_strings(text: &str, engine: Engine) -> String {
-    redact(text, engine, false, double_quote_for(engine, false))
+    let grammar = engine.grammar();
+    redact(text, grammar, false, double_quote_for(grammar, false))
 }
 
 fn mask_line_comment(out: &mut String, kind: LineCommentKind, raw: &str) {
@@ -243,8 +250,7 @@ fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool) {
     }
 }
 
-fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) -> String {
-    let grammar = engine.grammar();
+fn redact(text: &str, grammar: &GrammarProfile, numbers: bool, double_quote: DoubleQuote) -> String {
     let mut out = String::with_capacity(text.len());
     // For each open parenthesis: whether it belongs to a sized type, so numbers in it are sizes.
     let mut parens: Vec<bool> = Vec::new();

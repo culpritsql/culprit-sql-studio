@@ -865,6 +865,18 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"heap_table\.rs:2.*unrecognized production check registration"):
                     BOUNDARIES.verify_ceilings(self.root)
 
+    def test_roster_check_metadata_preserves_foreign_check_id_detection(self):
+        owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
+        self.write(owner, '''
+            fn heap_table_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+                CheckInfo { id: "heap-table".into() }
+            }
+            check!(HeapTableCheck: heap_table_info, select = roster, decide = d);
+        ''')
+        self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
+        with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
+            BOUNDARIES.verify_ceilings(self.root)
+
     def test_round2_typescript_division_and_regex_keep_executable_code(self):
         branch = "engine === 'postgres'"
         for expression in (
@@ -2292,6 +2304,28 @@ class SecretBoundaryTests(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_saved_engine_access_is_only_constructed_at_legacy_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            crate = root / "crates/culprit-checks"
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-checks"\n')
+            (crate / "src/lib.rs").write_text("mod summary;")
+            source = crate / "src/summary.rs"
+            legacy = "fn summarize() { EngineAccess::for_legacy_entry(id); }\n"
+            source.write_text(legacy + "#[cfg(test)] mod tests { fn fixture() { EngineAccess::for_legacy_entry(id); } }")
+            BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
+            for appended in (
+                "fn summarize_admitted() { EngineAccess::for_legacy_entry(id); }",
+                "use EngineAccess::for_legacy_entry as saved;",
+            ):
+                source.write_text(legacy + appended)
+                with self.subTest(appended=appended), self.assertRaisesRegex(RuntimeError, r"summary\.rs:2.*legacy entries"):
+                    BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
+            source.write_text("fn summarize() { let downgrade = EngineAccess::for_legacy_entry; }")
+            with self.assertRaisesRegex(RuntimeError, r"summary\.rs:1.*legacy entries"):
+                BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
+
     def test_explicit_error_locators_are_unique_across_production_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

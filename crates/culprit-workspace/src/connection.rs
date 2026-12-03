@@ -302,9 +302,20 @@ impl Connections<'_> {
 
     /// The log a file database's application writes beside it, found and saved on the connection when it has none and
     /// the person didn't remove one ([`query_log::discover`]).
-    pub(crate) fn discover_query_log(&self, name: &str) -> Option<std::path::PathBuf> {
+    pub(crate) fn discover_query_log(
+        &self,
+        name: &str,
+        engine: culprit_core::ResolvedEngine,
+    ) -> Option<std::path::PathBuf> {
         let stored = self.store.get(name).ok()?;
-        if stored.engine.has_server() || stored.query_log.is_some() || stored.no_query_log {
+        if stored.engine != engine.id() || engine.spec().abilities().sessions {
+            return None;
+        }
+        self.discover_query_log_for_file(name, &stored)
+    }
+
+    fn discover_query_log_for_file(&self, name: &str, stored: &StoredConnection) -> Option<std::path::PathBuf> {
+        if stored.query_log.is_some() || stored.no_query_log {
             return None;
         }
         let found = query_log::discover(&culprit_core::expand_home(stored.database.as_deref()?))?;
@@ -430,7 +441,11 @@ impl Connections<'_> {
         self.retire_legacy_alias_reports(&new.name)
             .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         self.evict_cached_provider(&new.name);
-        self.discover_query_log(&new.name);
+        if let Ok(stored) = self.store.get(&new.name)
+            && !stored.engine.has_server()
+        {
+            self.discover_query_log_for_file(&new.name, &stored);
+        }
         let info =
             self.connection(&new.name).map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         Ok((info, warning))
@@ -620,7 +635,16 @@ impl Connections<'_> {
 
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
     fn materialize_certificates(&self, spec: &mut ConnectionSpec) -> Result<()> {
-        let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else {
+        let security = spec.engine.and_then(|engine| engine.spec().connection_security());
+        self.materialize_certificates_with_security(spec, security.as_ref())
+    }
+
+    fn materialize_certificates_with_security(
+        &self,
+        spec: &mut ConnectionSpec,
+        security: Option<&culprit_core::ConnectionSecuritySpec>,
+    ) -> Result<()> {
+        let Some(security) = security else {
             return Ok(());
         };
         let keys: Vec<String> = spec
@@ -747,18 +771,36 @@ impl Connections<'_> {
     }
 
     async fn spec_at_route(&self, route: &SavedRoute) -> Result<ConnectionSpec> {
+        self.spec_at_route_with_security(route, route.stored.engine.spec().connection_security()).await
+    }
+
+    async fn spec_at_route_with_security(
+        &self,
+        route: &SavedRoute,
+        security: Option<culprit_core::ConnectionSecuritySpec>,
+    ) -> Result<ConnectionSpec> {
         self.require_current_route(route)?;
-        let spec = self.saved_spec(&route.name, &route.stored, route.stored.ssh.clone()).await?;
+        let spec =
+            self.saved_spec_with_security(&route.name, &route.stored, route.stored.ssh.clone(), security).await?;
         self.require_current_route(route)?;
         Ok(spec)
     }
     pub(crate) async fn normal_provider(
         &self,
         name: &str,
+        engine: culprit_core::ResolvedEngine,
         observation: &culprit_core::ProviderOperationObservation,
     ) -> Result<Box<dyn Provider>> {
-        let spec = self.spec_at_route(&self.saved_route(name)?).await?;
-        self.open_provider_observed(&spec, observation)
+        let route = self.saved_route(name)?;
+        if route.stored.engine != engine.id() {
+            return Err((route.changed)(name));
+        }
+        let spec = self.spec_at_route_with_security(&route, engine.spec().connection_security()).await?;
+        let connection = culprit_core::ResolvedConnection::open(&spec, engine)?;
+        let registration = self
+            .selected_driver_registration(connection.engine().id())
+            .map_err(|error| error.for_admitted_engine(connection.engine()))?;
+        registration.open_admitted(connection, observation)
     }
     pub(crate) async fn provider_at_route(&self, route: &SavedRoute) -> Result<Box<dyn Provider>> {
         self.open_provider(&self.spec_at_route(route).await?)
@@ -816,10 +858,23 @@ impl Connections<'_> {
         stored: &StoredConnection,
         ssh: Option<culprit_core::SshConfig>,
     ) -> Result<ConnectionSpec> {
+        self.saved_spec_with_security(name, stored, ssh, stored.engine.spec().connection_security()).await
+    }
+
+    async fn saved_spec_with_security(
+        &self,
+        name: &str,
+        stored: &StoredConnection,
+        ssh: Option<culprit_core::SshConfig>,
+        security: Option<culprit_core::ConnectionSecuritySpec>,
+    ) -> Result<ConnectionSpec> {
         let mut spec = stored.spec();
         spec.ssh = ssh;
-        culprit_core::validate_connection_security(&spec)?;
-        self.materialize_certificates(&mut spec)?;
+        let security = security.as_ref();
+        if let Some(security) = security {
+            security.validate_route(&spec)?;
+        }
+        self.materialize_certificates_with_security(&mut spec, security)?;
         self.ssh.attach(&mut spec)?;
         self.resolve_secrets(name, stored, &mut spec).await?;
         Ok(spec)

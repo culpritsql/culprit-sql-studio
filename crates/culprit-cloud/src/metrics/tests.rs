@@ -4,7 +4,7 @@ use super::*;
 use culprit_core::cloud::{CloudPoint, ThrottleKind};
 
 fn info(engine: Engine, host: &str, database: Option<&str>) -> CloudConnection {
-    CloudConnection { name: "x".into(), engine, host: host.into(), database: database.map(str::to_string) }
+    crate::test_support::connection("x", engine, host, database)
 }
 
 #[test]

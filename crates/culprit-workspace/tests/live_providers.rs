@@ -240,6 +240,185 @@ async fn sqlite_scans_account_for_each_opt_in_from_collector_outcomes() {
     assert_collector_opt_ins(&workspace, Engine::Sqlite).await;
 }
 
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_scan_and_replay_preserve_the_saved_report() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("shop.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
+    drop(db);
+    let roster = std::sync::Arc::new(culprit_core::builtin_roster());
+    let live_witness = std::sync::Arc::new(AnalysisWitness { roster: roster.clone(), calls: Default::default() });
+    let posture = std::sync::Arc::new(PostureWitness::default());
+    let workspace = Workspace::open_in(root.path(), roster.clone())
+        .with_check(live_witness.clone())
+        .with_posture_provider(posture.clone());
+    workspace
+        .add_connection(NewConnection {
+            name: "opt-ins".into(),
+            input: format!("sqlite://{}", path.display()).into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let options = SnapshotOptions::default();
+    let report = tokio::time::timeout(
+        COLLECTION_BUDGET,
+        crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            workspace.scan("opt-ins", &options, operation).await
+        }),
+    )
+    .await
+    .expect("disposable scan met its budget")
+    .expect("SQLite scan and acquisition finalization succeeded");
+    assert_eq!(live_witness.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(posture.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(report.snapshot.server.engine, Engine::Sqlite);
+    assert!(report.snapshot.tables.iter().any(|table| table.name == "orders"));
+    assert!(report.provenance.as_ref().unwrap().collection.is_some());
+    let file = workspace.connection_reports_dir("opt-ins").join(format!("{}.json", report.snapshot.id));
+    let bytes = std::fs::read(&file).unwrap();
+    let stored = culprit_workspace::reports::load(&file).unwrap();
+    assert_eq!(stored.snapshot.id, report.snapshot.id);
+    let replay = Workspace::open_in(root.path(), roster);
+    let analyzed = replay.analyze_file(&file).unwrap();
+    let selected = replay.report_at("opt-ins", &report.snapshot.id).unwrap();
+    assert_eq!(analyzed.snapshot.id, report.snapshot.id);
+    assert_eq!(analyzed.snapshot.server.engine, Engine::Sqlite);
+    assert_eq!(serde_json::to_value(&analyzed).unwrap(), serde_json::to_value(&selected).unwrap());
+    assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
+    let allowed = std::sync::Arc::new(culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
+    let never_open = culprit_workspace::ProviderRegistration::new(
+        std::sync::Arc::new(|_, _| panic!("the saved-report reader must never open a driver")),
+        culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+        vec![],
+    )
+    .unwrap();
+    let scoped_replay = Workspace::open_in(root.path(), allowed)
+        .with_provider(Engine::Sqlite, never_open.clone())
+        .with_check(witness.clone());
+    assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(scoped_replay.report_at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
+    assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+
+    let excluded = std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let excluded_replay = Workspace::open_in(root.path(), excluded)
+        .with_provider(Engine::Sqlite, never_open)
+        .with_posture_provider(posture.clone());
+    let unknown = excluded_replay.roster().require(&Engine::Sqlite).unwrap_err();
+    assert_eq!(unknown.hint.as_deref(), Some("sqlite"));
+    for result in [excluded_replay.analyze_file(&file), excluded_replay.report_at("opt-ins", &report.snapshot.id)] {
+        let error = result.unwrap_err();
+        assert_eq!(
+            (error.code, error.message, error.hint.clone()),
+            (unknown.code, unknown.message.clone(), unknown.hint.clone())
+        );
+    }
+    let scan_error = crate::observed::run(&excluded_replay, culprit_core::ProviderReadKind::Scan, async |operation| {
+        excluded_replay.scan("opt-ins", &options, operation).await
+    })
+    .await
+    .unwrap_err();
+    assert_eq!((scan_error.code, scan_error.message, scan_error.hint), (unknown.code, unknown.message, unknown.hint));
+    assert_eq!(posture.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+}
+
+#[cfg(feature = "sqlite")]
+#[derive(Default)]
+struct PostureWitness {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(feature = "sqlite")]
+#[async_trait::async_trait]
+impl culprit_cloud::PostureProvider for PostureWitness {
+    fn name(&self) -> &str {
+        "scan-posture-witness"
+    }
+
+    fn recognizes(&self, connection: &culprit_cloud::CloudConnection) -> bool {
+        assert_eq!(connection.engine_tag, "sqlite");
+        assert!(connection.host_policy.entra_suffixes.is_empty());
+        assert!(connection.host_policy.azure_database.is_none());
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        false
+    }
+
+    async fn read_posture(
+        &self,
+        _: &culprit_cloud::CloudConnection,
+    ) -> culprit_core::Result<culprit_core::PostureSnapshot> {
+        panic!("this endpoint has no cloud posture")
+    }
+}
+
+#[cfg(feature = "sqlite")]
+struct AnalysisWitness {
+    roster: std::sync::Arc<culprit_core::Roster>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(feature = "sqlite")]
+impl culprit_core::Check for AnalysisWitness {
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        let culprit_core::CheckEngines::Admitted(roster) = engines else {
+            panic!("admitted analysis metadata used the raw engine list");
+        };
+        assert!(std::ptr::eq(roster, self.roster.as_ref()));
+        culprit_core::CheckInfo {
+            id: "replay-witness".into(),
+            title: "Replay witness".into(),
+            category: culprit_core::Category::Queries,
+            engines: engines.where_supported(|_| true),
+            requires: vec![],
+            description: "Witness for resolved replay".into(),
+        }
+    }
+
+    fn run_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+        let engine = engine.resolved().expect("admitted analysis used the raw engine id");
+        let expected = self.roster.resolve(&Engine::Sqlite).unwrap();
+        assert_eq!(snapshot.server.engine, engine.id());
+        assert!(std::ptr::eq(engine.spec(), expected.spec()));
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Vec::new()
+    }
+}
+
+#[cfg(all(feature = "sqlite", not(feature = "postgres")))]
+#[tokio::test]
+async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let roster = std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    let workspace = Workspace::open_in(root.path(), roster);
+    workspace
+        .add_connection(NewConnection {
+            name: "no-driver".into(),
+            input: "postgres://127.0.0.1/orders".into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        workspace.resolve_driver(&Engine::Postgres),
+        Err(culprit_workspace::registry::DriverAdmissionError::Refused(
+            culprit_core::EngineRefusal::DriverNotInstalled { id: Engine::Postgres }
+        ))
+    ));
+    let options = SnapshotOptions::default();
+    let error = crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+        workspace.scan("no-driver", &options, operation).await
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+}
+
 fn degraded_from(baseline: &Snapshot, restricted: &Snapshot) -> bool {
     restricted.server.missing.iter().any(|missing| baseline.server.has(missing.capability))
         || restricted.sources.iter().any(|source| {

@@ -1,8 +1,8 @@
 use super::*;
 use culprit_core::{PerformanceCounterPopulation, PerformanceCounterReport, telemetry::RecordedPerformanceCounters};
 
-pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<PerformanceCounterReport> {
-    let shared = match crate::performance_counters::explain_snapshot(snapshot) {
+pub(crate) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -> Vec<PerformanceCounterReport> {
+    let shared = match crate::performance_counters::explain_snapshot_for(snapshot, engine) {
         Ok(report) => report,
         Err(_) => {
             let reason = culprit_core::message!("view.performance_counters.invalid");

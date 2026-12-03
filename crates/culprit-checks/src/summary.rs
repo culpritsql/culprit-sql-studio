@@ -8,6 +8,10 @@ use crate::support;
 
 /// The report's summary for these findings: counts, the share the top ones touch and the headline.
 pub fn summarize(snapshot: &Snapshot, findings: &[Finding]) -> Summary {
+    summarize_in(snapshot, findings, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
+}
+
+pub(crate) fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_core::EngineAccess) -> Summary {
     let mut by_category: Vec<CategoryCount> = Vec::new();
     for category in
         [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture]
@@ -93,10 +97,10 @@ pub fn summarize(snapshot: &Snapshot, findings: &[Finding]) -> Summary {
         no_workload: snapshot.no_workload_reason(),
         runs_said: runs_said(snapshot),
         over_scans: over_scans(snapshot),
-        index_notes: crate::indexes::notes::index_notes(snapshot, findings),
-        index_counting: crate::indexes::notes::index_counting(snapshot),
+        index_notes: crate::indexes::notes::index_notes(snapshot, findings, engine),
+        index_counting: crate::indexes::notes::index_counting(snapshot, engine),
         foreign_key_indexes: crate::indexes::notes::foreign_key_indexes(snapshot),
-        table_ddls: culprit_core::snapshot_table_ddls(snapshot),
+        table_ddls: culprit_core::snapshot_table_ddls_for(snapshot, engine),
         index_usage: culprit_core::snapshot_index_usage(snapshot),
         no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),
         takeaway,

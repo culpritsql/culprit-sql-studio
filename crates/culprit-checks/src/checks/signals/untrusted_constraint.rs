@@ -4,19 +4,19 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 
-pub fn untrusted_constraint_info() -> CheckInfo {
+pub fn untrusted_constraint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "untrusted-constraint".into(),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.untrusted_or_query_family),
+        engines: engines.where_supported(|s| s.untrusted_or_query_family),
         requires: vec![],
         description: t!("check.untrusted_constraint.info.description"),
     }
 }
 
 check!(
-    UntrustedConstraintCheck: untrusted_constraint_info,
+    UntrustedConstraintCheck: untrusted_constraint_info, select = roster,
     decide = untrusted_tables,
     render = untrusted_constraint_finding,
     case<'s> = UntrustedTable<'s>,

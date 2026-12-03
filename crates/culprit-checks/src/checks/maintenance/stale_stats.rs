@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{QueryStat, key, t};
 
-pub fn stale_stats_info() -> CheckInfo {
+pub fn stale_stats_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "stale-stats".into(),
         title: t!("check.stale_stats.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.stale_stats),
+        engines: engines.where_supported(|s| s.stale_stats),
         requires: vec![Capability::Statistics],
         description: t!("check.stale_stats.info.description"),
     }
 }
 
 check!(
-    StaleStatsCheck: stale_stats_info,
+    StaleStatsCheck: stale_stats_info, select = roster,
     decide = stale_tables,
     render = stale_stats_finding,
     case<'s> = StaleTable<'s>,

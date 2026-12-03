@@ -37,6 +37,8 @@ pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan
 }
 
 /// The same, from JSON already parsed (an imported plan, or text EXPLAIN rebuilt as JSON). `raw` is left empty.
+pub(crate) const ENGINE: Engine = Engine::Postgres;
+
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
     let top = match value {
         Value::Array(items) => items.first(),
@@ -72,7 +74,7 @@ pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Res
     let mut plan = Plan {
         facts: statement_facts(top),
         view: None,
-        engine: Engine::Postgres,
+        engine: ENGINE,
         kind,
         statement: statement.map(str::to_string),
         total_cost: root.subtree_cost,

@@ -190,8 +190,12 @@ impl Events<'_> {
                 Vec::new()
             }
         };
-        if cloud != Some(false) && self.connections.cloud.recognizes(&cloud::metadata(info)) {
-            match cloud::signals(self.connections.cloud, &dir, info, start, end, false).await {
+        let cloud_connection = (cloud != Some(false))
+            .then(|| self.reports.roster.resolve(&info.engine).ok())
+            .flatten()
+            .map(|engine| cloud::metadata(engine, &info.name, &info.host, info.database.as_deref()));
+        if let Some(connection) = cloud_connection.filter(|connection| self.connections.cloud.recognizes(connection)) {
+            match cloud::signals(self.connections.cloud, &dir, &connection, start, end, false).await {
                 Ok(signals) => events.extend(signals.events()),
                 Err(e) => notes.push(match e.hint {
                     Some(hint) => t!(
@@ -237,7 +241,16 @@ impl Events<'_> {
     pub(crate) async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
         let info = self.connections.connection(name)?;
         let (start, end) = request.range()?;
-        cloud::signals(self.connections.cloud, &self.reports.reports_dir(name), &info, start, end, request.refresh)
-            .await
+        let engine = self.reports.roster.require(&info.engine)?;
+        let connection = cloud::metadata(engine, &info.name, &info.host, info.database.as_deref());
+        cloud::signals(
+            self.connections.cloud,
+            &self.reports.reports_dir(name),
+            &connection,
+            start,
+            end,
+            request.refresh,
+        )
+        .await
     }
 }

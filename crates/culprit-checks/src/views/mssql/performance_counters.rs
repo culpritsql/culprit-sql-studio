@@ -38,7 +38,14 @@ pub enum PerformanceCounterEvidence<'a> {
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounterReport>> {
-    let profile = culprit_core::native_spec(snapshot.server.engine).performance_counters();
+    explain_snapshot_for(snapshot, snapshot.server.engine)
+}
+
+pub(crate) fn explain_snapshot_for(
+    snapshot: &Snapshot,
+    engine: culprit_core::EngineId,
+) -> Result<Option<PerformanceCounterReport>> {
+    let profile = culprit_core::native_spec(engine).performance_counters();
     let samples =
         snapshot.pressure.as_ref().and_then(|pressure| pressure.resource_counters.as_deref()).unwrap_or_default();
     let samples =

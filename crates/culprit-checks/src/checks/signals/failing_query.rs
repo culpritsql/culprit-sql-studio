@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::QueryCosts;
 
-pub fn failing_query_info() -> CheckInfo {
+pub fn failing_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "failing-query".into(),
         title: t!("check.failing_query.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.failing_query),
+        engines: engines.where_supported(|s| s.failing_query),
         requires: vec![],
         description: t!("check.failing_query.info.description"),
     }
 }
 
 check!(
-    FailingQueryCheck: failing_query_info,
+    FailingQueryCheck: failing_query_info, select = roster,
     decide = failing_runs,
     render = failing_query_finding,
     case<'s> = FailingRuns<'s>,

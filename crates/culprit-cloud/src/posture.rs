@@ -260,12 +260,12 @@ mod tests {
         let services =
             CloudServices::default().with_posture_provider(aws).with_posture_provider(Arc::new(CustomOnPremPosture));
 
-        let rds_conn = CloudConnection {
-            name: "orders".into(),
-            engine: Engine::Postgres,
-            host: "orders-db.abc123.eu-west-1.rds.amazonaws.com".into(),
-            database: Some("orders".into()),
-        };
+        let rds_conn = crate::test_support::connection(
+            "orders",
+            Engine::Postgres,
+            "orders-db.abc123.eu-west-1.rds.amazonaws.com",
+            Some("orders"),
+        );
         let p = services.posture(&rds_conn).await.unwrap();
         assert_eq!(p.public_network_access, Some(true));
         assert_eq!(p.password_auth_enabled, Some(true));
@@ -278,21 +278,14 @@ mod tests {
         assert!(!p.coverage_notes.is_empty());
         assert_eq!(p.tls_enforced, None, "unobserved RDS parameter-group setting must stay None");
 
-        let corp_conn = CloudConnection {
-            name: "corp".into(),
-            engine: Engine::Mssql,
-            host: "sql01.corp.internal".into(),
-            database: Some("erp".into()),
-        };
+        let corp_conn = crate::test_support::connection("corp", Engine::Mssql, "sql01.corp.internal", Some("erp"));
         let corp = services.posture(&corp_conn).await.unwrap();
         assert_eq!(corp.backup_retention_days, Some(35));
 
         let azure = AzureCloud::new(Arc::new(MockAzureCommands), Arc::new(MockAzureTokens), Arc::new(MockAzureHttp));
-        assert!(azure.recognizes(&CloudConnection {
-            name: "az".into(),
-            engine: Engine::Mssql,
-            host: "myserver.database.windows.net".into(),
-            database: Some("app".into()),
-        }));
+        assert!(PostureProvider::recognizes(
+            &azure,
+            &crate::test_support::connection("az", Engine::Mssql, "myserver.database.windows.net", Some("app")),
+        ));
     }
 }

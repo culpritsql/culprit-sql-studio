@@ -364,6 +364,24 @@ impl ProviderRegistration {
         spec: &ConnectionSpec,
         observation: &ProviderOperationObservation,
     ) -> Result<Box<dyn Provider>> {
+        self.open_with_read_context(spec, observation, observation.context())
+    }
+
+    pub(crate) fn open_admitted(
+        &self,
+        connection: culprit_core::ResolvedConnection<'_>,
+        observation: &ProviderOperationObservation,
+    ) -> Result<Box<dyn Provider>> {
+        let context = observation.context().with_admitted_template_grammar(connection.engine());
+        self.open_with_read_context(connection.wire(), observation, context)
+    }
+
+    fn open_with_read_context(
+        &self,
+        spec: &ConnectionSpec,
+        observation: &ProviderOperationObservation,
+        context: culprit_core::ProviderReadContext,
+    ) -> Result<Box<dyn Provider>> {
         let span = observation.factory();
         let result = (|| {
             if self.construction != ProviderConstructionPolicy::DeferredNativeWork {
@@ -373,7 +391,7 @@ impl ProviderRegistration {
                 ));
             }
             observation.bind_engine(crate::registry::engine(spec)?);
-            (self.factory)(spec, observation.context())
+            (self.factory)(spec, context)
         })();
         span.finish(&result);
         result

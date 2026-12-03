@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
-pub fn log_volume_info() -> CheckInfo {
+pub fn log_volume_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "log-volume".into(),
         title: t!("check.log_volume.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
+        engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.log_volume.info.description"),
     }
 }
 
 check!(
-    LogVolumeCheck: log_volume_info,
+    LogVolumeCheck: log_volume_info, select = roster,
     decide = log_writes,
     render = log_volume_finding,
     case<'s> = LogWrites<'s>,

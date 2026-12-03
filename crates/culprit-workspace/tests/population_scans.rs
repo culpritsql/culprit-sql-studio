@@ -73,11 +73,15 @@ impl Provider for NativeProvider {
         }
         Ok(self.0.snapshots.clone())
     }
-    async fn deadlocks(&self, _: f64) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(&self, _: f64, _engine: culprit_core::EngineAccess) -> Result<culprit_core::DeadlockReport> {
         self.0.deadlocks.fetch_add(1, Ordering::SeqCst);
         Err(Engine::Mssql.refused(culprit_core::Ability::Deadlocks))
     }
-    async fn recorded_changes(&self, _: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         self.0.events.fetch_add(1, Ordering::SeqCst);
         Ok(vec![])
     }
@@ -94,7 +98,7 @@ impl Provider for NativeProvider {
 
 struct OwnerCheck(Arc<NativeState>);
 impl Check for OwnerCheck {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "fixture.owner".into(),
             title: "Native lifecycle".into(),
@@ -104,10 +108,10 @@ impl Check for OwnerCheck {
             description: "Proves the source owner has ended".into(),
         }
     }
-    fn evidence(&self, _: &Snapshot) -> CheckEvidence {
+    fn evidence_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
         CheckEvidence::Available
     }
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         assert_eq!(self.0.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
         self.0
             .analyzed

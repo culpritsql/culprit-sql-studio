@@ -4,6 +4,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+fn check_name(line: &str) -> Option<&str> {
+    let (name, signature) = line.strip_prefix("pub fn ")?.split_once('(')?;
+    if !matches!(signature, ") -> CheckInfo {" | "engines: culprit_core::CheckEngines<'_>) -> CheckInfo {") {
+        return None;
+    }
+    name.strip_suffix("_info")
+}
+
 fn written_checks(dir: &Path, out: &mut Vec<String>) {
     for entry in std::fs::read_dir(dir).expect("checks directory") {
         let path = entry.expect("entry").path();
@@ -12,9 +20,7 @@ fn written_checks(dir: &Path, out: &mut Vec<String>) {
         } else if path.extension().is_some_and(|e| e == "rs") {
             let text = std::fs::read_to_string(&path).expect("source");
             for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("pub fn ")
-                    && let Some(name) = rest.strip_suffix("_info() -> CheckInfo {")
-                {
+                if let Some(name) = check_name(line) {
                     out.push(name.to_string());
                 }
             }
@@ -67,7 +73,7 @@ fn every_built_in_check_decides_before_it_words() {
                 "{path} implements Check by hand: declare it with check!(.., decide = .., render = .., case<'s> = ..)"
             );
         }
-        if text.lines().any(|l| l.starts_with("pub fn ") && l.ends_with("_info() -> CheckInfo {")) {
+        if text.lines().any(|line| check_name(line).is_some()) {
             assert!(text.contains("decide = "), "{path} declares a check that doesn't decide before it words");
         }
     }

@@ -76,6 +76,18 @@ pub(super) enum CertificateRefusal {
 }
 
 impl ConnectionSecuritySpec {
+    /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {
+        let mode = self.resolve_raw_mode(spec)?;
+        let trust_override = self.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
+        let hostname = self.hostname_option.as_deref().and_then(|key| spec.option(key));
+        // A native client can receive a raw path as supplied, including a whitespace-only filename.
+        let ca = self.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
+        self.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;
+        validate_verified_authentication(spec, mode, trust_override)
+    }
+
     /// Check that the selected mode can honour the supplied certificate options.
     /// A native connector can pass the mode it decoded into its own configuration.
     pub fn validate_certificate_options(
@@ -122,13 +134,7 @@ impl ConnectionSecuritySpec {
 #[cfg(not(target_family = "wasm"))]
 pub fn validate_connection_security(spec: &ConnectionSpec) -> Result<()> {
     let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
-    let mode = security.resolve_raw_mode(spec)?;
-    let trust_override = security.trust_certificate_option.as_deref().and_then(|key| spec.flag(key)).unwrap_or(false);
-    let hostname = security.hostname_option.as_deref().and_then(|key| spec.option(key));
-    // A native client can receive a raw path as supplied, including a whitespace-only filename.
-    let ca = security.ca_aliases.iter().find_map(|name| spec.option(name)).filter(|value| !value.is_empty());
-    security.validate_certificate_options(Some(mode), ca, hostname, trust_override)?;
-    validate_verified_authentication(spec, mode, trust_override)
+    security.validate_route(spec)
 }
 
 fn validate_verified_authentication(

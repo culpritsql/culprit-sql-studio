@@ -3,6 +3,47 @@ use culprit_core::{EngineId, EngineRefusal, Plan, PlanPolicy, ResolveResult, Ros
 
 use crate::PlanFormat;
 
+#[derive(Debug)]
+pub enum PlanReadError {
+    Invalid(culprit_core::Error),
+    Refused(EngineRefusal),
+}
+
+impl From<culprit_core::Error> for PlanReadError {
+    fn from(error: culprit_core::Error) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+impl From<EngineRefusal> for PlanReadError {
+    fn from(refusal: EngineRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl PlanReadError {
+    pub fn into_error(self) -> culprit_core::Error {
+        use culprit_core::{Error, ErrorCode, message};
+        match self {
+            Self::Invalid(error) => error,
+            Self::Refused(EngineRefusal::UnknownEngine { tag }) => {
+                Error::invalid(message!("engine.connection.unknown_engine")).with_hint(tag.into_string())
+            }
+            Self::Refused(EngineRefusal::ParserNotInstalled { id } | EngineRefusal::DriverNotInstalled { id }) => {
+                Error::new(ErrorCode::Unsupported, message!("engine.plans.unrecognized.json"))
+                    .with_hint(culprit_core::wire_name(&id))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanReadStep {
+    Codec,
+    Insights,
+    Presentation,
+}
+
 pub const BUILTIN_PLAN_FORMATS: &[PlanFormat] = &[
     PlanFormat::ClickHouseJson,
     PlanFormat::ShowplanXml,
@@ -21,6 +62,17 @@ pub struct PlanRoster<'a> {
 }
 
 impl<'a> PlanRoster<'a> {
+    /// Parse PostgreSQL JSON with admitted codec, insight and presentation policy.
+    /// The other formats still enter the existing reader during this transition.
+    pub fn parse(
+        &self,
+        text: &str,
+        hint: Option<EngineId>,
+        observe: impl FnMut(PlanReadStep, PlanPolicy),
+    ) -> Result<Plan, PlanReadError> {
+        crate::read_plan_with(text, hint, true, Some(self), observe)
+    }
+
     pub fn new(roster: &'a Roster, installed: &'a [PlanFormat]) -> Self {
         Self { roster, installed }
     }

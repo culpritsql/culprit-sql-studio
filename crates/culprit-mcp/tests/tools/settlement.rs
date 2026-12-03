@@ -9,7 +9,7 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
-    fn info(&self) -> culprit_core::CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
             id: "test.report-settlement".into(),
             title: "test".into(),
@@ -20,7 +20,7 @@ impl culprit_core::Check for PausedAnalysis {
         }
     }
 
-    fn run(&self, snapshot: &Snapshot) -> Vec<culprit_core::Finding> {
+    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
         if snapshot.id != self.original {
             self.entered.notify_one();
             let _ = self.release.lock().unwrap().recv_timeout(Duration::from_secs(5));

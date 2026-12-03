@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{ForeignKey, t};
 
-pub fn unindexed_fk_info() -> CheckInfo {
+pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "unindexed-fk".into(),
         title: t!("check.unindexed_fk.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
+        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::TableStats],
         description: t!("check.unindexed_fk.info.description"),
     }
 }
 
 check!(
-    UnindexedFkCheck: unindexed_fk_info,
+    UnindexedFkCheck: unindexed_fk_info, select = roster,
     decide = unindexed_fk_cases,
     render = unindexed_fk_finding,
     case<'s> = UnindexedFk<'s>,

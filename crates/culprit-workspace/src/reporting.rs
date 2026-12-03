@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub(crate) struct Reports<'a> {
     pub paths: &'a Paths,
     pub store: &'a crate::store::Store,
+    pub roster: &'a Arc<culprit_core::Roster>,
     pub checks: &'a [Arc<dyn Check>],
 }
 
@@ -25,9 +26,10 @@ impl Reports<'_> {
     ) -> Result<T> {
         let paths = Paths { config: self.paths.config.clone(), data: self.paths.data.clone() };
         let checks = self.checks.to_vec();
+        let roster = self.roster.clone();
         crate::run_blocking(move || {
             let store = crate::store::Store::new(&paths);
-            read(Reports { paths: &paths, store: &store, checks: &checks })
+            read(Reports { paths: &paths, store: &store, roster: &roster, checks: &checks })
         })
         .await
     }
@@ -35,10 +37,11 @@ impl Reports<'_> {
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
     pub(crate) fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
         let mut input = reports::load_analysis_input(path)?;
+        let engine = self.roster.require(&input.snapshot.server.engine)?;
         if let Some(dir) = path.parent() {
             reports::rebase_on_scans(dir, &mut input.snapshot);
         }
-        Ok(self.reread(input))
+        analysis::admitted(input, self.checks, self.roster, engine)
     }
 
     /// A saved scan with its checks run again, so a fix to a check reaches the scans saved before it: what a person

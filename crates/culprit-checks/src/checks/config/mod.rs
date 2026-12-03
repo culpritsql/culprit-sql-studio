@@ -22,19 +22,19 @@ pub(crate) use mssql::{read_committed_snapshot_off, row_versioning_candidate};
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&ConfigCheck];
 
-pub fn config_info() -> CheckInfo {
+pub fn config_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "config".into(),
         title: t!("check.config.info.title"),
         category: Category::Configuration,
-        engines: Engine::engines_where(|s| s.config),
+        engines: engines.where_supported(|s| s.config),
         requires: vec![],
         description: t!("check.config.info.description"),
     }
 }
 
 check!(
-    ConfigCheck: config_info,
+    ConfigCheck: config_info, select = roster,
     decide = config_cases,
     render = config_finding,
     case<'s> = ConfigCase<'s>,

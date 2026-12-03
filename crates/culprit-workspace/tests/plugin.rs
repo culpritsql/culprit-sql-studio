@@ -140,7 +140,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
 struct Marker;
 
 impl Check for Marker {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "acme.marker".into(),
             title: "Marker".into(),
@@ -151,7 +151,7 @@ impl Check for Marker {
         }
     }
 
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         let report = culprit_checks::analyze(snapshot.clone());
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
         f.id = "acme.marker:demo".into();

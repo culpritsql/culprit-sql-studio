@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{PostureMeasure, Requirement as Evidence};
 use culprit_core::t;
 
-pub fn public_endpoint_info() -> CheckInfo {
+pub fn public_endpoint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "public-endpoint".into(),
         title: t!("check.public_endpoint.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.network_and_backup_posture),
+        engines: engines.where_supported(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.public_endpoint.info.description"),
     }
 }
 
 check!(
-    PublicEndpointCheck: public_endpoint_info,
+    PublicEndpointCheck: public_endpoint_info, select = roster,
     decide = decide_public_endpoint,
     render = render_public_endpoint,
     case<'s> = PublicEndpointCase,

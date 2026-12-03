@@ -15,7 +15,10 @@ pub struct ProviderReadObservation {
     context: ProviderReadContext,
 }
 #[derive(Clone, Default)]
-pub struct ProviderReadContext(Option<Arc<Mutex<State>>>);
+pub struct ProviderReadContext {
+    state: Option<Arc<Mutex<State>>>,
+    template_grammar: Option<&'static crate::dialect::GrammarProfile>,
+}
 struct State {
     id: String,
     kind: ProviderReadKind,
@@ -50,30 +53,33 @@ impl ProviderReadObservation {
             return Err(invalid());
         }
         Ok(Self {
-            context: ProviderReadContext(Some(Arc::new(Mutex::new(State {
-                id,
-                kind,
-                started_at: now(),
-                started: Instant::now(),
-                frozen: None,
-                route: None,
-                engine: None,
-                admitted: false,
-                native_started: false,
-                settlement: None,
-                complete_coverage: false,
-                operation_claimed: false,
-                gaps: vec![],
-                factory: None,
-                readers: BTreeMap::new(),
-                next_reader: 1,
-                omitted_readers: 0,
-                closed: false,
-            })))),
+            context: ProviderReadContext {
+                state: Some(Arc::new(Mutex::new(State {
+                    id,
+                    kind,
+                    started_at: now(),
+                    started: Instant::now(),
+                    frozen: None,
+                    route: None,
+                    engine: None,
+                    admitted: false,
+                    native_started: false,
+                    settlement: None,
+                    complete_coverage: false,
+                    operation_claimed: false,
+                    gaps: vec![],
+                    factory: None,
+                    readers: BTreeMap::new(),
+                    next_reader: 1,
+                    omitted_readers: 0,
+                    closed: false,
+                }))),
+                template_grammar: None,
+            },
         })
     }
     pub fn operation(&self) -> Result<ProviderOperationObservation> {
-        let state = self.context.0.as_ref().expect("an observation owns its context");
+        let state = self.context.state.as_ref().expect("an observation owns its context");
         let mut state = locked(state);
         if state.operation_claimed || state.closed {
             return Err(invalid());
@@ -90,7 +96,7 @@ impl ProviderReadObservation {
     fn finish_original<T>(self, original: Option<Result<T>>) -> ProviderAttempt<T> {
         let failure =
             original.as_ref().and_then(|original| original.as_ref().err()).map(ProviderReadFailure::from_error);
-        let state = self.context.0.as_ref().expect("an observation owns its context");
+        let state = self.context.state.as_ref().expect("an observation owns its context");
         let mut state = locked(state);
         let acquisition = freeze(&mut state, failure);
         let finalization = state.settlement.as_ref().map(|(_, result)| result.clone()).unwrap_or_else(|| {
@@ -107,7 +113,7 @@ impl ProviderReadObservation {
             Err(error) => self.finish(Err(error)),
             Ok(call) => {
                 let (original, finalization, acquisition) = call.into_parts();
-                let bound = self.context.0.as_ref().is_some_and(|state| {
+                let bound = self.context.state.as_ref().is_some_and(|state| {
                     let state = locked(state);
                     acquisition.as_ref().zip(state.frozen.as_ref()).is_some_and(|(actual, expected)| {
                         let output_is_valid = original.is_some()
@@ -222,11 +228,21 @@ impl ProviderReadContext {
     pub fn unobserved() -> Self {
         Self::default()
     }
+    /// Supply the grammar selected by the operation that opened this reader.
+    pub fn with_admitted_template_grammar(mut self, engine: crate::ResolvedEngine) -> Self {
+        self.template_grammar = Some(engine.grammar());
+        self
+    }
+
+    pub fn template_grammar(&self) -> Option<&'static crate::dialect::GrammarProfile> {
+        self.template_grammar
+    }
+
     pub fn is_observed(&self) -> bool {
-        self.0.is_some()
+        self.state.is_some()
     }
     fn update(&self, work: impl FnOnce(&mut State)) {
-        if let Some(state) = &self.0 {
+        if let Some(state) = &self.state {
             let mut state = locked(state);
             if !state.closed {
                 work(&mut state);

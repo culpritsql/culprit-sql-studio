@@ -32,6 +32,8 @@ pub(crate) struct QueryLog<'a> {
 pub(crate) struct Scan<'a> {
     dir: PathBuf,
     checks: &'a [Arc<dyn Check>],
+    roster: &'a Arc<culprit_core::Roster>,
+    engine: culprit_core::ResolvedEngine,
     started: Instant,
     taken_at: chrono::DateTime<chrono::Utc>,
 }
@@ -56,8 +58,13 @@ struct SharedEvidence {
 
 impl<'a> Scan<'a> {
     /// Start the clock before authentication, as the public scan operation always has.
-    pub fn begin(dir: PathBuf, checks: &'a [Arc<dyn Check>]) -> Self {
-        Self { dir, checks, started: Instant::now(), taken_at: chrono::Utc::now() }
+    pub fn begin(
+        dir: PathBuf,
+        checks: &'a [Arc<dyn Check>],
+        roster: &'a Arc<culprit_core::Roster>,
+        engine: culprit_core::ResolvedEngine,
+    ) -> Self {
+        Self { dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
     }
 
     /// Finish native enrichment and return only facts. Analysis and persistence receive no provider.
@@ -71,6 +78,9 @@ impl<'a> Scan<'a> {
     ) -> Result<CollectedPopulationScan> {
         snapshots.validate(options)?;
         let PopulationSnapshots { mut requested, populations, catalog } = snapshots;
+        for snapshot in std::iter::once(&requested).chain(&populations) {
+            culprit_core::ResolvedServer::open(&snapshot.server, self.engine)?;
+        }
         let snapshot = &mut requested;
         // What was asked for, recorded once for every provider: the saved report is found by its window.
         if snapshot.options.is_none() {
@@ -107,8 +117,14 @@ impl<'a> Scan<'a> {
         // Neither fails the scan.
         let deadlock_hours = (f64::from(options.window_in_minutes()) / 60.0).clamp(24.0, 24.0 * 30.0);
         let (deadlocks, recorded) = tokio::join!(
-            crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, provider.deadlocks(deadlock_hours)),
-            crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, provider.recorded_changes(&since))
+            crate::operation::within(
+                culprit_core::limits::OBSERVE_TIMEOUT,
+                provider.deadlocks_in(deadlock_hours, culprit_core::EngineAccess::admitted(self.engine))
+            ),
+            crate::operation::within(
+                culprit_core::limits::OBSERVE_TIMEOUT,
+                provider.recorded_changes_in(&since, culprit_core::EngineAccess::admitted(self.engine))
+            )
         );
         let mut auxiliary_notes = Vec::new();
         let deadlocks = match deadlocks {
@@ -197,6 +213,8 @@ impl<'a> Scan<'a> {
         Ok(CollectedScan {
             dir: self.dir.clone(),
             checks: self.checks.to_vec(),
+            roster: self.roster.clone(),
+            engine: self.engine,
             snapshot,
             recorded: evidence.recorded.clone(),
             previous,
@@ -324,6 +342,8 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_core::Po
 pub(crate) struct CollectedScan {
     dir: PathBuf,
     checks: Vec<Arc<dyn Check>>,
+    roster: Arc<culprit_core::Roster>,
+    engine: culprit_core::ResolvedEngine,
     snapshot: Snapshot,
     recorded: Vec<culprit_core::ChangeEvent>,
     previous: Option<reports::ReportSummary>,
@@ -331,7 +351,7 @@ pub(crate) struct CollectedScan {
 }
 impl CollectedScan {
     pub async fn finish(self) -> Result<Box<Report>> {
-        let Self { dir, checks, mut snapshot, recorded, previous, collection } = self;
+        let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
         crate::run_blocking(move || {
             let collected = snapshot.clone();
             let recorded_evidence = recorded.clone();
@@ -356,7 +376,7 @@ impl CollectedScan {
             // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
             // one whose usage counters started over.
             let changes = history::diff(previous.as_ref(), &snapshot, recorded);
-            let age_inputs = history::date_new_indexes_traced(&dir, &mut snapshot, &changes);
+            let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
             // Lock escalations, index contention and operational counters are counted since startup with no time for each:
             // compare against the earliest compatible scan covering the selected window.
             reports::apply_counter_baselines(&dir, &mut snapshot, previous.as_ref());
@@ -371,8 +391,8 @@ impl CollectedScan {
             });
             // How big each table was a day or more ago tells how fast it grows.
             snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
-            let report =
-                Box::new(analysis::collected(snapshot, collected, collection, recorded_evidence, age_inputs, &checks));
+            let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
+            let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
             reports::save(&dir, &report)?;
             history::keep_scan(&dir, &report.snapshot, previous.as_ref(), &changes);
             Ok(report)

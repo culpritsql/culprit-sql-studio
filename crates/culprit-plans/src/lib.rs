@@ -3,8 +3,9 @@
 //! (EXPLAIN ANALYZE, FORMAT=TREE), SQLite's EXPLAIN QUERY PLAN as the sqlite3 shell prints it, plus Culprit's own plan
 //! JSON. psql and mysql client decorations are stripped first.
 
+use admission::{PlanReadError, PlanReadStep, PlanRoster};
 use culprit_core::PlanKind;
-use culprit_core::{Engine, Error, Plan, PlanNode, Result, message, t};
+use culprit_core::{Engine, Error, Plan, PlanNode, PlanPolicy, Result, engines::PlanView, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -167,8 +168,18 @@ pub fn parse_native_plan(input: &str, engine: Engine) -> Result<Plan> {
 }
 
 fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -> Result<Plan> {
+    read_plan_with(input, source_engine, original_input, None, |_, _| {}).map_err(PlanReadError::into_error)
+}
+
+fn read_plan_with(
+    input: &str,
+    source_engine: Option<Engine>,
+    original_input: bool,
+    roster: Option<&PlanRoster<'_>>,
+    mut observe: impl FnMut(PlanReadStep, PlanPolicy),
+) -> std::result::Result<Plan, PlanReadError> {
     if input.len() > MAX_PLAN_BYTES {
-        return Err(too_large(input.len()));
+        return Err(too_large(input.len()).into());
     }
     let cleaned = clean(input);
     // Keep the first line's indentation: text plans are read by column, and psql indents every line by one space.
@@ -179,7 +190,7 @@ fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -
     };
     let text = block.trim_start();
     if text.is_empty() {
-        return Err(Error::invalid(t!("engine.plans.empty")));
+        return Err(Error::invalid(t!("engine.plans.empty")).into());
     }
     // Use the original document whenever cleaning only removed surrounding whitespace.
     let without_bom = input.trim_start_matches('\u{feff}');
@@ -187,7 +198,25 @@ fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -
     let document = if preserves_document { input } else { text };
     let positioned = original_input && preserves_document;
     let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
+    let source_engine = match (roster, source_engine) {
+        (Some(roster), Some(hint)) => Some(roster.resolve(&hint)?.id()),
+        (_, hint) => hint,
+    };
     let format = source_engine.map_or(detected, |engine| native_format(detected, engine));
+    // The PostgreSQL JSON codec is the roster-backed proof path. Other codecs keep their original
+    // entry until their callers are converted. Format detection and structural refusals precede admission.
+    let admitted = if let Some(roster) = roster {
+        if format == PlanFormat::PostgresJson {
+            let policy = roster.resolve(&postgres::ENGINE)?;
+            roster.require_parser(policy, format)?;
+            observe(PlanReadStep::Codec, policy);
+            Some(policy)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let unreadable = |e: Error| {
         let error =
             Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
@@ -210,21 +239,33 @@ fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -
     }
     .map_err(unreadable)?;
     if source_engine.is_some_and(|engine| engine != plan.engine) {
-        return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
+        return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")).into());
     }
     // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
     if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
-        return Err(unreadable(culprit_core::plan::too_deep()));
+        return Err(unreadable(culprit_core::plan::too_deep()).into());
     }
     if format != PlanFormat::Culprit {
         plan.raw = Some(block.into());
     }
-    crate::insights::annotate(&mut plan);
-    crate::view::present_plan_standalone(&mut plan);
+    if let Some(policy) = admitted {
+        let view = PlanView::open(&plan, policy)?;
+        observe(PlanReadStep::Insights, view.policy());
+        plan.insights = Some(crate::insights::annotate_resolved(view));
+        let view = PlanView::open(&plan, policy)?;
+        observe(PlanReadStep::Presentation, view.policy());
+        plan.view = Some(crate::view::plan_view_resolved(view));
+    } else {
+        crate::insights::annotate(&mut plan);
+        crate::view::present_plan_standalone(&mut plan);
+    }
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
     if !can_reopen(&plan) {
-        return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))));
+        return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))).into());
+    }
+    if let Some(roster) = roster {
+        roster.resolve(&plan.engine)?;
     }
     Ok(plan)
 }

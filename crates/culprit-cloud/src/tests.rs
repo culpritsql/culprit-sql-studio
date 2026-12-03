@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::Engine;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -15,16 +16,52 @@ fn native_provider_selection_uses_metadata_without_authentication_or_network_wor
         ("fixture.invalid", false),
     ] {
         assert_eq!(
-            services.recognizes(&CloudConnection {
-                name: "fixture".into(),
-                engine: Engine::Mssql,
-                host: host.into(),
-                database: Some("shop".into())
-            }),
+            services.recognizes(&test_support::connection("fixture", Engine::Mssql, host, Some("shop"))),
             expected
         );
     }
 }
+#[test]
+fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
+    let azure = test_support::azure();
+    let aws = test_support::aws();
+    for engine in Engine::ALL {
+        let cases = [
+            (" Shop.database.windows.net. ", Some("orders"), Some(Engine::Mssql), false),
+            ("shop.database.windows.net .", Some("orders"), Some(Engine::Mssql), false),
+            ("shop.database.usgovcloudapi.net", Some("orders"), Some(Engine::Mssql), false),
+            ("shop.database.chinacloudapi.cn", Some("orders"), Some(Engine::Mssql), false),
+            ("shop.database.windows.net", Some("o'rders"), None, false),
+            ("shop.database.windows.net", None, None, false),
+            ("database.windows.net", Some("orders"), None, false),
+            ("shop.database.windows.net.invalid", Some("orders"), None, false),
+            ("shop.sql.azuresynapse.net", Some("orders"), None, false),
+            ("shop.datawarehouse.fabric.microsoft.com", Some("orders"), None, false),
+            ("shop.postgres.database.azure.com", None, Some(Engine::Postgres), false),
+            ("shop.postgres.database.usgovcloudapi.net", None, Some(Engine::Postgres), false),
+            ("shop.postgres.database.chinacloudapi.cn", None, Some(Engine::Postgres), false),
+            ("shop.mysql.database.azure.com", None, Some(Engine::Mysql), false),
+            ("shop.mysql.database.usgovcloudapi.net", None, Some(Engine::Mysql), false),
+            ("shop.mysql.database.chinacloudapi.cn", None, Some(Engine::Mysql), false),
+            ("not_valid.postgres.database.azure.com", None, None, false),
+            ("shop.abc.us-east-1.rds.amazonaws.com", None, None, true),
+            ("shop.cluster-ro-abc.eu-central-1.rds.amazonaws.com", None, None, true),
+            ("shop.abc.cn-north-1.rds.amazonaws.com.cn", None, None, true),
+            ("shop.proxy-abc.us-east-1.rds.amazonaws.com", None, None, false),
+            ("1shop.abc.us-east-1.rds.amazonaws.com", None, None, false),
+            ("shop.invalid", None, None, false),
+        ];
+        for (host, database, azure_owner, rds) in cases {
+            let connection = test_support::connection("fixture", engine, host, database);
+            let azure_expected = azure_owner == Some(engine);
+            assert_eq!(MetricsProvider::recognizes(&azure, &connection), azure_expected, "{engine:?} {host}");
+            assert_eq!(PostureProvider::recognizes(&azure, &connection), azure_expected, "{engine:?} {host}");
+            assert_eq!(MetricsProvider::recognizes(&aws, &connection), rds, "{engine:?} {host}");
+            assert_eq!(PostureProvider::recognizes(&aws, &connection), rds, "{engine:?} {host}");
+        }
+    }
+}
+
 struct Discovery(Arc<AtomicUsize>);
 #[async_trait]
 impl DiscoveryProvider for Discovery {
@@ -91,12 +128,7 @@ async fn injected_roles_are_independent_and_cached_metadata_is_owned_by_the_metr
         .with_discovery_provider(Arc::new(Discovery(discoveries.clone())))
         .with_metrics_provider(first.clone());
     let cache = Cache::default();
-    let connection = CloudConnection {
-        name: "fixture".into(),
-        engine: Engine::Sqlite,
-        host: "external-provider".into(),
-        database: None,
-    };
+    let connection = test_support::connection("fixture", Engine::Sqlite, "external-provider", None);
     let end = chrono::Utc::now().timestamp() as f64;
     let start = end - 3600.0;
     services.signals(&cache, &connection, start, end, false).await.unwrap();

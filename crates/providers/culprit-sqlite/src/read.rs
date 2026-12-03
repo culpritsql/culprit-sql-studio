@@ -73,7 +73,11 @@ impl FileReader {
         + 'static,
     ) -> Result<T> {
         self.observation.partial_reader_coverage(culprit_core::ProviderReadGap::PartialReaderCoverage);
-        let (accounting, observation) = FileAccounting::new(u32::MAX).observed(&self.observation);
+        let accounting = match self.observation.template_grammar() {
+            Some(grammar) => FileAccounting::with_grammar(u32::MAX, grammar),
+            None => FileAccounting::new(u32::MAX),
+        };
+        let (accounting, observation) = accounting.observed(&self.observation);
         self.owned(budget, accounting, observation, move |conn, path, handle, _| operation(conn, path, handle)).await
     }
     pub(crate) async fn with_accounting<T: Send + 'static>(

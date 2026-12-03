@@ -4,12 +4,8 @@ use culprit_core::Engine;
 use std::sync::{Arc, Mutex};
 
 fn connection(host: &str) -> CloudConnection {
-    CloudConnection {
-        name: "fixture".into(),
-        engine: Engine::Postgres,
-        host: host.into(),
-        database: Some("fixture".into()),
-    }
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    metadata(roster.require(&Engine::Postgres).unwrap(), "fixture", host, Some("fixture"))
 }
 #[test]
 fn builtin_metric_registration_follows_compiled_capabilities_without_credentials_or_network() {

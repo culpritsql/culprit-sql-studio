@@ -68,20 +68,20 @@ pub fn all() -> Vec<Box<dyn Check>> {
 struct Registered(&'static dyn Check);
 
 impl Check for Registered {
-    fn info(&self) -> CheckInfo {
-        self.0.info()
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        self.0.info_in(engines)
     }
 
     fn version(&self) -> Option<&str> {
         self.0.version()
     }
 
-    fn run(&self, snapshot: &Snapshot) -> Vec<culprit_core::Finding> {
-        self.0.run(snapshot)
+    fn run_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+        self.0.run_in(snapshot, engine)
     }
 
-    fn evidence(&self, snapshot: &Snapshot) -> culprit_core::CheckEvidence {
-        self.0.evidence(snapshot)
+    fn evidence_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
+        self.0.evidence_in(snapshot, engine)
     }
 }
 
@@ -129,6 +129,18 @@ pub fn analyze(snapshot: Snapshot) -> Report {
 /// summarized exactly like built-in ones; a plugged-in check whose id is already taken is ignored.
 pub fn analyze_with(snapshot: Snapshot, extra: &[Arc<dyn Check>]) -> Report {
     pipeline_with(extra).run(snapshot)
+}
+
+pub fn analyze_admitted(
+    snapshot: Snapshot,
+    extra: &[Arc<dyn Check>],
+    roster: &culprit_core::Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<Report> {
+    let engines = culprit_core::CheckEngines::Admitted(roster);
+    let pipeline =
+        extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
+    pipeline.run_admitted(snapshot, roster, engine)
 }
 
 pub use views::group_replication;

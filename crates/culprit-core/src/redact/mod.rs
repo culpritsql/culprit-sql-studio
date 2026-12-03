@@ -41,6 +41,7 @@ mod wait_counters;
 pub(crate) mod yugabyte;
 
 pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
+pub(crate) use sql::redact_sql_with_grammar;
 pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 
 #[cfg(feature = "telemetry")]

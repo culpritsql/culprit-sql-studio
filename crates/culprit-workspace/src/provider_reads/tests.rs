@@ -72,7 +72,11 @@ impl Provider for FixtureProvider {
         snapshot.connection = name.into();
         Ok(snapshot)
     }
-    async fn recorded_changes(&self, _: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         if let Some(path) = self.state.fail_finalization.lock().unwrap().take() {
             std::fs::create_dir(path).unwrap();
         }

@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{PostureMeasure, Requirement as Evidence};
 use culprit_core::t;
 
-pub fn unencrypted_connections_info() -> CheckInfo {
+pub fn unencrypted_connections_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "unencrypted-connections".into(),
         title: t!("check.unencrypted_connections.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.network_and_backup_posture),
+        engines: engines.where_supported(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.unencrypted_connections.info.description"),
     }
 }
 
 check!(
-    UnencryptedConnectionsCheck: unencrypted_connections_info,
+    UnencryptedConnectionsCheck: unencrypted_connections_info, select = roster,
     decide = decide_unencrypted,
     render = render_unencrypted,
     case<'s> = UnencryptedCase,

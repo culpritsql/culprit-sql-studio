@@ -533,9 +533,9 @@ pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
 
 /// Whether the counters started at a statistics reset rather than at the last restart (PostgreSQL keeps statistics
 /// across a clean restart, and `pg_stat_reset()` starts them over without one).
-fn counters_since_reset(snapshot: &Snapshot) -> bool {
+fn counters_since_reset(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> bool {
     use culprit_core::engines::CounterResetBasis;
-    match snapshot.server.engine.spec().counter_reset_basis() {
+    match engine.profile().counter_reset_basis() {
         CounterResetBasis::AlwaysResetTimestamp => snapshot.pressure.as_ref().and_then(|p| p.uptime_hours).is_some(),
         CounterResetBasis::CompareWithServerStart => {
             let (Some(hours), Some(started)) =
@@ -579,8 +579,8 @@ enum Counted {
     },
 }
 
-fn counted_since(snapshot: &Snapshot) -> Counted {
-    let profile = snapshot.server.engine.spec();
+fn counted_since(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Counted {
+    let profile = engine.profile();
     if counter_days(snapshot).is_none()
         && let Some(key) = profile.unknown_counter_start_key(profile.server_policy(&snapshot.server))
     {
@@ -599,7 +599,8 @@ fn counted_since(snapshot: &Snapshot) -> Counted {
     if counters_may_be_reset(snapshot) {
         return Counted::Since(t!("support.since.performance_schema"));
     }
-    let since = if counters_since_reset(snapshot) { t!("support.since.reset") } else { t!("support.since.restart") };
+    let since =
+        if counters_since_reset(snapshot, engine) { t!("support.since.reset") } else { t!("support.since.restart") };
     match counter_days(snapshot) {
         Some(days) if days >= 2.0 => Counted::Days { days: days_counted(days), since },
         Some(days) if days * 24.0 < 1.0 => Counted::Minutes { n: (days * 24.0 * 60.0).round().max(1.0), since },
@@ -612,7 +613,11 @@ fn counted_since(snapshot: &Snapshot) -> Counted {
 /// When the server's counters count from, for a sentence about what they counted: "in the 3 days since the server
 /// last restarted", "since userstat was turned on or its statistics last flushed".
 pub fn since_phrase(snapshot: &Snapshot) -> String {
-    match counted_since(snapshot) {
+    since_phrase_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
+}
+
+pub(crate) fn since_phrase_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> String {
+    match counted_since(snapshot, engine) {
         Counted::Since(since) => since,
         Counted::Days { days, since } => t!("support.since.days", days = days, since = since),
         Counted::Hours { n, since } => t!("support.since.hours", n = n, since = since),

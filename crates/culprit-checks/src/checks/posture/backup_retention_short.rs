@@ -7,19 +7,19 @@ use culprit_core::t;
 const MIN_PROD_RETENTION_DAYS: u32 = 7;
 const MAX_FULL_BACKUP_AGE_DAYS: f64 = 7.0;
 
-pub fn backup_retention_short_info() -> CheckInfo {
+pub fn backup_retention_short_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "backup-retention-short".into(),
         title: t!("check.backup_retention_short.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.network_and_backup_posture),
+        engines: engines.where_supported(|s| s.network_and_backup_posture),
         requires: vec![],
         description: t!("check.backup_retention_short.info.description"),
     }
 }
 
 check!(
-    BackupRetentionShortCheck: backup_retention_short_info,
+    BackupRetentionShortCheck: backup_retention_short_info, select = roster,
     decide = decide_backup_retention,
     render = render_backup_retention,
     case<'s> = BackupRetentionCase,

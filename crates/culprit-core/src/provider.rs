@@ -299,8 +299,12 @@ pub trait Provider: Send + Sync {
     }
 
     /// Recent deadlocks from wherever the engine keeps them, newest first, already classified.
-    async fn deadlocks(&self, _since_hours: f64) -> Result<crate::deadlock::DeadlockReport> {
-        Err(self.engine().refused(crate::model::Ability::Deadlocks))
+    async fn deadlocks_in(
+        &self,
+        _since_hours: f64,
+        engine: crate::EngineAccess,
+    ) -> Result<crate::deadlock::DeadlockReport> {
+        Err(engine.refused(crate::model::Ability::Deadlocks))
     }
 
     /// What the server waits on right now: two readings `seconds` apart (or sessions sampled every second). Reads
@@ -376,8 +380,24 @@ pub trait Provider: Send + Sync {
     /// Changes the database timestamps itself since `since` (UTC, ISO 8601): tables, procedures and views created or
     /// altered, settings changed at runtime, the configuration reloaded. Catalog views only; safe on production. Changes
     /// the engine doesn't date are found by comparing Culprit's scans instead.
-    async fn recorded_changes(&self, _since: &str) -> Result<Vec<crate::events::ChangeEvent>> {
-        Err(Error::new(ErrorCode::Unsupported, format!("{} doesn't date schema changes", self.engine())))
+    async fn recorded_changes_in(
+        &self,
+        _since: &str,
+        engine: crate::EngineAccess,
+    ) -> Result<Vec<crate::events::ChangeEvent>> {
+        Err(Error::new(ErrorCode::Unsupported, format!("{} doesn't date schema changes", engine.profile().label())))
+    }
+}
+
+impl dyn Provider + '_ {
+    /// Legacy standalone read. Live scans call the provider with their admitted input.
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<crate::deadlock::DeadlockReport> {
+        self.deadlocks_in(since_hours, crate::EngineAccess::for_legacy_entry(self.engine())).await
+    }
+
+    /// Legacy standalone read. Live scans call the provider with their admitted input.
+    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<crate::events::ChangeEvent>> {
+        self.recorded_changes_in(since, crate::EngineAccess::for_legacy_entry(self.engine())).await
     }
 }
 

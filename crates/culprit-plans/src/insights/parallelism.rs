@@ -248,7 +248,7 @@ pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
 pub(super) fn parallel_skew(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in &cx.nodes {
-        let Some((workers, total, max)) = culprit_core::plan_facts::parallel_distribution(n, cx.engine()) else {
+        let Some((workers, total, max)) = cx.input.parallel_distribution(n) else {
             continue;
         };
         let avg = total / workers as f64;

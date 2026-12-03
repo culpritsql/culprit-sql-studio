@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 
-pub fn worker_pressure_info() -> CheckInfo {
+pub fn worker_pressure_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "worker-pressure".into(),
         title: t!("check.worker_pressure.info.title"),
         category: Category::Configuration,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.worker_pressure.info.description"),
     }
 }
 
 check!(
-    WorkerPressureCheck: worker_pressure_info,
+    WorkerPressureCheck: worker_pressure_info, select = roster,
     decide = worker_limits,
     render = worker_pressure_finding,
     case<'s> = WorkerPressure,

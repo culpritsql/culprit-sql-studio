@@ -458,7 +458,11 @@ pub fn spill_pages(node: &crate::PlanNode) -> Option<f64> {
 /// Number of participating workers/processes, their total rows and the busiest worker's rows, from the actual worker
 /// vector in NodeRuntime.
 pub fn parallel_distribution(node: &crate::PlanNode, engine: crate::Engine) -> Option<(usize, f64, f64)> {
-    let includes_leader = engine.spec().parallel_thread_rows_include_leader()?;
+    parallel_distribution_for(node, engine.spec().parallel_thread_rows_include_leader())
+}
+
+pub fn parallel_distribution_for(node: &crate::PlanNode, includes_leader: Option<bool>) -> Option<(usize, f64, f64)> {
+    let includes_leader = includes_leader?;
     let mut rows = node.runtime.as_ref().map(|r| r.thread_rows.clone()).filter(|rows| rows.len() >= 2)?;
     if rows.iter().any(|v| nonnegative(*v).is_none()) {
         return None;

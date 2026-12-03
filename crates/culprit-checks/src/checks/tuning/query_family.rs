@@ -5,19 +5,19 @@ use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::engines::QueryFamilyGrouping;
 use culprit_core::t;
 
-pub fn query_family_info() -> CheckInfo {
+pub fn query_family_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "query-family".into(),
         title: t!("check.query_family.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.untrusted_or_query_family),
+        engines: engines.where_supported(|s| s.untrusted_or_query_family),
         requires: vec![],
         description: t!("check.query_family.info.description"),
     }
 }
 
 check!(
-    QueryFamilyCheck: query_family_info,
+    QueryFamilyCheck: query_family_info, select = roster,
     decide = query_family_cases,
     render = query_family_finding,
     case<'s> = FamilyCase<'s>,

@@ -69,7 +69,7 @@ struct Policy {
     calls: Arc<AtomicUsize>,
 }
 impl Check for Policy {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: self.id.into(),
             title: "Team policy".into(),
@@ -79,10 +79,10 @@ impl Check for Policy {
             description: String::new(),
         }
     }
-    fn evidence(&self, s: &Snapshot) -> CheckEvidence {
+    fn evidence_in(&self, s: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
         assess(&[Requirement::Source("team.policy")], s)
     }
-    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Vec::new()
     }

@@ -277,7 +277,11 @@ impl Provider for MssqlProvider {
         self.pool.observe(|c| Box::pin(deadlocks::lock_waits(c))).await
     }
 
-    async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
         let budget = culprit_core::telemetry::CollectionBudget { page_bytes: 8 * 1024 * 1024, ..Default::default() };
         let mut reader = read::ReadSession::new(self.pool.clone(), budget);
         let result = deadlocks::recent(&mut reader, since_hours).await;
@@ -287,7 +291,11 @@ impl Provider for MssqlProvider {
         result
     }
 
-    async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        since: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let since = since.to_string();
         self.pool
             .observe(move |c| {

@@ -24,10 +24,17 @@ fn identifier_from_wire(sql: &str) -> String {
     quoted.rsplit_once('"').expect("closing identifier quote").0.replace("\"\"", "\"")
 }
 
-// Use the real built-in provider for the read. The snapshot stops after that source so the test
-// needs no catalog fixtures and can inspect the resulting note and persisted source outcome.
+// Attach the real built-in provider's failure to a demo snapshot from the same engine.
 struct NativeFailure {
     native: Box<dyn Provider>,
+}
+
+impl NativeFailure {
+    fn fixture_snapshot(&self) -> Snapshot {
+        let name = format!("{}-demo.json", culprit_core::wire_name(&self.native.engine()));
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
+        serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot")
+    }
 }
 
 #[async_trait]
@@ -37,7 +44,7 @@ impl Provider for NativeFailure {
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
-        Ok(report().snapshot.server)
+        Ok(self.fixture_snapshot().server)
     }
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -63,8 +70,12 @@ impl Provider for NativeFailure {
         self.native.stored_plan(query, plan).await
     }
 
-    async fn deadlocks(&self, hours: f64) -> Result<culprit_core::DeadlockReport> {
-        self.native.deadlocks(hours).await
+    async fn deadlocks_in(
+        &self,
+        hours: f64,
+        engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
+        self.native.deadlocks_in(hours, engine).await
     }
 
     async fn live(&self) -> Result<LiveState> {
@@ -72,7 +83,7 @@ impl Provider for NativeFailure {
     }
 
     async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
-        let mut snapshot = report().snapshot;
+        let mut snapshot = self.fixture_snapshot();
         let mut coverage = Coverage::default();
         let failure = self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err();
         coverage.read::<()>(&Source::QUERY_LOG, Err(failure));

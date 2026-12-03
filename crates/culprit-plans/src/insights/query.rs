@@ -208,7 +208,7 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
     if ids.is_empty() && cx.plan.warnings.contains(&PlanWarning::NoJoinPredicate) {
         ids.extend(cx.nodes.iter().filter(|n| n.kind == NodeKind::Join).take(1).map(|n| n.id));
     }
-    if cx.engine().nested_loop_conditions_support_cross_join_inference() {
+    if cx.input.nested_loop_inference() {
         for n in cx.nodes.iter().filter(|n| n.op == "Nested Loop" && n.children.len() == 2) {
             let inner = &n.children[1];
             // Anywhere under the inner side: a LATERAL subquery's condition sits below its Limit and Sort

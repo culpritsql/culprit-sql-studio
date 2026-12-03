@@ -207,7 +207,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
 impl culprit_core::Check for ReadGate {
-    fn info(&self) -> culprit_core::CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
         culprit_core::CheckInfo {
             id: "paused-report-read".into(),
             title: "Paused report read".into(),
@@ -218,7 +218,7 @@ impl culprit_core::Check for ReadGate {
         }
     }
 
-    fn run(&self, _: &Snapshot) -> Vec<culprit_core::Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
         self.pause();
         vec![]
     }

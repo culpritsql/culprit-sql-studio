@@ -5,19 +5,19 @@ use crate::evidence::Requirement as Evidence;
 use culprit_core::telemetry::CleanupHorizon;
 use culprit_core::{CleanupEvidence, OpenTransaction};
 
-pub fn held_cleanup_info() -> CheckInfo {
+pub fn held_cleanup_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "held-cleanup".into(),
         title: t!("check.held_cleanup.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.held_cleanup.info.description"),
     }
 }
 
 check!(
-    HeldCleanupCheck: held_cleanup_info,
+    HeldCleanupCheck: held_cleanup_info, select = roster,
     decide = held_cleanups,
     render = held_cleanup_finding,
     case<'s> = HeldCleanup<'s>,

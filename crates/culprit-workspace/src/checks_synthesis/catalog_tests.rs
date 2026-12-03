@@ -29,10 +29,10 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         super::test_support::CaptureFinding { many: false }.info()
     }
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         let mut findings = super::test_support::CaptureFinding { many: false }.run(snapshot);
         findings[0].summary = format!(
             "Independent native population: {:?}",
@@ -91,7 +91,7 @@ impl culprit_checks::pipeline::Prepare for CatalogWitness {
     fn name(&self) -> &str {
         "retained catalog contract witness"
     }
-    fn prepare(&self, snapshot: &mut Snapshot) {
+    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
         self.0.store(true, Ordering::SeqCst);
         assert_eq!(snapshot.tables.len(), 1);
         assert_eq!(snapshot.indexes.len(), 1);

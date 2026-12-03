@@ -42,12 +42,16 @@ struct Accumulator {
 }
 #[derive(Clone)]
 pub struct ReadMetricsRecorder {
-    engine: Engine,
+    grammar: &'static crate::dialect::GrammarProfile,
     state: Arc<Mutex<State>>,
 }
 impl ReadMetricsRecorder {
     pub fn new(engine: Engine) -> Self {
-        Self { engine, state: Arc::new(Mutex::new(State::default())) }
+        Self::with_grammar(engine.grammar())
+    }
+
+    pub fn with_grammar(grammar: &'static crate::dialect::GrammarProfile) -> Self {
+        Self { grammar, state: Arc::new(Mutex::new(State::default())) }
     }
 
     pub fn begin(&self, sql: &str) -> Option<String> {
@@ -60,7 +64,7 @@ impl ReadMetricsRecorder {
                 return None;
             }
             let mut statement = if sql.len() <= MAX_READ_TEMPLATE_TEXT_BYTES {
-                DefinitionPayload::sql(sql, self.engine)
+                DefinitionPayload::sql_with_grammar(sql, self.grammar)
             } else {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
             };

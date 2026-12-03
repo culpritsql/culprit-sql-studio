@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use culprit_core::format::friendly_date;
 use culprit_core::{
-    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Engine, Finding, Fix, Metric, Severity, Snapshot,
-    SubjectKind, Unit, format, t,
+    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Metric, Severity, Snapshot, SubjectKind,
+    Unit, format, t,
 };
 
 use culprit_core::Check;
@@ -16,19 +16,19 @@ use crate::support::*;
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&DeadlocksCheck];
 
-pub fn deadlocks_info() -> CheckInfo {
+pub fn deadlocks_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "deadlocks".into(),
         title: t!("check.deadlocks.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.deadlocks),
+        engines: engines.where_supported(|s| s.deadlocks),
         requires: vec![],
         description: t!("check.deadlocks.info.description"),
     }
 }
 
 check!(
-    DeadlocksCheck: deadlocks_info,
+    DeadlocksCheck: deadlocks_info, select = roster,
     decide = deadlock_cases,
     render = deadlock_finding,
     case<'s> = DeadlockCase<'s>,
@@ -366,6 +366,7 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::Engine;
     use culprit_core::deadlock::classify;
     use culprit_core::{
         DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope, TileKey, TileStatus,

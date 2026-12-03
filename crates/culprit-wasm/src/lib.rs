@@ -1,6 +1,9 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
 use culprit_core::{Engine, Error, NativeLogLimits, Plan, Result};
-use culprit_plans::CompareContext;
+use culprit_plans::{
+    CompareContext,
+    admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -8,15 +11,18 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(js_name = parsePlanJson)]
 pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
     let roster = culprit_core::builtin_roster();
-    let result = match decode::<Option<Engine>>(engine_json) {
-        Ok(Some(engine)) => culprit_plans::parse_native_plan(input, engine),
-        Ok(None) => culprit_plans::parse_plan(input),
-        Err(error) => Err(error),
-    };
-    encode(result.and_then(|plan| {
-        roster.require(&plan.engine)?;
-        Ok(plan)
-    }))
+    let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+    encode(parse_with_roster(input, engine_json, &plans, |_, _| {}).map_err(PlanReadError::into_error))
+}
+
+fn parse_with_roster(
+    input: &str,
+    engine_json: &str,
+    plans: &PlanRoster<'_>,
+    observe: impl FnMut(PlanReadStep, culprit_core::PlanPolicy),
+) -> std::result::Result<Plan, PlanReadError> {
+    let hint = decode::<Option<Engine>>(engine_json)?;
+    plans.parse(input, hint, observe)
 }
 
 #[wasm_bindgen(js_name = diffPlansJson)]

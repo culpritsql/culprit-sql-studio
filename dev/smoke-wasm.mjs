@@ -104,6 +104,16 @@ try {
       ensure(plan.raw !== null, `native original lost: ${fixture.name}`);
       return plan;
     });
+    const postgresProof = '[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":12.5,"Plan Rows":100,"Plan Width":8}}]';
+    const hinted = binding.parsePlanJson(postgresProof, '"postgres"');
+    ensure(hinted === binding.parsePlanJson(postgresProof, "null"), "hinted and detected PostgreSQL ABI replies differ");
+    const proofDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hinted)));
+    const proofHash = Array.from(proofDigest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    // Landing 1's full-roster reply to this exact fixture.
+    ensure(proofHash === "4be22d5794b6ba7e972529b0a12da2dba4e22ebb2f49dbd50f8439ca2db77b78", "the PostgreSQL ABI reply changed");
+    const proof = JSON.parse(hinted).Ok;
+    ensure(proof.engine === "postgres" && proof.root.object === "public.orders", "the PostgreSQL proof plan changed");
+    ensure(proof.view.cost_basis === 12.5 && proof.insights.items.length === 0, "the admitted PostgreSQL plan lost its presentation");
     const recordedStep = { NodeId: "0", NodeType: "ReadFromMergeTree", Children: [] };
     const loggedPlan = (step) => parser.parsePlan(JSON.stringify({ Version: 1, Root: "0", Nodes: [step] }), "clickhouse");
     ensure(loggedPlan(recordedStep).kind === "compiled", "unmeasured ClickHouse steps lost their provenance");

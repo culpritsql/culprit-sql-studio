@@ -186,14 +186,22 @@ impl Provider for PostgresProvider {
         session.finish(outcome).await
     }
 
-    async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = deadlocks::recent(&mut reader, since_hours).await;
         reader.finish(result).await
     }
 
-    async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        since: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let scope = read::ApplicationReadScope::until(tokio::time::Instant::now() + OBSERVE_TIMEOUT);
         let mut reader = read::ReadSession::application(self.connector.clone(), INTERACTIVE, scope);
         let result = recorded::changes(&mut reader, since).await;

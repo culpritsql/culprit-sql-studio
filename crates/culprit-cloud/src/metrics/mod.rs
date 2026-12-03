@@ -8,7 +8,7 @@ pub(crate) mod azure;
 #[cfg(test)]
 mod tests;
 
-use crate::{CloudConnection, MetricsCache, MetricsProvider};
+use crate::{AzureDatabaseKind, CloudConnection, MetricsCache, MetricsProvider};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -62,19 +62,21 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
         let cluster = second.starts_with("cluster-");
         return Some(Target::Rds { region, id: first.to_string(), cluster, reader: second.starts_with("cluster-ro-") });
     }
-    if !culprit_core::entra_host_allowed(info.engine, &host) || !valid_azure_name(first) {
+    if !culprit_core::connection::entra_host_allowed_for_suffixes(&host, info.host_policy.entra_suffixes)
+        || !valid_azure_name(first)
+    {
         return None;
     }
-    match info.engine {
-        Engine::Mssql if host.contains(".database.") => {
+    let engine = match info.host_policy.azure_database? {
+        AzureDatabaseKind::Sql if host.contains(".database.") => {
             let database = info.database.clone().filter(|d| valid_azure_database(d))?;
-            Some(Target::AzureSql { server: first.to_string(), database })
+            return Some(Target::AzureSql { server: first.to_string(), database });
         }
-        Engine::Postgres | Engine::Mysql => {
-            Some(Target::AzureFlexible { engine: info.engine, server: first.to_string() })
-        }
-        _ => None,
-    }
+        AzureDatabaseKind::Sql => return None,
+        AzureDatabaseKind::PostgresFlexible => Engine::Postgres,
+        AzureDatabaseKind::MysqlFlexible => Engine::Mysql,
+    };
+    Some(Target::AzureFlexible { engine, server: first.to_string() })
 }
 
 fn valid_rds_id(id: &str) -> bool {
@@ -196,7 +198,7 @@ pub(crate) async fn signals(
     let now = now();
     let end = end.min(now);
     let start = start.max(end - MAX_DAYS * 86_400.0).min(end - 600.0);
-    let cache_key = format!("{}:{}/{}", info.engine, info.host, info.database.as_deref().unwrap_or(""));
+    let cache_key = format!("{}:{}/{}", info.cache_engine_label, info.host, info.database.as_deref().unwrap_or(""));
     let mut cache = read_cache(store, &cache_key, provider.name());
     if !refresh {
         // Reuse a fetch that covers the period at least as finely as a fresh one would.

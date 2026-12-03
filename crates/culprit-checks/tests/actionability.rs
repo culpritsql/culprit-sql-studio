@@ -43,7 +43,7 @@ fn native_contention() -> IndexContention {
 
 struct Probe(Finding);
 impl Check for Probe {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "example.index".into(),
             title: "Example index".into(),
@@ -53,7 +53,7 @@ impl Check for Probe {
             description: String::new(),
         }
     }
-    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         vec![self.0.clone()]
     }
 }

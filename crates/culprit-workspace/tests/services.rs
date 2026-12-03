@@ -165,7 +165,11 @@ impl Provider for ParserProvider {
             periods_from_scans: None,
         }))
     }
-    async fn recorded_changes(&self, _: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        _: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         Err(Error::new(ErrorCode::AuthFailed, "test authentication failure"))
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

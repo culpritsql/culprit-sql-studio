@@ -5,19 +5,19 @@ use crate::evidence::Requirement as Evidence;
 use culprit_core::engines::IndexWriteAccounting;
 use culprit_core::t;
 
-pub fn over_indexed_info() -> CheckInfo {
+pub fn over_indexed_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "over-indexed".into(),
         title: t!("check.over_indexed.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.over_indexed),
+        engines: engines.where_supported(|s| s.over_indexed),
         requires: vec![Capability::TableStats],
         description: t!("check.over_indexed.info.description"),
     }
 }
 
 check!(
-    OverIndexedCheck: over_indexed_info,
+    OverIndexedCheck: over_indexed_info, select = roster,
     decide = over_indexed_tables,
     render = over_indexed_finding,
     case<'s> = OverIndexed<'s>,

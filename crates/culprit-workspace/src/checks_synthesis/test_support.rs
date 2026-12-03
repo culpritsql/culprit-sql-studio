@@ -5,7 +5,7 @@ pub(super) struct CaptureFinding {
     pub many: bool,
 }
 impl Check for CaptureFinding {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "controlled-capture".into(),
             title: "Controlled capture".into(),
@@ -15,7 +15,7 @@ impl Check for CaptureFinding {
             description: "Controlled source-free pipeline assertion".into(),
         }
     }
-    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         (0..if self.many { 150 } else { 1 })
             .map(|number| Finding {
                 id: format!("controlled-capture:{number}"),

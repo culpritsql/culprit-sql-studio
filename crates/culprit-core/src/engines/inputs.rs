@@ -9,6 +9,66 @@ use crate::{
 #[cfg(feature = "telemetry")]
 use crate::{Report, Snapshot};
 
+/// Transitional analysis input. Admitted entries supply a resolved handle; only legacy entry
+/// methods may construct a saved input. Neither ownership validation nor preparation can
+/// downgrade an admitted input. Landing 5 removes this seam and its legacy constructor.
+#[derive(Clone, Copy)]
+pub struct EngineAccess {
+    id: EngineId,
+    engine: Option<ResolvedEngine>,
+}
+
+impl EngineAccess {
+    /// Compatibility constructor for legacy entry methods, checked by dev/check-boundaries.py.
+    #[doc(hidden)]
+    pub fn for_legacy_entry(id: EngineId) -> Self {
+        Self { id, engine: None }
+    }
+
+    pub fn admitted(engine: ResolvedEngine) -> Self {
+        Self { id: engine.id(), engine: Some(engine) }
+    }
+
+    pub fn resolved(self) -> Option<ResolvedEngine> {
+        self.engine
+    }
+
+    pub fn id(self) -> EngineId {
+        self.id
+    }
+
+    pub fn profile(self) -> &'static super::Profile {
+        match self.engine {
+            Some(engine) => engine.spec(),
+            None => self.id.spec(),
+        }
+    }
+
+    pub fn grammar(self) -> &'static GrammarProfile {
+        self.profile().grammar()
+    }
+
+    pub fn require_owner(self, id: EngineId) -> Result<()> {
+        if let Some(engine) = self.engine {
+            require_owner(id, engine)?;
+        }
+        Ok(())
+    }
+
+    /// The legacy pipeline followed a prepare plug-in's new id. The admitted pipeline requires its original owner.
+    #[cfg(feature = "telemetry")]
+    pub fn after_prepare(&mut self, id: EngineId) -> Result<()> {
+        self.require_owner(id)?;
+        self.id = id;
+        Ok(())
+    }
+
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn refused(self, ability: crate::Ability) -> Error {
+        super::refusal_error(self.profile(), ability)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct ResolvedServer<'a> {
     wire: &'a ServerInfo,
@@ -65,6 +125,7 @@ impl<'a> ResolvedConnection<'a> {
 }
 
 #[cfg(feature = "telemetry")]
+#[derive(Clone, Copy)]
 pub struct ResolvedSnapshot<'a> {
     wire: &'a Snapshot,
     engine: ResolvedEngine,
@@ -79,7 +140,11 @@ impl<'a> ResolvedSnapshot<'a> {
 
     pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
         require_owner(wire.server.engine, engine)?;
-        Self::resolve(wire, roster).map_err(|_| invalid_source())
+        let admitted = roster.resolve(&wire.server.engine).map_err(|_| invalid_source())?;
+        if !std::ptr::eq(admitted.spec(), engine.spec()) {
+            return Err(invalid_source());
+        }
+        Ok(Self { wire, engine, roster })
     }
 
     pub fn wire(&self) -> &'a Snapshot {
@@ -157,6 +222,18 @@ impl PlanPolicy {
         self.plan.plan_work_threshold(input)
     }
 
+    pub fn has_uncosted_plan_sort_and_temp_steps(self) -> bool {
+        self.plan.has_uncosted_plan_sort_and_temp_steps
+    }
+
+    pub fn parallel_thread_rows_include_leader(self) -> Option<bool> {
+        self.plan.parallel_thread_rows_include_leader
+    }
+
+    pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
+        self.plan.nested_loop_conditions_support_cross_join_inference
+    }
+
     pub fn grammar(self) -> &'static GrammarProfile {
         self.grammar
     }
@@ -220,6 +297,17 @@ fn invalid_source() -> Error {
 mod tests {
     use super::*;
     use crate::{Engine, EngineRefusal};
+
+    #[test]
+    fn admitted_access_keeps_its_owner_and_profile_after_prepare() {
+        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let engine = roster.resolve(&Engine::Sqlite).unwrap();
+        let mut access = EngineAccess::admitted(engine);
+        assert!(access.after_prepare(Engine::Postgres).is_err());
+        assert_eq!(access.id(), Engine::Sqlite);
+        access.after_prepare(Engine::Sqlite).unwrap();
+        assert!(std::ptr::eq(access.resolved().unwrap().spec(), engine.spec()));
+    }
 
     #[test]
     fn report_pair_checks_the_wire_identity_and_uses_its_roster() {

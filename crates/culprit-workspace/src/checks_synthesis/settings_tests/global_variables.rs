@@ -116,7 +116,7 @@ impl culprit_checks::pipeline::Prepare for GlobalWitness {
     fn name(&self) -> &str {
         "native global settings original witness"
     }
-    fn prepare(&self, snapshot: &mut Snapshot) {
+    fn prepare_in(&self, snapshot: &mut Snapshot, _engine: culprit_core::EngineAccess) {
         assert!(snapshot.workload.is_none() && culprit_core::facts::postgres::settings_read(snapshot).is_none());
         assert!(snapshot.server.capabilities.is_empty());
         assert!(snapshot.server.cloud.is_none() && snapshot.server.platform.is_none());

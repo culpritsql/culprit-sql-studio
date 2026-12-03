@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{PostureMeasure, Requirement as Evidence};
 use culprit_core::t;
 
-pub fn audit_disabled_info() -> CheckInfo {
+pub fn audit_disabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "audit-disabled".into(),
         title: t!("check.audit_disabled.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.server_posture),
+        engines: engines.where_supported(|s| s.server_posture),
         requires: vec![],
         description: t!("check.audit_disabled.info.description"),
     }
 }
 
 check!(
-    AuditDisabledCheck: audit_disabled_info,
+    AuditDisabledCheck: audit_disabled_info, select = roster,
     decide = decide_audit_disabled,
     render = render_audit_disabled,
     case<'s> = AuditDisabledCase,

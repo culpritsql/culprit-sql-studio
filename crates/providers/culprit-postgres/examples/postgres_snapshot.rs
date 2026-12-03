@@ -49,7 +49,9 @@ async fn main() {
             .map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("probe") => provider.probe().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
         Some("live") => provider.live().await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
-        Some("deadlocks") => provider.deadlocks(24.0).await.map(|v| serde_json::to_string_pretty(&v).unwrap()),
+        Some("deadlocks") => {
+            (&provider as &dyn Provider).deadlocks(24.0).await.map(|v| serde_json::to_string_pretty(&v).unwrap())
+        }
         Some("explain") => {
             provider.explain(&sql, ExplainMode::Estimated).await.map(|v| serde_json::to_string_pretty(&v).unwrap())
         }

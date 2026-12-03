@@ -39,7 +39,10 @@ mod wait_counters;
 pub trait Prepare: Send + Sync {
     /// What it corrects, in a few words.
     fn name(&self) -> &str;
-    fn prepare(&self, snapshot: &mut Snapshot);
+    fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess);
+    fn prepare(&self, snapshot: &mut Snapshot) {
+        self.prepare_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine));
+    }
     fn version(&self) -> Option<&str> {
         None
     }
@@ -75,27 +78,31 @@ pub(crate) struct Step<F> {
     pub run: F,
 }
 
-impl Prepare for Step<fn(&mut Snapshot)> {
+impl Prepare for Step<fn(&mut Snapshot, culprit_core::EngineAccess)> {
     fn name(&self) -> &str {
         self.name
     }
 
-    fn prepare(&self, snapshot: &mut Snapshot) {
-        (self.run)(snapshot)
+    fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess) {
+        (self.run)(snapshot, engine)
     }
 }
 
 /// The built-in preparation steps, in the order they run.
 fn preparation() -> Vec<Arc<dyn Prepare>> {
-    let step = |name: &'static str, run: fn(&mut Snapshot)| Arc::new(Step { name, run }) as Arc<dyn Prepare>;
+    let step = |name: &'static str, run: fn(&mut Snapshot, culprit_core::EngineAccess)| {
+        Arc::new(Step { name, run }) as Arc<dyn Prepare>
+    };
     vec![
-        step("retained observations are worded for this reader", |snapshot| {
+        step("retained observations are worded for this reader", |snapshot, _| {
             snapshot.render_recorded_messages();
         }),
-        step("measurement context identifies this database and its clock", measurement_context),
-        step("observed runtime groups do not establish complete membership", runtime_populations::qualify),
-        step("index availability and maintenance follow the engine", |s| {
-            let profile = s.server.engine.spec();
+        step("measurement context identifies this database and its clock", |snapshot, _| measurement_context(snapshot)),
+        step("observed runtime groups do not establish complete membership", |snapshot, _| {
+            runtime_populations::qualify(snapshot)
+        }),
+        step("index availability and maintenance follow the engine", |s, engine| {
+            let profile = engine.profile();
             for i in &mut s.indexes {
                 i.state = Some(if i.is_disabled {
                     profile.inactive_index_state(profile.server_policy(&s.server))
@@ -111,12 +118,20 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
                 }
             }
         }),
-        step("CTE writes named for their base table", culprit_core::sql::resolve_write_targets),
-        step("plans captured before a column changed type", culprit_plans::insights::mark_snapshot),
-        step("MySQL's possible keys named with their columns", culprit_plans::insights::mark_snapshot_keys),
-        step("plan operators marked with their index's kind", culprit_plans::insights::mark_snapshot_index_kinds),
-        step("health counters graded only on the evidence", crate::pressure::grade_on_evidence),
-        step("MariaDB's lock time unknown where it counts the whole run", lock_time_that_counts_the_run),
+        step("CTE writes named for their base table", |snapshot, _| culprit_core::sql::resolve_write_targets(snapshot)),
+        step("plans captured before a column changed type", |snapshot, _| {
+            culprit_plans::insights::mark_snapshot(snapshot)
+        }),
+        step("MySQL's possible keys named with their columns", |snapshot, _| {
+            culprit_plans::insights::mark_snapshot_keys(snapshot)
+        }),
+        step("plan operators marked with their index's kind", |snapshot, _| {
+            culprit_plans::insights::mark_snapshot_index_kinds(snapshot)
+        }),
+        step("health counters graded only on the evidence", |snapshot, _| crate::pressure::grade_on_evidence(snapshot)),
+        step("MariaDB's lock time unknown where it counts the whole run", |snapshot, _| {
+            lock_time_that_counts_the_run(snapshot)
+        }),
         step("a scan's filter judged by what its runs measured", crate::indexes::mark_measured_kept),
     ]
 }
@@ -206,9 +221,13 @@ impl Pipeline {
 
     /// Adds a check after the built-in ones. A check whose id is already taken is ignored, so a plug-in can't replace
     /// a built-in check's findings.
-    pub fn with_check(mut self, check: Arc<dyn Check>) -> Self {
-        let id = check.info().id;
-        if !self.checks.iter().any(|c| c.info().id == id) {
+    pub fn with_check(self, check: Arc<dyn Check>) -> Self {
+        self.with_check_in(check, culprit_core::CheckEngines::Saved)
+    }
+
+    pub(crate) fn with_check_in(mut self, check: Arc<dyn Check>, engines: culprit_core::CheckEngines<'_>) -> Self {
+        let id = check.info_in(engines).id;
+        if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
             self.extensions.push(culprit_core::AnalysisExtension {
                 stage: culprit_core::AnalysisStage::Check,
                 id,
@@ -247,7 +266,32 @@ impl Pipeline {
     }
 
     /// Prepare, detect, refine, rank and summarize.
-    pub fn run(&self, mut snapshot: Snapshot) -> Report {
+    pub fn run(&self, snapshot: Snapshot) -> Report {
+        let engine = culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine);
+        self.run_in(snapshot, engine, culprit_core::CheckEngines::Saved)
+            .expect("legacy analysis has no admission to invalidate")
+    }
+
+    pub fn run_admitted(
+        &self,
+        snapshot: Snapshot,
+        roster: &culprit_core::Roster,
+        engine: culprit_core::ResolvedEngine,
+    ) -> culprit_core::Result<Report> {
+        let engine = culprit_core::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
+        self.run_in(
+            snapshot,
+            culprit_core::EngineAccess::admitted(engine),
+            culprit_core::CheckEngines::Admitted(roster),
+        )
+    }
+
+    fn run_in(
+        &self,
+        mut snapshot: Snapshot,
+        mut engine: culprit_core::EngineAccess,
+        engines: culprit_core::CheckEngines<'_>,
+    ) -> culprit_core::Result<Report> {
         let evidence = Some(culprit_core::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,
@@ -261,24 +305,25 @@ impl Pipeline {
             ),
             pipeline: culprit_core::PipelineProvenance {
                 prepare: self.prepare.iter().map(|s| s.name().into()).collect(),
-                checks: self.checks.iter().map(|c| c.info().id).collect(),
+                checks: self.checks.iter().map(|c| c.info_in(engines).id).collect(),
                 refine: self.refine.iter().map(|r| r.name().into()).collect(),
             },
             extensions: self.extensions.clone(),
             origin: culprit_core::AnalysisOrigin::Snapshot,
             collection: None,
             previous_analyzer: None,
-            baselines: snapshot.baseline_references(),
+            baselines: snapshot.baseline_references_for(engine.id()),
         });
         for step in &self.prepare {
-            step.prepare(&mut snapshot);
+            step.prepare_in(&mut snapshot, engine);
+            engine.after_prepare(snapshot.server.engine)?;
         }
-        let operational = operational_reports::explain(&mut snapshot);
+        let operational = operational_reports::explain(&mut snapshot, engine.id());
         let mut findings = Vec::new();
         let mut locked = Vec::new();
         let mut assessments = Vec::new();
         for check in &self.checks {
-            let info = check.info();
+            let info = engines.restrict(check.info_in(engines));
             if !info.engines.contains(&snapshot.server.engine) {
                 continue;
             }
@@ -312,7 +357,7 @@ impl Pipeline {
                 continue;
             }
             use culprit_core::{CheckEvidence, CheckStatus};
-            match check.evidence(&snapshot) {
+            match check.evidence_in(&snapshot, engine) {
                 CheckEvidence::Available => {}
                 CheckEvidence::Unavailable(reason) => {
                     assessment.status = CheckStatus::Unavailable;
@@ -339,7 +384,7 @@ impl Pipeline {
             if !run {
                 continue;
             }
-            findings.extend(check.run(&snapshot));
+            findings.extend(check.run_in(&snapshot, engine));
         }
         let mut refinement = Vec::new();
         for rule in &self.refine {
@@ -360,14 +405,14 @@ impl Pipeline {
         }
         rank(&mut findings);
         crate::pressure::grade_findings(&mut snapshot, &findings);
-        let summary = crate::summarize(&snapshot, &findings);
+        let summary = crate::summary::summarize_in(&snapshot, &findings, engine);
         crate::annotate_plans(&mut snapshot);
         for assessment in &mut assessments {
             if findings.iter().any(|f| f.check == assessment.check) {
                 assessment.status = culprit_core::CheckStatus::Findings;
             }
         }
-        Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence }
+        Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
     }
 }
 

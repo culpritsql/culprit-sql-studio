@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
-pub fn big_result_info() -> CheckInfo {
+pub fn big_result_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "big-result".into(),
         title: t!("check.big_result.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.query_plans_or_regression),
+        engines: engines.where_supported(|s| s.query_plans_or_regression),
         requires: vec![],
         description: t!("check.big_result.info.description"),
     }
 }
 
 check!(
-    BigResultCheck: big_result_info,
+    BigResultCheck: big_result_info, select = roster,
     decide = big_results,
     render = big_result_finding,
     case<'s> = BigResult<'s>,

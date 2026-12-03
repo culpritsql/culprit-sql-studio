@@ -7,19 +7,19 @@ use culprit_plans::insights::{
     ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInsight, StaleIndexStatistics, conversion_evidence,
 };
 
-pub fn plan_warnings_info() -> CheckInfo {
+pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "plan-warnings".into(),
         title: t!("check.plan_warnings.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.query_plans_or_regression),
+        engines: engines.where_supported(|s| s.query_plans_or_regression),
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_warnings.info.description"),
     }
 }
 
 check!(
-    PlanWarningsCheck: plan_warnings_info,
+    PlanWarningsCheck: plan_warnings_info, select = roster,
     decide = plan_warning_cases,
     render = plan_warning_finding,
     case<'s> = PlanWarningCase<'s>,

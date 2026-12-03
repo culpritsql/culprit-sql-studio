@@ -247,7 +247,14 @@ fn prefer_drop(a: &IndexStat, b: &IndexStat) -> bool {
 /// The keeper is never a clustered index (InnoDB's PRIMARY included, which MySQL reports with the same kind as any
 /// other): seeking it reads whole rows, so a narrow index on its leading columns serves reads it can't serve as cheaply.
 pub fn redundant_indexes(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    let postgres = snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints();
+    redundant_indexes_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
+}
+
+pub(crate) fn redundant_indexes_in(
+    snapshot: &Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Vec<(&IndexStat, &IndexStat)> {
+    let postgres = engine.profile().supports_vacuum_and_not_valid_constraints();
     let mut out = Vec::new();
     for a in &snapshot.indexes {
         if a.is_primary_key

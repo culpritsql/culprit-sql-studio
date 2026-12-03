@@ -6,8 +6,8 @@
 
 use crate::support::*;
 use culprit_core::{
-    Actionability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Severity, Snapshot,
-    SubjectKind, Unit, format,
+    Actionability, Category, Check, CheckInfo, Confidence, Finding, Fix, Metric, Severity, Snapshot, SubjectKind, Unit,
+    format,
 };
 
 mod audit_disabled;

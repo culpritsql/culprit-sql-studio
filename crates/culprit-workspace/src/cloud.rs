@@ -1,13 +1,13 @@
 //! Cloud adapter composition and private filesystem cache. Native discovery, metrics and assessment live outside the engine.
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use crate::credentials;
-use crate::{ConnectionInfo, EffectReceipt, RequestOperation, private_fs};
-use culprit_cloud::{CloudConnection, CloudServices, MetricsCache};
+use crate::{EffectReceipt, RequestOperation, private_fs};
+use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCache};
 #[cfg(feature = "auth-azure")]
 use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
 use culprit_core::error::HttpFailure;
-use culprit_core::{CloudSignals, Result};
+use culprit_core::{CloudSignals, ResolvedEngine, Result};
 use std::path::Path;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use std::sync::Arc;
@@ -52,12 +52,18 @@ pub(crate) fn services() -> CloudServices {
     };
     services
 }
-pub(crate) fn metadata(info: &ConnectionInfo) -> CloudConnection {
+pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
+    let profile = engine.spec();
     CloudConnection {
-        name: info.name.clone(),
-        engine: info.engine,
-        host: info.host.clone(),
-        database: info.database.clone(),
+        name: name.into(),
+        engine_tag: culprit_core::wire_name(&engine.id()),
+        cache_engine_label: engine.label(),
+        host_policy: CloudHostPolicy {
+            entra_suffixes: profile.entra_allowed_host_suffixes(),
+            azure_database: profile.connection.azure_database_kind,
+        },
+        host: host.into(),
+        database: database.map(str::to_string),
     }
 }
 struct Cache<'a>(&'a Path);
@@ -88,19 +94,12 @@ impl MetricsCache for Cache<'_> {
 pub(crate) async fn signals(
     services: &CloudServices,
     dir: &Path,
-    info: &ConnectionInfo,
+    connection: &CloudConnection,
     start: f64,
     end: f64,
     refresh: bool,
 ) -> Result<CloudSignals> {
-    services.signals(&Cache(dir), &metadata(info), start, end, refresh).await
+    services.signals(&Cache(dir), connection, start, end, refresh).await
 }
-pub(crate) fn recognizes_posture(services: &CloudServices, info: &ConnectionInfo) -> bool {
-    services.recognizes_posture(&metadata(info))
-}
-pub(crate) async fn posture(services: &CloudServices, info: &ConnectionInfo) -> Result<culprit_core::PostureSnapshot> {
-    services.posture(&metadata(info)).await
-}
-
 #[cfg(test)]
 mod tests;

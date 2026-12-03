@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::t;
 
-pub fn scan_heavy_info() -> CheckInfo {
+pub fn scan_heavy_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "scan-heavy".into(),
         title: t!("check.scan_heavy.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.scan_heavy),
+        engines: engines.where_supported(|s| s.scan_heavy),
         requires: vec![Capability::TableStats],
         description: t!("check.scan_heavy.info.description"),
     }
 }
 
 check!(
-    ScanHeavyCheck: scan_heavy_info,
+    ScanHeavyCheck: scan_heavy_info, select = roster,
     decide = scan_heavy_tables,
     render = scan_heavy_finding,
     case<'s> = ScanHeavy<'s>,

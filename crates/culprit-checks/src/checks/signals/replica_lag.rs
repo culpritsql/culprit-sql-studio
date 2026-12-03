@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 
-pub fn replica_lag_info() -> CheckInfo {
+pub fn replica_lag_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "replica-lag".into(),
         title: t!("check.replica_lag.info.title"),
         category: Category::Configuration,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.replica_lag.info.description"),
     }
 }
 
 check!(
-    ReplicaLagCheck: replica_lag_info,
+    ReplicaLagCheck: replica_lag_info, select = roster,
     decide = lagging,
     render = replica_lag_finding,
     case<'s> = Lagging<'s>,

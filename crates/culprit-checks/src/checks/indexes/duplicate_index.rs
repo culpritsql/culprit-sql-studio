@@ -4,20 +4,20 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::t;
 
-pub fn duplicate_index_info() -> CheckInfo {
+pub fn duplicate_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "duplicate-index".into(),
         title: t!("check.duplicate_index.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
+        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::TableStats],
         description: t!("check.duplicate_index.info.description"),
     }
 }
 
 check!(
-    DuplicateIndexCheck: duplicate_index_info,
-    decide = duplicate_indexes,
+    DuplicateIndexCheck: duplicate_index_info, select = roster,
+    decide = duplicate_indexes, policy = admitted,
     render = duplicate_index_finding,
     case<'s> = DuplicateIndex<'s>,
     evidence = &[Evidence::IndexCatalog],
@@ -45,8 +45,8 @@ pub struct DuplicateIndex<'s> {
     confidence: Confidence,
 }
 
-fn duplicate_indexes(snapshot: &Snapshot) -> Vec<DuplicateIndex<'_>> {
-    redundant_indexes(snapshot)
+fn duplicate_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<DuplicateIndex<'_>> {
+    redundant_indexes_in(snapshot, engine)
         .into_iter()
         .map(|(index, keeper)| {
             let exact = same_keys(index, keeper);

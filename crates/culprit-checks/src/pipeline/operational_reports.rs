@@ -15,7 +15,7 @@ use super::{
 };
 use culprit_core::{OperationalReports, Snapshot};
 
-pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
+pub(super) fn explain(snapshot: &mut Snapshot, engine: culprit_core::EngineId) -> OperationalReports {
     OperationalReports {
         memory_failures: explained_memory_failures(snapshot),
         native_failures: explained_native_failures(snapshot),
@@ -27,7 +27,7 @@ pub(super) fn explain(snapshot: &mut Snapshot) -> OperationalReports {
         compiler_admission: compiler_admission::explain(snapshot),
         source_acquisitions: crate::source_overhead::explain_snapshot(snapshot),
         provider_acquisition: crate::provider_acquisition::explain_snapshot(snapshot),
-        performance_counters: performance_counters::explain(snapshot),
+        performance_counters: performance_counters::explain(snapshot, engine),
         counter_ratios: counter_ratios::explain(snapshot),
         wait_counters: wait_counters::explain(snapshot),
         maintenance_progress: maintenance_progress::explain(snapshot),

@@ -4,20 +4,20 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::t;
 
-pub fn unused_index_info() -> CheckInfo {
+pub fn unused_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "unused-index".into(),
         title: t!("check.unused_index.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
+        engines: engines.where_supported(|s| s.index_usage_or_filtered),
         requires: vec![Capability::IndexUsage],
         description: t!("check.unused_index.info.description"),
     }
 }
 
 check!(
-    UnusedIndexCheck: unused_index_info,
-    decide = unused_index_cases,
+    UnusedIndexCheck: unused_index_info, select = roster,
+    decide = unused_index_cases, policy = admitted,
     render = unused_index_finding,
     case<'s> = UnusedIndex<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
@@ -73,12 +73,12 @@ pub struct InvalidIndex<'s> {
     confidence: Confidence,
 }
 
-fn unused_index_cases(snapshot: &Snapshot) -> Vec<UnusedIndex<'_>> {
+fn unused_index_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<UnusedIndex<'_>> {
     let engine = snapshot.server.engine;
     // What the counters have surely watched: on performance_schema counters that may have been reset, the digests' days.
     let days = crate::support::watched_days(snapshot);
     let mut by_table: Vec<(&str, &str, Vec<&IndexStat>)> = Vec::new();
-    for i in unused_indexes(snapshot) {
+    for i in unused_indexes_in(snapshot, access) {
         match by_table.iter_mut().find(|(s, t, _)| *s == i.schema && *t == i.table) {
             Some((_, _, list)) => list.push(i),
             None => by_table.push((&i.schema, &i.table, vec![i])),
@@ -126,7 +126,7 @@ fn unused_index_cases(snapshot: &Snapshot) -> Vec<UnusedIndex<'_>> {
                 indexes,
             })
         })
-        .chain(invalid_postgres_indexes(snapshot, &covered(snapshot)).into_iter().map(UnusedIndex::Invalid))
+        .chain(invalid_postgres_indexes(snapshot, &covered(snapshot, access)).into_iter().map(UnusedIndex::Invalid))
         .collect()
 }
 
@@ -372,9 +372,9 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
 /// The indexes this check calls unused ([`is_unused`]), less those a wider index covers (the duplicate-index check says
 /// those) and, on MySQL, those a foreign key relies on (InnoDB refuses to drop them). The schema view's notes say
 /// "unused" of exactly these.
-pub(crate) fn unused_indexes(snapshot: &Snapshot) -> Vec<&IndexStat> {
-    let redundant = covered(snapshot);
-    let mysql = snapshot.server.engine.spec().foreign_key_requires_backing_index();
+pub(super) fn unused_indexes_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<&IndexStat> {
+    let redundant = covered(snapshot, engine);
+    let mysql = engine.profile().foreign_key_requires_backing_index();
     snapshot
         .indexes
         .iter()
@@ -386,8 +386,11 @@ pub(crate) fn unused_indexes(snapshot: &Snapshot) -> Vec<&IndexStat> {
 }
 
 /// The indexes a wider one covers, by table and name: MySQL and SQL Server index names are unique only within a table.
-fn covered(snapshot: &Snapshot) -> Vec<(&str, &str, &str)> {
-    redundant_indexes(snapshot).iter().map(|(a, _)| (a.schema.as_str(), a.table.as_str(), a.name.as_str())).collect()
+fn covered(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<(&str, &str, &str)> {
+    redundant_indexes_in(snapshot, engine)
+        .iter()
+        .map(|(a, _)| (a.schema.as_str(), a.table.as_str(), a.name.as_str()))
+        .collect()
 }
 
 /// Writes a day to a table that make keeping an unread index up to date a Medium problem.

@@ -25,29 +25,39 @@ use culprit_core::Check;
 /// check has (see CLAUDE.md, "decide before you word"); a `Diagnosis` is a `culprit_core::Check`, the same thing an
 /// embedding application plugs in.
 macro_rules! check {
-    ($ty:ident: $info:ident, decide = $decide:path, render = $render:path, case<$l:lifetime> = $case:ty $(, evidence = $requirements:expr)? $(,)?) => {
+    ($ty:ident: $info:ident $(, select = $select:ident)?, decide = $decide:path $(, policy = $policy:ident)?, render = $render:path, case<$l:lifetime> = $case:ty $(, evidence = $requirements:expr)? $(,)?) => {
         #[doc = concat!("The `", stringify!($info), "` check, as a `culprit_core::Diagnosis`.")]
         pub struct $ty;
 
         impl culprit_core::Diagnosis for $ty {
             type Case<$l> = $case;
 
-            fn info(&self) -> culprit_core::CheckInfo {
-                $info()
+            fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+                engines.restrict(check!(@info $info, engines $(, $select)?))
             }
 
-            fn decide<$l>(&self, snapshot: &$l culprit_core::Snapshot) -> Vec<Self::Case<$l>> {
-                $decide(snapshot)
+            fn decide_in<$l>(
+                &self, snapshot: &$l culprit_core::Snapshot, engine: culprit_core::EngineAccess,
+            ) -> Vec<Self::Case<$l>> {
+                check!(@decide $decide, snapshot, engine $(, $policy)?)
             }
 
             fn render<$l>(&self, snapshot: &$l culprit_core::Snapshot, case: Self::Case<$l>) -> culprit_core::Finding {
                 $render(snapshot, case)
             }
 
-            fn evidence(&self, snapshot: &culprit_core::Snapshot) -> culprit_core::CheckEvidence {
-                crate::evidence::assess(check!(@requirements $($requirements)?), snapshot)
+            fn evidence_in(
+                &self, snapshot: &culprit_core::Snapshot, engine: culprit_core::EngineAccess,
+            ) -> culprit_core::CheckEvidence {
+                crate::evidence::assess_in(check!(@requirements $($requirements)?), snapshot, engine)
             }
         }
+    };
+    (@info $info:ident, $engines:ident, roster) => { $info($engines) };
+    (@info $info:ident, $engines:ident) => { $info() };
+    (@decide $decide:path, $snapshot:ident, $engine:ident, admitted) => { $decide($snapshot, $engine) };
+    (@decide $decide:path, $snapshot:ident, $engine:ident) => {
+        { let _ = $engine; $decide($snapshot) }
     };
     (@requirements) => {
         &[]

@@ -79,6 +79,18 @@ pub(crate) fn reread(input: Input, extra: &[Arc<dyn Check>]) -> Report {
     run(input, extra)
 }
 
+pub(crate) fn admitted(
+    input: Input,
+    extra: &[Arc<dyn Check>],
+    roster: &culprit_core::Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<Report> {
+    if let Some(collected) = &input.collected {
+        roster.require(&collected.server.engine)?;
+    }
+    run_with(input, |snapshot| culprit_checks::analyze_admitted(snapshot, extra, roster, engine))
+}
+
 pub(crate) fn shared(mut input: Input, extra: &[Arc<dyn Check>]) -> Report {
     // Retaining the unredacted collection would bypass the redaction boundary.
     *input.snapshot = culprit_core::redact::redact_snapshot(&input.snapshot);
@@ -90,25 +102,34 @@ pub(crate) fn shared(mut input: Input, extra: &[Arc<dyn Check>]) -> Report {
     run(input, extra)
 }
 
-pub(crate) fn collected(
-    snapshot: Snapshot,
-    collected: Snapshot,
-    collection: CollectionProvenance,
-    recorded_changes: Vec<ChangeEvent>,
-    history_inputs: Vec<BaselineReference>,
-    extra: &[Arc<dyn Check>],
-) -> Report {
-    let mut input = Input::from(snapshot);
-    input.collected = Some(Box::new(collected));
-    input.collection = Some(collection);
-    input.recorded_changes = recorded_changes;
-    input.origin = AnalysisOrigin::Collected;
-    input.baselines = history_inputs;
-    run(input, extra)
+impl Input {
+    pub(crate) fn collected(
+        snapshot: Snapshot,
+        collected: Snapshot,
+        collection: CollectionProvenance,
+        recorded_changes: Vec<ChangeEvent>,
+        history_inputs: Vec<BaselineReference>,
+    ) -> Self {
+        let mut input = Self::from(snapshot);
+        input.collected = Some(Box::new(collected));
+        input.collection = Some(collection);
+        input.recorded_changes = recorded_changes;
+        input.origin = AnalysisOrigin::Collected;
+        input.baselines = history_inputs;
+        input
+    }
 }
 
 fn run(input: Input, extra: &[Arc<dyn Check>]) -> Report {
-    let mut report = culprit_checks::analyze_with(*input.snapshot, extra);
+    run_with(input, |snapshot| Ok(culprit_checks::analyze_with(snapshot, extra)))
+        .expect("legacy analysis has no admission to invalidate")
+}
+
+fn run_with(
+    input: Input,
+    analyze: impl FnOnce(Snapshot) -> culprit_core::Result<Report>,
+) -> culprit_core::Result<Report> {
+    let mut report = analyze(*input.snapshot)?;
     if let Some(p) = &mut report.provenance {
         p.origin = input.origin;
         p.collection = input.collection;
@@ -130,5 +151,5 @@ fn run(input: Input, extra: &[Arc<dyn Check>]) -> Report {
         e.collected = input.collected;
         e.recorded_changes = input.recorded_changes;
     }
-    report
+    Ok(report)
 }

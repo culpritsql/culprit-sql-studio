@@ -4,7 +4,7 @@ use culprit_core::QueryStat;
 use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
 use std::collections::{BTreeMap, HashMap};
 
-use crate::insights::{PlanInsights, PlanRunContext};
+use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
 
 mod current_type_schema;
 mod page_server_io;
@@ -73,14 +73,26 @@ pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&P
 }
 
 pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
+    plan_view_in(PlanInput::Saved(plan), context)
+}
+
+pub(crate) fn plan_view_resolved(view: culprit_core::engines::PlanView<'_>) -> PlanView {
+    plan_view_in(
+        PlanInput::Resolved(view),
+        PlanViewContext { measurement: None, runs: None, insights: view.wire().insights.as_ref() },
+    )
+}
+
+fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView {
+    let plan = input.wire();
     let PlanViewContext { measurement, runs, insights } = context;
     let nodes = plan.nodes();
     let weighed = plan.weighed();
     let cost_basis = if weighed { crate::plan_cost_basis(plan) } else { 1.0 };
-    let states_shares = plan.states_shares();
-    let real_work = crate::insights::does_real_work(plan);
+    let states_shares = input.states_shares();
+    let real_work = input.does_real_work();
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
-    let uncosted: Vec<_> = plan.uncosted_steps().iter().map(|n| n.id).collect();
+    let uncosted: Vec<_> = input.uncosted_steps().iter().map(|n| n.id).collect();
     let actual = culprit_core::actual_summary(plan);
     let timed_total_ms = actual.as_ref().and_then(|a| a.operator_time_ms);
     let times = timed_total_ms.and_then(|_| culprit_core::self_times(plan));
@@ -134,8 +146,8 @@ pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
                     .filter(|(_, complete)| *complete)
                     .zip(timed_total_ms)
                     .map(|((ms, _), total)| ms / total),
-                no_share_reason: crate::export::no_share_reason_with(plan, n, runs),
-                finding_no_share_reason: crate::export::finding_no_share_reason_with(plan, n, runs),
+                no_share_reason: crate::export::shares::no_share_reason_in(input, n, runs),
+                finding_no_share_reason: crate::export::shares::finding_no_share_reason_in(input, n, runs),
             }
         })
         .collect();
@@ -151,7 +163,7 @@ pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
         hottest_cost,
         hottest_time,
         timed_total_ms,
-        cost_note: crate::export::shares_note_with(plan, runs),
+        cost_note: crate::export::shares::shares_note_in(input, runs),
         time_note: (times.is_some() && nodes.iter().any(|n| n.act_time_ms.is_none()))
             .then(|| culprit_core::t!("view.plan_view.time_note")),
         actual,
@@ -162,7 +174,7 @@ pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: crate::insights::stated_share(plan, i),
+                share: crate::insights::stated_share_in(input, i),
             })
             .collect(),
     }

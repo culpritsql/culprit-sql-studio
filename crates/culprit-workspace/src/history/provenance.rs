@@ -22,6 +22,27 @@ pub(crate) fn date_new_indexes_traced(
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
 ) -> Vec<culprit_core::BaselineReference> {
+    date_new_indexes_for(dir, snapshot, current, |server| server.product_descriptor())
+}
+
+pub(crate) fn date_new_indexes_admitted(
+    dir: &Path,
+    snapshot: &mut Snapshot,
+    current: &[ChangeEvent],
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<Vec<culprit_core::BaselineReference>> {
+    culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
+    Ok(date_new_indexes_for(dir, snapshot, current, |server| {
+        culprit_core::ResolvedServer::open(server, engine).ok()?.product_descriptor()
+    }))
+}
+
+fn date_new_indexes_for(
+    dir: &Path,
+    snapshot: &mut Snapshot,
+    current: &[ChangeEvent],
+    product: impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
+) -> Vec<culprit_core::BaselineReference> {
     let Some(now) = epoch(&snapshot.taken_at) else { return Vec::new() };
     let (mut known, mut inputs) = events_traced(dir, now - trends::HISTORY_DAYS * 86_400.0, now, Some(snapshot));
     known.extend(current.iter().cloned());
@@ -43,8 +64,8 @@ pub(crate) fn date_new_indexes_traced(
     }
     // MariaDB's userstat counts from when it was turned on (or FLUSH INDEX_STATISTICS), which nothing dates: as far as
     // anyone knows, from the first of the scans that saw it counting.
-    let userstat = usage_from_userstat(snapshot)
-        .then(|| userstat_since(dir, snapshot, now, &mut inputs).unwrap_or(snapshot.taken_at.clone()));
+    let userstat = usage_from_userstat(snapshot, &product)
+        .then(|| userstat_since(dir, snapshot, now, &mut inputs, &product).unwrap_or(snapshot.taken_at.clone()));
     let later = |a: Option<String>, b: Option<&String>| match (a, b) {
         (Some(a), Some(b)) => Some(if epoch(&a).unwrap_or(0.0) >= epoch(b).unwrap_or(0.0) { a } else { b.clone() }),
         (a, b) => a.or_else(|| b.cloned()),
@@ -76,8 +97,11 @@ pub(crate) fn date_new_indexes_traced(
 }
 
 /// MariaDB counting index reads with userstat (performance_schema off).
-fn usage_from_userstat(s: &Snapshot) -> bool {
-    s.server.product_descriptor().is_some_and(|product| product.has_userstat_index_counters)
+fn usage_from_userstat(
+    s: &Snapshot,
+    product: &impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
+) -> bool {
+    product(&s.server).is_some_and(|product| product.has_userstat_index_counters)
         && s.server.has(Capability::IndexUsage)
         && !s.server.has(Capability::PerformanceSchema)
 }
@@ -93,6 +117,7 @@ fn userstat_since(
     current: &Snapshot,
     now: f64,
     inputs: &mut Vec<culprit_core::ScanReference>,
+    product: &impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
 ) -> Option<String> {
     let mut since = None;
     for id in reports::report_ids(dir)
@@ -106,7 +131,7 @@ fn userstat_since(
             break;
         }
         inputs.push(culprit_core::ScanReference::of(&s));
-        if !usage_from_userstat(&s) {
+        if !usage_from_userstat(&s, product) {
             break;
         }
         since = Some(s.taken_at);

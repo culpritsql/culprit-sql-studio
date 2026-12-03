@@ -35,7 +35,7 @@ mod timescale;
 mod yugabyte;
 
 pub use crate::dialect::grammar::SqlSyntax;
-pub use inputs::{PlanPolicy, PlanView, ResolvedConnection, ResolvedServer};
+pub use inputs::{EngineAccess, PlanPolicy, PlanView, ResolvedConnection, ResolvedServer};
 #[cfg(feature = "telemetry")]
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 pub use live_values::{SessionIdFormat, WaitSampling};
@@ -238,14 +238,7 @@ impl Engine {
 
     /// The error a surface returns when asked for something the engine can't do, in the current language.
     pub fn refused(self, ability: Ability) -> Error {
-        let r = self.spec().refusal(ability);
-        let id = wire_name(&ability);
-        let args = [("engine", Arg::from(self.label())), ("ability", Arg::from(id.as_str()))];
-        let error = Error::new(ErrorCode::Unsupported, i18n::t(i18n::borrow_catalog_key(&r.message), &args));
-        match r.hint {
-            Some(hint) => error.with_hint(i18n::t(i18n::borrow_catalog_key(&hint), &args)),
-            None => error,
-        }
+        refusal_error(self.spec(), ability)
     }
 
     /// What the app reads about this engine (see [`EngineFacts`]).
@@ -284,6 +277,17 @@ impl Engine {
             primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
             distributed_query_workers: spec.distributed_query_workers(),
         }
+    }
+}
+
+fn refusal_error(profile: &Profile, ability: Ability) -> Error {
+    let r = profile.refusal(ability);
+    let id = wire_name(&ability);
+    let args = [("engine", Arg::from(profile.label())), ("ability", Arg::from(id.as_str()))];
+    let error = Error::new(ErrorCode::Unsupported, i18n::t(i18n::borrow_catalog_key(&r.message), &args));
+    match r.hint {
+        Some(hint) => error.with_hint(i18n::t(i18n::borrow_catalog_key(&hint), &args)),
+        None => error,
     }
 }
 

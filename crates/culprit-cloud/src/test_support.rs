@@ -31,3 +31,19 @@ pub fn aws() -> AwsCloud {
 pub fn azure() -> AzureCloud {
     AzureCloud::new(Arc::new(NoIo), Arc::new(NoIo), Arc::new(NoIo))
 }
+
+pub fn connection(name: &str, engine: culprit_core::Engine, host: &str, database: Option<&str>) -> CloudConnection {
+    let engine = culprit_core::builtin_roster().resolve(&engine).unwrap();
+    let profile = engine.spec();
+    CloudConnection {
+        name: name.into(),
+        engine_tag: culprit_core::wire_name(&engine.id()),
+        cache_engine_label: engine.label(),
+        host_policy: CloudHostPolicy {
+            entra_suffixes: profile.entra_allowed_host_suffixes(),
+            azure_database: profile.connection.azure_database_kind,
+        },
+        host: host.into(),
+        database: database.map(str::to_string),
+    }
+}

@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 
-pub fn planning_time_info() -> CheckInfo {
+pub fn planning_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "planning-time".into(),
         title: t!("check.planning_time.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
+        engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.planning_time.info.description"),
     }
 }
 
 check!(
-    PlanningTimeCheck: planning_time_info,
+    PlanningTimeCheck: planning_time_info, select = roster,
     decide = planning_times,
     render = planning_time_finding,
     case<'s> = PlanningTime<'s>,

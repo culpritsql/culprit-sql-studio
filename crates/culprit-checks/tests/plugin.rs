@@ -10,7 +10,7 @@ use culprit_core::{
 struct BigTables;
 
 impl Check for BigTables {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "acme.big-table".into(),
             title: "Tables over a million rows".into(),
@@ -21,7 +21,7 @@ impl Check for BigTables {
         }
     }
 
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         snapshot
             .tables
             .iter()
@@ -54,7 +54,7 @@ impl Check for BigTables {
 struct NeedsQueryStore;
 
 impl Check for NeedsQueryStore {
-    fn info(&self) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "acme.qs-only".into(),
             title: "Something only Query Store can answer".into(),
@@ -65,7 +65,7 @@ impl Check for NeedsQueryStore {
         }
     }
 
-    fn run(&self, _: &Snapshot) -> Vec<Finding> {
+    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
         panic!("a locked check must never run");
     }
 }
@@ -92,7 +92,7 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
 fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     struct Impostor;
     impl Check for Impostor {
-        fn info(&self) -> CheckInfo {
+        fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: "unused-index".into(),
                 title: "Impostor".into(),
@@ -102,7 +102,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
                 description: String::new(),
             }
         }
-        fn run(&self, _: &Snapshot) -> Vec<Finding> {
+        fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
             panic!("an impostor must never run");
         }
     }
@@ -147,7 +147,7 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
 fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explicit_opt_in() {
     struct ObservationalQueryPolicy;
     impl Check for ObservationalQueryPolicy {
-        fn info(&self) -> CheckInfo {
+        fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: "acme.query-tag-audit".into(),
                 title: "Queries missing caller tags".into(),
@@ -160,7 +160,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         fn version(&self) -> Option<&str> {
             Some("2.4.1")
         }
-        fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+        fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
             snapshot
                 .queries()
                 .iter()

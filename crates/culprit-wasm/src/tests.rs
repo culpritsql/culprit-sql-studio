@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 
 const POSTGRES: &str = r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Schema":"public","Startup Cost":0.0,"Total Cost":12.5,"Plan Rows":100,"Plan Width":8}}]"#;
+const POSTGRES_REPLY: &str = r###"{"Ok":{"engine":"postgres","kind":"estimated","statement":null,"total_cost":12.5,"root":{"id":0,"op":"Seq Scan","kind":"scan","detail":null,"object":"public.orders","index":null,"seek_predicate":null,"predicate":null,"est_rows":100.0,"est_executions":1.0,"act_rows":null,"act_executions":null,"rows_read":null,"table_rows":null,"subtree_cost":12.5,"self_cost":12.5,"act_time_ms":null,"runtime":null,"warnings":[],"props":{"Plan Width":"8","Startup Cost":"0.0"},"facts":{"expression_cache":false,"conditions":[],"conversions":[],"user_functions":[],"columns_without_statistics":[],"possible_index_names":[],"estimated_row_bytes":8.0},"children":[]},"warnings":[],"index_hints":[],"props":{},"facts":{"trigger_timings":[],"conversions":[],"changed_columns":[]},"raw":"[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"orders\",\"Schema\":\"public\",\"Startup Cost\":0.0,\"Total Cost\":12.5,\"Plan Rows\":100,\"Plan Width\":8}}]","insights":{"items":[],"note":"Without EXPLAIN ANALYZE there are no actual rows, spills or timings to check. PostgreSQL plans never carry index suggestions; Culprit reads filters instead.","scan_context":false},"view":{"kind":"estimated","query":null,"focus_checks":["heavy-query","regression","plan-regression","parameter-sensitive","plan-warnings","memory-grant","missing-index","filtered-scan","scan-heavy","missing-histogram","tuning-advice"],"cost_basis":12.5,"weighed":true,"states_shares":false,"real_work":false,"hottest_cost":null,"hottest_time":null,"timed_total_ms":null,"cost_note":"The plan as a whole is cheap, so no share of its cost is put on one step.","time_note":null,"actual":null,"nodes":[{"id":0,"runs":1.0,"estimated_rows":100.0,"estimated_rows_for_runs":100.0,"rows_out":100.0,"rows_read":null,"misestimate":null,"guess":null,"uncosted":false,"layout_own_share":1.0,"layout_subtree_share":1.0,"cost_share":null,"subtree_cost_share":null,"own_ms":null,"time_share":null,"subtree_time_share":null,"no_share_reason":"The plan as a whole is cheap, so no share of its cost is put on one step.","finding_no_share_reason":"Its estimated cost (12) is too small for a share of it to say where the time goes, but `Seq Scan` reads all of public.orders on every run."}],"insights":[]}}}"###;
 const DEADLOCK: &str = include_str!("../tests/data/postgres-deadlock.log");
 const SAMPLE_XEL: &[u8] = include_bytes!("../../culprit-plans/src/mssql/test_support/mssql-events.sample.xel");
 fn response(value: std::result::Result<String, String>) -> Value {
@@ -14,12 +15,53 @@ fn plan() -> Plan {
 #[test]
 fn json_abi_preserves_the_existing_plan_and_rejects_a_conflicting_engine_hint() {
     let expected = serde_json::to_value(plan()).unwrap();
-    assert_eq!(response(parse_plan(POSTGRES, "null")), json!({"Ok":expected.clone()}));
-    assert_eq!(response(parse_plan(POSTGRES, "\"postgres\""))["Ok"], expected);
+    assert_eq!(serde_json::to_string(&Ok::<_, Error>(plan())).unwrap(), POSTGRES_REPLY);
+    assert_eq!(parse_plan(POSTGRES, "null").unwrap(), POSTGRES_REPLY);
+    assert_eq!(parse_plan(POSTGRES, "\"postgres\"").unwrap(), POSTGRES_REPLY);
+    assert_eq!(response(parse_plan(POSTGRES, "null")), json!({"Ok": expected}));
     let rejected = response(parse_plan(POSTGRES, "\"mysql\""));
     assert_eq!(rejected["Err"]["code"], "invalid_input");
     assert!(rejected.get("Ok").is_none());
     assert_eq!(response(parse_plan("", "null"))["Err"]["code"], "invalid_input");
+}
+
+#[test]
+fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
+    use culprit_core::{EngineRefusal, Roster};
+    use culprit_plans::PlanFormat;
+
+    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+    let plans = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
+    let unavailable = PlanRoster::new(&postgres, &[]);
+    let excluding = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS);
+    for hint in ["null", "\"postgres\""] {
+        let mut stages = Vec::new();
+        let plan = parse_with_roster(POSTGRES, hint, &plans, |step, policy| {
+            assert_eq!(policy.id(), Engine::Postgres);
+            assert!(std::ptr::eq(policy.grammar(), postgres.resolve(&Engine::Postgres).unwrap().grammar()));
+            stages.push(step);
+        })
+        .unwrap();
+        assert_eq!(stages, [PlanReadStep::Codec, PlanReadStep::Insights, PlanReadStep::Presentation]);
+        assert_eq!(encode(Ok(plan)).unwrap(), POSTGRES_REPLY);
+        assert!(matches!(
+            parse_with_roster(POSTGRES, hint, &excluding, |_, _| panic!("excluded engine reached a codec")),
+            Err(PlanReadError::Refused(EngineRefusal::UnknownEngine { tag })) if tag.as_ref() == "postgres"
+        ));
+        assert!(matches!(
+            parse_with_roster(POSTGRES, hint, &unavailable, |_, _| panic!("missing codec ran")),
+            Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id: Engine::Postgres }))
+        ));
+    }
+    assert!(matches!(
+        parse_with_roster("[", "\"postgres\"", &excluding, |_, _| panic!("malformed input reached a codec")),
+        Err(PlanReadError::Invalid(_))
+    ));
+    assert!(matches!(
+        parse_with_roster(POSTGRES, "null", &PlanRoster::new(&postgres, &[PlanFormat::PostgresText]), |_, _| {}),
+        Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { .. }))
+    ));
 }
 
 #[test]

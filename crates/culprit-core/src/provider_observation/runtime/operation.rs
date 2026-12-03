@@ -14,16 +14,16 @@ impl ProviderOperationObservation {
         self.context.is_observed()
     }
     pub fn observation_id(&self) -> Option<String> {
-        Some(locked(self.context.0.as_ref()?).id.clone())
+        Some(locked(self.context.state.as_ref()?).id.clone())
     }
     pub fn require_kind(&self, kind: ProviderReadKind) -> Result<()> {
-        if self.context.0.as_ref().is_some_and(|state| locked(state).kind != kind) {
+        if self.context.state.as_ref().is_some_and(|state| locked(state).kind != kind) {
             return Err(invalid());
         }
         Ok(())
     }
     pub fn require_open(&self) -> Result<()> {
-        if self.context.0.as_ref().is_some_and(|state| {
+        if self.context.state.as_ref().is_some_and(|state| {
             let state = locked(state);
             state.closed || state.admitted
         }) {
@@ -63,7 +63,7 @@ impl ProviderOperationObservation {
         disposition: ProviderReadDisposition,
         finalization: Result<()>,
     ) -> Option<ProviderAcquisitionSummary> {
-        let state = self.context.0.as_ref()?;
+        let state = self.context.state.as_ref()?;
         let mut state = locked(state);
         if state.closed {
             return None;

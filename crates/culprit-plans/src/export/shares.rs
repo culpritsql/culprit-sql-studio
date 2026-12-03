@@ -3,7 +3,7 @@
 use culprit_core::QueryStat;
 use culprit_core::{Plan, PlanNode, format, t};
 
-use crate::insights::{CheapPlanRuns, PlanRunContext, PlanRunTimes, cheap_plan_runs_with};
+use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, cheap_plan_runs_in};
 
 /// Standalone portable variant of `no_share_reason` without workload counters.
 pub fn no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
@@ -19,10 +19,19 @@ pub fn no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> O
 }
 
 pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    if !plan.weighed() || plan.step_share(node).is_some() {
+    no_share_reason_in(PlanInput::Saved(plan), node, runs)
+}
+
+pub(crate) fn no_share_reason_in(
+    input: PlanInput<'_>,
+    node: &PlanNode,
+    runs: Option<&PlanRunContext>,
+) -> Option<String> {
+    let plan = input.wire();
+    if !plan.weighed() || input.step_share(node).is_some() {
         return None;
     }
-    let uncosted = plan.uncosted_steps();
+    let uncosted = input.uncosted_steps();
     if !uncosted.is_empty() {
         let steps: Vec<String> = uncosted.iter().map(|n| step_name(n)).collect();
         return Some(t!("view.plan_shares.uncosted_steps", n = steps.len(), steps = format::list(&steps)));
@@ -32,8 +41,8 @@ pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunC
         Some(culprit_core::Guess::Runs) => return Some(t!("view.plan_shares.guessed_runs")),
         None => {}
     }
-    if !crate::insights::does_real_work(plan) {
-        return Some(cheap_plan_reason(plan, runs));
+    if !input.does_real_work() {
+        return Some(cheap_plan_reason(input, runs));
     }
     Some(t!("view.plan_shares.uncosted_step", step = step_name(node)))
 }
@@ -52,13 +61,22 @@ pub fn finding_no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QuerySta
 }
 
 pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    let why = no_share_reason_with(plan, node, runs)?;
-    let cheap = plan.uncosted_steps().is_empty()
+    finding_no_share_reason_in(PlanInput::Saved(plan), node, runs)
+}
+
+pub(crate) fn finding_no_share_reason_in(
+    input: PlanInput<'_>,
+    node: &PlanNode,
+    runs: Option<&PlanRunContext>,
+) -> Option<String> {
+    let plan = input.wire();
+    let why = no_share_reason_in(input, node, runs)?;
+    let cheap = input.uncosted_steps().is_empty()
         && !plan.has_guess()
-        && !crate::insights::does_real_work(plan)
-        && crate::insights::estimated_work_threshold(plan).is_some();
+        && !input.does_real_work()
+        && input.estimated_work_threshold().is_some();
     let misestimated =
-        matches!(cheap_plan_runs_with(plan, runs), CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. });
+        matches!(cheap_plan_runs_in(input, runs), CheapPlanRuns::MoreRows { .. } | CheapPlanRuns::MoreReads { .. });
     Some(if cheap && !misestimated && node.reads_table_whole() { whole_read_reason(plan, node) } else { why })
 }
 
@@ -101,14 +119,19 @@ pub fn shares_note(plan: &Plan, q: Option<&QueryStat>) -> Option<String> {
 }
 
 pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<String> {
+    shares_note_in(PlanInput::Saved(plan), runs)
+}
+
+pub(crate) fn shares_note_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+    let plan = input.wire();
     if !plan.weighed() {
         return None;
     }
-    if !plan.uncosted_steps().is_empty() {
-        return no_share_reason_with(plan, &plan.root, runs);
+    if !input.uncosted_steps().is_empty() {
+        return no_share_reason_in(input, &plan.root, runs);
     }
-    if !crate::insights::does_real_work(plan) {
-        return Some(cheap_plan_reason(plan, runs));
+    if !input.does_real_work() {
+        return Some(cheap_plan_reason(input, runs));
     }
     let guesses = plan.guesses();
     if guesses.is_empty() {
@@ -121,15 +144,16 @@ pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<St
     })
 }
 
-fn cheap_plan_reason(plan: &Plan, runs: Option<&PlanRunContext>) -> String {
-    if crate::insights::estimated_work_threshold(plan).is_none() {
+fn cheap_plan_reason(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> String {
+    let plan = input.wire();
+    if input.estimated_work_threshold().is_none() {
         return t!("view.plan_shares.uncalibrated");
     }
     // Whether the plan is cheap rests on its total, and a guess anywhere is in the total.
     if plan.has_guess() {
         return t!("view.plan_shares.guessed_costs");
     }
-    match cheap_plan_runs_with(plan, runs) {
+    match cheap_plan_runs_in(input, runs) {
         CheapPlanRuns::MoreRows { expected, rows: actual } => t!(
             "view.plan_shares.more_rows",
             expected_n = expected,

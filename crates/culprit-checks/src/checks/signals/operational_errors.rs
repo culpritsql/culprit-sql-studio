@@ -3,19 +3,19 @@ use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::operations::{CounterReading, OperationalCounter, OperationalCounterKind as Kind};
 use culprit_core::{Actionability, FileScope, t};
 
-pub fn operational_errors_info() -> CheckInfo {
+pub fn operational_errors_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "operational-errors".into(),
         title: t!("check.operational_errors.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.operational_errors.info.description"),
     }
 }
 
 check!(
-    OperationalErrorsCheck: operational_errors_info,
+    OperationalErrorsCheck: operational_errors_info, select = roster,
     decide = error_counters,
     render = operational_errors_finding,
     case<'s> = ErrorCounter<'s>,

@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::t;
 
-pub fn filtered_scan_info() -> CheckInfo {
+pub fn filtered_scan_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "filtered-scan".into(),
         title: t!("check.filtered_scan.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
+        engines: engines.where_supported(|s| s.index_usage_or_filtered),
         requires: vec![Capability::QueryPlans],
         description: t!("check.filtered_scan.info.description"),
     }
 }
 
 check!(
-    FilteredScanCheck: filtered_scan_info,
+    FilteredScanCheck: filtered_scan_info, select = roster,
     decide = filtered_scans,
     render = filtered_scan_finding,
     case<'s> = FilteredScan<'s>,
@@ -226,8 +226,8 @@ pub(super) fn measured_keeps_few(snapshot: &Snapshot, q: &QueryStat, table_rows:
 /// then judge the scan by it, as `filtered-scan` does, so a scan this check names is never one its plan's viewer is
 /// silent about (MySQL's fixed `filtered` guess says nothing; the runs do). A prepare step: it adds what the runs
 /// measured, and changes nothing a plan estimated.
-pub fn mark_measured_kept(snapshot: &mut Snapshot) {
-    if snapshot.server.engine.spec().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined {
+pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineAccess) {
+    if engine.profile().statement_metrics().reads != culprit_core::ReadUnit::RowsExamined {
         return;
     }
     // A prepared snapshot analyzed again carries the annotation its earlier analysis made. Re-establish it from today's

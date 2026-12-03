@@ -2,19 +2,19 @@ use super::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::operations::{LowSequenceHeadroom, SequenceCapacity};
 
-pub fn sequence_capacity_info() -> CheckInfo {
+pub fn sequence_capacity_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "sequence-capacity".into(),
         title: t!("check.sequence_capacity.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.sequence_capacity.info.description"),
     }
 }
 
 check!(
-    SequenceCapacityCheck: sequence_capacity_info,
+    SequenceCapacityCheck: sequence_capacity_info, select = roster,
     decide = near_limits,
     render = sequence_capacity_finding,
     case<'s> = NearLimit<'s>,

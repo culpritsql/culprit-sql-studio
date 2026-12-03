@@ -114,8 +114,13 @@ pub fn expand_home(path: &str) -> std::path::PathBuf {
 /// Hosts that may receive a Microsoft Entra ID access token for this engine. The token is valid for every Azure database the
 /// person can reach, so it must never be sent to a host outside Azure's database domains.
 pub fn entra_host_allowed(engine: Engine, host: &str) -> bool {
+    entra_host_allowed_for_suffixes(host, engine.spec().entra_allowed_host_suffixes())
+}
+
+/// Match a host against the Entra domains supplied by the admitted engine.
+pub fn entra_host_allowed_for_suffixes(host: &str, suffixes: &[&str]) -> bool {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    engine.spec().entra_allowed_host_suffixes().iter().any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
+    suffixes.iter().any(|suffix| host.len() > suffix.len() && host.ends_with(suffix))
 }
 
 /// Hosts that may receive an Amazon RDS IAM authentication token: RDS and Aurora endpoints (including RDS Proxy).

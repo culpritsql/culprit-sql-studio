@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 
-pub fn connection_churn_info() -> CheckInfo {
+pub fn connection_churn_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "connection-churn".into(),
         title: t!("check.connection_churn.info.title"),
         category: Category::Configuration,
-        engines: Engine::engines_where(|s| s.operational_signals),
+        engines: engines.where_supported(|s| s.operational_signals),
         requires: vec![],
         description: t!("check.connection_churn.info.description"),
     }
 }
 
 check!(
-    ConnectionChurnCheck: connection_churn_info,
+    ConnectionChurnCheck: connection_churn_info, select = roster,
     decide = new_connections,
     render = connection_churn_finding,
     case<'s> = ConnectionChurn,

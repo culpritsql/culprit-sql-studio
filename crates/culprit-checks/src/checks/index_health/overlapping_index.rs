@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::t;
 
-pub fn overlapping_index_info() -> CheckInfo {
+pub fn overlapping_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "overlapping-index".into(),
         title: t!("check.overlapping_index.info.title"),
         category: Category::Indexes,
-        engines: Engine::engines_where(|s| s.index_usage_or_filtered),
+        engines: engines.where_supported(|s| s.index_usage_or_filtered),
         requires: vec![Capability::IndexUsage],
         description: t!("check.overlapping_index.info.description"),
     }
 }
 
 check!(
-    OverlappingIndexCheck: overlapping_index_info,
+    OverlappingIndexCheck: overlapping_index_info, select = roster,
     decide = overlapping_indexes,
     render = overlapping_index_finding,
     case<'s> = OverlappingIndex<'s>,

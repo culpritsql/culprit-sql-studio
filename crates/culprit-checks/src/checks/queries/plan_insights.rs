@@ -3,8 +3,8 @@
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat,
-    Severity, Snapshot, SubjectKind, Unit, format, t,
+    Capability, Category, CheckInfo, Confidence, Finding, Fix, Metric, Plan, PlanKind, QueryRef, QueryStat, Severity,
+    Snapshot, SubjectKind, Unit, format, t,
 };
 use culprit_plans::insights::PlanInsight;
 
@@ -23,19 +23,19 @@ pub(crate) const MIN_SHARE: f64 = 0.01;
 /// on every run): Low on the plan alone, weighed here by the statement's share of database time.
 const WEIGHED_BY_THE_STATEMENT: &[&str] = &["automatic-index"];
 
-pub fn plan_insights_info() -> CheckInfo {
+pub fn plan_insights_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "plan-insights".into(),
         title: t!("check.plan_insights.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
+        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::QueryPlans],
         description: t!("check.plan_insights.info.description"),
     }
 }
 
 check!(
-    PlanInsightsCheck: plan_insights_info,
+    PlanInsightsCheck: plan_insights_info, select = roster,
     decide = plan_insight_cases,
     render = plan_insight_finding,
     case<'s> = PlanInsightCase<'s>,
@@ -237,6 +237,7 @@ fn rule_label(i: &PlanInsight) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::Engine;
 
     fn report(name: &str) -> culprit_core::Report {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);

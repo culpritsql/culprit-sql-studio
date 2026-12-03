@@ -724,7 +724,11 @@ impl Provider for DeadlockDocument {
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         unreachable!("the fixture only reads a deadlock document")
     }
-    async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
         Ok(culprit_core::DeadlockReport {
             since_hours,
             deadlocks: culprit_plans::mssql::deadlocks::parse_deadlock_xml(MALFORMED_DEADLOCK, "fixture")?,

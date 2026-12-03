@@ -65,13 +65,13 @@ pub use deadlock::{
 };
 pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem, quote_strict};
 #[cfg(feature = "telemetry")]
-pub use dialect::{snapshot_table_ddls, table_ddl};
+pub use dialect::{snapshot_table_ddls, snapshot_table_ddls_for, table_ddl};
 pub use engines::{
     CleanupEvidence, DatabaseProduct, PlanningStep, ProductFacts, Profile, ReadUnit, SettingChange, SqlSyntax,
     WriteLog, WriteRows, ysql_session_target,
 };
 pub use engines::{
-    EngineRefusal, PlanPolicy, ResolveResult, ResolvedConnection, ResolvedEngine, ResolvedServer, Roster,
+    EngineAccess, EngineRefusal, PlanPolicy, ResolveResult, ResolvedConnection, ResolvedEngine, ResolvedServer, Roster,
     RosterBuildError, builtin_roster,
 };
 pub use engines::{NativeEngineSpec, native_spec};
@@ -205,7 +205,7 @@ mod warehouse_window;
 mod telemetry_reexports {
     pub use crate::advice::*;
     pub use crate::blocking::{BlockNode, Blocking, BlockingChain, HeadKind, LockWait};
-    pub use crate::check::{Check, CheckAssessment, CheckEvidence, CheckStatus, Diagnosis};
+    pub use crate::check::{Check, CheckAssessment, CheckEngines, CheckEvidence, CheckStatus, Diagnosis};
     pub use crate::collected_window::*;
     pub use crate::commit_pipeline::*;
     pub use crate::compilation::CompilationMemory;

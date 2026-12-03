@@ -4,19 +4,19 @@ use super::*;
 use crate::evidence::{PostureMeasure, Requirement as Evidence};
 use culprit_core::t;
 
-pub fn password_auth_enabled_info() -> CheckInfo {
+pub fn password_auth_enabled_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "password-auth-enabled".into(),
         title: t!("check.password_auth_enabled.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.server_posture),
+        engines: engines.where_supported(|s| s.server_posture),
         requires: vec![],
         description: t!("check.password_auth_enabled.info.description"),
     }
 }
 
 check!(
-    PasswordAuthEnabledCheck: password_auth_enabled_info,
+    PasswordAuthEnabledCheck: password_auth_enabled_info, select = roster,
     decide = decide_password_auth,
     render = render_password_auth,
     case<'s> = PasswordAuthCase,

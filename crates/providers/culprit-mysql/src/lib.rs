@@ -286,13 +286,21 @@ impl Provider for MysqlProvider {
         conn.finish(out).await
     }
 
-    async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+    async fn deadlocks_in(
+        &self,
+        since_hours: f64,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<culprit_core::DeadlockReport> {
         let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
         let out = deadlocks::recent(&mut conn, since_hours).await;
         conn.finish(out).await
     }
 
-    async fn recorded_changes(&self, since: &str) -> Result<Vec<culprit_core::ChangeEvent>> {
+    async fn recorded_changes_in(
+        &self,
+        since: &str,
+        _engine: culprit_core::EngineAccess,
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let Some(database) = self.connector.database.clone() else {
             return Ok(Vec::new());
         };

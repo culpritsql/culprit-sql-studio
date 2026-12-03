@@ -63,12 +63,19 @@ pub enum DriverAdmissionError {
 
 impl DriverAdmissionError {
     pub(crate) fn for_engine(self, engine: Engine) -> Error {
+        self.for_label(|| engine.label())
+    }
+
+    pub(crate) fn for_admitted_engine(self, engine: culprit_core::ResolvedEngine) -> Error {
+        self.for_label(|| engine.label())
+    }
+
+    fn for_label(self, label: impl FnOnce() -> &'static str) -> Error {
         match self {
             Self::Registration(error) => error,
-            Self::Refused(_) => Error::new(
-                culprit_core::ErrorCode::Unsupported,
-                t!("engine.registry.unsupported", engine = engine.label()),
-            ),
+            Self::Refused(_) => {
+                Error::new(culprit_core::ErrorCode::Unsupported, t!("engine.registry.unsupported", engine = label()))
+            }
         }
     }
 }

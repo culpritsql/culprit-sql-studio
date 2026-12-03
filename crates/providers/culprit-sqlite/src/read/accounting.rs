@@ -16,13 +16,13 @@ pub(crate) struct FileAccounting {
 
 impl FileAccounting {
     pub(crate) fn new(maximum: u32) -> Self {
-        Self {
-            queries: Arc::new(AtomicU32::new(0)),
-            maximum,
-            metrics: ReadMetricsRecorder::new(Engine::Sqlite),
-            observer: None,
-            connection_work: None,
-        }
+        Self::with_metrics(maximum, ReadMetricsRecorder::new(Engine::Sqlite))
+    }
+    pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_core::dialect::GrammarProfile) -> Self {
+        Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(grammar))
+    }
+    fn with_metrics(maximum: u32, metrics: ReadMetricsRecorder) -> Self {
+        Self { queries: Arc::new(AtomicU32::new(0)), maximum, metrics, observer: None, connection_work: None }
     }
     pub(crate) fn observed(
         mut self,

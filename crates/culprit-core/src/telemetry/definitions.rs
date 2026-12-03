@@ -105,6 +105,9 @@ impl DefinitionPayload {
     pub fn sql(raw: &str, engine: Engine) -> Self {
         Self::available(crate::redact::redact_sql(raw, engine))
     }
+    pub(crate) fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
+        Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
+    }
     pub fn plan(raw: &str, engine: Engine) -> Self {
         let text = crate::redact::redact_native(raw, engine);
         // A failed XML redaction returns an inert comment. It is not an available plan.

@@ -6,19 +6,19 @@ use culprit_core::t;
 
 const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
 
-pub fn integrity_check_overdue_info() -> CheckInfo {
+pub fn integrity_check_overdue_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "integrity-check-overdue".into(),
         title: t!("check.integrity_check_overdue.info.title"),
         category: Category::Posture,
-        engines: Engine::engines_where(|s| s.server_posture),
+        engines: engines.where_supported(|s| s.server_posture),
         requires: vec![],
         description: t!("check.integrity_check_overdue.info.description"),
     }
 }
 
 check!(
-    IntegrityCheckOverdueCheck: integrity_check_overdue_info,
+    IntegrityCheckOverdueCheck: integrity_check_overdue_info, select = roster,
     decide = decide_integrity_overdue,
     render = render_integrity_overdue,
     case<'s> = IntegrityOverdueCase,

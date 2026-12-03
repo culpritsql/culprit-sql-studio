@@ -2,8 +2,8 @@
 //! read in full over and over. Every engine where the statistics exist.
 
 use culprit_core::{
-    Capability, Category, CheckInfo, Confidence, Engine, Finding, Fix, IndexStat, Metric, QueryStat, Severity,
-    Snapshot, SubjectKind, Unit, format,
+    Capability, Category, CheckInfo, Confidence, Finding, Fix, IndexStat, Metric, QueryStat, Severity, Snapshot,
+    SubjectKind, Unit, format,
 };
 
 use crate::indexes::{

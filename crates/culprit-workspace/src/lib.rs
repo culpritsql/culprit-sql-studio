@@ -222,7 +222,7 @@ impl Workspace {
     }
 
     fn report_service(&self) -> reporting::Reports<'_> {
-        reporting::Reports { paths: &self.paths, store: &self.store, checks: &self.extra_checks }
+        reporting::Reports { paths: &self.paths, store: &self.store, roster: &self.roster, checks: &self.extra_checks }
     }
 
     fn execution_service(&self) -> execution::Execution<'_> {
@@ -421,12 +421,6 @@ impl Workspace {
     /// said now rather than at the next scan. `None` stops reading one, and stops looking for one too.
     pub fn set_query_log(&self, name: &str, path: Option<&std::path::Path>) -> Result<ConnectionInfo> {
         self.connection_service().set_query_log(name, path)
-    }
-
-    /// The log a file database's application writes beside it, found and saved on the connection when it has none and
-    /// the person didn't remove one ([`query_log::discover`]).
-    fn discover_query_log(&self, name: &str) -> Option<std::path::PathBuf> {
-        self.connection_service().discover_query_log(name)
     }
 
     /// Where to look for a connection's query log: beside the log it reads, else beside its database file (the app's
@@ -629,12 +623,14 @@ impl Workspace {
     ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
         observation.require_kind(culprit_core::ProviderReadKind::Scan)?;
         let stored_conn = self.store.get(name)?;
+        let engine = self.roster.require(&stored_conn.engine)?;
+        let connections = self.connection_service();
         let report_dir = self.paths.reports_dir(&stored_conn.id);
         let saved = stored_conn.query_log.map(std::path::PathBuf::from);
-        let found = if query_log.is_none() && saved.is_none() { self.discover_query_log(name) } else { None };
+        let found =
+            if query_log.is_none() && saved.is_none() { connections.discover_query_log(name, engine) } else { None };
         let query_log = query_log.or(saved.as_deref()).or(found.as_deref());
-        let scan = scan::Scan::begin(report_dir, &self.extra_checks);
-        let connections = self.connection_service();
+        let scan = scan::Scan::begin(report_dir, &self.extra_checks, &self.roster, engine);
         let mut operation = connections
             .source_operation_at(
                 culprit_core::telemetry::SourceAdmissionRoute::SavedConnection { name: name.into() },
@@ -642,7 +638,7 @@ impl Workspace {
                 observation,
             )
             .await?;
-        let opened = connections.normal_provider(name, operation.observation()).await;
+        let opened = connections.normal_provider(name, engine, operation.observation()).await;
         let provider = match opened {
             Ok(provider) => provider,
             Err(error) => {
@@ -676,13 +672,17 @@ impl Workspace {
         if let Some(captured) = captured {
             collected.attach_captured(captured)?;
         }
-        if let Ok(info) = self.connection_service().connection(name)
-            && cloud::recognizes_posture(&self.cloud, &info)
+        if let Ok(stored) = self.store.get(name)
+            && stored.engine == engine.id()
         {
-            let posture =
-                crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, cloud::posture(&self.cloud, &info))
-                    .await;
-            collected.attach_cloud_posture(posture);
+            // Posture consumes host and database metadata, so projecting a UI connection (including TLS) is unnecessary.
+            let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
+            if self.cloud.recognizes_posture(&connection) {
+                let posture =
+                    crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
+                        .await;
+                collected.attach_cloud_posture(posture);
+            }
         }
         Ok(culprit_core::ProviderCall::completed(collected.finish().await, finalization, acquisition))
     }

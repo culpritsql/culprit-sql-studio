@@ -13,7 +13,7 @@ use culprit_core::format;
 use culprit_core::model::Engine;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
-use culprit_core::{catalog_key, t};
+use culprit_core::{catalog_key, engines::PlanView, t};
 
 mod catalog;
 mod conversions;
@@ -155,6 +155,87 @@ fn statistics_note() -> String {
     t!("insight.note.statistics_maintenance")
 }
 
+/// A checked plan for resolved callers, or the explicitly saved input of a caller still using the raw API.
+#[derive(Clone, Copy)]
+pub(crate) enum PlanInput<'a> {
+    Saved(&'a Plan),
+    Resolved(PlanView<'a>),
+}
+
+impl<'a> PlanInput<'a> {
+    pub fn wire(self) -> &'a Plan {
+        match self {
+            Self::Saved(plan) => plan,
+            Self::Resolved(view) => view.wire(),
+        }
+    }
+
+    fn engine(self) -> Engine {
+        match self {
+            Self::Saved(plan) => plan.engine,
+            Self::Resolved(view) => view.id(),
+        }
+    }
+
+    pub fn estimated_work_threshold(self) -> Option<f64> {
+        match self {
+            Self::Saved(plan) => estimated_work_threshold(plan),
+            Self::Resolved(view) => view.policy().plan_work_threshold(view.wire().cost_input()),
+        }
+    }
+
+    pub fn does_real_work(self) -> bool {
+        culprit_core::plan::does_real_work_for(self.wire(), || self.estimated_work_threshold())
+    }
+
+    pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
+        match self {
+            Self::Saved(plan) => plan.uncosted_steps(),
+            Self::Resolved(view) => {
+                view.wire().uncosted_steps_for(|| view.policy().has_uncosted_plan_sort_and_temp_steps())
+            }
+        }
+    }
+
+    pub fn states_shares(self) -> bool {
+        self.wire().weighed() && self.does_real_work() && self.uncosted_steps().is_empty()
+    }
+
+    pub fn step_share(self, node: &PlanNode) -> Option<f64> {
+        let plan = self.wire();
+        (self.states_shares() && node.self_cost > 0.0 && plan.guess(node).is_none()).then(|| plan.cost_share(node))
+    }
+
+    fn is_system_object(self, object: &str) -> bool {
+        match self {
+            Self::Saved(plan) => is_engine_system_object(plan.engine, object),
+            Self::Resolved(view) => in_system_databases(object, || view.policy().system_databases()),
+        }
+    }
+
+    fn nested_loop_inference(self) -> bool {
+        match self {
+            Self::Saved(plan) => plan.engine.nested_loop_conditions_support_cross_join_inference(),
+            Self::Resolved(view) => view.policy().nested_loop_conditions_support_cross_join_inference(),
+        }
+    }
+
+    fn parallel_distribution(self, node: &PlanNode) -> Option<(usize, f64, f64)> {
+        match self {
+            Self::Saved(plan) => culprit_core::plan_facts::parallel_distribution(node, plan.engine),
+            Self::Resolved(view) => culprit_core::plan_facts::parallel_distribution_for(
+                node,
+                view.policy().parallel_thread_rows_include_leader(),
+            ),
+        }
+    }
+}
+
+pub(crate) fn annotate_resolved(view: PlanView<'_>) -> PlanInsights {
+    let input = PlanInput::Resolved(view);
+    PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
+}
+
 /// Compute and attach insights (and the coverage note) to a plan.
 pub fn annotate(plan: &mut Plan) {
     plan.insights = Some(PlanInsights { scan_context: Some(false), items: insights(plan), note: coverage_note(plan) });
@@ -181,8 +262,13 @@ pub fn changes_schema(plan: &Plan) -> bool {
 
 /// What this plan can't show, in one sentence, so an empty list isn't mistaken for a clean bill of health.
 pub fn coverage_note(plan: &Plan) -> Option<String> {
+    coverage_note_in(PlanInput::Saved(plan))
+}
+
+fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
+    let plan = input.wire();
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
-        if plan.engine == Engine::Sqlite {
+        if input.engine() == Engine::Sqlite {
             return Some(t!("insight.note.generic_sqlite"));
         }
         return Some(t!("insight.note.generic"));
@@ -195,7 +281,7 @@ pub fn coverage_note(plan: &Plan) -> Option<String> {
     }
     let actual = has_actuals(plan);
     let mariadb = is_mariadb(plan);
-    match (plan.engine, actual) {
+    match (input.engine(), actual) {
         (Engine::Sqlite, _) => Some(t!("insight.note.sqlite")),
         (Engine::Mysql, false) if mariadb => Some(t!("insight.note.mariadb_estimated")),
         (Engine::Mysql, true) if mariadb => Some(t!("insight.note.mariadb_actual")),
@@ -222,10 +308,15 @@ fn has_actuals(plan: &Plan) -> bool {
 
 /// Every insight for this plan, most important first. None for a plan that changes the schema ([`changes_schema`]).
 pub fn insights(plan: &Plan) -> Vec<PlanInsight> {
+    insights_in(PlanInput::Saved(plan))
+}
+
+fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
+    let plan = input.wire();
     if changes_schema(plan) || updates_statistics(plan) {
         return Vec::new();
     }
-    let cx = Cx::new(plan);
+    let cx = Cx::from_input(input);
     let rules: &[fn(&Cx) -> Vec<Draft>] = &[
         growth::deep_pagination,
         growth::partition_filtering,
@@ -308,11 +399,9 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
         }
         objects.extend(involved.into_iter().filter_map(actionable_object));
     }
-    let catalog_plan = reads_only_the_catalog(cx.plan);
+    let catalog_plan = reads_only_the_catalog(cx.input);
     !objects.is_empty()
-        && objects
-            .into_iter()
-            .all(|o| is_engine_system_object(cx.plan.engine, &o) || (catalog_plan && !o.contains('.')))
+        && objects.into_iter().all(|o| cx.input.is_system_object(&o) || (catalog_plan && !o.contains('.')))
 }
 
 /// Whether a SQL Server plan names a schema only for the engine's own objects. Its internal table-valued functions
@@ -320,13 +409,14 @@ fn on_system_objects(cx: &Cx, d: &Draft) -> bool {
 /// variables carry no schema; in a plan whose every schema-qualified object is the catalog's, they are the catalog's
 /// too. Other engines name tables without a schema when the session has none, so only SQL Server, which always names
 /// the schema of an application's table, reads a missing one this way.
-fn reads_only_the_catalog(plan: &Plan) -> bool {
+fn reads_only_the_catalog(input: PlanInput<'_>) -> bool {
+    let plan = input.wire();
     if plan.engine != Engine::Mssql {
         return false;
     }
     let nodes = plan.nodes();
     let mut qualified = nodes.iter().filter_map(|n| n.object.as_deref()).filter(|o| o.contains('.')).peekable();
-    qualified.peek().is_some() && qualified.all(|o| is_engine_system_object(plan.engine, o))
+    qualified.peek().is_some() && qualified.all(|o| input.is_system_object(o))
 }
 
 /// Whether step `n` of `plan` reads a whole table in a way that can weigh on a run: it reads its table whole on every
@@ -335,11 +425,15 @@ fn reads_only_the_catalog(plan: &Plan) -> bool {
 /// unqualified object in a plan that reads only SQL Server's catalog). Reading all 2 rows of `pg_database` on every
 /// run, or a table of a few hundred rows, is no reason a plan's runs cost what they do, and no surface says it as one.
 pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
+    whole_read_matters_in(PlanInput::Saved(plan), n)
+}
+
+fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if !n.reads_table_whole() {
         return false;
     }
     let object = n.object.as_deref().unwrap_or_default();
-    if is_engine_system_object(plan.engine, object) || (!object.contains('.') && reads_only_the_catalog(plan)) {
+    if input.is_system_object(object) || (!object.contains('.') && reads_only_the_catalog(input)) {
         return false;
     }
     let bar = culprit_core::plan::SCAN_ROWS;
@@ -348,13 +442,17 @@ pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
 
 /// Engine-aware check for whether `object` belongs to the engine's catalog or [`culprit_core::Profile::system_databases`].
 pub fn is_engine_system_object(engine: Engine, object: &str) -> bool {
+    in_system_databases(object, || engine.spec().system_databases())
+}
+
+fn in_system_databases(object: &str, databases: impl FnOnce() -> &'static [&'static str]) -> bool {
     if is_system_object(object) {
         return true;
     }
     let parts: Vec<String> = object.split('.').map(|p| clean_identifier(p).to_ascii_lowercase()).collect();
     let schema = parts.len().checked_sub(2).and_then(|at| parts.get(at)).map(String::as_str);
     let db = (parts.len() >= 3).then(|| parts[0].as_str());
-    let sys_dbs = engine.spec().system_databases();
+    let sys_dbs = databases();
     schema.is_some_and(|s| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(s)))
         || db.is_some_and(|d| sys_dbs.iter().any(|sys| sys.eq_ignore_ascii_case(d)))
 }
@@ -372,6 +470,7 @@ pub fn is_system_object(object: &str) -> bool {
 // ── context ──────────────────────────────────────────────────────────────────────────────────────
 
 struct Cx<'a> {
+    input: PlanInput<'a>,
     plan: &'a Plan,
     nodes: Vec<&'a PlanNode>,
     node_ids_unique: bool,
@@ -385,6 +484,11 @@ struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     fn new(plan: &'a Plan) -> Cx<'a> {
+        Self::from_input(PlanInput::Saved(plan))
+    }
+
+    fn from_input(input: PlanInput<'a>) -> Self {
+        let plan = input.wire();
         let nodes = plan.nodes();
         let mut parent = HashMap::new();
         for n in &nodes {
@@ -397,12 +501,13 @@ impl<'a> Cx<'a> {
         let total = plan.total_cost.max(plan.root.subtree_cost).max(own);
         let guessed = plan.guesses().into_iter().map(|(id, _)| id).collect();
         Cx {
+            input,
             plan,
             nodes,
             node_ids_unique: plan.root.has_unique_node_ids(),
             parent,
             total: if total > 0.0 { total } else { 1.0 },
-            material: does_real_work(plan),
+            material: input.does_real_work(),
             guessed,
         }
     }
@@ -415,11 +520,11 @@ impl<'a> Cx<'a> {
 
     /// Whether the plan states a share of its work for these steps: the one rule of [`stated_share`].
     fn states_share(&self, nodes: &[u32]) -> bool {
-        self.plan.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
+        self.input.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
     }
 
     fn engine(&self) -> Engine {
-        self.plan.engine
+        self.input.engine()
     }
 
     fn node(&self, id: u32) -> Option<&'a PlanNode> {
@@ -562,9 +667,13 @@ impl Draft {
 /// and costs every step doing work), and none of the insight's steps has a cost that rests on a guess
 /// ([`Plan::guess`]). The same rule as [`Plan::step_share`], and the one the insight's own text follows.
 pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
-    let guessed = plan.guesses();
+    stated_share_in(PlanInput::Saved(plan), insight)
+}
+
+pub(crate) fn stated_share_in(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
+    let guessed = input.wire().guesses();
     let rests_on_guess = insight.nodes.iter().any(|id| guessed.iter().any(|(g, _)| g == id));
-    (!insight.fixed_weight && plan.states_shares() && !rests_on_guess).then_some(insight.impact)
+    (!insight.fixed_weight && input.states_shares() && !rests_on_guess).then_some(insight.impact)
 }
 
 /// What a statement's runs measured against a plan that does no real work ([`does_real_work`]): whether they run as
@@ -606,10 +715,15 @@ pub fn cheap_plan_runs(plan: &Plan, query: Option<&culprit_core::QueryStat>) -> 
 
 /// Compare estimated work with the measured runs admitted for this plan.
 pub fn cheap_plan_runs_with(plan: &Plan, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
-    if !plan.weighed() || does_real_work(plan) {
+    cheap_plan_runs_in(PlanInput::Saved(plan), runs)
+}
+
+pub(crate) fn cheap_plan_runs_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
+    let plan = input.wire();
+    if !plan.weighed() || input.does_real_work() {
         return CheapPlanRuns::NotCheap;
     }
-    if estimated_work_threshold(plan).is_none() {
+    if input.estimated_work_threshold().is_none() {
         return CheapPlanRuns::Unmeasured;
     }
     // A whole read of a small table or of the catalog is no reason the runs cost what they do: the runs are then read as
@@ -617,7 +731,7 @@ pub fn cheap_plan_runs_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Cheap
     let scan = plan
         .nodes()
         .into_iter()
-        .filter(|n| whole_read_matters(plan, n))
+        .filter(|n| whole_read_matters_in(input, n))
         .max_by(|a, b| a.self_cost.total_cmp(&b.self_cost))
         .map(|n| n.id);
     // What the plan expects a run to return or change: PostgreSQL estimates that a modification returns nothing, so

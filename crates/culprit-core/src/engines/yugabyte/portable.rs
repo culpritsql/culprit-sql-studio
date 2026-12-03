@@ -67,6 +67,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
     server_read_statements: &["SELECT"],
     entra_allowed_host_suffixes: &[],
     azure_database_label: "YugabyteDB on Azure",
+    azure_database_kind: None,
     read_safety: &READ_SAFETY,
 };
 

@@ -776,7 +776,10 @@ CHECK_OPERATION = re.compile(
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
-CHECK_INFO_FUNCTION = re.compile(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*(?:\w+::)*CheckInfo\s*\{")
+CHECK_INFO_FUNCTION = re.compile(
+    r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*culprit_core::CheckEngines\s*<\s*'_\s*>\s*)?\)"
+    r"\s*->\s*(?:\w+::)*CheckInfo\s*\{"
+)
 CHECK_INFO_ID = re.compile(r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*"([a-z0-9_-]+)"')
 
 
@@ -798,8 +801,8 @@ def check_registrations(path, syntax):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        if re.match(r"\s*@requirements\b", arguments):
-            continue  # Internal arm of check!, expanding the registered check's evidence expression.
+        if re.match(r"\s*@(?:requirements\b|info\s+\$info\b|decide\s+\$decide\b)", arguments):
+            continue  # Internal arms of check! dispatch the registered metadata, decision and evidence.
         info = CHECK_REGISTRATION.match(arguments)
         if not info:
             raise RuntimeError(site)
@@ -1145,6 +1148,7 @@ PRIMITIVE_TYPES = set("bool char str f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u3
 PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Result": "result", "Box": "boxed"}
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
+    "AzureDatabaseKind",
     "Ability", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "Dialect", "EngineAbilities",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
@@ -2579,6 +2583,47 @@ def verify_native_failure_text(root, rust):
                 raise RuntimeError(location(rel, body, sink.start(), "native failure text reaches a public diagnostic"))
 
 
+# Remove with EngineAccess in landing 5. Only these pre-roster entry methods may create the saved input.
+LEGACY_ENGINE_ENTRIES = {
+    "culprit-core/src/engines/inputs.rs": ("for_legacy_entry",),
+    "culprit-core/src/check.rs": ("run", "evidence", "decide"),
+    "culprit-core/src/provider.rs": ("deadlocks", "recorded_changes"),
+    "culprit-core/src/dialect/snapshot_ddl.rs": ("snapshot_table_ddls", "table_ddl"),
+    "culprit-checks/src/summary.rs": ("summarize",),
+    "culprit-checks/src/pipeline.rs": ("prepare", "run"),
+    "culprit-checks/src/support/mod.rs": ("since_phrase",),
+    "culprit-checks/src/evidence.rs": ("index_catalog", "index_catalog_for_table", "assess"),
+    "culprit-checks/src/checks/indexes/mod.rs": ("redundant_indexes",),
+}
+
+
+def verify_legacy_engine_access(root, rust):
+    app = root / "app/src-tauri"
+    if (app / "Cargo.toml").is_file() or (app / "src").is_dir():
+        rust.load_crate(app)
+    paths = [path for path, _ in rust.under(root / "crates")]
+    paths.extend(path for path in rust.modules if path.is_relative_to(app))
+    for path in paths:
+        body = rust.read(path).code
+        syntax = mask_tokens(body, literals=True)
+        uses = list(re.finditer(r"\bfor_legacy_entry\b", syntax))
+        if not uses:
+            continue
+        relative = path.relative_to(root)
+        permitted = LEGACY_ENGINE_ENTRIES.get(relative.as_posix().removeprefix("crates/"), ())
+        regions = []
+        for name in permitted:
+            for declaration in re.finditer(rf"\bfn\s+{name}\s*(?:<[^{{}}()]*>\s*)?\(", syntax):
+                end_of_parameters = function_params_end(syntax, declaration.end() - 1)
+                opening = syntax.find("{", end_of_parameters)
+                if opening != -1 and ";" not in syntax[end_of_parameters:opening]:
+                    regions.append((declaration.start(), after_balanced(syntax, opening + 1, BRACES, "{")))
+        for use in uses:
+            if not any(start <= use.start() < end for start, end in regions) \
+                    or not re.match(r"\s*\(", syntax[use.end():]):
+                raise RuntimeError(location(relative, body, use.start(), "saved EngineAccess is limited to legacy entries"))
+
+
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
@@ -2586,6 +2631,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
+    verify_legacy_engine_access(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     verify_ceilings(root, rust=rust)
 

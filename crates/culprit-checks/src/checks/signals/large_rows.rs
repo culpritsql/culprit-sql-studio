@@ -3,19 +3,19 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 
-pub fn large_rows_info() -> CheckInfo {
+pub fn large_rows_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "large-rows".into(),
         title: t!("check.large_rows.info.title"),
         category: Category::Maintenance,
-        engines: Engine::engines_where(|s| s.large_rows_or_log_or_planning),
+        engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),
         requires: vec![],
         description: t!("check.large_rows.info.description"),
     }
 }
 
 check!(
-    LargeRowsCheck: large_rows_info,
+    LargeRowsCheck: large_rows_info, select = roster,
     decide = large_rows,
     render = large_rows_finding,
     case<'s> = LargeRows<'s>,

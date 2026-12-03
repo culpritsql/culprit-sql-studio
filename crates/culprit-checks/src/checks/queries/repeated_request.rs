@@ -5,19 +5,19 @@ use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::operations::RequestEvidence;
 use culprit_core::t;
 
-pub fn repeated_request_info() -> CheckInfo {
+pub fn repeated_request_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: "repeated-request".into(),
         title: t!("check.repeated_request.info.title"),
         category: Category::Queries,
-        engines: Engine::engines_where(|s| s.btree_duplicate_or_fk),
+        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
         requires: vec![Capability::QueryLog],
         description: t!("check.repeated_request.info.description"),
     }
 }
 
 check!(
-    RepeatedRequestCheck: repeated_request_info,
+    RepeatedRequestCheck: repeated_request_info, select = roster,
     decide = repeated_requests,
     render = repeated_request_finding,
     case<'s> = RepeatedRequest<'s>,

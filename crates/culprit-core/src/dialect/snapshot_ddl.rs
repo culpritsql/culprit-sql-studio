@@ -6,7 +6,7 @@ use ts_rs::TS;
 use crate::i18n::Message;
 
 #[cfg(feature = "telemetry")]
-use super::{quote_strict, strip_asc_desc};
+use super::strip_asc_desc;
 #[cfg(feature = "telemetry")]
 use crate::model::{ColumnInfo, Engine, ForeignKey, IndexStat, Snapshot, TableStat};
 
@@ -77,7 +77,11 @@ fn sql_note(note: &str) -> String {
 /// Build `TableDdl` for every table in `snapshot`, sorted in `snapshot.tables` order.
 #[cfg(feature = "telemetry")]
 pub fn snapshot_table_ddls(snapshot: &Snapshot) -> Vec<TableDdl> {
-    let engine = snapshot.server.engine;
+    snapshot_table_ddls_for(snapshot, crate::EngineAccess::for_legacy_entry(snapshot.server.engine))
+}
+
+#[cfg(feature = "telemetry")]
+pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<TableDdl> {
     snapshot
         .tables
         .iter()
@@ -117,19 +121,19 @@ pub fn table_ddl(
     let col_refs: Vec<&ColumnInfo> = columns.iter().collect();
     let idx_refs: Vec<&IndexStat> = indexes.iter().collect();
     let fk_refs: Vec<&ForeignKey> = outgoing_foreign_keys.iter().collect();
-    table_ddl_refs(engine, table, &col_refs, &idx_refs, &fk_refs)
+    table_ddl_refs(crate::EngineAccess::for_legacy_entry(engine), table, &col_refs, &idx_refs, &fk_refs)
 }
 
 #[cfg(feature = "telemetry")]
 fn table_ddl_refs(
-    engine: Engine,
+    engine: crate::EngineAccess,
     table: &TableStat,
     columns: &[&ColumnInfo],
     indexes: &[&IndexStat],
     outgoing_foreign_keys: &[&ForeignKey],
 ) -> TableDdl {
-    let spec = engine.spec();
-    let native = crate::native_spec(engine);
+    let spec = engine.profile();
+    let native = crate::native_spec(engine.id());
     let original_sql = table.definition.as_deref().map(|d| format!("{};", d.trim_end().trim_end_matches(';')));
     let has_original = table.definition.is_some();
     let single = |item: TableDdlItem| TableDdl::from_items(&table.schema, &table.name, has_original, vec![item]);
@@ -165,7 +169,7 @@ fn table_ddl_refs(
         return single(TableDdlItem::note(crate::message!("ui.schema_model.generated_missing")));
     }
 
-    let q = |n: &str| quote_strict(engine, n);
+    let q = |n: &str| spec.grammar().quote_strict(n);
     let qualified_table = format!("{}.{}", q(&table.schema), q(&table.name));
 
     let pk = indexes.iter().copied().find(|i| i.is_primary_key);

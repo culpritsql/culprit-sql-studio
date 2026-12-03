@@ -5,8 +5,9 @@ pub mod metrics;
 pub mod posture;
 pub mod providers;
 use async_trait::async_trait;
+pub use culprit_core::cloud::AzureDatabaseKind;
 use culprit_core::error::HttpFailure;
-use culprit_core::{Engine, Error, ErrorCode, Result, t};
+use culprit_core::{Error, ErrorCode, Result, t};
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use providers::{AwsCloud, AzureCloud};
 use serde_json::Value;
@@ -15,10 +16,20 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct CloudConnection {
     pub name: String,
-    pub engine: Engine,
+    pub engine_tag: String,
+    /// The historical engine label used in the metrics cache key.
+    pub cache_engine_label: &'static str,
+    pub host_policy: CloudHostPolicy,
     pub host: String,
     pub database: Option<String>,
 }
+/// Facts supplied by the caller for one admitted engine. Cloud adapters need no profile lookup.
+#[derive(Clone, Copy, Debug)]
+pub struct CloudHostPolicy {
+    pub entra_suffixes: &'static [&'static str],
+    pub azure_database: Option<AzureDatabaseKind>,
+}
+
 pub struct JsonReply {
     pub status: u16,
     pub json: Value,
