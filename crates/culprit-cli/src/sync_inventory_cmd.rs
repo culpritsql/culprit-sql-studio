@@ -10,7 +10,7 @@ use culprit_core::{Error, Result, format, t};
 use culprit_workspace::{
     DiscoveryResult, Workspace,
     inventory_onboarding::{
-        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, plan_discovered_inventory,
+        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, plan_discovered_inventory_in,
         write_rendered_artifacts,
     },
 };
@@ -112,9 +112,11 @@ pub(crate) async fn run(
             if !args.regions.is_empty() {
                 return Err(Error::invalid(t!("cli.discover.region_aws")));
             }
-            Workspace::open(roster)?.discover_azure(&args.terms).await?
+            Workspace::open(roster.clone())?.discover_azure_in(&args.terms).await?
         }
-        (None, Some(CloudArg::Aws)) => Workspace::open(roster)?.discover_aws(&args.regions, &args.terms).await?,
+        (None, Some(CloudArg::Aws)) => {
+            Workspace::open(roster.clone())?.discover_aws_in(&args.regions, &args.terms).await?
+        }
         (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
     };
 
@@ -124,7 +126,7 @@ pub(crate) async fn run(
         include_production: !args.exclude_production,
         explicit_query_history: false,
     };
-    let plan = plan_discovered_inventory(&discovery, &options)?;
+    let plan = plan_discovered_inventory_in(&discovery, &options, &roster)?;
 
     let effective_target = args.target_kind.unwrap_or(match args.cloud {
         Some(CloudArg::Aws) => TargetKindChoice::Clickhouse,

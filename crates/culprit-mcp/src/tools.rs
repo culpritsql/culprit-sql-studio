@@ -833,7 +833,8 @@ impl CulpritMcp {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
                 let info = self.allowed(&a.connection)?;
-                admitted.session(&info, &a.session)?;
+                let engine = self.roster().require(&info.engine)?;
+                admitted.session_in(engine.spec(), &a.session)?;
                 let progress = self.ws.query_progress(&a.connection, &a.session, true).await?;
                 let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
                 Ok(view::progress_in(&progress, plan))
@@ -1076,7 +1077,8 @@ impl CulpritMcp {
             .into_iter()
             .filter(|c| self.visible(c))
             .map(|c| {
-                json!({
+                self.roster().require(&c.engine)?;
+                Ok(json!({
                     "name": c.name,
                     "engine": c.engine,
                     "environment": c.environment,
@@ -1089,9 +1091,9 @@ impl CulpritMcp {
                         "headline": r.headline,
                         "no_query_history": r.no_workload,
                     })),
-                })
+                }))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         Ok(json!({ "connections": connections }))
     }
 

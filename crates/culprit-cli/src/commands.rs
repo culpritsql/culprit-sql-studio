@@ -13,8 +13,8 @@ use crate::{
 pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
     let info = ws.connection(connection)?;
     let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
-    let result = ws.probe(connection, observation.operation()?).await;
-    let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
+    let result = ws.probe_in(connection, observation.operation()?).await;
+    let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
     let server = match attempt.require_connected() {
         Ok(server) => server,
         Err(error) => {
@@ -22,6 +22,7 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
             return Err(error);
         }
     };
+    ws.roster().require(&info.engine)?;
     let locked = ws.locked_checks(server);
     out.doctor(&info, server, &locked, Some(&attempt.acquisition));
     out.current_acquisition(&attempt.acquisition);

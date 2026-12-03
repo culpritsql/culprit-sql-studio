@@ -10,12 +10,12 @@ use std::path::Path;
 
 use clap::ValueEnum;
 use culprit_core::{
-    AuthKind, CheckInfo, Engine, Environment, Error, Finding, LockedCheck, QueryStat, Report, ServerInfo,
-    SessionActionOutcome, Severity,
+    AuthKind, CheckInfo, Engine, Environment, Error, Finding, LockedCheck, QueryStat, Report, ResolvedEngine,
+    ResolvedServer, ServerInfo, SessionActionOutcome, Severity,
     error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
     format, t,
 };
-use culprit_workspace::{ConnectionInfo, DiscoveryResult, ImportCandidate};
+use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
 use serde_json::{Value, json};
 
 use crate::TopBy;
@@ -258,9 +258,10 @@ impl Out {
         }
     }
 
-    pub fn connections(&self, list: &[ConnectionInfo]) {
+    pub fn connections(&self, list: &[(&ConnectionInfo, ResolvedEngine)]) {
         if self.format == Format::Json {
-            return self.json(&json!(list));
+            let rows: Vec<_> = list.iter().map(|(connection, _)| connection).collect();
+            return self.json(&json!(rows));
         }
         if list.is_empty() {
             println!(
@@ -270,7 +271,7 @@ impl Out {
             );
             return;
         }
-        for c in list {
+        for &(c, owner) in list {
             let env = environment_word(c.environment);
             let last = c
                 .last_report
@@ -284,7 +285,7 @@ impl Out {
             println!(
                 "{}  {:<11}  {}  {}",
                 self.paint(BOLD, &format!("{:<20}", c.name)),
-                engine_name(c),
+                engine_name(c, owner),
                 self.paint(DIM, &format!("{:<12}", env)),
                 self.paint(DIM, &format!("{}  ·  {last}", c.display))
             );
@@ -295,17 +296,18 @@ impl Out {
     pub fn connection_added(
         &self,
         info: &ConnectionInfo,
-        server: Option<&ServerInfo>,
+        owner: ResolvedEngine,
+        server: Option<ResolvedServer<'_>>,
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
         warnings: &[String],
     ) {
         if self.format == Format::Json {
             return self.json_with_warnings(json!({"connection":info,"provider_acquisition":acquisition}), warnings);
         }
-        let engine = server.map(|s| s.name()).unwrap_or(engine_name(info));
+        let engine = server.as_ref().map(ResolvedServer::name).unwrap_or_else(|| engine_name(info, owner));
         let name = self.paint(BOLD, &info.name);
         println!("{}", t!("cli.connections.saved", name = name, engine = engine, display = &info.display));
-        match (&info.query_log, info.engine.has_server()) {
+        match (&info.query_log, owner.spec().abilities().sessions) {
             (Some(log), _) => println!("{}", t!("cli.connections.query_log", log = log, name = &info.name)),
             (None, false) => println!(
                 "{} {}",
@@ -324,27 +326,34 @@ impl Out {
         println!("{}", t!("cli.connections.renamed", old = old, new = self.paint(BOLD, &info.name)));
     }
 
-    pub fn discovered(&self, result: &DiscoveryResult, saved: &[ConnectionInfo]) {
-        let found = &result.items;
+    pub fn discovered(
+        &self,
+        found: &[(&DiscoveredDatabase, ResolvedEngine)],
+        saved: &[ConnectionInfo],
+        has_more: bool,
+        warnings: &[String],
+    ) {
         if self.format == Format::Json {
-            return self.json(&json!({ "databases": found, "saved": saved, "has_more": result.has_more, "warnings": result.warnings }));
+            let rows: Vec<_> = found.iter().map(|(database, _)| database).collect();
+            return self
+                .json(&json!({ "databases": rows, "saved": saved, "has_more": has_more, "warnings": warnings }));
         }
-        for warning in &result.warnings {
+        for warning in warnings {
             println!("{warning}");
         }
-        if result.has_more {
+        if has_more {
             let n = found.len();
             println!("{} {}", t!("cli.discover.showing", n = n, count = n.to_string()), t!("cli.discover.refine"));
         }
         if found.is_empty() {
-            if result.has_more {
+            if has_more {
                 println!("{} {}", t!("cli.discover.incomplete_none"), t!("cli.discover.narrow"));
             } else {
                 println!("{} {}", t!("cli.discover.none"), t!("cli.discover.try_another"));
             }
             return;
         }
-        for d in found {
+        for &(d, owner) in found {
             let env = environment_word(d.environment);
             let auth = match d.auth {
                 AuthKind::Entra => t!("cli.auth.entra"),
@@ -361,7 +370,7 @@ impl Out {
                 "{}  {}  {:<10}  {}/{} ({}, {})  {}",
                 self.paint(BOLD, &format!("{:<28}", d.alias)),
                 self.paint(DIM, &format!("{:<11}", env)),
-                d.engine.label(),
+                owner.label(),
                 d.server,
                 if d.database.is_empty() { "—" } else { &d.database },
                 d.location,
@@ -369,25 +378,22 @@ impl Out {
                 status
             );
         }
-        if !result.has_more
-            && result.warnings.is_empty()
-            && saved.is_empty()
-            && found.iter().any(|d| d.saved_as.is_none())
-        {
+        if !has_more && warnings.is_empty() && saved.is_empty() && found.iter().any(|(d, _)| d.saved_as.is_none()) {
             println!();
             println!("{}", self.paint(DIM, &t!("cli.discover.save_hint")));
         }
     }
 
-    pub fn imported(&self, found: &[ImportCandidate], saved: &[ConnectionInfo], dry_run: bool) {
+    pub fn imported(&self, found: &[(&ImportCandidate, ResolvedEngine)], saved: &[ConnectionInfo], dry_run: bool) {
         if self.format == Format::Json {
-            return self.json(&json!({ "connections": found, "saved": saved, "dry_run": dry_run }));
+            let rows: Vec<_> = found.iter().map(|(candidate, _)| candidate).collect();
+            return self.json(&json!({ "connections": rows, "saved": saved, "dry_run": dry_run }));
         }
         if found.is_empty() {
             println!("{} {}", t!("cli.import.none"), t!("cli.import.point_file"));
             return;
         }
-        for c in found {
+        for &(c, owner) in found {
             let env = environment_word(c.environment);
             let status = match (&c.saved_as, saved.iter().any(|s| s.name == c.alias)) {
                 (Some(name), _) => self.paint(DIM, &t!("cli.import.already_saved", name = name)),
@@ -404,7 +410,7 @@ impl Out {
                 "{}  {}  {:<10}  {}  {}  {}",
                 self.paint(BOLD, &format!("{:<28}", c.alias)),
                 self.paint(DIM, &format!("{:<11}", env)),
-                c.engine.label(),
+                owner.label(),
                 target,
                 self.paint(DIM, &format!("({})", c.source.label())),
                 status
@@ -413,7 +419,7 @@ impl Out {
                 println!("    {}", self.paint(YELLOW, note));
             }
         }
-        if dry_run && found.iter().any(|c| c.saved_as.is_none()) {
+        if dry_run && found.iter().any(|(c, _)| c.saved_as.is_none()) {
             println!();
             println!("{}", self.paint(DIM, &format!("{} {}", t!("cli.import.dry_run"), t!("cli.import.run_again"))));
         } else if saved.iter().any(|s| s.auth == AuthKind::Password) {
@@ -1085,9 +1091,14 @@ fn markdown_text_block(text: &str) -> String {
 }
 
 /// The engine as people know it: a MySQL connection whose last scan met MariaDB is MariaDB.
-pub(super) fn engine_name(c: &ConnectionInfo) -> &'static str {
-    let mariadb = c.last_report.as_ref().and_then(|r| r.product.as_deref()).is_some_and(|p| p.contains("MariaDB"));
-    if c.engine == Engine::Mysql && mariadb { "MariaDB" } else { c.engine.label() }
+pub(super) fn engine_name(c: &ConnectionInfo, owner: ResolvedEngine) -> &'static str {
+    let recorded = c.last_report.as_ref().and_then(|r| r.product.as_deref());
+    owner
+        .spec()
+        .products()
+        .iter()
+        .find(|product| product.label == "MariaDB" && recorded.is_some_and(|name| name.contains(product.label)))
+        .map_or_else(|| owner.label(), |product| product.label)
 }
 
 /// Database text in a Markdown table cell: pipes would split the row, and HTML would render where the report is pasted.

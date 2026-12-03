@@ -2,7 +2,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{AuthKind, Engine, Environment, Error, Secret};
+use culprit_core::{AuthKind, Engine, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
 use culprit_workspace::{ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
@@ -163,13 +163,14 @@ pub(crate) enum AuthArg {
 pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culprit_core::Result<u8> {
     match command {
         ConnCommand::List => {
-            out.connections(&ws.connections_in()?);
+            let connections = ws.connections_in()?;
+            out.connections(&admitted_rows(&connections, ws.roster(), |row| row.engine)?);
             Ok(0)
         }
         ConnCommand::Test { name } => {
             let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
             let result = ws.probe_in(&name, observation.operation()?).await;
-            let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
+            let attempt = culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
             out.observed_probe(&attempt);
             attempt.require_connected()?;
             Ok(0)
@@ -199,7 +200,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 }
             };
             let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
-            out.discovered(&found, &saved);
+            let rows = admitted_rows(&found.items, ws.roster(), |row| row.engine)?;
+            out.discovered(&rows, &saved, found.has_more, &found.warnings);
             Ok(0)
         }
         ConnCommand::Import(args) => {
@@ -227,7 +229,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             });
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
             let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
-            out.imported(&found, &saved, args.dry_run);
+            let rows = admitted_rows(&found, ws.roster(), |row| row.engine)?;
+            out.imported(&rows, &saved, args.dry_run);
             Ok(0)
         }
         ConnCommand::SetPassword { name } => {
@@ -303,7 +306,8 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 out.progress(&culprit_core::t!("cli.testing", name = &args.name));
                 let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Probe)?;
                 let result = ws.test_connection_in(&new, observation.operation()?).await;
-                let attempt = culprit_workspace::project_probe_attempt(observation.finish_call(result));
+                let attempt =
+                    culprit_workspace::project_probe_attempt_in(observation.finish_call(result), ws.roster())?;
                 if let Err(error) = attempt.require_connected() {
                     out.observed_probe(&attempt);
                     return Err(error);
@@ -319,18 +323,27 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 out.warning(warning);
             }
             let warnings: Vec<_> = argv_warning.into_iter().chain(cleanup_warning).collect();
-            out.connection_added(
-                &info,
-                attempt.as_ref().and_then(|attempt| attempt.require_connected().ok()),
-                attempt.as_ref().map(|attempt| &attempt.acquisition),
-                &warnings,
-            );
+            let owner = ws.roster().require(&info.engine)?;
+            let server = attempt
+                .as_ref()
+                .and_then(|attempt| attempt.require_connected().ok())
+                .map(|server| ResolvedServer::open(server, ws.roster().require(&server.engine)?))
+                .transpose()?;
+            out.connection_added(&info, owner, server, attempt.as_ref().map(|attempt| &attempt.acquisition), &warnings);
             if let Some(attempt) = &attempt {
                 out.current_acquisition(&attempt.acquisition);
             }
             Ok(0)
         }
     }
+}
+
+fn admitted_rows<'a, T>(
+    rows: &'a [T],
+    roster: &Roster,
+    id: impl Fn(&T) -> Engine,
+) -> culprit_core::Result<Vec<(&'a T, ResolvedEngine)>> {
+    rows.iter().map(|row| Ok((row, roster.require(&id(row))?))).collect()
 }
 
 fn save_discoveries(
@@ -365,6 +378,42 @@ mod test_workspace;
 #[cfg(test)]
 mod tests {
     use culprit_workspace::connstr::has_password;
+
+    #[test]
+    fn connection_list_admits_the_owner_and_keeps_the_saved_mariadb_label() {
+        use super::{Engine, NewConnection, Roster, Workspace, admitted_rows};
+        use std::sync::Arc;
+
+        let home = super::test_workspace::home("connection-label");
+        let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
+        let mut connection = ws
+            .add_connection_in(NewConnection {
+                name: "shop".into(),
+                input: "mysql://reader@database.invalid/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        connection.last_report = Some(
+            serde_json::from_value(serde_json::json!({
+                "format": culprit_core::SNAPSHOT_FORMAT,
+                "id": "original",
+                "taken_at": "2026-04-01T12:00:00Z",
+                "opportunities": 0,
+                "headline": "",
+                "product": "11.8.9-MariaDB"
+            }))
+            .unwrap(),
+        );
+        let rows = [connection];
+        let admitted = admitted_rows(&rows, ws.roster(), |row| row.engine).unwrap();
+        let (connection, owner) = admitted[0];
+        assert_eq!(crate::output::engine_name(connection, owner), "MariaDB");
+
+        let excluded = Roster::new([Engine::Sqlite]).unwrap();
+        let error = admitted_rows(&rows, &excluded, |row| row.engine).unwrap_err();
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mysql"));
+    }
 
     #[test]
     fn discovery_save_checks_all_aliases_before_writing_any_row() {

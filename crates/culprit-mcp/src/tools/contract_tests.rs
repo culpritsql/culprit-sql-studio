@@ -441,6 +441,48 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
     }
 }
 
+#[tokio::test]
+async fn session_and_connection_replies_admit_owners_after_grants() {
+    use culprit_core::{Engine, Roster};
+    use culprit_workspace::Workspace;
+    use std::sync::Arc;
+
+    let host = Host::new();
+    let full_server = host.standard_server_with_warehouse();
+    let full = &full_server.ws;
+    full.add_connection(NewConnection {
+        name: "shop".into(),
+        input: "postgres://reader@database.invalid/orders".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    full.set_agent_access("shop", AgentAccess::Stats).unwrap();
+
+    let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
+    let legacy =
+        validate_argument(Engine::Postgres.spec().validate_session_id("invalid session")).unwrap_err().into_error();
+    let reply = full_server.handle("contract", "query_progress", args.clone()).await;
+    assert_eq!(body(&reply)["error"], json!(legacy));
+
+    let excluded =
+        Arc::new(Workspace::open_in(full.paths().config.clone(), Arc::new(Roster::new([Engine::Sqlite]).unwrap())));
+    let server = CulpritMcp::new(excluded, crate::Options::default());
+    let malformed = json!({"connection":"shop","session":42}).as_object().unwrap().clone();
+    let legacy = full_server.handle("contract", "query_progress", malformed.clone()).await;
+    let restricted = server.handle("contract", "query_progress", malformed).await;
+    assert_eq!(body(&restricted), body(&legacy));
+    let reply = server.handle("contract", "query_progress", args.clone()).await;
+    let error = body(&reply)["error"].clone();
+    assert_eq!(error["message"], "Can't tell which database engine this is");
+    assert_eq!(error["hint"], "postgres");
+    assert_eq!(server.list_connections().unwrap_err().hint.as_deref(), Some("postgres"));
+
+    full.set_agent_access("shop", AgentAccess::Off).unwrap();
+    let denied = server.handle("contract", "query_progress", args).await;
+    assert_eq!(body(&denied)["error"], json!(hidden_connection("shop")));
+    assert_eq!(server.list_connections().unwrap(), json!({"connections":[]}));
+}
+
 #[test]
 fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
     let args = json!({"extra":PRIVATE}).as_object().unwrap().clone();
