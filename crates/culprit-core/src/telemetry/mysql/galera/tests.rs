@@ -165,10 +165,16 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
             assert!(galera_context(&source).is_err());
         }
         let owner_id = if change == "engine" { crate::Engine::Postgres } else { crate::Engine::Mysql };
+        let specimen = record(point());
+        if change == "engine" {
+            let owner = roster.require(&source.target.engine()).unwrap();
+            let native = specimen.for_export(&source, owner.spec()).expect_err(change);
+            assert_eq!(native.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
+        }
         let error = ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "original".into(), revision: None },
-            record(point()),
+            specimen,
             crate::test_support::engine(&roster, &owner_id),
         )
         .expect_err(change);

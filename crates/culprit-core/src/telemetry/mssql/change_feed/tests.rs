@@ -130,6 +130,14 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
             ))),
         ));
         let owner_id = if mutation == "vendor" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        if mutation == "vendor" {
+            let owner = roster.require(&s.target.engine()).unwrap();
+            let native = bad.for_export(&s, owner.spec()).expect_err(mutation);
+            assert_eq!(
+                native.diagnostic().unwrap().locator(),
+                Some("telemetry.export.mssql_operational_row_matches_dataset")
+            );
+        }
         let error = ExportedRecord::new_in(&s, &capture, bad, crate::test_support::engine(&roster, &owner_id))
             .expect_err(mutation);
         if mutation == "vendor" {

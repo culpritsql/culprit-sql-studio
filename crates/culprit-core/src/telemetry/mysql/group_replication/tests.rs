@@ -153,10 +153,16 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
             assert!(group_replication_context(&source).is_err());
         }
         let owner_id = if change == "engine" { crate::Engine::Postgres } else { crate::Engine::Mysql };
+        let specimen = row(point());
+        if change == "engine" {
+            let owner = roster.require(&source.target.engine()).unwrap();
+            let native = specimen.for_export(&source, owner.spec()).expect_err(change);
+            assert_eq!(native.diagnostic().unwrap().locator(), Some("telemetry.export.scoped_operational_row_matches"));
+        }
         let error = ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "original".into(), revision: None },
-            row(point()),
+            specimen,
             crate::test_support::engine(&roster, &owner_id),
         )
         .expect_err(change);

@@ -198,6 +198,14 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             assert!(!grant.fits_source(&source));
         }
         let owner_id = if invalid == "engine" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        if invalid == "engine" {
+            let owner = roster.require(&source.target.engine()).unwrap();
+            let native = row.for_export(&source, owner.spec()).expect_err(invalid);
+            assert_eq!(
+                native.diagnostic().unwrap().locator(),
+                Some("telemetry.export.mssql_operational_row_matches_dataset")
+            );
+        }
         let error =
             ExportedRecord::new_in(&source, &capture, row.clone(), crate::test_support::engine(&roster, &owner_id))
                 .expect_err(invalid);

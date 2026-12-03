@@ -721,6 +721,26 @@ fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
 }
 
 #[test]
+fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_children() {
+    let original: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    assert_eq!(original.identity.as_ref().unwrap().engine, Engine::Postgres);
+    for engine in [Engine::Mysql, Engine::Mssql] {
+        let mut contradictory = original.clone();
+        contradictory.server.engine = engine;
+        contradictory.deadlocks = Some(crate::DeadlockReport {
+            note: Some("Collection failed on private-collector-endpoint".into()),
+            ..Default::default()
+        });
+        for roster in [crate::builtin_roster(), crate::Roster::new([engine]).unwrap()] {
+            assert_eq!(
+                crate::ResolvedSnapshot::resolve(&contradictory, &roster).err(),
+                Some(crate::EngineRefusal::InvalidSource)
+            );
+        }
+    }
+}
+
+#[test]
 fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
     let roster = crate::builtin_roster();
     use crate::{BaselinePurpose, BaselineReference, CountBaseline, ScanReference};
