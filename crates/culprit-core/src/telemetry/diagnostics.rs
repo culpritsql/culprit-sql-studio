@@ -422,7 +422,7 @@ impl DiagnosticRecoveryProof {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_source)]
 pub enum DiagnosticSignal {
     /// One authenticated source observation. It is not a request identity or an attribution authority.
     OriginalObservation {
@@ -486,12 +486,24 @@ impl DiagnosticSignal {
             | Self::CompilationAdmission { .. }
             | Self::WorkerStarvation { .. }
             | Self::LogRateGovernance { .. }
-            | Self::ClientResultOutput { .. }
             | Self::PageWait { .. }
             | Self::PageTaskWait { .. } => Some(crate::engines::admission_ids::MSSQL),
             Self::TransactionMetadataWait { .. } => Some(crate::engines::admission_ids::POSTGRES),
-            Self::OriginalObservation { .. } | Self::Activity { .. } | Self::LockWait { .. } => None,
+            Self::OriginalObservation { .. }
+            | Self::Activity { .. }
+            | Self::LockWait { .. }
+            | Self::ClientResultOutput { .. } => None,
         }
+    }
+
+    fn validate_admission_source(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        if matches!(self, Self::ClientResultOutput { .. }) {
+            visitor.check_context(|_| true)?;
+        }
+        Ok(())
     }
 
     pub fn is_valid(&self) -> bool {

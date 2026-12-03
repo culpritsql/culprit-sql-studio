@@ -56,11 +56,20 @@ fn frame(
     rows: Vec<ActivityObservation>,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    frame_for(sequence, rows, complete, Engine::Mssql, 1433)
+}
+
+fn frame_for(
+    sequence: u64,
+    rows: Vec<ActivityObservation>,
+    complete: bool,
+    engine: Engine,
+    port: u16,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let at = format!("2020-01-01T00:{:02}:00Z", sequence);
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
-        target: DatabaseIdentity::server(Engine::Mssql, "app", "fixture.invalid", 1433, Some("native-db".into()))
-            .into(),
+        target: DatabaseIdentity::server(engine, "app", "fixture.invalid", port, Some("native-db".into())).into(),
         source: "native-activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -113,6 +122,28 @@ fn observe(
         .collect::<Vec<_>>();
     observe_diagnostic_activity(&frame.0, &frame.1, &rows, before, &ActivityPolicy::default(), "2020-01-01T01:00:00Z")
         .unwrap()
+}
+
+#[test]
+fn client_output_episode_uses_the_producer_source_owner() {
+    for (engine, port, native_wait) in
+        [(Engine::Postgres, 5432, "Client: ClientWrite"), (Engine::Mssql, 1433, "ASYNC_NETWORK_IO")]
+    {
+        let mut row = actor();
+        let wait = row.wait.as_mut().unwrap();
+        wait.native_type = Some(native_wait.into());
+        wait.identified_resources.clear();
+        let update = observe(&frame_for(1, vec![row], true, engine, port), None);
+        let episode = update
+            .checkpoint
+            .episodes
+            .iter()
+            .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
+            .unwrap();
+        let roster = crate::Roster::new([engine]).unwrap();
+        assert_eq!(roster.admit_value(episode), Ok(()));
+        assert_eq!(roster.admit_value(&episode.signal), Err(crate::engines::ValueAdmissionError::InvalidValue));
+    }
 }
 
 #[test]
