@@ -248,7 +248,12 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
         )
         .is_err()
     );
-    definition.estimated_plan = plan_payload("<ShowPlanXML><broken>");
+    let malformed = "<ShowPlanXML><broken>";
+    definition.estimated_plan = plan_payload(malformed);
+    assert_eq!(
+        definition.estimated_plan.payload,
+        DefinitionPayload::Unavailable { reason: PayloadUnavailable::RedactionFailed }
+    );
     assert!(
         parse_cached_definition(
             &definition,
@@ -281,6 +286,23 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn cached_statement_parser_refuses_malformed_xml_independently_of_redaction() {
+    use culprit_plans::mssql::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
+    let good = document(&statement(HASH, 1, false));
+    let definition = cached(&good);
+    let inputs = || CachedInputContext {
+        statement: &definition.context,
+        module_parameters: definition.module_parameters.as_ref(),
+        text: Some(SQL),
+        origin: PlanInputOrigin::StoredRedacted { proof: None },
+    };
+    assert!(parse_cached_statement(&good, inputs()).is_ok());
+    let refused = parse_cached_statement("<ShowPlanXML><broken>", inputs()).unwrap_err();
+    assert_eq!(refused.code, culprit_core::ErrorCode::Internal);
+    assert_eq!(refused.message, "Could not read the SQL Server plan XML: unexpected end of input");
 }
 
 #[test]
