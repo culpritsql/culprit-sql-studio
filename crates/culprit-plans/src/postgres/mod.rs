@@ -39,6 +39,11 @@ pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan
 /// The same, from JSON already parsed (an imported plan, or text EXPLAIN rebuilt as JSON). `raw` is left empty.
 pub(crate) const ENGINE: Engine = Engine::Postgres;
 
+pub(crate) fn require_json_depth(value: &Value) -> Result<()> {
+    let top = value.as_array().and_then(|items| items.first()).unwrap_or(value);
+    top.get("Plan").map_or(Ok(()), |root| crate::ingress_shape::require_json_tree_depth(root, "Plans"))
+}
+
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
     crate::value_depth::require_bounded_depth(value)?;
     let top = match value {

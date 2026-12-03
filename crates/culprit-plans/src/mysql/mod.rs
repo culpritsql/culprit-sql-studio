@@ -12,6 +12,7 @@ pub(crate) mod json_members;
 pub mod plan_maria;
 pub(super) mod portable_facts;
 pub mod tree;
+mod v1_shape;
 
 /// Operations that wrap other operations, in the order MySQL nests them.
 const OPERATIONS: [&str; 7] = [
@@ -49,6 +50,22 @@ pub(crate) fn parse_at(
         ))
     })?;
     from_normalized_json(&value, json, kind, statement, schema, policy)
+}
+
+pub(crate) fn require_v1_depth(value: &Value) -> Result<()> {
+    v1_shape::require_depth(value)
+}
+
+pub(crate) fn is_v1(value: &Value) -> bool {
+    first_plan(value).get("query_block").is_some()
+}
+
+pub(crate) fn require_v2_depth(value: &Value) -> Result<()> {
+    crate::ingress_shape::require_json_tree_depth(first_plan(value), "inputs")
+}
+
+fn first_plan(value: &Value) -> &Value {
+    value.as_array().and_then(|items| items.first()).unwrap_or(value)
 }
 
 /// The text boundary has already checked the original document's byte budget.

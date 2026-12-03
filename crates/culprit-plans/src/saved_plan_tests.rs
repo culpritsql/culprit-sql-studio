@@ -127,3 +127,98 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     let excluded = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS).parse(&shallow, None, |_, _| {}).unwrap_err();
     assert!(matches!(excluded, PlanReadError::Refused(EngineRefusal::UnknownEngine { .. })));
 }
+
+#[test]
+fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
+    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    use culprit_core::{Engine, EngineRefusal, Roster};
+    use serde_json::json;
+
+    fn showplan(depth: usize) -> String {
+        let leaf = r#"<RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"/>"#;
+        let root = (1..depth).fold(leaf.to_string(), |child, id| {
+            format!(r#"<RelOp NodeId="{id}" PhysicalOp="Filter" EstimateRows="1" EstimatedTotalSubtreeCost="1"><Filter>{child}</Filter></RelOp>"#)
+        });
+        format!(
+            "<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan>{root}</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"
+        )
+    }
+
+    fn postgres_text(depth: usize) -> String {
+        let mut text = "Result  (cost=0.00..1.00 rows=1 width=4)\n".to_string();
+        for col in 1..depth {
+            text.push_str(&format!("{:indent$}-> Result  (cost=0.00..1.00 rows=1 width=4)\n", "", indent = col * 6));
+        }
+        text
+    }
+
+    fn mysql_text(depth: usize) -> String {
+        (0..depth).map(|col| format!("{:indent$}-> Sort  (cost=1 rows=1)\n", "", indent = col * 4)).collect()
+    }
+
+    fn sqlite_rows(depth: usize) -> String {
+        (1..=depth).map(|id| format!("{id}|{}|0|SCAN orders\n", id - 1)).collect()
+    }
+
+    fn clickhouse_flat(depth: usize) -> String {
+        let steps: Vec<_> = (1..=depth)
+            .map(|id| {
+                json!({
+                    "NodeId": id.to_string(),
+                    "NodeType": "Expression",
+                    "Children": if id == depth { vec![] } else { vec![(id + 1).to_string()] },
+                })
+            })
+            .collect();
+        json!({"Version":1,"Root":"1","Nodes":steps}).to_string()
+    }
+
+    fn mysql_v1(depth: usize) -> String {
+        let leaf = json!({"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1}});
+        let root = (2..depth).fold(leaf, |child, _| json!({"grouping_operation":child}));
+        json!({"query_block":root}).to_string()
+    }
+
+    fn maria_v1(depth: usize) -> String {
+        let leaf = json!({"table":{"table_name":"orders","access_type":"ALL","rows":1}});
+        let mut root = (2..depth).fold(leaf, |child, _| json!({"filesort":child}));
+        root["r_loops"] = 1.into();
+        json!({"query_block":root}).to_string()
+    }
+
+    let full = culprit_core::builtin_roster();
+    let empty = Roster::new([]).unwrap();
+    let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
+    let excluded = PlanRoster::new(&empty, BUILTIN_PLAN_FORMATS);
+    type ShapeCase = (&'static str, Engine, fn(usize) -> String, usize, usize);
+    let cases: [ShapeCase; 7] = [
+        ("Showplan XML", Engine::Mssql, showplan, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("PostgreSQL text", Engine::Postgres, postgres_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MySQL tree", Engine::Mysql, mysql_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("SQLite rows", Engine::Sqlite, sqlite_rows, 32, 33),
+        ("ClickHouse recorded JSON", Engine::Clickhouse, clickhouse_flat, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MySQL v1", Engine::Mysql, mysql_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MariaDB v1", Engine::Mysql, maria_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+    ];
+    for (name, id, make, maximum, saved_depth) in cases {
+        let supported = make(maximum);
+        let excessive = make(maximum + 1);
+        let expected = serde_json::to_value(crate::parse_plan(&excessive).unwrap_err()).unwrap();
+        let good = reader.parse(&supported, None, |_, _| {}).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert_eq!(good.depth(), saved_depth, "{name}");
+        let no_owner = excluded.parse(&supported, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();
+        assert!(
+            matches!(no_owner, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == culprit_core::wire_name(&id))
+        );
+        let without_codec = PlanRoster::new(&full, &[]);
+        let refused = [&reader, &excluded, &without_codec].map(|reader| {
+            let error = reader.parse(&excessive, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();
+            assert!(matches!(error, PlanReadError::Invalid(_)), "{name}: {error:?}");
+            serde_json::to_value(error.into_error()).unwrap()
+        });
+        for error in refused {
+            assert_eq!(error, expected, "{name}");
+            assert!(error["hint"].is_null(), "{name}: {error:?}");
+        }
+    }
+}

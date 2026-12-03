@@ -27,6 +27,16 @@ pub(crate) fn recognized(value: &Value) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|op| op.starts_with("ReadFrom") || matches!(op, "Expression" | "Aggregating" | "Sorting"))
 }
+pub(crate) fn require_operator_depth(value: &Value) -> Result<()> {
+    if recorded::recognized(value) {
+        recorded::require_operator_depth(value)
+    } else if let Some(root) = value.pointer("/0/Plan") {
+        crate::ingress_shape::require_json_tree_depth(root, "Plans")
+    } else {
+        Ok(())
+    }
+}
+
 pub fn parse(raw: &str) -> Result<Plan> {
     parse_at(raw, true)
 }

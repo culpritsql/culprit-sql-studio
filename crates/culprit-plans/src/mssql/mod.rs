@@ -193,6 +193,33 @@ fn read_original_evidence(
     })
 }
 
+pub(crate) fn require_operator_depth(xml: &str) -> Result<()> {
+    let (xml, _) = crate::xml::document_text(xml);
+    crate::xml::read(xml, |document| {
+        // Other native XML errors still belong to the admitted codec and its diagnostic.
+        let Ok(document) = document else { return Ok(()) };
+        let Some(root) = select_statement(&document, StatementSelection::Pasted(None))
+            .ok()
+            .and_then(query_plan_of)
+            .and_then(|query| child(query, "RelOp"))
+        else {
+            return Ok(());
+        };
+        let mut pending = vec![(root, 1)];
+        let mut children = Vec::new();
+        while let Some((operator, depth)) = pending.pop() {
+            if depth > culprit_core::MAX_PLAN_DEPTH {
+                return Err(culprit_core::plan::too_deep());
+            }
+            if let Some(element) = operator_element(operator) {
+                collect_relops(element, &mut children);
+                pending.extend(children.drain(..).map(|child| (child, depth + 1)));
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Plan XML that doesn't read as XML.
 fn unreadable(error: crate::ParseFailure) -> Error {
     Error::internal(culprit_core::message!("provider.mssql.plan.unreadable", error = error.message()))

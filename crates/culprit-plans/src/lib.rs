@@ -192,7 +192,7 @@ fn text(bytes: &[u8]) -> Result<String> {
 /// Which plan format the text is in, if Culprit reads it.
 pub fn detect(text: &str) -> Option<PlanFormat> {
     let text = clean(text);
-    detect_clean(text.trim(), false, false).ok().flatten()
+    detect_clean(text.trim(), false).ok().flatten().map(|plan| plan.format)
 }
 
 /// A verified native source selects its engine's parser when multiple engines share a serialization format.
@@ -270,9 +270,9 @@ fn read_plan_with(
     let preserves_document = without_bom.len() == input.len() && input.trim_matches([' ', '\t', '\r', '\n']) == text;
     let document = if preserves_document { input } else { text };
     let positioned = original_input && preserves_document;
-    let detected = detect_clean(document, positioned, roster.is_some())?.ok_or_else(|| unrecognized(text))?;
+    let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
     let owner_hint = source.id();
-    let format = owner_hint.map_or(detected, |engine| native_format(detected, engine));
+    let format = owner_hint.map_or(detected.format, |engine| native_format(detected.format, engine));
     let unreadable = |e: Error| {
         let error =
             Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
@@ -281,6 +281,24 @@ fn read_plan_with(
             None => error,
         }
     };
+    let mysql_v1 = if roster.is_some() {
+        let shape = match format {
+            PlanFormat::ShowplanXml => mssql::require_operator_depth(document),
+            PlanFormat::PostgresText => postgres::text::require_operator_depth(block),
+            PlanFormat::MysqlTree => mysql::tree::require_operator_depth(text),
+            PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
+                sqlite::require_text_depth(without_bom, original_input)
+            }
+            PlanFormat::SqliteText => sqlite::require_text_depth(text, false),
+            _ => Ok(()),
+        };
+        shape.map_err(unreadable)?;
+        detected.native_json_shape(format, document, positioned).map_err(unreadable)?
+    } else {
+        None
+    };
+    // Detection no longer needs its untitled JSON tree once the native shape has been checked.
+    drop(detected);
     // Portable inputs enter the same checked decoder used by browser diff and export.
     let portable = match (roster, format) {
         (Some(roster), PlanFormat::Culprit) => Some(decode_admitted_portable(
@@ -320,7 +338,21 @@ fn read_plan_with(
             PlanFormat::PostgresJson => postgres_json(document, positioned),
             PlanFormat::YugabyteJson => yugabyte_json(document, positioned),
             PlanFormat::PostgresText => postgres_text(block),
-            PlanFormat::MysqlJson => mysql_json(document, positioned, admitted),
+            PlanFormat::MysqlJson => {
+                if let Some((ordered, statement)) = mysql_v1 {
+                    mysql::from_normalized_json(
+                        &ordered,
+                        document,
+                        PlanKind::Estimated,
+                        statement.as_deref(),
+                        None,
+                        admitted,
+                    )
+                } else {
+                    mysql_json(document, positioned, admitted)
+                }
+            }
+
             PlanFormat::MysqlTree => mysql_tree(text),
             PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
                 sqlite::parse_text_at(without_bom, original_input, admitted)
@@ -403,41 +435,59 @@ fn can_reopen(plan: &Plan) -> bool {
     true
 }
 
-fn detect_clean(text: &str, positioned: bool, scoped: bool) -> Result<Option<PlanFormat>> {
+struct DetectedPlan {
+    format: PlanFormat,
+    json: Option<Value>,
+}
+
+impl DetectedPlan {
+    fn format(format: PlanFormat) -> Self {
+        Self { format, json: None }
+    }
+
+    fn native_json_shape(
+        &self,
+        format: PlanFormat,
+        document: &str,
+        positioned: bool,
+    ) -> Result<Option<(Value, Option<String>)>> {
+        let Some(value) = self.json.as_ref() else { return Ok(None) };
+        match format {
+            PlanFormat::ClickHouseJson => clickhouse::require_operator_depth(value)?,
+            PlanFormat::PostgresJson | PlanFormat::YugabyteJson => postgres::require_json_depth(value)?,
+            PlanFormat::MysqlJson if mysql::is_v1(value) => {
+                let (ordered, statement) = read_json_with(document, positioned, mysql::json_members::parse)?;
+                let ordered = first_plan_value(ordered);
+                mysql::require_v1_depth(&ordered)?;
+                return Ok(Some((ordered, statement)));
+            }
+            PlanFormat::MysqlJson => mysql::require_v2_depth(value)?,
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+fn detect_clean(text: &str, positioned: bool) -> Result<Option<DetectedPlan>> {
     let prefix = text.trim_start();
     if prefix.starts_with('<') {
-        return Ok(text.contains("ShowPlanXML").then_some(PlanFormat::ShowplanXml));
+        return Ok(text.contains("ShowPlanXML").then(|| DetectedPlan::format(PlanFormat::ShowplanXml)));
     }
     if prefix.starts_with('{') || prefix.starts_with('[') {
         let (value, _) = read_json(text, positioned)?;
-        let format = json_format(&value);
-        if scoped {
-            let top = value.as_array().and_then(|items| items.first()).unwrap_or(&value);
-            match format {
-                Some(PlanFormat::PostgresJson | PlanFormat::YugabyteJson | PlanFormat::ClickHouseJson) => {
-                    if let Some(root) = top.get("Plan") {
-                        ingress_shape::require_json_tree_depth(root, "Plans")?;
-                    }
-                }
-                Some(PlanFormat::MysqlJson) if top.get("query_block").is_none() => {
-                    ingress_shape::require_json_tree_depth(top, "inputs")?;
-                }
-                _ => {}
-            }
-        }
-        return Ok(format);
+        return Ok(json_format(&value).map(|format| DetectedPlan { format, json: Some(value) }));
     }
     let first = prefix.lines().next().unwrap_or("").trim();
     if is_sqlite_text(text) {
-        return Ok(Some(PlanFormat::SqliteText));
+        return Ok(Some(DetectedPlan::format(PlanFormat::SqliteText)));
     }
     if first.starts_with("-> ") {
-        return Ok(Some(PlanFormat::MysqlTree));
+        return Ok(Some(DetectedPlan::format(PlanFormat::MysqlTree)));
     }
     let pg_marks =
         |line: &str| line.contains("(cost=") || line.contains("(actual ") || line.contains("(never executed)");
     if pg_marks(first) || text.lines().any(|l| l.trim_start().starts_with("->  ")) {
-        return Ok(Some(PlanFormat::PostgresText));
+        return Ok(Some(DetectedPlan::format(PlanFormat::PostgresText)));
     }
     Ok(None)
 }
@@ -629,20 +679,21 @@ fn postgres_text(text: &str) -> Result<Plan> {
     postgres_value(&postgres::text::to_json(text)?, None)
 }
 
-fn mysql_json(text: &str, positioned: bool, policy: Option<PlanPolicy>) -> Result<Plan> {
-    let (value, statement) = read_json(text, positioned)?;
-    let value = match value {
+fn first_plan_value(value: Value) -> Value {
+    match value {
         Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
         other => other,
-    };
+    }
+}
+
+fn mysql_json(text: &str, positioned: bool, policy: Option<PlanPolicy>) -> Result<Plan> {
+    let (value, statement) = read_json(text, positioned)?;
+    let value = first_plan_value(value);
     if value.get("query_block").is_some() {
         // A generic JSON map has already collapsed and reordered old MariaDB join members.
         // Re-read that native format from the saved document, including a tool wrapper's inner text.
         let (ordered, _) = read_json_with(text, positioned, mysql::json_members::parse)?;
-        let ordered = match ordered {
-            Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
-            other => other,
-        };
+        let ordered = first_plan_value(ordered);
         return mysql::from_normalized_json(&ordered, text, PlanKind::Estimated, statement.as_deref(), None, policy);
     }
     // Version 2 nodes carry the same operation text as the tree format; draw them through the tree reader.

@@ -11,23 +11,43 @@ pub(super) fn recognized(value: &Value) -> bool {
 }
 
 pub(super) fn parse(value: &Value) -> Result<(PlanKind, PlanNode)> {
-    let nodes = value["Nodes"].as_array().ok_or_else(invalid)?;
-    if nodes.len() > MAX_NODES as usize {
-        return Err(culprit_core::plan::too_deep());
-    }
-    let mut graph = Graph { remaining: BTreeMap::new(), visited: 0, has_statistics: false };
-    for node in nodes {
-        let id = label(&node["NodeId"])?;
-        if graph.remaining.insert(id, node).is_some() {
-            return Err(invalid());
-        }
-    }
+    let mut graph = Graph { remaining: records(value)?, visited: 0, has_statistics: false };
     let root = graph.visit(label(&value["Root"])?, 0)?;
     if !graph.remaining.is_empty() {
         return Err(invalid());
     }
     let kind = if graph.has_statistics { PlanKind::Actual } else { PlanKind::Compiled };
     Ok((kind, root))
+}
+
+fn records(value: &Value) -> Result<BTreeMap<&str, &Value>> {
+    let nodes = value["Nodes"].as_array().ok_or_else(invalid)?;
+    if nodes.len() > MAX_NODES as usize {
+        return Err(culprit_core::plan::too_deep());
+    }
+    let mut records = BTreeMap::new();
+    for node in nodes {
+        let id = label(&node["NodeId"])?;
+        if records.insert(id, node).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(records)
+}
+
+pub(super) fn require_operator_depth(value: &Value) -> Result<()> {
+    let mut records = records(value)?;
+    let mut pending = vec![(label(&value["Root"])?, 1)];
+    while let Some((key, depth)) = pending.pop() {
+        let record = records.remove(key).ok_or_else(invalid)?;
+        if depth > culprit_core::MAX_PLAN_DEPTH {
+            return Err(culprit_core::plan::too_deep());
+        }
+        for child in record["Children"].as_array().ok_or_else(invalid)? {
+            pending.push((label(child)?, depth + 1));
+        }
+    }
+    Ok(())
 }
 
 struct Graph<'a> {

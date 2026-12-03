@@ -14,20 +14,53 @@ use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarnin
 use crate::mysql::{aliases, unquote};
 use culprit_core::plan_facts::PlanTemporaryTableUse;
 
-struct Line {
+struct Line<'a> {
     depth: usize,
-    text: String,
+    text: &'a str,
+}
+
+fn operator_lines(tree: &str) -> impl Iterator<Item = Line<'_>> {
+    tree.lines().filter_map(|line| {
+        let trimmed = line.trim_start();
+        let text = trimmed.strip_prefix("-> ")?;
+        Some(Line { depth: (line.len() - trimmed.len()) / 4, text: text.trim_end() })
+    })
+}
+
+pub(crate) fn require_operator_depth(tree: &str) -> Result<()> {
+    let mut ancestors = Vec::new();
+    let mut first_depth = 0;
+    let mut other_depth = 0;
+    let mut other_root = false;
+    let mut root_is_query = false;
+    for line in operator_lines(tree) {
+        while ancestors.last().is_some_and(|indent| *indent >= line.depth) {
+            ancestors.pop();
+        }
+        if ancestors.is_empty() {
+            if first_depth == 0 {
+                root_is_query = split_op(operator_text(line.text).0).0 == "Query";
+            } else {
+                other_root = true;
+            }
+        }
+        ancestors.push(line.depth);
+        if other_root {
+            other_depth = other_depth.max(ancestors.len());
+        } else {
+            first_depth = first_depth.max(ancestors.len());
+        }
+        let first = first_depth + usize::from(other_root && !root_is_query);
+        let other = other_depth + usize::from(other_root);
+        if first.max(other) > culprit_core::MAX_PLAN_DEPTH {
+            return Err(culprit_core::plan::too_deep());
+        }
+    }
+    Ok(())
 }
 
 pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    let lines: Vec<Line> = tree
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim_start();
-            let text = trimmed.strip_prefix("-> ")?;
-            Some(Line { depth: (line.len() - trimmed.len()) / 4, text: text.trim_end().to_string() })
-        })
-        .collect();
+    let lines: Vec<_> = operator_lines(tree).collect();
     if lines.is_empty() {
         return Err(Error::internal(t!("provider.mysql.explain.no_plan.explain_analyze")));
     }
@@ -79,7 +112,7 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
 }
 
 fn build(
-    lines: &[Line],
+    lines: &[Line<'_>],
     index: &mut usize,
     names: &HashMap<String, (Option<String>, String)>,
     schema: Option<&str>,
@@ -88,7 +121,7 @@ fn build(
 ) -> Result<(PlanNode, usize)> {
     let line = &lines[*index];
     *index += 1;
-    let mut node = node_from(&line.text, names, schema, *next_id);
+    let mut node = node_from(line.text, names, schema, *next_id);
     *next_id += 1;
     let mut deepest = depth;
     while *index < lines.len() && lines[*index].depth > line.depth {
@@ -143,11 +176,16 @@ fn blank(id: u32, op: &str, kind: NodeKind) -> PlanNode {
     }
 }
 
-fn node_from(text: &str, names: &HashMap<String, (Option<String>, String)>, schema: Option<&str>, id: u32) -> PlanNode {
+fn operator_text(text: &str) -> (&str, &str) {
     let (head, stats) = match text.find("  (") {
         Some(at) => (&text[..at], &text[at..]),
         None => (text, ""),
     };
+    (head, stats)
+}
+
+fn node_from(text: &str, names: &HashMap<String, (Option<String>, String)>, schema: Option<&str>, id: u32) -> PlanNode {
+    let (head, stats) = operator_text(text);
     let (op, rest) = split_op(head);
     let mut node = blank(id, &op, kind_of(&op));
     node.props.insert("line".into(), head.to_string());

@@ -30,6 +30,18 @@ pub fn parse_text(text: &str) -> Result<Plan> {
 }
 
 pub(crate) fn parse_text_at(text: &str, positioned: bool, policy: Option<culprit_core::PlanPolicy>) -> Result<Plan> {
+    let rows = text_rows(text, positioned)?;
+    let grammar = policy.map_or_else(saved_grammar, culprit_core::PlanPolicy::grammar);
+    let mut plan = plan_from_rows_for_grammar("", &rows, grammar)?;
+    plan.statement = None;
+    Ok(plan)
+}
+
+pub(crate) fn require_text_depth(text: &str, positioned: bool) -> Result<()> {
+    validate_rows(&text_rows(text, positioned)?).map(drop)
+}
+
+fn text_rows(text: &str, positioned: bool) -> Result<Vec<(i64, i64, String)>> {
     let lines: Vec<(usize, &str)> = text
         .lines()
         .enumerate()
@@ -81,10 +93,7 @@ pub(crate) fn parse_text_at(text: &str, positioned: bool, policy: Option<culprit
     if rows.is_empty() {
         return Err(Error::invalid(t!("provider.sqlite.plan.no_steps")));
     }
-    let grammar = policy.map_or_else(saved_grammar, culprit_core::PlanPolicy::grammar);
-    let mut plan = plan_from_rows_for_grammar("", &rows, grammar)?;
-    plan.statement = None;
-    Ok(plan)
+    Ok(rows)
 }
 
 fn is_list_header(line: &str) -> bool {

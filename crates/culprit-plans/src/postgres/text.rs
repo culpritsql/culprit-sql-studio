@@ -14,6 +14,15 @@ struct Frame {
 }
 
 pub(crate) fn to_json(text: &str) -> Result<Value> {
+    to_json_inner(text, true)
+}
+
+pub(crate) fn require_operator_depth(text: &str) -> Result<()> {
+    to_json_inner(text, false).map(drop)
+}
+
+fn to_json_inner(text: &str, include_facts: bool) -> Result<Value> {
+    let read_header = |header| if include_facts { node_header(header) } else { Map::new() };
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let base = lines.first().map(|l| indent(l)).unwrap_or(0);
     let mut stack: Vec<Frame> = Vec::new();
@@ -29,7 +38,7 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
             stack.push(Frame {
                 col,
                 operator_depth: 1,
-                node: Some(node_header(header)),
+                node: Some(read_header(header)),
                 marker: None,
                 children: Vec::new(),
             });
@@ -38,6 +47,9 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
         if root.is_some() || col == 0 {
             // After the tree: "Planning Time: 0.2 ms", "Execution Time", "Planning:" / "JIT:" blocks.
             close(&mut stack, &mut root, |_| false);
+            if !include_facts {
+                continue;
+            }
             let (key, value) = body.split_once(':').map(|(k, v)| (k.trim(), v.trim())).unwrap_or((body, ""));
             if col == 0 {
                 section = value.is_empty().then(|| key.to_string());
@@ -56,8 +68,8 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
                 return Err(culprit_core::plan::too_deep());
             }
             let header = rest.trim_start();
-            let mut node = node_header(header);
-            if let Some(name) = stack.last().and_then(|f| f.marker.clone()) {
+            let mut node = read_header(header);
+            if include_facts && let Some(name) = stack.last().and_then(|f| f.marker.clone()) {
                 let relationship = name.split_whitespace().next().unwrap_or("SubPlan").to_string();
                 node.insert("Parent Relationship".into(), Value::String(relationship));
                 node.insert("Subplan Name".into(), Value::String(name));
@@ -77,12 +89,12 @@ pub(crate) fn to_json(text: &str) -> Result<Value> {
                 col,
                 operator_depth: parent_depth,
                 node: None,
-                marker: Some(body.to_string()),
+                marker: include_facts.then(|| body.to_string()),
                 children: Vec::new(),
             });
             continue;
         }
-        if let Some(node) = stack.iter_mut().rev().find_map(|f| f.node.as_mut()) {
+        if include_facts && let Some(node) = stack.iter_mut().rev().find_map(|f| f.node.as_mut()) {
             details(node, body);
         }
     }
