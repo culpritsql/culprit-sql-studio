@@ -5,6 +5,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(validate = Self::validate_admission_context)]
 pub struct PostgresSessionContext {
     #[serde(deserialize_with = "Option::deserialize")]
     pub database_oid: Option<String>,
@@ -15,6 +16,15 @@ pub struct PostgresSessionContext {
     pub backend_type: Option<String>,
 }
 impl PostgresSessionContext {
+    fn validate_admission_context(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        visitor.check_context(|id| {
+            matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
+        })
+    }
+
     pub fn client_database_oid(actor: &ActivityObservation) -> Option<&str> {
         let SessionNativeContext::Postgres(session) = actor.session_context.as_deref()?.native.as_deref()? else {
             return None;

@@ -40,7 +40,6 @@ pub struct ActivitySessionContext {
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(validate = Self::validate_admission_context)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(PostgresSessionContext),
@@ -63,6 +62,7 @@ pub struct MssqlSessionTimeTokens {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(validate = Self::validate_admission_context)]
 pub struct MssqlSessionContext {
     pub native_state: String,
     /// The native 1900-01-01 prelogin sentinel cannot identify an established session generation.
@@ -88,6 +88,13 @@ pub struct MssqlSessionContext {
     pub idle_connection: Option<MssqlIdleSessionConnection>,
 }
 impl MssqlSessionContext {
+    fn validate_admission_context(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        admit_fixed_session_context(visitor, crate::engines::admission_ids::MSSQL)
+    }
+
     fn database_context_is_valid(&self, has_request: bool) -> bool {
         self.session_database_id.as_deref().is_none_or(native_database_id)
             && self.session_database_name.as_deref().is_none_or(|name| {
@@ -193,23 +200,12 @@ mod native_databases_tests;
 #[cfg(test)]
 mod tests;
 
-impl SessionNativeContext {
-    fn validate_admission_context(
-        &self,
-        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
-    ) -> crate::OwnerWalkResult {
-        let fixed = match self {
-            Self::Postgres(_) => {
-                return visitor.check_context(|id| {
-                    matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
-                });
-            }
-            Self::Mssql(_) => crate::engines::admission_ids::MSSQL,
-            Self::Mysql(_) => crate::engines::admission_ids::MYSQL,
-        };
-        match visitor.owner() {
-            Some(_) => visitor.check_context(|id| *id == fixed),
-            None => visitor.claim(&fixed),
-        }
+fn admit_fixed_session_context(
+    visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    native_owner: crate::EngineId,
+) -> crate::OwnerWalkResult {
+    match visitor.owner() {
+        Some(_) => visitor.check_context(|id| *id == native_owner),
+        None => visitor.claim(&native_owner),
     }
 }

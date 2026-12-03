@@ -82,6 +82,29 @@ mod reply_admission_tests {
     }
 
     #[test]
+    fn detached_native_session_records_are_checked_without_the_enum() {
+        fn native(read: &ActivityCensusRead) -> &SessionNativeContext {
+            read.observations[0].session_context.as_ref().unwrap().native.as_ref().unwrap()
+        }
+        let mssql = census("mars");
+        let mysql = census("mysql-worker");
+        let pg = census("postgres-worker");
+        let SessionNativeContext::Mssql(mssql) = native(&mssql) else { panic!("expected SQL Server data") };
+        let SessionNativeContext::Mysql(mysql) = native(&mysql) else { panic!("expected MySQL data") };
+        let SessionNativeContext::Postgres(pg) = native(&pg) else { panic!("expected PostgreSQL data") };
+        let empty = Roster::new([]).unwrap();
+
+        assert_eq!(empty.admit_value(pg), Err(ValueAdmissionError::InvalidValue));
+        for (engine, result) in
+            [(crate::Engine::Mssql, empty.admit_value(mssql)), (crate::Engine::Mysql, empty.admit_value(mysql))]
+        {
+            assert_eq!(result, Err(ValueAdmissionError::Refused(empty.resolve(&engine).unwrap_err())));
+        }
+        assert_eq!(Roster::new([crate::Engine::Mssql]).unwrap().admit_value(mssql), Ok(()));
+        assert_eq!(Roster::new([crate::Engine::Mysql]).unwrap().admit_value(mysql), Ok(()));
+    }
+
+    #[test]
     fn progress_admission_reaches_the_independent_session_context() {
         let postgres = census("postgres-worker");
         let roster = Roster::new([crate::Engine::Mssql]).unwrap();

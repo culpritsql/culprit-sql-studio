@@ -5,6 +5,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(validate = Self::validate_admission_context)]
 pub struct MysqlSessionContext {
     #[serde(deserialize_with = "Option::deserialize")]
     pub default_database: Option<String>,
@@ -19,6 +20,13 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    fn validate_admission_context(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        admit_fixed_session_context(visitor, crate::engines::admission_ids::MYSQL)
+    }
+
     pub fn lifecycle(idle: bool, current_request: bool) -> SessionLifecycle {
         if idle {
             SessionLifecycle::Idle
