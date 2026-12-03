@@ -5,12 +5,12 @@ pub(super) struct CaptureFinding {
     pub many: bool,
 }
 impl Check for CaptureFinding {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: "controlled-capture".into(),
             title: "Controlled capture".into(),
             category: Category::Queries,
-            engines: Engine::ALL.to_vec(),
+            engines: engines.where_supported(|_| true),
             requires: vec![],
             description: "Controlled source-free pipeline assertion".into(),
         }

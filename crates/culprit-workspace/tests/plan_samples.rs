@@ -1,16 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use culprit_core::Engine;
-use culprit_plans::plan_diff;
+use culprit_core::engines::PlanView;
+use culprit_plans::{CompareContext, plan_diff_for_views};
 
 #[path = "../examples/support/plan_samples.rs"]
 pub(crate) mod captured;
 
 #[test]
 fn every_product_has_a_parseable_comparison_from_its_native_parser() {
-    let expected: BTreeMap<_, _> = Engine::ALL
-        .into_iter()
-        .flat_map(|engine| engine.spec().products().iter().map(move |product| (product.id, engine)))
+    let roster = culprit_core::builtin_roster();
+    let expected: BTreeMap<_, _> = roster
+        .engines()
+        .flat_map(|owner| owner.spec().products().iter().map(move |product| (product.id, owner.id())))
         .collect();
     let mut seen = BTreeSet::new();
     for sample in captured::samples() {
@@ -21,11 +22,11 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
             assert!(!name.trim().is_empty());
             assert_eq!(Some(&plan.engine), expected.get(product_id), "{:?}", sample.product);
         }
-        assert!(
-            !plan_diff(&sample.plans[0], &sample.plans[1]).changes.is_empty(),
-            "{:?} needs distinct plans",
-            sample.product
-        );
+        let before = PlanView::resolve(&sample.plans[0], &roster).unwrap();
+        let after = PlanView::resolve(&sample.plans[1], &roster).unwrap();
+        let comparison =
+            plan_diff_for_views(before, &sample.names[0], after, &sample.names[1], &CompareContext::default());
+        assert!(!comparison.changes.is_empty(), "{:?} needs distinct plans", sample.product);
     }
     assert_eq!(
         seen,

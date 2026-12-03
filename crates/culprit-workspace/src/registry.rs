@@ -239,7 +239,9 @@ mod tests {
 
     #[test]
     fn builtins_declare_only_the_selected_feature_gated_provider_catalog() {
-        for engine in Engine::ALL {
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines() {
+            let engine = owner.id();
             match registration(engine) {
                 Ok(registration) => {
                     assert!(!sources(engine).is_empty(), "{engine:?} has no sources");
@@ -289,7 +291,9 @@ mod tests {
     #[test]
     fn baseline_profile_intake_names_only_provider_owned_guarded_routes_without_approving_costs() {
         use culprit_core::telemetry::*;
-        for engine in Engine::ALL {
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines() {
+            let engine = owner.id();
             let Ok(registration) = registration(engine) else {
                 continue;
             };
@@ -313,7 +317,9 @@ mod tests {
 
     #[test]
     fn unresolved_forwarding_never_falls_back_to_a_direct_builtin_provider() {
-        for engine in Engine::ALL {
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines() {
+            let engine = owner.id();
             let spec = ConnectionSpec {
                 engine: Some(engine),
                 host: "db.example.com".into(),
@@ -330,7 +336,9 @@ mod tests {
     // and a source's name, which its notes carry, says which one it was.
     #[test]
     fn every_engine_declares_its_sources_once() {
-        for engine in Engine::ALL {
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines() {
+            let engine = owner.id();
             let list = sources(engine);
             if list.is_empty() {
                 let spec =

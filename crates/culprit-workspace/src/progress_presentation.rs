@@ -271,7 +271,9 @@ mod tests {
             panic!()
         };
         let native_session = &point.actor.session;
-        let session = Engine::Mysql.spec().live_session_id(&native_session.id, &native_session.generation);
+        let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        let session = owner.spec().live_session_id(&native_session.id, &native_session.generation);
         let mut input = QueryProgress::unobserved(&session, Engine::Mysql, snapshot.observed_until.clone());
         input.running = Some(true);
         input.current_work = Some(Box::new(CurrentRequestWorkSnapshot {

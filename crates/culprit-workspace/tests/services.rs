@@ -47,7 +47,9 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap_err();
     assert_eq!(wrong.code, ErrorCode::InvalidInput);
     assert!(wrong.hint.as_deref().unwrap().contains("--engine yugabyte"));
-    let connector = Connector::new(&spec).unwrap();
+    let roster = culprit_core::Roster::new([Engine::Yugabyte]).unwrap();
+    let owner = roster.require(&Engine::Yugabyte).unwrap();
+    let connector = Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap()).unwrap();
     let client = connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
     client.batch_execute(&tagged("SET application_name='culprit_native_workspace_test'")).await.unwrap();
     let row = query_one(
@@ -61,9 +63,8 @@ async fn live_native_workspace_session_progress_and_cancel() {
     .unwrap();
     let original_id = format!("{}/{}/{}", row.string("node"), row.string("pid"), row.string("started"));
     let (node, pid, generation) = culprit_core::ysql_session_target(&original_id).unwrap();
-    let id = Engine::Yugabyte.spec().live_session_id(&format!("{node}/{pid}"), &generation);
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_secrets(Arc::new(Memory::default()));
+    let id = owner.spec().live_session_id(&format!("{node}/{pid}"), &generation);
+    let ws = Workspace::open_in(&dir, Arc::new(roster)).with_secrets(Arc::new(Memory::default()));
     ws.add_connection(NewConnection {
         name: "native-session-test".into(),
         input: format!("yugabyte://yugabyte@127.0.0.1:{port}/culprit_yugabyte?sslmode=disable").into(),
@@ -425,7 +426,9 @@ fn all_provider_sources_are_registered_in_the_canonical_source_contract() {
             assert!(!same_source(a, b), "duplicate canonical source id: {a} vs {b}");
         }
     }
-    for engine in Engine::ALL {
+    let roster = culprit_core::builtin_roster();
+    for owner in roster.engines() {
+        let engine = owner.id();
         let sources = culprit_workspace::registry::sources(engine);
         if sources.is_empty() {
             assert!(
@@ -479,7 +482,9 @@ fn generated_ui_source_maps_only_contain_canonical_ids() {
 
 #[test]
 fn each_provider_source_has_its_own_description_key() {
-    for engine in Engine::ALL {
+    let roster = culprit_core::builtin_roster();
+    for owner in roster.engines() {
+        let engine = owner.id();
         let mut keys = std::collections::BTreeSet::new();
         for source in culprit_workspace::registry::sources(engine) {
             assert!(keys.insert(source.reads), "{engine:?} reuses {} for {}", source.reads, source.name);

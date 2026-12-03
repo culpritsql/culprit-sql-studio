@@ -45,11 +45,13 @@ fn saved(workspace: &Workspace, engine: Engine) {
 
 #[test]
 fn runtime_registration_and_replacement_never_inherit_builtin_catalogs_for_any_engine() {
-    for engine in Engine::ALL {
+    let roster = Arc::new(culprit_core::builtin_roster());
+    for owner in roster.engines() {
+        let engine = owner.id();
         let directory = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let declared = recipe("external.baseline");
-        let workspace = Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+        let workspace = Workspace::open_in(directory.path(), Arc::clone(&roster))
             .with_provider(engine, registration(calls.clone(), vec![declared.clone()]).unwrap());
         saved(&workspace, engine);
         let mut listed = workspace.telemetry_recipes("metadata").unwrap();
