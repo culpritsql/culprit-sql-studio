@@ -372,6 +372,54 @@ fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
 }
 
 #[test]
+fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
+    culprit_core::i18n::scope("en", || {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut finding = report.findings[0].clone();
+        finding.id = "external-check:orders".into();
+        finding.check = "external-check".into();
+        finding.queries.clear();
+        let literal = "orders 'display-marker'";
+        let table = report.snapshot.tables.first().unwrap().clone();
+        let roster = culprit_core::builtin_roster();
+        let safe = ExportOptions::default();
+        let raw = ExportOptions { redact: false, ..Default::default() };
+        for (name, corroborate, expected) in
+            [(literal, false, "…"), (literal, true, literal), ("orders", false, "orders")]
+        {
+            report.snapshot.tables[0] = table.clone();
+            if corroborate {
+                report.snapshot.tables[0].name = name.into();
+            }
+            finding.subject = culprit_core::Subject { kind: culprit_core::SubjectKind::Table, name: name.into() };
+            finding.facts.catalog_refs =
+                vec![culprit_core::CatalogObjectRef::Table { schema: table.schema.clone(), table: name.into() }];
+            finding.facts.table = Some(name.into());
+            finding.summary = "Observed a statement from 'export-literal-marker'".into();
+            report.findings = vec![finding.clone()];
+
+            let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+            let sharing = super::ReportExport::new(&report, Some(*admitted.snapshot()), &safe).unwrap();
+            let projected = sharing.finding(&finding).unwrap();
+            assert_eq!(projected.subject.name, expected);
+            assert_eq!(projected.facts.table.as_deref(), Some(expected));
+            assert_eq!(projected.facts.catalog_refs, finding.facts.catalog_refs);
+            let unredacted = super::ReportExport::new(&report, Some(*admitted.snapshot()), &raw).unwrap();
+            assert_eq!(unredacted.finding(&finding).unwrap().subject.name, name);
+            assert_eq!(finding.subject.name, name);
+
+            // These documents render prose, while the display-name values are tested on their shared projection.
+            for render in [finding_html_in, finding_markdown_in] {
+                let redacted = render(&admitted, &finding, &safe).unwrap();
+                assert!(!redacted.contains("export-literal-marker"), "{redacted}");
+                assert!(render(&admitted, &finding, &raw).unwrap().contains("export-literal-marker"));
+            }
+        }
+    });
+}
+
+#[test]
 fn scoped_markdown_summary_uses_the_masked_impact_of_a_finding_outside_the_detail_limit() {
     culprit_core::i18n::scope("en", || {
         let mut report: Report =
