@@ -244,9 +244,13 @@ pub(crate) async fn capture(
 }
 
 fn decode_stored(raw: &str) -> Result<Plan> {
-    let mut plan = culprit_plans::yugabyte::parse(raw, PlanKind::Estimated, None).map_err(|_| {
-        Error::invalid(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable"))
-            .with_hint(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable_hint"))
+    let mut plan = culprit_plans::yugabyte::parse(raw, PlanKind::Estimated, None).map_err(|cause| {
+        let next_step = culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable_hint");
+        let hint = match cause.hint_source() {
+            Some(reason) => culprit_core::i18n::Message::sequence(vec![reason, next_step], "\n"),
+            None => next_step,
+        };
+        Error::invalid(culprit_core::message!("provider.yugabyte.error.retained_plan_unreadable")).with_hint(hint)
     })?;
     culprit_plans::yugabyte::redacted_constants(&mut plan);
     Ok(plan)
@@ -285,6 +289,16 @@ pub(crate) async fn stored(
 mod tests {
     use super::*;
 
+    #[test]
+    fn malformed_retained_json_keeps_its_safe_parser_position() {
+        let error = decode_stored("{\n  \"private-plan-sample\":}").unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        let hint = error.hint.as_deref().unwrap();
+        assert!(hint.starts_with("invalid syntax at line 2, column 25\n"), "{hint}");
+        assert!(hint.contains("Review yb_pg_stat_plans_plan_format"));
+        assert!(!serde_json::to_string(&error).unwrap().contains("private-plan-sample"));
+    }
+
     // Why retained plans can't be read, word for word.
     #[test]
     fn refusals_in_english() {
@@ -294,8 +308,8 @@ mod tests {
             (
                 "The retained YSQL plan is truncated, hidden, or not JSON",
                 Some(
-                    "QPM must already retain complete JSON plans. Review yb_pg_stat_plans_plan_format; Culprit does \
-                     not change it during collection."
+                    "unexpected end of input at line 1\nQPM must already retain complete JSON plans. Review \
+                     yb_pg_stat_plans_plan_format; Culprit does not change it during collection."
                 )
             )
         );

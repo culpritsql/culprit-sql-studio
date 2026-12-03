@@ -70,8 +70,10 @@ pub fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan>
     if raw.len() > culprit_core::limits::MAX_RESULT_BYTES {
         return Err(Error::invalid(t!("provider.yugabyte.error.plan_too_big")));
     }
-    let value: Value =
-        serde_json::from_str(raw).map_err(|_| Error::invalid(t!("provider.yugabyte.error.malformed_plan")))?;
+    let value: Value = serde_json::from_str(raw).map_err(|error| {
+        Error::invalid(culprit_core::message!("provider.yugabyte.error.malformed_plan"))
+            .with_hint(crate::json_parse_message(&error, Some(raw.as_bytes())))
+    })?;
     let mut plan = from_value(&value, kind, statement)?;
     plan.raw = Some(raw.into());
     Ok(plan)

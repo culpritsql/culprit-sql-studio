@@ -131,8 +131,22 @@ pub fn parse_statement(xml: &str, query_hash: Option<&str>) -> Result<Plan> {
 }
 
 pub(crate) fn parse_statement_at(xml: &str, query_hash: Option<&str>, positioned: bool) -> Result<Plan> {
+    parse_statement_observed(xml, query_hash, positioned, |_| {})
+}
+
+/// Inspect the parser's classified failure separately from the native plan shape error.
+pub fn parse_statement_observed(
+    xml: &str,
+    query_hash: Option<&str>,
+    positioned: bool,
+    observe: impl FnOnce(crate::ParseFailure) + Send,
+) -> Result<Plan> {
     crate::xml::read(xml, |doc| {
-        let doc = doc.map_err(|error| unreadable(if positioned { error } else { error.without_position() }))?;
+        let doc = doc.map_err(|error| {
+            let error = if positioned { error } else { error.without_position() };
+            observe(error);
+            unreadable(error)
+        })?;
         read_statement(&doc, xml, StatementSelection::Pasted(query_hash), None)
     })
 }

@@ -3,8 +3,10 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, integer, invalid_data, text},
     value::Rec,
 };
+#[cfg(test)]
+use culprit_core::Result;
 use culprit_core::{
-    Deadlock, Result,
+    Deadlock,
     telemetry::{canonical_time, digest},
 };
 
@@ -24,7 +26,22 @@ pub(crate) struct Event {
     pub graphs: Vec<Deadlock>,
 }
 
-pub(crate) async fn read<R: NativeRead>(
+#[derive(Debug)]
+pub(super) struct ReadFailure {
+    pub error: culprit_core::Error,
+    pub parser: Option<culprit_plans::ParseFailure>,
+}
+
+impl From<culprit_core::Error> for ReadFailure {
+    fn from(error: culprit_core::Error) -> Self {
+        Self { error, parser: None }
+    }
+}
+
+pub(super) type EventRead<T> = std::result::Result<T, ReadFailure>;
+
+#[cfg(test)]
+pub(super) async fn read<R: NativeRead>(
     io: &mut R,
     origin: Origin,
     database: &str,
@@ -33,14 +50,26 @@ pub(crate) async fn read<R: NativeRead>(
     limit: usize,
     newest_first: bool,
 ) -> Result<Vec<Event>> {
+    read_with_parser(io, origin, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+}
+
+pub(super) async fn read_with_parser<R: NativeRead>(
+    io: &mut R,
+    origin: Origin,
+    database: &str,
+    from: &str,
+    until: &str,
+    limit: usize,
+    newest_first: bool,
+) -> EventRead<Vec<Event>> {
     if origin == Origin::DatabaseSession {
-        return super::database::read(io, database, from, until, limit, newest_first).await;
+        return super::database::read_with_parser(io, database, from, until, limit, newest_first).await;
     }
     let original = super::system_health::ConfiguredTarget::read(io).await?;
-    let events = original.events(io, from, until, limit, newest_first).await?;
+    let events = original.events_with_parser(io, from, until, limit, newest_first).await?;
     let current = super::system_health::ConfiguredTarget::read(io).await?;
     if !original.confirmed_by(&current) {
-        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error().into());
     }
     Ok(events)
 }
@@ -52,7 +81,7 @@ pub(super) async fn read_file<R: NativeRead>(
     until: &str,
     limit: usize,
     newest_first: bool,
-) -> Result<Vec<Event>> {
+) -> EventRead<Vec<Event>> {
     let parameters = vec![
         Parameter::Integer(limit as i64),
         Parameter::Text(from.into()),
@@ -60,7 +89,7 @@ pub(super) async fn read_file<R: NativeRead>(
         Parameter::Text(pattern.into()),
     ];
     let rows = io.query(&read_sql(newest_first), parameters, limit).await.map_err(ReadError::into_error)?;
-    rows.iter().map(decode).collect()
+    rows.iter().map(decode_with_parser).collect()
 }
 pub(super) fn read_sql(newest_first: bool) -> String {
     let direction = if newest_first { "DESC" } else { "ASC" };
@@ -72,17 +101,27 @@ pub(super) fn read_sql(newest_first: bool) -> String {
         "SELECT TOP (@P1) /* culprit */ x.file_name,x.file_offset,CONVERT(varchar(40),{timestamp},127)+'Z' AS at,CAST(x.event_data AS nvarchar(max)) AS event_xml FROM sys.fn_xe_file_target_read_file(@P4,NULL,NULL,NULL) x WHERE x.object_name=N'xml_deadlock_report' AND {timestamp}>=CONVERT(datetime2(7),@P2,127) AND {timestamp}<CONVERT(datetime2(7),@P3,127) ORDER BY {timestamp} {direction},x.file_name {direction},x.file_offset {direction},HASHBYTES('SHA2_256',CAST(x.event_data AS nvarchar(max))) {direction} OPTION(MAXDOP 1)"
     )
 }
+#[cfg(test)]
 fn decode(row: &Rec) -> Result<Event> {
+    decode_with_parser(row).map_err(|failure| failure.error)
+}
+
+fn decode_with_parser(row: &Rec) -> EventRead<Event> {
     let xml = text(row, "event_xml")?;
     let at = canonical_time(&text(row, "at")?)?;
     let offset = integer(row, "file_offset")?;
     if offset < 0 {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
     let file = text(row, "file_name")?;
     let position =
         digest(&serde_json::to_vec(&("xml_deadlock_report", &file, offset, &at, &xml)).map_err(|_| invalid_data())?);
-    let mut graphs = culprit_plans::mssql::deadlocks::parse_with_time(&xml, "system_health", Some(&at))?;
+    let mut parser = None;
+    let mut graphs =
+        culprit_plans::mssql::deadlocks::parse_with_time_observed(&xml, "system_health", Some(&at), |failure| {
+            parser = Some(failure)
+        })
+        .map_err(|error| ReadFailure { error, parser })?;
     // Content/time/participants can repeat even within one native clock tick. Only this file decoder has
     // the original event position; imported XML retains its independent content identity.
     for (ordinal, graph) in graphs.iter_mut().enumerate() {
@@ -92,7 +131,12 @@ fn decode(row: &Rec) -> Result<Event> {
         );
     }
     // Invalid/unparseable native XML must not look like an empty successful event.
-    culprit_plans::xml::read(&xml, |doc| doc.map(|_| ()).map_err(|_| invalid_data()))?;
+    culprit_plans::xml::read(&xml, |doc| {
+        doc.map(|_| ()).map_err(|failure| ReadFailure {
+            error: invalid_data().with_hint(failure.message()),
+            parser: Some(failure),
+        })
+    })?;
     Ok(Event { position, file_id: digest(file.as_bytes()), offset: offset.to_string(), at, graphs })
 }
 
@@ -117,13 +161,35 @@ mod tests {
         )
         .await
         .err()
-        .unwrap();
+        .unwrap()
+        .error;
         assert_eq!(io.calls.len(), 1);
         assert!(io.calls[0].sql.contains("sys.fn_xe_file_target_read_file"));
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert!(!format!("{error:?}").contains("marker-plan"), "{error:?}");
         assert!(!serde_json::to_string(&error).unwrap().contains("marker-plan"), "{error:?}");
         assert!(error.message.contains("mismatched XML tags at line 2, column 34"), "{error}");
+    }
+
+    #[test]
+    fn original_file_xml_revalidation_keeps_its_safe_failure() {
+        // The graph reader normalizes clipboard whitespace. The native file contract also checks the original XML.
+        let at = "2026-10-11T12:05:01Z";
+        let valid = event(at);
+        assert!(decode(&file_row(at, &valid)).is_ok());
+        let prefixed = format!("\u{feff}\u{feff}{valid}");
+        assert_eq!(
+            culprit_plans::mssql::deadlocks::parse_with_time(&prefixed, "system_health", Some(at)).unwrap().len(),
+            1
+        );
+        let row = crate::resources::test_support::replace(
+            &file_row(at, &prefixed),
+            &[("file_name", Val::Text("/logs/private-file-marker/health.xel".into()))],
+        );
+        let error = decode(&row).err().unwrap();
+        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(error.hint.as_deref(), Some("invalid syntax at line 1, column 2"));
+        assert!(!serde_json::to_string(&error).unwrap().contains("private-file-marker"));
     }
 
     #[test]

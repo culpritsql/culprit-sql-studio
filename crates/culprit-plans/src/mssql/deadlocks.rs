@@ -12,12 +12,23 @@ pub fn parse_deadlock_xml(xml: &str, source: &str) -> Result<Vec<Deadlock>> {
 }
 
 pub fn parse_with_time(xml: &str, source: &str, native_at: Option<&str>) -> Result<Vec<Deadlock>> {
+    parse_with_time_observed(xml, source, native_at, |_| {})
+}
+
+/// Observe only classified XML parse failures, with positions from the original document.
+pub fn parse_with_time_observed(
+    xml: &str,
+    source: &str,
+    native_at: Option<&str>,
+    observe: impl FnOnce(crate::ParseFailure) + Send,
+) -> Result<Vec<Deadlock>> {
     // The XEL reader supplies its documented UTC clock. Imported XML needs an explicit offset of its own.
     let native_at = native_at.map(canonical_time).transpose()?;
     let (xml, original) = crate::xml::document_text(xml);
     crate::xml::read(xml, |doc| {
         let doc = doc.map_err(|e| {
             let error = if original { e } else { e.without_position() };
+            observe(error);
             Error::invalid(culprit_core::message!("provider.mssql.deadlocks.unreadable", error = error.message()))
         })?;
         deadlock_graphs(&doc, source, native_at.as_deref())

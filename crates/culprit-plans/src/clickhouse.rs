@@ -9,6 +9,11 @@ fn invalid() -> Error {
     Error::invalid(message!("provider.clickhouse.plan"))
 }
 
+fn read_json(raw: &str, positioned: bool) -> Result<Value> {
+    serde_json::from_str(raw)
+        .map_err(|error| invalid().with_hint(crate::json_parse_message(&error, positioned.then_some(raw.as_bytes()))))
+}
+
 pub(crate) fn recognized(value: &Value) -> bool {
     if recorded::recognized(value) {
         return true;
@@ -23,10 +28,14 @@ pub(crate) fn recognized(value: &Value) -> bool {
             .is_some_and(|op| op.starts_with("ReadFrom") || matches!(op, "Expression" | "Aggregating" | "Sorting"))
 }
 pub fn parse(raw: &str) -> Result<Plan> {
+    parse_at(raw, true)
+}
+
+pub(crate) fn parse_at(raw: &str, positioned: bool) -> Result<Plan> {
     if raw.len() > crate::MAX_PLAN_BYTES {
         return Err(invalid());
     }
-    let value: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let value = read_json(raw, positioned)?;
     let (kind, root) = if recorded::recognized(&value) {
         recorded::parse(&value)?
     } else {
@@ -44,7 +53,7 @@ pub fn parse_recorded(raw: &str) -> Result<Option<Plan>> {
     if raw.len() > crate::MAX_PLAN_BYTES {
         return Err(invalid());
     }
-    let value: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let value = read_json(raw, true)?;
     let document = value.as_object().ok_or_else(invalid)?;
     if document.is_empty() || document.len() == 1 && value["Error"].is_string() {
         return Ok(None);
@@ -171,4 +180,26 @@ pub fn recorded_operator_shape(plan: &Plan) -> Option<ClickHouseOperatorShape> {
     }
     shape.fingerprint = culprit_core::telemetry::digest(&encoded);
     Some(shape)
+}
+
+#[cfg(test)]
+mod reader_diagnostics {
+    use super::*;
+
+    #[test]
+    fn estimated_and_recorded_json_report_only_the_safe_parse_position() {
+        let document = "{\n  \"private-plan-sample\":}";
+        for error in [parse(document).unwrap_err(), parse_recorded(document).unwrap_err()] {
+            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert_eq!(error.hint.as_deref(), Some("invalid syntax at line 2, column 25"));
+            assert!(!serde_json::to_string(&error).unwrap().contains("private-plan-sample"));
+        }
+    }
+    #[test]
+    fn clickhouse_json_diagnostics_count_characters_after_a_multibyte_key() {
+        let document = r#"{"é":}"#;
+        for error in [parse(document).unwrap_err(), parse_recorded(document).unwrap_err()] {
+            assert_eq!(error.hint.as_deref(), Some("invalid syntax at line 1, column 6"));
+        }
+    }
 }

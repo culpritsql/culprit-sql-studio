@@ -1,6 +1,6 @@
 //! Explicitly configured database-scoped deadlock evidence. Never read Azure's internal `dl` session:
 //! https://learn.microsoft.com/azure/azure-sql/database/xevent-db-diff-from-svr#best-practices
-use super::native::Event;
+use super::native::{Event, EventRead, ReadFailure};
 use crate::read::{NativeRead, Parameter, ReadError, integer, invalid_data, text};
 use culprit_core::{
     Error, ErrorCode, Result, t, telemetry::CollectionStop, telemetry::canonical_time, telemetry::digest,
@@ -83,6 +83,18 @@ impl ConfiguredSession {
         limit: usize,
         newest_first: bool,
     ) -> Result<Vec<Event>> {
+        self.events_with_parser(io, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+    }
+
+    async fn events_with_parser<R: NativeRead>(
+        &self,
+        io: &mut R,
+        database: &str,
+        from: &str,
+        until: &str,
+        limit: usize,
+        newest_first: bool,
+    ) -> EventRead<Vec<Event>> {
         let rows = io
             .query(
                 &target_sql(),
@@ -96,15 +108,15 @@ impl ConfiguredSession {
             )
             .await
             .map_err(ReadError::into_error)?;
-        let [target] = rows.as_slice() else { return Err(CollectionStop::SourceChanged.error()) };
+        let [target] = rows.as_slice() else { return Err(CollectionStop::SourceChanged.error().into()) };
         if integer(target, "target_bytes")? > MAX_XML_BYTES {
-            return Err(CollectionStop::ByteLimit.error());
+            return Err(CollectionStop::ByteLimit.error().into());
         }
         let xml = text(target, "target_xml")?;
         if xml.len() > MAX_XML_BYTES as usize {
-            return Err(CollectionStop::ByteLimit.error());
+            return Err(CollectionStop::ByteLimit.error().into());
         }
-        let mut events = decode(&xml, database, &self.generation, from, until, self.maximum_events)?;
+        let mut events = decode_with_parser(&xml, database, &self.generation, from, until, self.maximum_events)?;
         events.sort_by(|a, b| (&a.at, a.offset.len(), &a.offset).cmp(&(&b.at, b.offset.len(), &b.offset)));
         if newest_first {
             events.reverse();
@@ -114,6 +126,7 @@ impl ConfiguredSession {
     }
 }
 
+#[cfg(test)]
 pub(super) async fn read<R: NativeRead>(
     io: &mut R,
     database: &str,
@@ -122,10 +135,21 @@ pub(super) async fn read<R: NativeRead>(
     limit: usize,
     newest_first: bool,
 ) -> Result<Vec<Event>> {
+    read_with_parser(io, database, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+}
+
+pub(super) async fn read_with_parser<R: NativeRead>(
+    io: &mut R,
+    database: &str,
+    from: &str,
+    until: &str,
+    limit: usize,
+    newest_first: bool,
+) -> EventRead<Vec<Event>> {
     ConfiguredSession::probe(io)
         .await?
         .ok_or_else(setup_required)?
-        .events(io, database, from, until, limit, newest_first)
+        .events_with_parser(io, database, from, until, limit, newest_first)
         .await
 }
 
@@ -133,6 +157,7 @@ fn setup_required() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.session_required"))
 }
 
+#[cfg(test)]
 fn decode(
     xml: &str,
     database: &str,
@@ -141,13 +166,28 @@ fn decode(
     until: &str,
     maximum_events: usize,
 ) -> Result<Vec<Event>> {
+    decode_with_parser(xml, database, generation, from, until, maximum_events).map_err(|failure| failure.error)
+}
+
+fn decode_with_parser(
+    xml: &str,
+    database: &str,
+    generation: &str,
+    from: &str,
+    until: &str,
+    maximum_events: usize,
+) -> EventRead<Vec<Event>> {
     let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| invalid_data())?;
     let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| invalid_data())?;
     if from >= until {
-        return Err(invalid_data());
+        return Err(invalid_data().into());
     }
+    let mut parser = None;
     culprit_plans::xml::read(xml, |document| {
-        let document = document.map_err(|_| invalid_data())?;
+        let document = document.map_err(|failure| {
+            parser = Some(failure);
+            invalid_data().with_hint(failure.message())
+        })?;
         let root = document.root_element();
         if !root.has_tag_name("RingBufferTarget") {
             return Err(invalid_data());
@@ -211,6 +251,7 @@ fn decode(
         }
         Ok(events)
     })
+    .map_err(|error| ReadFailure { error, parser })
 }
 
 #[cfg(test)]

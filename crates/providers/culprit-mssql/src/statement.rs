@@ -21,9 +21,9 @@ fn marked(sql: &str) -> String {
 }
 
 /// A plan document as the person's own SQL would have produced it, without the markers [`marked`] added.
-fn unmarked(xml: String) -> String {
+fn unmarked(xml: String) -> (String, bool) {
     let added = format!(" {OWN_QUERY_MARKER}");
-    if xml.contains(&added) { xml.replace(&added, "") } else { xml }
+    if xml.contains(&added) { (xml.replace(&added, ""), false) } else { (xml, true) }
 }
 
 pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<Plan> {
@@ -65,8 +65,8 @@ pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<Plan
     let documents = documents?;
     rollback.map_err(map_error)?;
     reset.map_err(map_error)?;
-    let own: Vec<String> = documents.into_iter().filter(|xml| !is_wrapper_plan(xml)).map(unmarked).collect();
-    best_plan(&own).map(|mut plan| {
+    let own: Vec<_> = documents.into_iter().filter(|xml| !is_wrapper_plan(xml)).map(unmarked).collect();
+    best_plan_documents(own.iter().map(|(xml, positioned)| (xml.as_str(), *positioned))).map(|mut plan| {
         plan.facts_mut().execution_protection =
             Some(culprit_core::plan_facts::ExecutionProtection::RolledBackTransaction);
         plan
@@ -145,14 +145,37 @@ async fn collect_plans(client: &mut MsClient, sql: &str) -> Result<Vec<String>> 
 }
 
 pub(crate) fn best_plan(documents: &[String]) -> Result<Plan> {
-    documents
-        .iter()
-        .filter_map(|xml| mssql::parse(xml).ok())
-        .max_by(|a, b| a.total_cost.total_cmp(&b.total_cost))
-        .ok_or_else(|| {
-            Error::new(ErrorCode::Unsupported, t!("provider.mssql.statement.no_plan"))
-                .with_hint(t!("provider.mssql.statement.no_plan.hint"))
+    best_plan_documents(documents.iter().map(|xml| (xml.as_str(), true)))
+}
+
+fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> Result<Plan> {
+    let mut first_failure = None;
+    let mut first_parser_failure = None;
+    let best = documents
+        .filter_map(|(xml, positioned)| {
+            let result = mssql::parse_statement_observed(xml, None, positioned, |failure| {
+                first_parser_failure.get_or_insert(failure);
+            });
+            match result {
+                Ok(plan) => Some(plan),
+                Err(error) => {
+                    first_failure.get_or_insert_with(|| error.message_source());
+                    None
+                }
+            }
         })
+        .max_by(|a, b| a.total_cost.total_cmp(&b.total_cost));
+    best.ok_or_else(|| {
+        let next_step = culprit_core::message!("provider.mssql.statement.no_plan.hint");
+        let reason = first_parser_failure
+            .map(|failure| culprit_core::message!("provider.mssql.plan.unreadable", error = failure.message()))
+            .or(first_failure);
+        let hint = match reason {
+            Some(reason) => culprit_core::i18n::Message::sequence(vec![reason, next_step], "\n"),
+            None => next_step,
+        };
+        Error::new(ErrorCode::Unsupported, culprit_core::message!("provider.mssql.statement.no_plan")).with_hint(hint)
+    })
 }
 
 /// Retain bounded display rows and drain the batch, including late errors and write completion.
@@ -339,7 +362,7 @@ mod tests {
     fn the_persons_sql_is_marked_as_sent_and_its_plan_reads_as_written() {
         assert_eq!(marked("SELECT id FROM shop.orders"), "SELECT /* culprit */ id FROM shop.orders");
         let plan = r#"<StmtSimple StatementText="UPDATE /* culprit */ shop.orders SET note = ''" />"#.to_string();
-        assert_eq!(unmarked(plan), r#"<StmtSimple StatementText="UPDATE shop.orders SET note = ''" />"#);
+        assert_eq!(unmarked(plan).0, r#"<StmtSimple StatementText="UPDATE shop.orders SET note = ''" />"#);
     }
 
     #[test]
@@ -368,5 +391,26 @@ mod tests {
         assert!(is_wrapper_plan(wrapper));
         assert!(!is_wrapper_plan(users));
         assert!(!is_wrapper_plan("<ShowPlanXML/>"), "no statement text: keep it and let parsing decide");
+    }
+}
+
+#[cfg(test)]
+mod parser_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn measured_xml_rewrites_remove_positions_only_for_changed_cells() {
+        let shown = "<ShowPlanXML>\n<orders></wrong>".to_string();
+        let (original, positioned) = unmarked(shown);
+        let error = best_plan_documents(std::iter::once((original.as_str(), positioned))).unwrap_err();
+        assert!(error.hint.unwrap().contains("mismatched XML tags at line 2, column 9"));
+
+        let rewritten = format!("<ShowPlanXML>\n<orders attr=\" {OWN_QUERY_MARKER}\"></wrong>");
+        let (rewritten, positioned) = unmarked(rewritten);
+        assert!(!positioned);
+        let error = best_plan_documents(std::iter::once((rewritten.as_str(), positioned))).unwrap_err();
+        let hint = error.hint.unwrap();
+        assert!(hint.contains("XML: mismatched XML tags\n"), "{hint}");
+        assert!(!hint.contains("line 2"), "{hint}");
     }
 }

@@ -538,3 +538,20 @@ Recompiles: -
         format!("Connections served from a pool (whole server): {shared}")
     );
 }
+
+#[test]
+fn no_readable_showplan_keeps_the_first_safe_failure_and_the_recovery_hint() {
+    let bad = "<ShowPlanXML>\n<private-plan-sample></wrong>".to_owned();
+    for candidates in [vec![bad.clone(), "<ShowPlanXML/>".into()], vec!["<ShowPlanXML/>".into(), bad.clone()]] {
+        let error = crate::statement::best_plan(&candidates).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        let hint = error.hint.as_deref().unwrap();
+        assert_eq!(
+            hint,
+            "Could not read the SQL Server plan XML: mismatched XML tags at line 2, column 22\nIt builds no plan for a statement that reads no table (SELECT 1, a variable assignment) or only declares or sets something. Explain a query that reads a table."
+        );
+        assert!(!serde_json::to_string(&error).unwrap().contains("private-plan-sample"));
+    }
+    let valid = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+    assert!(crate::statement::best_plan(&[bad, valid.into()]).is_ok());
+}

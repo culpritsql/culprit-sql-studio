@@ -88,14 +88,16 @@ pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Resul
     let from = cutoff.to_rfc3339();
     if integer(server, "edition")? == 5 {
         report.source = database_session();
-        match native::read(io, native::Origin::DatabaseSession, &database, &from, &until, READ_LIMIT, true).await {
+        match native::read_with_parser(io, native::Origin::DatabaseSession, &database, &from, &until, READ_LIMIT, true)
+            .await
+        {
             Ok(events) => {
                 report.scope = Some(MeasurementScope::Database);
                 report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
                 report.note = Some(t!("provider.mssql.deadlocks.database_session_recent"));
             }
             Err(error) => {
-                report.note = Some(database_session_unreadable(&error));
+                report.note = Some(with_parser_note(database_session_unreadable(&error.error), error.parser));
             }
         }
         report.deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
@@ -103,7 +105,7 @@ pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Resul
         return Ok(report);
     }
     report.source = system_health_files();
-    match native::read(io, native::Origin::SystemHealth, &database, &from, &until, READ_LIMIT, true).await {
+    match native::read_with_parser(io, native::Origin::SystemHealth, &database, &from, &until, READ_LIMIT, true).await {
         Ok(events) => {
             report.scope = Some(MeasurementScope::Server);
             report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
@@ -112,11 +114,19 @@ pub(crate) async fn recent<R: NativeRead>(io: &mut R, since_hours: f64) -> Resul
             report.note = Some(t!("provider.mssql.deadlocks.configured_file_recent"));
             report.recent_only = true;
         }
-        Err(_) => {
-            report.note = Some(t!("provider.mssql.deadlocks.configured_file_unavailable"));
+        Err(error) => {
+            report.note =
+                Some(with_parser_note(t!("provider.mssql.deadlocks.configured_file_unavailable"), error.parser));
         }
     }
     Ok(report)
+}
+
+fn with_parser_note(recovery: String, failure: Option<culprit_plans::ParseFailure>) -> String {
+    match failure {
+        Some(failure) => format!("{recovery}\n{failure}"),
+        None => recovery,
+    }
 }
 
 #[cfg(test)]
@@ -231,6 +241,41 @@ pub(crate) mod tests {
         assert_eq!(changed.scope, None);
         assert!(changed.deadlocks.is_empty() && changed.note.is_some());
         assert_eq!(io.calls.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn recent_deadlock_refusals_show_only_classified_parser_diagnostics() {
+        use crate::resources::test_support::replace;
+        let xml = "<RingBufferTarget>\n<private-event-sample></wrong></RingBufferTarget>";
+        let server = Rec::of(&[
+            ("edition", Val::Int(5)),
+            ("db", Val::Text("sample".into())),
+            ("observed_at", Val::Text("2026-10-11T12:10:00Z".into())),
+        ]);
+        let target = Rec::of(&[("target_bytes", Val::Int(xml.len() as i64)), ("target_xml", Val::Text(xml.into()))]);
+        let mut io =
+            FakeRead::new(vec![Ok(vec![server]), Ok(vec![database::tests::configuration()]), Ok(vec![target])]);
+        let report = recent(&mut io, 1.0).await.unwrap();
+        assert_eq!(report.scope, None);
+        let wire = serde_json::to_string(&report).unwrap();
+        let note = report.note.unwrap();
+        assert!(note.starts_with(&database_session_unreadable(&invalid_data())));
+        assert!(note.ends_with("mismatched XML tags at line 2, column 23"), "{note}");
+        assert!(!wire.contains("private-event-sample"));
+
+        let xml = "<deadlock>\n<private-file-event></wrong></deadlock>";
+        let row = replace(
+            &file_row("2026-10-11T12:05:01Z", xml),
+            &[("file_name", Val::Text("/logs/private-file-marker/health.xel".into()))],
+        );
+        let mut io = recent_reader(Ok(vec![row]), scan_configuration());
+        let report = recent(&mut io, 1.0).await.unwrap();
+        assert_eq!(report.scope, None);
+        let wire = serde_json::to_string(&report).unwrap();
+        let note = report.note.unwrap();
+        assert!(note.starts_with(&t!("provider.mssql.deadlocks.configured_file_unavailable")));
+        assert!(note.ends_with("mismatched XML tags at line 2, column 21"), "{note}");
+        assert!(!wire.contains("private-file-event") && !wire.contains("private-file-marker"));
     }
 
     #[tokio::test]

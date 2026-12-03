@@ -312,7 +312,7 @@ fn read_plan_with(
         plan
     } else {
         match format {
-            PlanFormat::ClickHouseJson => clickhouse::parse(text),
+            PlanFormat::ClickHouseJson => clickhouse::parse_at(document, positioned),
             PlanFormat::ShowplanXml => showplan(document, positioned),
             PlanFormat::PostgresJson => postgres_json(document, positioned),
             PlanFormat::YugabyteJson => yugabyte_json(document, positioned),

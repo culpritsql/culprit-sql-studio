@@ -135,6 +135,17 @@ impl ConfiguredTarget {
         limit: usize,
         newest_first: bool,
     ) -> Result<Vec<Event>> {
+        self.events_with_parser(io, from, until, limit, newest_first).await.map_err(|failure| failure.error)
+    }
+
+    pub(super) async fn events_with_parser<R: NativeRead>(
+        &self,
+        io: &mut R,
+        from: &str,
+        until: &str,
+        limit: usize,
+        newest_first: bool,
+    ) -> native::EventRead<Vec<Event>> {
         // TOP/row caps, byte limits and timeouts fence returned data/client retention. They do not bound
         // server file scanning or sorting across rollover files; the recipe remains Unqualified.
         native::read_file(io, &self.pattern, from, until, limit, newest_first).await
