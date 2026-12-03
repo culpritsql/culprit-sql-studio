@@ -91,6 +91,7 @@ pub struct CulpritMcp {
     options: Arc<Options>,
     local_captures: Option<Arc<dyn LocalCaptureReader>>,
     warehouse: Option<Arc<WarehouseDelegation>>,
+    warn_on_store_failure: bool,
     #[cfg(test)]
     mark_probe: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     #[cfg(test)]
@@ -106,6 +107,7 @@ impl CulpritMcp {
             options: Arc::new(options),
             local_captures: None,
             warehouse: None,
+            warn_on_store_failure: false,
             #[cfg(test)]
             mark_probe: None,
             #[cfg(test)]
@@ -207,6 +209,12 @@ impl CulpritMcp {
         audit: &RequestAudit,
     ) -> (CallToolResult, bool) {
         culprit_core::i18n::scope_async("en", async {
+            let store = culprit_workspace::store::Store::new(self.ws.paths());
+            if store.check_integrity().is_err() {
+                let error = self.store_unavailable();
+                audit.completed(Some(&error));
+                return CompletedTool::plain(Err(error)).publish();
+            }
             let observation = if let Err(error) = self.admit_tool(tool) {
                 Err(error)
             } else if tool == "scan" {
@@ -274,6 +282,18 @@ impl CulpritMcp {
             completed.publish()
         })
         .await
+    }
+
+    fn store_unavailable(&self) -> culprit_core::Error {
+        let error = culprit_core::Error::internal(culprit_core::t!("mcp.error.store_unavailable"));
+        if self.warn_on_store_failure {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr().lock(), "{}", error.message);
+            });
+        }
+        error
     }
 
     fn admit_tool(&self, tool: &str) -> culprit_core::Result<()> {
@@ -452,7 +472,8 @@ impl ServerHandler for CulpritMcp {
 }
 
 /// Serve MCP over stdin/stdout until the client disconnects. Nothing else may write to stdout meanwhile.
-pub async fn serve_stdio(server: CulpritMcp) -> culprit_core::Result<()> {
+pub async fn serve_stdio(mut server: CulpritMcp) -> culprit_core::Result<()> {
+    server.warn_on_store_failure = true;
     let running = server
         .serve(rmcp::transport::stdio())
         .await

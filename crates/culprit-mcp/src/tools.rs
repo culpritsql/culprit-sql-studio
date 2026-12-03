@@ -1131,13 +1131,7 @@ impl CulpritMcp {
     }
 
     fn list_connections(&self) -> Result<Value> {
-        let saved = match self.ws.agent_connections() {
-            Ok(saved) => saved,
-            Err(error) => {
-                eprintln!("{error}");
-                return Ok(json!({ "connections": [] }));
-            }
-        };
+        let saved = self.ws.agent_connections().map_err(|_| self.store_unavailable())?;
         let connections: Vec<Value> = saved
             .into_iter()
             .filter(|c| self.grant_visible(&c.name, c.agent_access))
@@ -1180,8 +1174,8 @@ impl CulpritMcp {
         source: &AgentRead<'_>,
         requested_name: &str,
     ) -> Result<culprit_workspace::agent::AgentConnectionMetadata> {
-        let current = source.current_grant().map_err(|error| {
-            eprintln!("{error}");
+        let current = source.current_grant().map_err(|_| {
+            self.store_unavailable();
             hidden_connection(requested_name)
         })?;
         current

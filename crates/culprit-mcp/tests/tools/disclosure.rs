@@ -415,7 +415,10 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
         .await;
         assert!(!reached, "{tool} read from a source with two owners for its ID");
         assert!(error, "{tool}");
-        assert_eq!(value["error"]["code"], "not_found");
+        assert_eq!(
+            value["error"],
+            json!(culprit_core::Error::internal(culprit_core::t!("mcp.error.store_unavailable")))
+        );
         assert_no_literals(&value);
     }
 }

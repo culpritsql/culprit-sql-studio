@@ -939,7 +939,8 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let empty = server.handle("contract", "list_connections", Default::default()).await;
     std::fs::write(&file, duplicate).unwrap();
     let refused = server.handle("contract", "list_connections", Default::default()).await;
-    let list_reply = (body(&empty), body(&refused));
+    assert_eq!(body(&empty), json!({"connections": []}));
+    assert_eq!(body(&refused)["error"], json!(server.store_unavailable()));
 
     std::fs::write(&file, healthy).unwrap();
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
@@ -955,7 +956,6 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let mark = server.handle("contract", "mark", args).await;
     assert_eq!(body(&mark)["error"], json!(hidden_connection("shop")));
     assert!(culprit_workspace::marks::list(&report_dir).is_empty());
-    assert_eq!(list_reply.0, list_reply.1);
 }
 
 #[tokio::test]

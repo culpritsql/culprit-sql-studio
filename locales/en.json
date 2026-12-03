@@ -5678,6 +5678,7 @@
   "mcp.error.plan_insights_args_hint": "query_id comes from top_queries or a finding's queries",
   "mcp.error.read_only": "run_query only runs statements that read data",
   "mcp.error.read_only_hint": "Send a single SELECT; Culprit never runs writes, DDL or procedure calls for agents",
+  "mcp.error.store_unavailable": "Culprit could not read the connection store.",
   "mcp.error.timeout": "The statement ran longer than 30 seconds and was cancelled",
   "mcp.error.timeout_hint": "Narrow it down, e.g. with TOP/LIMIT or a more selective filter",
   "mcp.error.unknown_tool": "No tool named '{name}'",

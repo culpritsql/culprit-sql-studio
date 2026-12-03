@@ -188,10 +188,11 @@ impl Store {
     }
 
     fn load(&self) -> Result<ConnectionsFile> {
-        if !self.file.exists() {
-            return Ok(ConnectionsFile::default());
-        }
-        let text = fs::read_to_string(&self.file).map_err(|e| io_error(&self.file, e))?;
+        let text = match fs::read_to_string(&self.file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(ConnectionsFile::default()),
+            Err(error) => return Err(io_error(&self.file, error)),
+        };
         let mut parsed: ConnectionsFile = toml::from_str(&text).map_err(|e| {
             Error::invalid(culprit_core::t!(
                 "engine.store.file_invalid",
@@ -232,6 +233,11 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Validate the complete store without selecting a connection.
+    pub fn check_integrity(&self) -> Result<()> {
+        self.load().map(drop)
     }
 
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {

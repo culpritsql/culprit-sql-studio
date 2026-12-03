@@ -147,3 +147,95 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
         assert!(!shared.contains(&cause.to_string()));
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct StdioReply {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: Vec<u8>,
+    tool_replies: Vec<Value>,
+}
+
+async fn call_stdio(root: &Path, aliases: &[&str]) -> StdioReply {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_culprit"))
+        .arg("mcp")
+        .env("CULPRIT_HOME", root)
+        .env("CULPRIT_KEYCHAIN", "off")
+        .env("CULPRIT_LANG", "en")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let mut stdout = String::new();
+        let mut tool_replies = Vec::new();
+        let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}
+        }});
+        input.write_all(format!("{initialize}\n").as_bytes()).await.unwrap();
+        assert_ne!(output.read_line(&mut stdout).await.unwrap(), 0);
+        assert!(serde_json::from_str::<Value>(&stdout).unwrap()["result"]["protocolVersion"].is_string());
+        input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
+        for (index, alias) in aliases.iter().enumerate() {
+            let id = index + 2;
+            let call = json!({"jsonrpc":"2.0","id": id,"method":"tools/call","params":{
+                "name":"findings","arguments":{"connection":alias}
+            }});
+            input.write_all(format!("{call}\n").as_bytes()).await.unwrap();
+            let mut line = String::new();
+            assert_ne!(output.read_line(&mut line).await.unwrap(), 0);
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["result"]["isError"], true);
+            tool_replies.push(reply["result"].clone());
+            stdout.push_str(&line);
+        }
+        drop(input);
+        while output.read_line(&mut stdout).await.unwrap() != 0 {}
+        let exit = child.wait_with_output().await.unwrap();
+        StdioReply { status: exit.status, stdout, stderr: exit.stderr, tool_replies }
+    })
+    .await
+    .expect("MCP process returned after stdin closed")
+}
+
+#[tokio::test]
+async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
+    let hidden = home("mcp-hidden-row");
+    let missing = home("mcp-missing-row");
+    let disputed = home("mcp-disputed-store");
+    let row = "engine = 'postgres'\nenvironment = 'local'\nhost = 'fixture.invalid'\n";
+    let hidden_row = format!("[connections.hidden]\nid = 'fixture-id'\nagent = 'off'\n{row}");
+    fs::write(hidden.0.join("connections.toml"), &hidden_row).unwrap();
+    fs::write(
+        disputed.0.join("connections.toml"),
+        format!("{hidden_row}\n[connections.visible]\nid = 'fixture-id'\n{row}"),
+    )
+    .unwrap();
+
+    let hidden = call_stdio(&hidden.0, &["hidden"]).await;
+    let missing = call_stdio(&missing.0, &["hidden"]).await;
+    assert!(hidden.status.success());
+    assert!(hidden.stderr.is_empty());
+    assert_eq!(hidden, missing);
+
+    let hidden = call_stdio(&disputed.0, &["hidden"]).await;
+    let missing = call_stdio(&disputed.0, &["missing"]).await;
+    let visible = call_stdio(&disputed.0, &["visible"]).await;
+    assert!(hidden.status.success());
+    assert_eq!(hidden, missing);
+    assert_eq!(hidden, visible);
+    assert_eq!(hidden.stderr, b"Culprit could not read the connection store.\n");
+    let repeated = call_stdio(&disputed.0, &["hidden", "missing", "visible"]).await;
+    assert_eq!(repeated.status, hidden.status);
+    assert_eq!(repeated.stderr, hidden.stderr);
+    assert_eq!(repeated.tool_replies, vec![hidden.tool_replies[0].clone(); 3]);
+}
