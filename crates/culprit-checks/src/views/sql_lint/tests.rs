@@ -1294,13 +1294,15 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let engine = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let legacy = lint_sql(&snapshot, &sql);
     let admitted = super::lint_sql_in(&snapshot, &sql, engine, plans).unwrap();
-    assert!(!legacy.is_empty());
-    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
-    let legacy = apply_sql_fixes(&snapshot, &sql);
-    assert_eq!(legacy.1, 1);
-    assert_eq!(super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap(), legacy);
+    assert!(!admitted.is_empty());
+    assert_eq!(
+        culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        "afcef10f1aeab619c3bb5f50a76358c8108f98f93ded0f6a7f78d01cf9b13457"
+    );
+    let rewritten = super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap();
+    assert_eq!(rewritten.0, "CREATE INDEX CONCURRENTLY idx_example ON public.orders (created_at);");
+    assert_eq!(rewritten.1, 1);
 }
 
 #[test]

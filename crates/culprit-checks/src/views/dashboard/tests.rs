@@ -164,12 +164,16 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let legacy = dashboard(&report);
     let admitted = dashboard_in(&report, access, plans).unwrap();
-    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
-    let legacy = crate::digest(&report, None, 5, 5);
+    assert_eq!(
+        culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        "839560f97a8d169bb5de71acef6bb9220f68c9dde67f537c02f0186f61bfa19b"
+    );
     let admitted = crate::digest_in(&report, None, 5, 5, access, plans).unwrap();
-    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
+    assert_eq!(
+        culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        "990478de0ea56de8a5d9b93c9d6ae8c127e76fc3f5201b2da7b4feccf971d8d4"
+    );
 }
 
 #[test]

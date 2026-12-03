@@ -95,7 +95,16 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let roster = culprit_core::builtin_roster();
     let owner = roster.require(&input.server.engine).unwrap();
     let pipeline = Pipeline::builtin();
-    let saved = pipeline.run(input.clone());
-    let admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
-    assert_eq!(serde_json::to_vec(&admitted).unwrap(), serde_json::to_vec(&saved).unwrap());
+    let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+    let revision = option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA"));
+    let analyzer = &mut admitted.provenance.as_mut().expect("replay reports its provenance").analyzer;
+    assert_eq!(analyzer.component, "culprit-checks");
+    assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
+    // The saved replay oracle was captured without a build revision.
+    analyzer.revision = None;
+    assert_eq!(
+        culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
+        "9bfc252d870d4aefc6779c836582729fa4c1e48c2bef90209bb7249060eb2fb7"
+    );
 }
